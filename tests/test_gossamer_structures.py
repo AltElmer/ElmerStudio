@@ -6,8 +6,9 @@ against the CI Elmer (CSC PPA ~v26.2), which runs ``ElasticSolver`` for this mod
 ``"Pre Stress"``/``"Pre Strain"`` with
 ``ERROR:: ElasticSolver: ... are not implemented here``. The governing module is
 ``StressSolve``/``StressSolver``, which is not the solver CI's Elmer build instantiates here,
-so the prestressed eigenfrequency / geometric stiffening claim is not provable on either
-supported build and is listed as a known limitation
+so the prestressed eigenfrequency / geometric stiffening claim cannot be verified on the CI build.
+A local Elmer build whose StressSolve accepts those keywords did solve it, but a feature that only
+one build can check is not kept; it is listed as a known limitation
 (see docs/modules/ROOT/pages/known-limitations.adoc).
 
 Two independent checks remain:
