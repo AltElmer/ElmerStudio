@@ -1043,7 +1043,7 @@ def mode_shape_problems(folder: str, modes: int) -> list[str]:
     mode has a shape.
 
     Elmer writes mode N of a field as "<field> EigenMode<N>". When its solver holds no eigenvectors at the time of
-    the output it writes the field under its own name, as zeros, and a plot of that looks like a result."""
+    the output it writes the field under its own name, which is not a mode shape, and a plot of that looks like a result."""
     files = sorted(glob.glob(os.path.join(folder, "results", "case_t*.vtu")))
     files = files or sorted(glob.glob(os.path.join(folder, "results", "*.pvtu")))
     if not modes or not files:
@@ -1062,7 +1062,8 @@ def mode_shape_problems(folder: str, modes: int) -> list[str]:
     listed = lambda ns: ", ".join(str(n) for n in ns)  # noqa: E731
     out = []
     if missing:
-        out.append(f"{name} has no shape for mode {listed(missing)} of {modes}: plots of these modes show zeros. "
+        out.append(f"{name} has no shape for mode {listed(missing)} of {modes}: plots of these "
+                   f"modes show the plain field, not a mode shape. "
                    f"The file holds: {', '.join(sorted(data.keys())) or 'no arrays'}")
     if empty:
         out.append(f"the shape of mode {listed(empty)} of {modes} has no non-zero value in {name}: "
