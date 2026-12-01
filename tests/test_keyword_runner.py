@@ -87,3 +87,37 @@ def test_coil_solver_log_clean_on_main(elmer, tmp_path):
     log = "\n".join(rs.lines)
     problems = keyword_problems(rs.lines)
     assert not problems, f"coil solver.log reports keyword problems on main:\n{problems}\n{log[-1500:]}"
+
+
+# ------------------------------------------------------------------ the run loop emits the warning (no Elmer needed)
+
+
+def test_run_elmer_emits_keyword_problems_as_warnings(monkeypatch):
+    """keyword_problems() alone proves nothing about the study: the line must reach the user as a 'warning' event
+    from StudyRunner._run_elmer, and a clean log line must not."""
+    import threading
+    from types import SimpleNamespace
+
+    from elmerstudio.core import study_runner as S
+
+    bad = "CheckKeyword:  Unlisted keyword: [az] in section: [initial condition 1]"
+    log = ["MAIN: Reading Model: case.sif\n", bad + "\n", "ComputeChange: NS (ITER=1) (NRM,RELC): ( 1.0 0.0 )\n"]
+
+    class Proc:
+        stdout = iter(log)
+        returncode = 0
+
+        def wait(self):
+            pass
+
+    r = S.StudyRunner.__new__(S.StudyRunner)
+    r._nproc, r._stop, r._proc = 1, threading.Event(), None
+    r.inst = SimpleNamespace(env=lambda: {})
+    events = []
+    r.emit = lambda kind, payload=None: events.append((kind, payload))
+    monkeypatch.setattr(S, "partition_command", lambda inst, n: None)
+    monkeypatch.setattr(S, "solver_command", lambda inst, n: ["ElmerSolver"])
+    monkeypatch.setattr(S.subprocess, "Popen", lambda *a, **k: Proc())
+    r._run_elmer(".", SimpleNamespace(label="Step 1"), 0, 1)
+    assert [p for k, p in events if k == "warning"] == [bad]
+    assert [p for k, p in events if k == "log"] == [ln.rstrip("\n") for ln in log]
