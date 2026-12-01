@@ -112,7 +112,10 @@ def test_plan_case_writes_decompose_par_dict(tmp_path):
 # --------------------------------------------------------------------- live OpenFOAM solves
 def test_ras_channel_converges(openfoam):
     m, _g, st = _channel_model(turbulence="k_epsilon")
-    (sol,) = _run_foam(m, st)
+    (folder,) = _run_folders(m, st)
+    assert "RASModel        kEpsilon;" in _solver_log(folder) and "Solving for epsilon" in _solver_log(folder), \
+        "the solver did not run kEpsilon (laminar flow also converges and would pass the checks below)"
+    sol = Solution(folder)
     assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
     i = sol.frame_index("last")
     U = np.asarray(sol.names(i)["spf_u_vec"])
