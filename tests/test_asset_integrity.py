@@ -10,23 +10,46 @@ import pytest
 from elmerstudio.core import builder as B
 from elmerstudio.core import project
 
-ORCH = r"C:\Users\FoadS\Downloads\20261029\comsol-parity-orch"
-ASSET_DIR = os.path.join(ORCH, "oc")
+def _saved_model_with_asset(name="asset.mph"):
+    """A model with an imported STEP file, saved: (path of the original, path of the saved archive)."""
+    src_dir = tempfile.mkdtemp(prefix="es_asset_src_")
+    src = os.path.join(src_dir, "part.step")
+    with open(src, "w") as f:
+        f.write("ISO-10303-21; original\n")
+    m = B.new_model("3D", ["ht"], "stationary")
+    imp = m.create("geom.import", m.component.child("geometry"), index=0)
+    imp.props["file"] = src
+    path = os.path.join(tempfile.mkdtemp(prefix="es_asset_file_"), name)
+    project.save(m, path, tempfile.mkdtemp(prefix="es_proj_"))
+    return src, path
+
+
+def _tampered_archive():
+    """An archive whose embedded copy of the asset was altered after saving (same size, manifest untouched), whose
+    original is gone, so that the embedded copy is the one a load relinks to."""
+    src, path = _saved_model_with_asset()
+    bad = path.replace(".mph", "_tampered.mph")
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(bad, "w") as zout:
+        for it in zin.infolist():
+            data = zin.read(it.filename)
+            if it.filename.startswith("assets/"):
+                data = b"X" * len(data)
+            zout.writestr(it, data)
+    os.remove(src)
+    return bad
 
 
 def test_asset_digest_verified_on_load():
     """A tampered archive must produce a load problem naming the asset; it must never load silently."""
-    src = os.path.join(ASSET_DIR, "asset-tampered.esm")
-    m, work = project.load(src)
+    m, work = project.load(_tampered_archive())
     assert any("damaged" in p and "asset" in p for p in m.load_problems), f"load_problems={m.load_problems}"
 
 
 def test_clean_asset_loads_without_problems():
     """A clean archive must load with no load problems."""
-    src = os.path.join(ASSET_DIR, "asset.esm")
-    m, work = project.load(src)
+    _src, path = _saved_model_with_asset()
+    m, work = project.load(path)
     assert m.load_problems == [], f"clean asset has problems: {m.load_problems}"
-
 
 def test_changed_live_original_is_reported():
     """Replacing the live original's bytes while retaining manifest size/hash must be reported."""
@@ -82,17 +105,15 @@ def test_corrupt_asset_produces_load_problem():
 
 def test_solutions_current_clean_asset():
     """A clean archive must have solutions_current = True."""
-    src = os.path.join(ASSET_DIR, "asset.esm")
-    m, work = project.load(src)
+    _src, path = _saved_model_with_asset()
+    m, work = project.load(path)
     assert m.solutions_current is True, f"clean asset: solutions_current={m.solutions_current}"
 
 
 def test_solutions_current_tampered_asset():
     """A tampered archive must have solutions_current = False."""
-    src = os.path.join(ASSET_DIR, "asset-tampered.esm")
-    m, work = project.load(src)
+    m, work = project.load(_tampered_archive())
     assert m.solutions_current is False, f"tampered asset: solutions_current={m.solutions_current}"
-
 
 def test_solutions_current_changed_live_original():
     """A changed live original must have solutions_current = False."""
