@@ -807,11 +807,11 @@ feature("mf.coil", "Coil excitation", "coil", "feature_domain", "domain", "bodyf
         lambda n, ctx, d: _mf_coil(n, ctx, d),
         props=[
             Prop("type", "Coil type:", "choice", "stranded",
-                 choices=[("stranded", "Stranded (current-driven)"), ("massive", "Massive (voltage-driven)"), ("foil winding", "Foil winding")],
+                 choices=[("stranded", "Stranded (current-driven)"), ("massive", "Massive (voltage-driven; needs a working circuit, not yet functional)"), ("foil winding", "Foil winding (Component only, not yet functional)")],
                  section="Coil"),
             Prop("I", "Coil current:", default="1", unit="A", section="Coil", symbol="I",
                  visible=lambda p: p.get("type") == "stranded"),
-            Prop("V", "Coil voltage:", default="1", unit="V", section="Coil", symbol="V",
+            Prop("V", "Coil voltage (not yet used):", default="1", unit="V", section="Coil", symbol="V",
                  visible=lambda p: p.get("type") == "massive"),
             Prop("N", "Number of turns:", default="1", unit="1", section="Coil", symbol="N"),
             Prop("cross_section", "Coil cross section:", default="1e-4", unit="m^2", section="Coil",
@@ -828,6 +828,16 @@ feature("mf.pmc", "Perfect Magnetic Conductor", "pmc", "feature_boundary", "boun
         equation=r"$\mathbf{n}\times\mathbf{H} = \mathbf{0}$")
 
 
+def _real_const(ctx, expr, what):
+    """Constant value of a feature setting, signs and units included ("-100", "5[A]", "2[cm^2]").
+    (Previously the sign was lost: a text scrape accepted only unsigned digits and silently substituted 1.)"""
+    v = ctx.value(expr)
+    m = re.fullmatch(r"\s*Real\s+(\S+)\s*", v.text)
+    if not m:
+        raise ValueError(f"{what}: '{expr}' must be a constant (it depends on a field or time)")
+    return float(m.group(1))
+
+
 def _mf_coil(n, ctx, d=None):
     """Register a coil as an Elmer Component section (not BodyForce).
     Stranded coils: current-driven with Number of Turns and Coil Cross Section.
@@ -841,29 +851,26 @@ def _mf_coil(n, ctx, d=None):
     
     # Coil cross section: for stranded/massive, use cross_section; for foil winding, not needed
     if ctype in ("stranded", "massive"):
-        cs_val = ctx.value(n.get("cross_section", "1e-4"))
-        if hasattr(cs_val, 'text') and hasattr(cs_val, 'depends'):
-            parts = cs_val.text.split()
-            cross_section = float(parts[-1]) if parts[-1].replace('.','',1).replace('e-','').replace('e+','').replace('e','').isdigit() else 1e-4
-        else:
-            cross_section = float(cs_val)
+        cross_section = _real_const(ctx, n.get("cross_section", "1e-4"), "Coil cross section")
     else:
         cross_section = None
     
     # Number of turns: for stranded/foil winding, use N; for massive, it's 1
     if ctype in ("stranded", "foil winding"):
-        n_val = ctx.value(n.get("N", "1"))
-        if hasattr(n_val, 'text') and hasattr(n_val, 'depends'):
-            parts = n_val.text.split()
-            turns = float(parts[-1]) if parts[-1].replace('.','',1).replace('e-','').replace('e+','').replace('e','').isdigit() else 1.0
-        else:
-            turns = float(n_val)
+        turns = _real_const(ctx, n.get("N", "1"), "Number of turns")
     else:
         turns = 1.0
     
+    # A current-driven stranded coil with no circuit attached is a uniform current density N*I/A_c over the coil
+    # cross section (the Coil current setting used to be read by nothing, so the coil carried no current at all).
+    # With a circuit present the circuit solver supplies the current instead.
+    jd = {}
+    if ctype == "stranded" and not any(physics_def(p.kind).id == "cir" for p in ctx.active):
+        jd = {"Current Density": turns * _real_const(ctx, n.get("I", "1"), "Coil current") / cross_section}
+
     key = ("Coil", comp_type, cross_section, turns, d)
     if key in ctx._seen_components:
-        return {}
+        return jd
     ctx._seen_components.add(key)
     
     comp = {"Component Type": "Coil", "Coil Type": comp_type}
@@ -879,7 +886,7 @@ def _mf_coil(n, ctx, d=None):
     comp["Name"] = name
     
     ctx.components.append(comp)
-    return {}
+    return jd
 
 
 def _mf_solvers(ph, ctx):
@@ -921,7 +928,6 @@ def _cir_solvers(ph, ctx):
            "No Matrix": True,
            **projection_linsys(ctx)}
     out = {"Equation": "CircuitsOutput", "Procedure": ("CircuitsAndDynamics", "CircuitsOutput"),
-           "Calculate Currents": True, "Calculate Voltages": True, "Calculate Impedances": True,
            "__post__": True}
     # SaveScalars solver to write circuit results to file
     save_scalars = {"Equation": "SaveScalars", "Procedure": ("SaveData", "SaveScalars"),
@@ -955,18 +961,8 @@ def _cir_solvers(ph, ctx):
 def _cir_vsource(n, ctx, d=None):
     """Generate BodyForce with testsource Re/Im for voltage source."""
     harmonic = ctx.step.kind == "study.freq"
-    v0_val = ctx.value(n.get("V0", "1"))
-    if hasattr(v0_val, 'text') and hasattr(v0_val, 'depends'):
-        parts = v0_val.text.split()
-        V0 = float(parts[-1]) if parts[-1].replace('.','',1).replace('e-','').replace('e+','').replace('e','').isdigit() else 1.0
-    else:
-        V0 = float(v0_val)
-    phase_val = ctx.value(n.get("phase", "0"))
-    if hasattr(phase_val, 'text') and hasattr(phase_val, 'depends'):
-        parts = phase_val.text.split()
-        phase = float(parts[-1]) * (3.141592653589793 / 180.0) if parts[-1].replace('.','',1).replace('e-','').replace('e+','').replace('e','').isdigit() else 0.0
-    else:
-        phase = float(phase_val) * (3.141592653589793 / 180.0)
+    V0 = _real_const(ctx, n.get("V0", "1"), "Voltage amplitude")
+    phase = math.radians(_real_const(ctx, n.get("phase", "0"), "Phase"))
     if harmonic:
         re = V0 * math.cos(phase)
         im = V0 * math.sin(phase)
@@ -980,18 +976,8 @@ def _cir_isource(n, ctx, d=None):
     Note: In Elmer, current sources are typically modeled by imposing current
     via the circuit equations. This adds a source term."""
     harmonic = ctx.step.kind == "study.freq"
-    i0_val = ctx.value(n.get("I0", "1"))
-    if hasattr(i0_val, 'text') and hasattr(i0_val, 'depends'):
-        parts = i0_val.text.split()
-        I0 = float(parts[-1]) if parts[-1].replace('.','',1).replace('e-','').replace('e+','').replace('e','').isdigit() else 1.0
-    else:
-        I0 = float(i0_val)
-    phase_val = ctx.value(n.get("phase", "0"))
-    if hasattr(phase_val, 'text') and hasattr(phase_val, 'depends'):
-        parts = phase_val.text.split()
-        phase = float(parts[-1]) * (3.141592653589793 / 180.0) if parts[-1].replace('.','',1).replace('e-','').replace('e+','').replace('e','').isdigit() else 0.0
-    else:
-        phase = float(phase_val) * (3.141592653589793 / 180.0)
+    I0 = _real_const(ctx, n.get("I0", "1"), "Current amplitude")
+    phase = math.radians(_real_const(ctx, n.get("phase", "0"), "Phase"))
     if harmonic:
         re = I0 * math.cos(phase)
         im = I0 * math.sin(phase)
@@ -1167,9 +1153,10 @@ define_physics(PhysicsDef(
     depvars={},
     defaults=[], domain=["cir.resistor", "cir.vsource", "cir.isource"], boundary=[], mat_props=[], solvers=_cir_solvers,
     studies=("stationary", "time", "freq"),
-    description="Lumped electrical circuit (resistor, voltage/current source) coupled to "
-                "Elmer fields via CircuitsAndDynamics / CircuitsAndDynamicsHarmonic. "
-                "Coils (inductors) are defined via the Magnetic Fields (mf) interface.",
+    description="EXPERIMENTAL, not yet usable for results: writes the circuit definition and Component sections "
+                "for Elmer's CircuitsAndDynamics / CircuitsAndDynamicsHarmonic solvers, but with Elmer 9.0 the "
+                "circuit solve returns zero currents and voltages (checked on a source + resistor + coil model). "
+                "Coils are defined via the Magnetic Fields (mf) interface.",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 

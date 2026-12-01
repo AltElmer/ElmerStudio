@@ -611,3 +611,93 @@ def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
     # nodal recovery is least accurate on the Dirichlet surface itself, so judge the bulk of the nodes
     assert abs(float(np.median(ratio)) - 1.0) < 0.02, f"median Q_loss / (sigma*w^2*|A|^2/2) = {np.median(ratio):.3f}"
     assert np.mean(np.abs(ratio - 1.0) < 0.05) > 0.9
+
+
+def _stranded_coil_model(with_circuit=False):
+    m = B.new_model("2D", ["mf", "cir"] if with_circuit else ["mf"], "stationary")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+    geo = build_geometry(m, display=False)
+    dom = list(geo.select("domain"))
+    B.add_material(m, "Copper", all_domains=True)
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="100", cross_section="1e-4",
+                  I="5[A]")
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", geo.select("boundary"), n=8)
+    return m, geo
+
+
+def test_stranded_coil_current_reaches_sif():
+    """Regression: the 'Coil current' setting was never read, so a stranded coil carried no current (all-zero
+    solution). Without a circuit the coil is the uniform current density N*I/A_c = 100*5/1e-4 = 5e6 A/m^2."""
+    m, geo = _stranded_coil_model()
+    st = m.studies()[0]
+    text = build_sif(m, st, B.study_steps(st)[0], geo, 1).text
+    assert "Current Density = Real 5000000.0" in text
+    # negative control: with a circuit attached the circuit solver (not a body force) supplies the current
+    m2, geo2 = _stranded_coil_model(with_circuit=True)
+    st2 = m2.studies()[0]
+    text2 = build_sif(m2, st2, B.study_steps(st2)[0], geo2, 1).text
+    import re
+    assert not re.search(r"^\s*Current Density\s*=", text2, re.M)
+
+
+def test_stranded_coil_solve_carries_current(elmer):
+    m, geo = _stranded_coil_model()
+    folders = StudyRunner(m, m.studies()[0], tempfile.mkdtemp(prefix="es_coil_"), elmer).run()
+    sol = Solution(folders[-1])
+    bind_results(m, sol, geo)
+    normj = np.asarray(sol.evaluate("mf.normJ", 0), dtype=float)
+    assert abs(float(np.nanmax(normj)) - 5e6) < 1e-3 * 5e6
+    assert float(np.nanmax(np.asarray(sol.evaluate("mf.normB", 0), dtype=float))) > 0.0
+
+
+def test_negative_coil_and_source_values_keep_their_sign():
+    """Regression: a text scrape in the coil/source features accepted only unsigned digits and silently replaced
+    anything else by 1 -- N = -100 became 1 turn, V0 = -5 V at -90 deg became +1 V at 0 deg."""
+    m = B.new_model("2D", ["mf", "cir"], "study.freq")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+    geo = build_geometry(m, display=False)
+    dom = list(geo.select("domain"))
+    B.add_material(m, "Copper", all_domains=True)
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="-100", cross_section="2[cm^2]")
+    B.add_feature(m, comp.child("physics.cir"), "cir.vsource", dom, V0="-5[V]", phase="-90")
+    st = m.studies()[0]
+    text = build_sif(m, st, B.study_steps(st)[0], geo, 1).text
+    assert "Number of Turns = Real -100.0" in text
+    assert "Coil Cross Section = Real 0.0002" in text
+    # V = -5 * exp(-j*90deg) = -5*(0 - j) = +5j  ->  Re = 0, Im = +5
+    assert "testsource Re = Real 0.0" in text
+    assert "testsource Im = Real 5.0" in text
+
+
+def test_circuit_sif_uses_only_keywords_elmer_lists(elmer):
+    """Regression: CircuitsOutput was given 'Calculate Currents/Voltages/Impedances', which no Elmer solver defines
+    (ElmerSolver's own keyword check, enabled by 'Check Keywords "Warn"', reported them as unlisted).
+
+    Allowed leftovers are user-named, not solver keywords: the circuit source ('testsource Re/Im') and the
+    variable name 'az' in the initial condition."""
+    import os
+
+    m2 = B.new_model("2D", ["mf", "cir"], "stationary")
+    comp = m2.component
+    m2.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+    geo2 = build_geometry(m2, display=False)
+    dom2 = list(geo2.select("domain"))
+    B.add_material(m2, "Copper", all_domains=True)
+    B.add_feature(m2, comp.child("physics.mf"), "mf.coil", dom2, type="stranded", N="100", cross_section="1e-4")
+    cir = comp.child("physics.cir")
+    m2.create("cir.resistor", cir, R="10[ohm]")
+    B.add_feature(m2, cir, "cir.vsource", dom2, V0="1[V]", phase="0")
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m2.create("mesh.mapped", mesh)
+    B.add_feature(m2, mesh, "mesh.distribution", geo2.select("boundary"), n=8)
+    folders = StudyRunner(m2, m2.studies()[0], tempfile.mkdtemp(prefix="es_kw_"), elmer).run()
+    log = open(os.path.join(folders[-1], "solver.log"), errors="replace").read()
+    assert "Unlisted keyword" in log or "CheckKeyword" in log or "Circuit" in log, "solver.log not the ElmerSolver log"
+    unlisted = {line.split("[")[1].split("]")[0] for line in log.splitlines() if "Unlisted keyword" in line}
+    assert unlisted <= {"testsource re", "testsource im", "az"}, f"keywords unknown to Elmer: {sorted(unlisted)}"
