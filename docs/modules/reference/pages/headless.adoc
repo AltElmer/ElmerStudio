@@ -28,16 +28,21 @@ Positional argument:
 * ``--export KIND:PATH`` — ``table:<csv>`` writes a derived-values table,
   ``plot:<png>`` renders the last frame to a PNG. Repeatable.
 * ``--json FILE`` — write the structured JSON summary (model, study, solver
-  status, derived values, exports). Defaults to stdout.
+  status, derived values, exports). Defaults to stdout; ``-`` also means stdout.
+* ``--keep`` — keep the case folders that ``solve.folders`` lists. Without it they
+  are deleted when the command ends (``solve.folders_kept`` says which), so the JSON
+  summary and the exports are what remains.
 
 == Exit codes
 
-| Code | Meaning |
-|------|---------|
-| 0 | Solve converged |
-| 1 | Solver did not converge (or failed) |
-| 2 | Usage error: bad arguments, unknown parameter, missing file, bad example |
-| 3 | Internal error (unexpected exception) |
+[%header]
+|===
+| Code | Meaning
+| 0 | Solve converged
+| 1 | Solver did not converge (or failed)
+| 2 | Usage error: bad arguments, unknown parameter, missing file, bad example
+| 3 | Internal error (unexpected exception)
+|===
 
 Errors are reported as JSON on stderr (or to ``--json``) with this structure:
 
@@ -56,12 +61,12 @@ Errors are reported as JSON on stderr (or to ``--json``) with this structure:
 The `table` export writes one row per output frame:
 
 ``frame, time, <quantity> mean, <quantity> max, <quantity> min,
-<quantity> volint (m^3)``
+<quantity> integral``
 
 using the solution's default scalar field (for electrostatics that is the
 electric potential). The same table is embedded in the JSON summary under
 ``derived``. Values are computed from the actual Elmer result files (VTU),
-not invented — see xref:programming.adoc#negative-controls[Negative controls].
+not invented — see <<_negative_controls,Negative controls>>.
 
 == Python API
 
@@ -86,7 +91,8 @@ process exit code. On success it prints/writes a JSON summary with these keys:
 * ``ok`` — whether the solve converged.
 * ``model`` — label, file/example, studies, global parameters.
 * ``study`` — tag and label of the study that ran.
-* ``solve`` — status, output folders, frame count, diagnostics.
+* ``solve`` — status, case folders (deleted at exit unless ``--keep``), ``folders_kept``,
+  frame count, diagnostics.
 * ``derived`` — columns and rows of the derived-value table.
 * ``exports`` — paths written for ``table`` and ``plot`` exports.
 

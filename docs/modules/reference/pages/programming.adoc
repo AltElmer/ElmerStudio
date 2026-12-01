@@ -5,7 +5,7 @@
 
 ElmerStudio's entire GUI is built on a public Python API. The same functions the
 GUI calls are available for scripts, batch runs, CI pipelines and other tools.
-This page documents the stable subset you can rely on.
+This page documents the functions its examples use; the examples are executed by the test suite.
 
 == Core modules
 
@@ -67,17 +67,19 @@ study = m.studies()[0]
 
 Key builder functions (see `builder.py` for the full list):
 
-| Function | Purpose |
-|----------|---------|
-| `new_model(dim, physics, study)` | Empty model with global definitions, one component and a study |
-| `add_component(m, sdim)` | Another component (geometry, mesh, materials) |
-| `add_physics(m, pid)` | A physics interface (es, ht, spf, ...) on the component |
-| `add_feature(m, ph, kind, selection, **props)` | Physics feature / BC / source on an interface |
-| `add_material(m, name, domains, all_domains)` | Material from the library, on domains or everywhere |
-| `add_study(m, step_kind, label)` / `add_step(m, st, step_kind)` | A study and its enabled steps |
-| `study_steps(st)` / `ensure_solver_configs(m, st)` | Study steps; solver configurations per physics |
-| `m.create("geom.rectangle", g, ...)` | Geometry primitives and booleans (geom.rectangle, geom.difference, geom.union, geom.array ...) |
-| `m.global_defs.child("params").props["table"]` | Global parameters: rows of {name, expr, descr} |
+[%header]
+|===
+| Function | Purpose
+| `new_model(dim, physics, study)` | Empty model with global definitions, one component and a study
+| `add_component(m, sdim)` | Another component (geometry, mesh, materials)
+| `add_physics(m, pid)` | A physics interface (es, ht, spf, ...) on the component
+| `add_feature(m, ph, kind, selection, **props)` | Physics feature / BC / source on an interface
+| `add_material(m, name, domains, all_domains)` | Material from the library, on domains or everywhere
+| `add_study(m, step_kind, label)` / `add_step(m, st, step_kind)` | A study and its enabled steps
+| `study_steps(st)` / `ensure_solver_configs(m, st)` | Study steps; solver configurations per physics
+| `m.create("geom.rectangle", g, ...)` | Geometry primitives and booleans (geom.rectangle, geom.difference, geom.union, geom.array ...)
+| `m.global_defs.child("params").props["table"]` | Global parameters: rows of {name, expr, descr}
+|===
 
 == Running a study
 
@@ -90,7 +92,7 @@ from elmerstudio.core.study_runner import StudyRunner
 from elmerstudio.core.elmer import find_elmer
 from elmerstudio.core.project import new_workdir
 
-inst = find_elmer()          # raises if Elmer not found
+inst = find_elmer()          # None if no Elmer installation is found
 workdir = new_workdir()
 folders = StudyRunner(model, study, workdir, inst).run()
 # folders = [".../std1/sol_0_0", ...]
@@ -131,7 +133,7 @@ V = sol.evaluate("V", "last")          # numpy array, length = number of nodes
 # Integrate electric energy density over the domain
 energy = sol.integrate("es.We", "last", level="domain")
 
-# Max/min potential on the upper plate boundary
+# Max/min potential over the domain
 vmax, vmin = sol.maxmin("V", "last", level="domain")
 
 # Probe at specific coordinates (SI units)
@@ -143,15 +145,17 @@ s, pts, vals = sol.line_eval("V", "last", (0, 0, 0), (0, 0.002, 0), n=100)
 
 Common result aliases (from `results.CATALOG` and `results.SHORT`):
 
-| Alias | Quantity | Unit | Physics |
-|-------|----------|------|---------|
-| `V` / `potential` | Electric potential | V | es, ec |
-| `T` / `temperature` | Temperature | K | ht |
-| `solid.disp` | Displacement magnitude | m | solid |
-| `solid.mises` | von Mises stress | Pa | solid |
-| `spf.U` | Velocity magnitude | m/s | spf |
-| `p` | Pressure | Pa | spf, acpr |
-| `mf.normB` | Magnetic flux density | T | mf |
+[%header]
+|===
+| Alias | Quantity | Unit | Physics
+| `V` / `potential` | Electric potential | V | es, ec
+| `T` / `temperature` | Temperature | K | ht
+| `solid.disp` | Displacement magnitude | m | solid
+| `solid.mises` | von Mises stress | Pa | solid
+| `spf.U` | Velocity magnitude | m/s | spf
+| `p` | Pressure | Pa | spf, acpr
+| `mf.normB` | Magnetic flux density | T | mf
+|===
 
 Use `sol.describe("V")` to get the label and SI unit for any alias.
 
@@ -163,9 +167,11 @@ are available via `Solution` methods and the headless CLI's `--export table:`.
 The headless `_derived_table(sol)` function (used by the CLI) produces a
 COMSOL-style table for the last frame:
 
-| frame | time | <quantity> mean | <quantity> max | <quantity> min | <quantity> volint (m^3) |
-|-------|------|-----------------|----------------|----------------|-------------------------|
-| 1     | 0.0  | 1.0             | 2.0            | 0.0            | 1.19e-3                 |
+[%header]
+|===
+| frame | time | <quantity> mean | <quantity> max | <quantity> min | <quantity> integral
+| 1 | 0.0 | 500.0 | 1000.0 | 0.0 | 0.595
+|===
 
 The quantity is the first scalar field in `sol.available()` (for electrostatics,
 the electric potential). You can replicate or extend this in your own scripts:
@@ -199,7 +205,7 @@ Command line:
 [source,bash]
 ----
 python -m elmerstudio run model.esm [--study TAG] [--param K=V] \
-    [--export table:out.csv] [--export plot:out.png] [--json summary.json]
+    [--export table:out.csv] [--export plot:out.png] [--json summary.json] [--keep]
 ----
 
 Python API:
@@ -221,12 +227,14 @@ assert rc == 0
 
 Exit codes:
 
-| Code | Meaning |
-|------|---------|
-| 0 | Solve converged |
-| 1 | Solver did not converge (or failed) |
-| 2 | Usage error: bad arguments, unknown parameter, missing file, bad example |
-| 3 | Internal error (unexpected exception) |
+[%header]
+|===
+| Code | Meaning
+| 0 | Solve converged
+| 1 | Solver did not converge (or failed)
+| 2 | Usage error: bad arguments, unknown parameter, missing file, bad example
+| 3 | Internal error (unexpected exception)
+|===
 
 The `--json` output (stdout or file) has this structure:
 
@@ -245,6 +253,7 @@ The `--json` output (stdout or file) has this structure:
   "solve": {
     "status": "converged",
     "folders": [".../std1/sol_0_0"],
+    "folders_kept": false,
     "frames": 1,
     "diagnostics": []
   },
@@ -263,15 +272,15 @@ The `--json` output (stdout or file) has this structure:
 from elmerstudio.core.project import discard_workdir, load, save
 
 # Save the model built above, then load it back
-save(model, str(tmp_path / "capacitor.esm"), None)
-model, workdir = load(str(tmp_path / "capacitor.esm"))
-model.file_path = str(tmp_path / "capacitor.esm")
+save(model, "capacitor.esm", None)
+model, workdir = load("capacitor.esm")
+model.file_path = "capacitor.esm"
 
 # Modify parameters
 model.global_defs.child("params").props["table"][0]["expr"] = "2[kV]"
 
 # Save (writes .esm with embedded geometry/mesh)
-save(model, str(tmp_path / "capacitor_modified.esm"), workdir)
+save(model, "capacitor_modified.esm", workdir)
 discard_workdir(workdir)
 ----
 
@@ -280,11 +289,11 @@ discard_workdir(workdir)
 * The `builder` API covers the most common workflows; some advanced GUI features
   (e.g., custom mesh sequences, complex multiphysics couplings) may require
   manipulating the model tree directly.
-* `StudyRunner` runs ElmerSolver sequentially (no MPI). For parallel runs, export
-  the SIF+mesh and call `ElmerSolver_mpi` externally.
+* `StudyRunner` runs the study on the number of MPI processes set in the study when
+  the Elmer installation can run in parallel; otherwise it runs serially and emits a
+  warning that says why.
 * Result expressions use the same syntax as the GUI (see xref:expressions.adoc[Expressions and units]).
-* The API is stable within a minor version; breaking changes are noted in the
-  release notes.
+* The API is not frozen: names and signatures can change between releases.
 
 == Complete example: parameter sweep
 

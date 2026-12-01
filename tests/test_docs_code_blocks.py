@@ -2,36 +2,23 @@
 and docs/modules/reference/pages/headless.adoc must run against the real API.
 
 Each block is executed end to end (all blocks of a page share one namespace,
-like a notebook, with CWD redirected to a scratch directory), and every
-module-level attribute a block touches is resolved against the real
-elmerstudio.core modules. A snippet that calls a nonexistent builder method
-(add_parameters, add_block, add_difference ...) fails here, so the
-documentation cannot drift from the API unnoticed.
+like a notebook, with CWD redirected to a scratch directory). The namespace
+starts EMPTY: a block must import what it uses, exactly as a reader copying it
+would have to. A snippet that calls a nonexistent builder method
+(add_parameters, add_block, add_difference ...) fails when it is executed.
+
+Without Elmer the blocks cannot run, so checks that need no solver also run
+everywhere: every name a block uses is imported or defined by the block (or an
+earlier block of the page), and the pages use AsciiDoc tables and
+cross-reference anchors that exist.
 """
 from __future__ import annotations
 
 import ast
 import builtins
-import csv
-import json
 import os
 import re
 from pathlib import Path
-
-import pytest
-
-from elmerstudio.core import builder as B
-from elmerstudio.core.elmer import find_elmer
-from elmerstudio.core.geometry import build_geometry
-from elmerstudio.core.headless import _derived_table, run_headless
-from elmerstudio.core.project import discard_workdir, load, new_workdir, save
-from elmerstudio.core.results import Solution
-from elmerstudio.core.study_runner import StudyRunner
-
-try:  # numpy is optional for the doc snippets themselves
-    import numpy as np
-except ImportError:  # pragma: no cover
-    np = None
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = [
@@ -41,72 +28,80 @@ PAGES = [
 
 BLOCK_RE = re.compile(r"\[source,python\]\n----\n(.*?)\n----", re.S)
 
-NAMESPACE = {
-    "B": B,
-    "build_geometry": build_geometry,
-    "run_headless": run_headless,
-    "_derived_table": _derived_table,
-    "StudyRunner": StudyRunner,
-    "find_elmer": find_elmer,
-    "new_workdir": new_workdir,
-    "discard_workdir": discard_workdir,
-    "save": save,
-    "load": load,
-    "Solution": Solution,
-    "csv": csv,
-    "json": json,
-    "os": os,
-    "np": np,
-}
+
+def _python_blocks(page: Path) -> list[str]:
+    return BLOCK_RE.findall(page.read_text(encoding="utf-8"))
 
 
-def _python_blocks() -> list[tuple[str, str]]:
-    found = []
+def test_docs_have_python_blocks():
+    """The extraction pattern still matches the pages (an empty list would make every check below vacuous)."""
+    counts = {p.name: len(_python_blocks(p)) for p in PAGES}
+    assert counts["programming.adoc"] >= 5 and counts["headless.adoc"] >= 1, counts
+
+
+def _bound_names(tree: ast.AST) -> set[str]:
+    bound = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bound.add(node.id)
+    return bound
+
+
+def test_docs_blocks_use_only_names_they_import_or_define():
+    """A reader copies a block into an empty script: it may rely on names defined by earlier blocks of the page
+    (notebook style) but not on anything a test harness injects (a pytest fixture, a pre-imported module)."""
+    problems = []
+    for page in PAGES:
+        known = set(dir(builtins))
+        for number, block in enumerate(_python_blocks(page), 1):
+            tree = ast.parse(block)
+            known |= _bound_names(tree)
+            used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            problems += [f"{page.name} block {number}: '{u}' is not imported or defined" for u in sorted(used - known)]
+    assert not problems, "\n".join(problems)
+
+
+def _heading_ids(text: str) -> set[str]:
+    ids = set(re.findall(r"^\[#([\w-]+)\]", text, re.M))
+    for title in re.findall(r"^=+ (.+)$", text, re.M):
+        ids.add("_" + re.sub(r"[^\w]+", "_", title.strip().lower()).strip("_"))
+    return ids
+
+
+def test_docs_pages_use_asciidoc_tables_and_existing_anchors():
+    """Markdown pipe tables are not AsciiDoc: they render as running text. An xref fragment must exist on its page."""
+    problems = []
     for page in PAGES:
         text = page.read_text(encoding="utf-8")
-        found.extend((page.name, block) for block in BLOCK_RE.findall(text))
-    return found
-
-
-def _resolve_against_real_modules(block: str) -> None:
-    """Every attribute access whose root is a module-level name must exist on
-    the real module. Names created at runtime (m, sol, folders ...) are
-    checked by executing the block instead.
-    """
-    tree = ast.parse(block)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Attribute):
-            continue
-        chain = []
-        cur = node
-        while isinstance(cur, ast.Attribute):
-            chain.append(cur.attr)
-            cur = cur.value
-        if not isinstance(cur, ast.Name):
-            continue  # attribute on a call result: checked at run time
-        root = cur.id
-        if root not in NAMESPACE and root not in dir(builtins):
-            continue  # free name (e.g. print): executed at run time
-        if root in NAMESPACE and NAMESPACE[root] is not None:
-            obj = NAMESPACE[root]
-            for attr in reversed(chain):
-                if not hasattr(obj, attr):
-                    raise AssertionError(
-                        f"{root}.{'.'.join(reversed(chain))} does not exist on the real "
-                        f"{type(obj).__module__}.{type(obj).__qualname__}; the docs block "
-                        f"calls an API that is not implemented"
-                    )
-                obj = getattr(obj, attr)
+        in_table = False
+        for no, line in enumerate(text.split("\n"), 1):
+            if line.startswith("|==="):
+                in_table = not in_table
+            elif not in_table and re.match(r"^\|[-|]{3,}\|?$", line):
+                problems.append(f"{page.name}:{no}: Markdown table (use [%header] and |===)")
+        for target, frag in re.findall(r"xref:([\w.-]+\.adoc)#([\w-]+)\[", text):
+            other = page.parent / target
+            if not other.is_file() or frag not in _heading_ids(other.read_text(encoding="utf-8")):
+                problems.append(f"{page.name}: xref:{target}#{frag} has no such anchor")
+        for frag in re.findall(r"<<([\w-]+)[,>]", text):
+            if frag not in _heading_ids(text):
+                problems.append(f"{page.name}: <<{frag}>> has no such anchor")
+    assert not problems, "\n".join(problems)
 
 
 def test_docs_code_blocks_run_end_to_end(tmp_path, elmer):
-    ns = dict(NAMESPACE)
-    ns["tmp_path"] = tmp_path
     old_cwd = os.getcwd()
     os.chdir(tmp_path)
     try:
-        for page_name, block in _python_blocks():
-            _resolve_against_real_modules(block)
-            exec(compile(block, f"<docs {page_name}>", "exec"), ns)
+        for page in PAGES:
+            ns: dict = {"__name__": "docs_block"}     # nothing pre-imported; one namespace per page
+            for block in _python_blocks(page):
+                exec(compile(block, f"<docs {page.name}>", "exec"), ns)
     finally:
         os.chdir(old_cwd)
