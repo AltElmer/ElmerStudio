@@ -120,7 +120,7 @@ No settings.
 |`+mf.By+` |Magnetic flux density, y component |`+T+`
 |`+mf.Hx+` |Magnetic field, x component |`+A/m+`
 |`+mf.Hy+` |Magnetic field, y component |`+A/m+`
-|`+mf.Wm+` |Magnetic energy density |`+J/m^3+`
-|`+mf.W_mag+` |Magnetic field energy (global scalar) |`+J+`
+|`+mf.Wm+` |Magnetic energy density, 0.5 B.H (smeared at material interfaces: integrate or take Max/Min over domains) |`+J/m^3+`
+|`+mf.W_mag+` |Magnetic field energy (global scalar; J/m in a planar 2D model) |`+J+`
 |===
 

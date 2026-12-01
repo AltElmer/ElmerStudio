@@ -66,9 +66,9 @@ CATALOG = [
     ("mf.Hx", "magnetic field strength", 0, "Magnetic field, x component", "A/m", "scalar"),
     ("mf.Hy", "magnetic field strength", 1, "Magnetic field, y component", "A/m", "scalar"),
     # 0.5 B.H, from the two fields Elmer writes
-    ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density", "J/m^3", "scalar"),
+    ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H (smeared at material interfaces: integrate or take Max/Min over domains)", "J/m^3", "scalar"),
     # Global scalar from SaveScalars (res: magnetic field energy); src is dummy (not in VTK arrays)
-    ("mf.W_mag", "", None, "Magnetic field energy (global scalar)", "J", "scalar"),
+    ("mf.W_mag", "", None, "Magnetic field energy (global scalar; J/m in a planar 2D model)", "J", "scalar"),
     ("spf.u_vec", "velocity", "vec", "Velocity field", "m/s", "vector"),
     ("spf.U", "velocity", "mag", "Velocity magnitude", "m/s", "scalar"),
     ("spf.u", "velocity", 0, "Velocity field, x component", "m/s", "scalar"),

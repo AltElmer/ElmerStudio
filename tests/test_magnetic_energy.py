@@ -58,7 +58,7 @@ def test_mf_energy_evaluable(key, elmer):
     if key in ("magnetic_field_energy", "mf_w_mag"):
         assert float(v[0]) > 0.0      # global energy scalar
     else:
-        assert float(np.nanmax(v)) >= 0.0   # energy density, non-negative in linear media
+        assert float(np.nanmax(v)) > 0.0    # energy density: positive where the field is. Not every node: at an iron surface Elmer's nodal H is smeared and 0.5 B.H of it goes negative
 
 
 def test_side_resolved_integral_matches_elmer(elmer):
@@ -95,3 +95,19 @@ def test_uniform_permeability_energy_overestimates(elmer):
     rel = abs(naive_full - elmer) / elmer
     assert rel > 0.50, (
         f"uniform-permeability energy matches Elmer: {naive_full:.6e} vs {elmer:.6e} ({rel:.2%})")
+
+def test_energy_scalar_is_the_work_of_the_coil(elmer):
+    """An energy that does not use Elmer's own number or B.H: in a linear medium with all the current in the coil,
+    W = 1/2 integral(A . J) dV.  In 2D axisymmetric Elmer's Az is A_phi, so with J = 2 A/mm^2 over the coil
+    and the revolved weight 2 pi r this is the energy Studio reports (observed -1.1 %: the integrand is only
+    linear between nodes)."""
+    from elmerstudio.core.geometry import build_geometry
+    m = coil_axi()
+    sol = _solve()
+    geo = build_geometry(m, display=False)
+    coil = geo.select("domain", xmin=15, xmax=25, ymin=-20, ymax=20)
+    i = sol.frame_index("last")
+    J0 = 2e6                                                                    # A/m^2
+    work = 0.5 * J0 * sol._integrate_values(sol.evaluate("Az", i), "domain", coil, revolved=True)
+    assert work == pytest.approx(_elmer_full(sol, i), rel=0.03)
+    assert work == pytest.approx(sol.evaluate("magnetic_field_energy", i)[0], rel=0.03)
