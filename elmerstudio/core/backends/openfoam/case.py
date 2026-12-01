@@ -358,10 +358,13 @@ def _schemes(P: FoamPlan) -> str:
                     f"    div(phi,{tkey})   bounded Gauss linearUpwind grad({tkey});\n")
     else:
         div = "    default         none;\n"
+    # kOmegaSST (and any wall-distance model) reads fvSchemes/wallDist at start-up
+    wall_dist = "\nwallDist\n{\n    method          meshWave;\n}\n" if P.physics == "spf" and P.turbulence else ""
     return (dicts.header("dictionary", "fvSchemes", "system")
             + f"ddtSchemes\n{{\n    default         {ddt};\n}}\n\ngradSchemes\n{{\n    default         Gauss linear;\n}}\n\n"
               f"divSchemes\n{{\n{div}}}\n\nlaplacianSchemes\n{{\n    default         Gauss linear corrected;\n}}\n\n"
-              "interpolationSchemes\n{\n    default         linear;\n}\n\nsnGradSchemes\n{\n    default         corrected;\n}\n")
+              "interpolationSchemes\n{\n    default         linear;\n}\n\nsnGradSchemes\n{\n    default         corrected;\n}\n"
+            + wall_dist)
 
 
 def _solution(P: FoamPlan) -> str:
@@ -399,10 +402,13 @@ def _solution(P: FoamPlan) -> str:
                   "relaxationFactors\n{\n    equations\n    {\n        U               0.9;\n"
                   f"{trelax}        \".*\"            0.9;\n"
                   "    }\n}\n")
+    # PIMPLE solves every transported field twice (name and nameFinal); the RAS fields need entries as well
+    tnames = ["U"] + (["k", "epsilon" if P.turbulence == "k_epsilon" else "omega"] if P.turbulence else [])
+    upat = "(" + "|".join(f"{n}|{n}Final" for n in tnames) + ")"
     return (dicts.header("dictionary", "fvSolution", "system")
             + f"solvers\n{{\n    \"(p|pFinal)\"\n    {{\n        solver          GAMG;\n        smoother        GaussSeidel;\n"
               f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n"
-              f"    \"(U|UFinal)\"\n    {{\n        solver          smoothSolver;\n        smoother        symGaussSeidel;\n"
+              f"    \"{upat}\"\n    {{\n        solver          smoothSolver;\n        smoother        symGaussSeidel;\n"
               f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
               "PIMPLE\n{\n    nOuterCorrectors 1;\n    nCorrectors     2;\n    nNonOrthogonalCorrectors 0;\n"
               "    pRefCell        0;\n    pRefValue       0;\n}\n")
@@ -488,7 +494,7 @@ def _turbulence_fields(P: FoamPlan, tdir: str, n_cells: int, specs: dict, empty:
     """0/k, 0/epsilon|omega and 0/nut initial fields for a RAS simulation."""
     k0, nut0 = 1.0e-4, 1.0e-5
     tm = {"k_epsilon": ("epsilon", 1.0e-4, "[0 2 -3 0 0 0 0]"),
-          "k_omega_sst": ("omega", 1.0e1, "[0 0 -2 0 0 0 0]")}.get(P.turbulence)
+          "k_omega_sst": ("omega", 1.0e1, "[0 0 -1 0 0 0 0]")}.get(P.turbulence)   # omega is 1/s
     if tm is None:
         return
     sec, v0, dim = tm

@@ -136,3 +136,56 @@ def test_parallel_decompose_and_reconstruct(openfoam):
     i = sol.frame_index("last")
     p = np.asarray(sol.names(i)["p"])
     assert np.abs(p).max() > 1e-3, "parallel channel produced no pressure drop"
+
+
+# --------------------------------------------------------------------- audit regressions (found by running real OpenFOAM v2606)
+def _run_folders(m, st):
+    wd = tempfile.mkdtemp(prefix="es_foam6_")
+    return StudyRunner(m, st, wd, None).run()
+
+
+def _solver_log(folder):
+    with open(os.path.join(folder, "solver.log"), errors="replace") as f:
+        return f.read()
+
+
+def test_k_omega_sst_schemes_have_wall_dist():
+    """OpenFOAM's kOmegaSST reads fvSchemes/wallDist/method at start-up and aborts without it."""
+    from elmerstudio.core.backends.openfoam.case import _schemes
+    P = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence="k_omega_sst")
+    assert "wallDist\n{\n    method          meshWave;" in _schemes(P)
+    assert "wallDist" not in _schemes(FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=None))
+
+
+def test_k_omega_sst_channel_runs_the_sst_model(openfoam):
+    m, _g, st = _channel_model(turbulence="k_omega_sst")
+    (folder,) = _run_folders(m, st)
+    log = _solver_log(folder)
+    assert "RASModel        kOmegaSST;" in log and "Solving for omega" in log     # RANS really ran, not laminar
+    assert Solution(folder).meta["status"] == "converged"
+
+
+def test_transient_ras_solves_turbulence_fields(openfoam):
+    """pimpleFoam needs k/epsilon (and the Final variants) in fvSolution/solvers."""
+    m, _g, st = _channel_model(turbulence="k_epsilon")
+    B.add_step(m, st, "time")
+    study_steps(st)[0].enabled = False
+    step = study_steps(st)[0]
+    step.props.update({"times": "range(0,0.01,0.05)", "substeps": 2})
+    (folder,) = _run_folders(m, st)
+    log = _solver_log(folder)
+    assert "pimpleFoam" in log and "Solving for epsilon" in log
+    assert Solution(folder).meta["status"] == "converged"
+
+
+def test_ras_field_dimensions(tmp_path):
+    """k [m2/s2], epsilon [m2/s3], omega [1/s], nut [m2/s]: OpenFOAM aborts on any other dimension set."""
+    from elmerstudio.core.backends.openfoam.case import _turbulence_fields
+    want = {"k_epsilon": {"k": "[0 2 -2 0 0 0 0]", "epsilon": "[0 2 -3 0 0 0 0]", "nut": "[0 2 -1 0 0 0 0]"},
+            "k_omega_sst": {"k": "[0 2 -2 0 0 0 0]", "omega": "[0 0 -1 0 0 0 0]", "nut": "[0 2 -1 0 0 0 0]"}}
+    for tm, fields in want.items():
+        d = tmp_path / tm
+        d.mkdir()
+        _turbulence_fields(FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=tm), str(d), 10, {}, "")
+        for name, dims in fields.items():
+            assert f"dimensions      {dims};" in dicts.read_text(str(d / name)), (tm, name)
