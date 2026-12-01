@@ -223,20 +223,24 @@ def smoke():
     if report.get("commit") != current_commit:
         raise SystemExit(f"selftest report commit {report.get('commit')!r} does not match current {current_commit!r}")
 
-    # Validate stages
+    # Validate stages.  Compute and plot are required only when the smoke run found Elmer: the release runners
+    # build the bundle without it (the app reports elmer=false, compute "not-run"), as before the JSON report.
+    elmer = report.get("elmer")
+    if not isinstance(elmer, bool):
+        raise SystemExit(f"selftest report has no boolean 'elmer' field: {elmer!r}")
     stages = report.get("stages", {})
-    required_stages = ["geometry", "mesh", "compute", "plot", "ui"]
+    required_stages = ["geometry", "mesh", "ui"] + (["compute", "plot"] if elmer else [])
     for stage in required_stages:
         if stages.get(stage) not in ("built", "converged", "rendered", "ok"):
             raise SystemExit(f"selftest stage {stage} failed: {stages.get(stage)!r}")
 
     # Validate counts (exact integer comparison, no substring matching)
     counts = report.get("counts", {})
-    if counts.get("frames") != 1:
+    if elmer and counts.get("frames") != 1:
         raise SystemExit(f"selftest frames={counts.get('frames')} expected 1")
-    if counts.get("plots") != 1:
+    if elmer and counts.get("plots") != 1:
         raise SystemExit(f"selftest plots={counts.get('plots')} expected 1")
-    if counts.get("nodes") < 1:
+    if not isinstance(counts.get("nodes"), int) or counts["nodes"] < 1:
         raise SystemExit(f"selftest nodes={counts.get('nodes')} expected >= 1")
 
 

@@ -23,28 +23,30 @@ def _fix_stdio():
 
 
 def _get_commit():
-    """Get commit hash; for frozen builds, read from embedded file."""
-    # Check for embedded commit (written by packaging/build.py)
+    """The commit this build was made from.  A frozen build reads the ``.commit`` file that packaging/build.py writes
+    next to the executable (or into PyInstaller's data folder); it never asks git, because a bundle in dist/ sits
+    inside the source checkout and git would then report the checkout's HEAD whatever the bundle contains.  A
+    development checkout asks git."""
+    frozen = getattr(sys, "frozen", False)
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [here]
+    if frozen:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        candidates += [exe_dir, getattr(sys, "_MEIPASS", None) or exe_dir,
+                       os.path.dirname(os.path.dirname(exe_dir))]            # macOS: ElmerStudio.app/Contents/MacOS
+    for d in candidates:
+        try:
+            with open(os.path.join(d, ".commit"), encoding="utf-8") as f:
+                text = f.read().strip()
+            if text:
+                return text
+        except OSError:
+            pass
+    if frozen:
+        return "unknown"
     try:
-        base = os.path.dirname(os.path.abspath(__file__))
-        embedded = os.path.join(base, ".commit")
-        if os.path.exists(embedded):
-            with open(embedded, "r") as f:
-                return f.read().strip()
-    except Exception:
-        pass
-    # Fallback: git rev-parse (dev checkout)
-    git_exe = r"C:\Program Files\Git\bin\git.exe"
-    if not os.path.exists(git_exe):
-        git_exe = "git"  # fallback to PATH
-    try:
-        base = os.path.dirname(os.path.abspath(__file__))
-        return subprocess.check_output(
-            [git_exe, "rev-parse", "--short", "HEAD"],
-            cwd=base,
-            stderr=subprocess.DEVNULL,
-            text=True
-        ).strip()
+        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=here,
+                                       stderr=subprocess.DEVNULL, text=True).strip() or "unknown"
     except Exception:
         return "unknown"
 
@@ -154,6 +156,7 @@ def main(argv=None):
             report = {
                 "schema": 1,
                 "commit": commit,
+                "elmer": w.inst is not None,
                 "stages": {
                     "geometry": "built" if w.geo is not None else "not-run",
                     "mesh": "built" if w.geo is not None else "not-run",

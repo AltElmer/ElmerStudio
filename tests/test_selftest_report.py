@@ -54,6 +54,7 @@ def _healthy_json_report(commit="abc123"):
     return json.dumps({
         "schema": 1,
         "commit": commit,
+        "elmer": True,
         "stages": {
             "geometry": "built",
             "mesh": "built",
@@ -81,6 +82,7 @@ def test_json_ui_problems_rejected():
     report = json.dumps({
         "schema": 1,
         "commit": "abc123",
+        "elmer": True,
         "stages": {
             "geometry": "built",
             "mesh": "built",
@@ -104,6 +106,7 @@ def test_json_zero_frames_rejected():
     report = json.dumps({
         "schema": 1,
         "commit": "abc123",
+        "elmer": True,
         "stages": {
             "geometry": "built",
             "mesh": "built",
@@ -135,6 +138,7 @@ def test_json_ten_frames_rejected_exact_match():
     report = json.dumps({
         "schema": 1,
         "commit": "abc123",
+        "elmer": True,
         "stages": {
             "geometry": "built",
             "mesh": "built",
@@ -157,6 +161,7 @@ def test_json_missing_schema_rejected():
     """Fixed code rejects JSON report without schema version."""
     report = json.dumps({
         "commit": "abc123",
+        "elmer": True,
         "stages": {
             "geometry": "built",
             "mesh": "built",
@@ -196,6 +201,7 @@ def test_json_wrong_schema_version_rejected():
     report = json.dumps({
         "schema": 999,
         "commit": "abc123",
+        "elmer": True,
         "stages": {
             "geometry": "built",
             "mesh": "built",
@@ -212,3 +218,56 @@ def test_json_wrong_schema_version_rejected():
     accepted, output = _run_smoke_with_report(report, 0)
     assert accepted is False, f"Expected reject, got accept"
     assert "schema" in output.lower() and "unsupported" in output.lower()
+
+def _no_elmer_report(**over):
+    rep = {"schema": 1, "commit": "abc123", "elmer": False,
+           "stages": {"geometry": "built", "mesh": "built", "compute": "not-run", "plot": "not-run", "ui": "ok"},
+           "counts": {"nodes": 20, "frames": 0, "plots": 0}}
+    rep.update(over)
+    return json.dumps(rep) + "\n"
+
+
+def test_report_without_elmer_is_accepted():
+    """The release runners build the bundle without Elmer: compute/plot are not-run and must not fail the smoke test
+    (they did, breaking every release build)."""
+    accepted, output = _run_smoke_with_report(_no_elmer_report(), 0)
+    assert accepted is True, output
+
+
+def test_report_without_elmer_still_needs_geometry_and_ui():
+    bad_ui = json.loads(_no_elmer_report())
+    bad_ui["stages"]["ui"] = "failed"
+    accepted, output = _run_smoke_with_report(json.dumps(bad_ui), 0)
+    assert accepted is False and "ui" in output.lower()
+
+
+def test_elmer_found_but_compute_not_run_is_rejected():
+    rep = json.loads(_no_elmer_report(elmer=True))
+    accepted, output = _run_smoke_with_report(json.dumps(rep), 0)
+    assert accepted is False and "compute" in output.lower()
+
+
+def test_report_without_elmer_field_is_rejected():
+    rep = json.loads(_no_elmer_report())
+    del rep["elmer"]
+    accepted, output = _run_smoke_with_report(json.dumps(rep), 0)
+    assert accepted is False and "elmer" in output.lower()
+
+
+# ---------------------------------------------------------------------- the commit the app reports
+def test_frozen_app_reads_the_commit_embedded_next_to_the_executable(tmp_path, monkeypatch):
+    from elmerstudio import app
+    (tmp_path / ".commit").write_text("deadbee\n")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ElmerStudio.exe"))
+    assert app._get_commit() == "deadbee"
+
+
+def test_frozen_app_without_embedded_commit_does_not_ask_git(tmp_path, monkeypatch):
+    """A bundle in dist/ lives inside the checkout: `git rev-parse` there would report the checkout's HEAD and the
+    packaging check 'commit matches' would pass whatever the bundle contains."""
+    from elmerstudio import app
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ElmerStudio.exe"))
+    monkeypatch.setattr(app.subprocess, "check_output", lambda *a, **k: pytest.fail("asked git"))
+    assert app._get_commit() == "unknown"
