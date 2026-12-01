@@ -80,54 +80,25 @@ def test_ci_installs_nastran_with_checksums():
     assert "NASTRAN_HOME=" in content
 
 
-def test_missing_required_detects_absent_variable():
-    """missing_required() must treat absent ELMERSTUDIO_TEST_REQUIRE differently from empty string.
+def test_every_required_solver_is_one_the_tests_know():
+    """The names CI puts in ELMERSTUDIO_TEST_REQUIRE must be the solvers of tests/conftest.py (SOLVERS): a renamed
+    or mistyped name would make the session stop at its start (or, if the check were weakened, require nothing)."""
+    import re
 
-    When the variable is not set at all (popped), the test session should not exit.
-    When it is set to empty string, it means 'require no solvers' - which is valid for macOS.
-    """
-    import importlib.util
-    import os
-    spec = importlib.util.spec_from_file_location("conftest", os.path.join(os.path.dirname(__file__), "conftest.py"))
-    conftest = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(conftest)
-    missing_required = conftest.missing_required
+    from conftest import SOLVERS
 
-    # Test: absent env var (not in os.environ) -> no requirements -> no error
-    # We simulate by temporarily removing it
-    old = os.environ.pop("ELMERSTUDIO_TEST_REQUIRE", None)
-    try:
-        wrong = missing_required(os.environ.get("ELMERSTUDIO_TEST_REQUIRE", ""))
-        assert wrong == [], f"Absent variable should not produce errors: {wrong}"
-    finally:
-        if old is not None:
-            os.environ["ELMERSTUDIO_TEST_REQUIRE"] = old
-
-    # Test: empty string -> no requirements -> no error (valid for macOS)
-    os.environ["ELMERSTUDIO_TEST_REQUIRE"] = ""
-    try:
-        wrong = missing_required(os.environ.get("ELMERSTUDIO_TEST_REQUIRE", ""))
-        assert wrong == [], f"Empty string should not produce errors: {wrong}"
-    finally:
-        if old is not None:
-            os.environ["ELMERSTUDIO_TEST_REQUIRE"] = old
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
+    named = set()
+    for step in steps:
+        value = step.get("env", {}).get("ELMERSTUDIO_TEST_REQUIRE")
+        if value is None:
+            continue
+        if "${{" in value:      # an expression: the names are the literals it answers with, not the ones it compares
+            named |= set(re.findall(r"(?:&&|\|\|)\s*'([^']*)'", value))
         else:
-            os.environ.pop("ELMERSTUDIO_TEST_REQUIRE", None)
-
-    # Test: requiring nastran when not installed -> error
-    os.environ["ELMERSTUDIO_TEST_REQUIRE"] = "nastran"
-    try:
-        # This will fail if nastran is not installed, which is expected
-        wrong = missing_required(os.environ.get("ELMERSTUDIO_TEST_REQUIRE", ""))
-        # We can't assert on the exact result without knowing if nastran is installed
-        # but we can verify the function doesn't crash
-        assert isinstance(wrong, list)
-    finally:
-        if old is not None:
-            os.environ["ELMERSTUDIO_TEST_REQUIRE"] = old
-        else:
-            os.environ.pop("ELMERSTUDIO_TEST_REQUIRE", None)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+            named |= {n.strip() for n in value.split(",")}
+    named.discard("")
+    assert {"elmer", "nastran"} <= named, named
+    assert named <= set(SOLVERS), f"CI requires solvers that tests/conftest.py does not know: {sorted(named - set(SOLVERS))}"
