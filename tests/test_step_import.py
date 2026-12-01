@@ -216,8 +216,8 @@ def test_missing_and_empty_files(tmp_path):
 
 def test_imported_solid_meshes_and_solves(cad, elmer):
     """Electrostatics in the imported sphere, one ball at 1 V and the other grounded: by symmetry the potential is
-    0.5 V on the plane between them, and the capacitance agrees with the series solution for two spheres in free
-    space once the charge on the outer sphere (which is not at infinity) is allowed for."""
+    0.5 V on the plane between them and V(-x) = 1 - V(x) elsewhere (the capacitance is not checked here: that needs the
+    series solution for two spheres, which this test does not compute)."""
     m = _model(cad("cavities"), physics=["es"])
     geo = build_geometry(m, display=False)
     mm = 1e-3
