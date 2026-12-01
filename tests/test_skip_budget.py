@@ -65,3 +65,11 @@ def test_budget_off_disables_the_gate_for_runners_without_a_solver():
     d = _session(files, budget="off")
     assert d.returncode == 0, d.stdout + d.stderr
     assert _session(files, budget=0).returncode == 1
+
+
+def test_an_expected_failure_is_not_a_skip():
+    """pytest reports an xfail as 'skipped' (wasxfail): strict xfail tests must not eat the skip budget."""
+    r = _session({"test_a.py": "import pytest\n"
+                               "@pytest.mark.xfail(strict=True)\n"
+                               "def test_known_broken(): assert False\n"}, budget=0)
+    assert r.returncode == 0, r.stdout + r.stderr

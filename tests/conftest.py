@@ -67,7 +67,7 @@ def pytest_runtest_makereport(item, call):
 def pytest_runtest_logreport(report):
     """Count skips raised while a test is set up or run (pytest.skip, skipif, a skipping fixture)."""
     global _skip_budget_count
-    if report.skipped:
+    if report.skipped and not hasattr(report, "wasxfail"):          # an xfail is reported as "skipped" too: not a skip
         item = getattr(report, "item", None)
         if item is None or not any(m.name == "skip_budget_exempt" for m in item.own_markers):
             _skip_budget_count += 1
