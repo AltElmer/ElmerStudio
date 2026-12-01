@@ -17,7 +17,7 @@ import numpy as np
 
 from . import units
 from .backends import study_backend
-from .builder import step_components, study_steps, study_sweep, physics_nodes
+from .builder import physics_nodes, step_components, study_steps, study_sweep
 from .elmer import (ElmerInstall, RunState, parallel_problem, partition_command, result_files, solver_command,
                     write_case)
 from .meshing import build_mesh
@@ -34,12 +34,6 @@ def physics_ancestor(node: Node) -> Node | None:
             return n
         n = n.parent
     return None
-
-
-def step_components_local(model: Model, step: Node) -> list[Node]:
-    """Components with a physics interface that *step* solves."""
-    sel = step.props.get("physics", {}) or {}
-    return [c for c in model.components() if any(ph.enabled and sel.get(ph.tag, False) for ph in physics_nodes(model, c))]
 
 
 def sweep_combinations(model: Model, sweep: Node | None) -> list[dict]:
@@ -124,7 +118,7 @@ def cross_references(model: Model, comp: Node, step: Node | None = None) -> list
     active_physics_tags = None
     if step is not None:
         sel = step.props.get("physics", {}) or {}
-        active_physics_tags = {ph.tag for ph in physics_nodes(model, comp) if ph.enabled and sel.get(ph.tag, False)}
+        active_physics_tags = {ph.tag for ph in physics_nodes(model, comp) if ph.enabled and sel.get(ph.tag, True)}
 
     for n in comp.walk():
         if not getattr(n, "enabled", True):
@@ -397,7 +391,7 @@ class StudyRunner:
         os.makedirs(sdir, exist_ok=True)
         # the components each step solves, ordered so that a component whose expressions use another's results
         # (comp1.aveop1(T)) is solved after it
-        plan = [[c for c in component_order(self.model, step) if c in step_components_local(self.model, step)] for step in steps]
+        plan = [[c for c in component_order(self.model, step) if c in step_components(self.model, step)] for step in steps]
         order_max = max((len(component_order(self.model, step)) for step in steps), default=1)
         total = max(1, len(values) * sum(len(p) for p in plan))
         job = 0
