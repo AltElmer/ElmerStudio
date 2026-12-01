@@ -152,21 +152,9 @@ def test_three_pde_instances():
     assert len(set(eq_names)) == len(eq_names), f"Equation names not all unique: {eq_names}"
 
 
-def _analytic_u1(x, y):
-    """Analytic solution for -div(grad u) = 1 on [0,1]x[0,1] with u=0 on boundaries.
-    u(x,y) = (x*(1-x) + y*(1-y)) / 2 for square with u=0 on all boundaries.
-    Max at center (0.5, 0.5): u_max = 0.125"""
-    return (x * (1 - x) + y * (1 - y)) / 2
-
-
-def _analytic_u2(x, y):
-    """Analytic solution for -div(grad u) = 2 on [1.5,2.5]x[0,1] with u=0 on boundaries.
-    Shift coordinates: x' = x - 1.5, domain [0,1]x[0,1]
-    u(x,y) = (x'*(1-x') + y*(1-y)) = ((x-1.5)*(2.5-x) + y*(1-y))
-    Max at center (2.0, 0.5): u_max = 0.25"""
-    xp = x - 1.5
-    return (xp * (1 - xp) + y * (1 - y))
-
+# The maximum (at the centre) of -div(grad u) = f on the unit square with u = 0 on the boundary is f * 0.0736713532
+# (Fourier series).  The quadratic elements of the default mesh come within about 1.5 % of it.
+POISSON_UNIT_SQUARE_MAX = 0.0736713532
 
 @pytest.mark.solver
 def test_two_pde_instances_real_solve_matches_analytic(elmer):
@@ -175,12 +163,8 @@ def test_two_pde_instances_real_solve_matches_analytic(elmer):
     PDE 1: -div(grad u1) = 1 on domain 1 (rectangle x in [0,1], y in [0,1]), u1=0 on boundaries
     PDE 2: -div(grad u2) = 2 on domain 2 (rectangle x in [1.5,2.5], y in [0,1]), u2=0 on boundaries
     
-    Analytic solutions (for unit square with u=0 on all boundaries):
-    - u1_max = 0.125 at (0.5, 0.5)
-    - u2_max = 0.25 at (2.0, 0.5)
-    
-    Tolerance: 30% relative error on max value (coarse default mesh, quadratic elements).
-    The test primarily verifies that both instances solve and produce distinct non-zero fields.
+    Reference (series solution on the unit square): u1_max = 1 * 0.0736713532 at (0.5, 0.5), u2_max = 2 * 0.0736713532
+    at (2.0, 0.5).  Tolerance 3 % (the default mesh is about 1.5 % low).
     """
     m, geo = _make_two_pde_disjoint_domains()
     st = m.studies()[0]
@@ -195,19 +179,14 @@ def test_two_pde_instances_real_solve_matches_analytic(elmer):
     # Evaluate u1 on domain 1 (use nanmax since u1 is NaN on domain 2)
     u1_vals = sol.evaluate("u1", i)
     u1_max = float(np.nanmax(u1_vals))
-    expected_u1_max = 0.125
-    # With default mesh, expect ~0.07-0.08; test mainly checks both solve and differ
-    assert u1_max > 0.01, f"u1 max too small: {u1_max}"
-    assert u1_max == pytest.approx(expected_u1_max, rel=0.5), \
-        f"u1 max = {u1_max}, expected ~{expected_u1_max} (coarse mesh)"
+    expected_u1_max = 1.0 * POISSON_UNIT_SQUARE_MAX
+    assert u1_max == pytest.approx(expected_u1_max, rel=0.03), f"u1 max = {u1_max}, expected {expected_u1_max}"
     
     # Evaluate u2 on domain 2
     u2_vals = sol.evaluate("u2", i)
     u2_max = float(np.nanmax(u2_vals))
-    expected_u2_max = 0.25
-    assert u2_max > 0.01, f"u2 max too small: {u2_max}"
-    assert u2_max == pytest.approx(expected_u2_max, rel=0.5), \
-        f"u2 max = {u2_max}, expected ~{expected_u2_max} (coarse mesh)"
+    expected_u2_max = 2.0 * POISSON_UNIT_SQUARE_MAX
+    assert u2_max == pytest.approx(expected_u2_max, rel=0.03), f"u2 max = {u2_max}, expected {expected_u2_max}"
     
     # Verify they are distinct (u2 should be ~2x u1 due to source term 2 vs 1)
     assert u2_max > u1_max * 1.5, f"u2 ({u2_max}) not sufficiently larger than u1 ({u1_max})"
