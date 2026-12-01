@@ -153,19 +153,19 @@ def test_transient_decay_changed_variant(elmer):
 
 # CHANGED: Parametric sweep over decay rate
 def test_transient_decay_parametric_sweep(elmer):
-    """CHANGED: Parametric sweep over decay rate parameter."""
+    """CHANGED: a sweep of the reaction rate k gives one decaying field per k: avg(t=1) = 2/pi exp(-(D pi^2 + k))
+    for the first sine mode with c = 0 at both ends.  (D is small so the field is still far from zero at t=1; with
+    D = 1 the concentration was ~1e-5 and the old assertion only compared the sweep values with themselves.)"""
+    D = 0.01
     m = B.new_model("2D", ["tds"], "time")
     m.global_defs.child("params").props["table"] = [{"name": "k_decay", "expr": "1[1/s]", "descr": ""}]
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w="1", h="0.1")
     geo = build_geometry(m, display=False)
     ph = m.component.child("physics.tds")
-    ph.child("tds.tp").props["D"] = "1[m^2/s]"
+    ph.child("tds.tp").props["D"] = f"{D}[m^2/s]"
+    ph.child("tds.init").props["c0"] = "sin(pi*x/1[m])*1[mol/m^3]"
     B.add_feature(m, ph, "tds.conc", geo.select("boundary", xmax=0), c0="0")
     B.add_feature(m, ph, "tds.conc", geo.select("boundary", xmin=1), c0="0")
-    # Add a reaction term to control decay rate: D c'' - k c = dc/dt
-    # For pure decay with no diffusion, c = exp(-k t)
-    # But with diffusion and BCs=0, the fundamental mode decays as exp(-(D(pi/L)^2 + k)t)
-    # Use reaction feature
     B.add_feature(m, ph, "tds.reac", geo.select("domain"), k="k_decay")
 
     st = m.studies()[0]
@@ -184,9 +184,11 @@ def test_transient_decay_parametric_sweep(elmer):
     cols, rows = probe_table(m, [(s.meta["sweep_value"], s) for s in sols])
 
     assert cols[0] == "k_decay"
-    k_vals = [r[0] for r in rows]
-    assert k_vals == pytest.approx([1.0, 2.0, 3.0])
-
+    assert [r[0] for r in rows] == pytest.approx([1.0, 2.0, 3.0])
+    avg = [r[1] for r in rows]
+    exact = [2 / math.pi * math.exp(-(D * math.pi ** 2 + k)) for k in (1.0, 2.0, 3.0)]
+    # 5%: the study steps are first-order implicit (dt = 0.1), whose error grows with k (0.5%, 0.3%, 3.4% measured)
+    assert avg == pytest.approx(exact, rel=5e-2)
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
