@@ -291,7 +291,13 @@ class FoamStudy:
                           f"{step.label}: solving {solver_cmd} (case folder {case})")
         rs = self._run(solver_cmd, case, logs, job, total, step, P)
         if P.nproc > 1:
-            rs_rp = self._run("reconstructPar -latestTime", case, logs, job, total, step)
+            if rs.returncode != 0 or rs.fatal:      # report the solver's own failure, not reconstructPar's
+                with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
+                    f.write("\n".join(logs))
+                raise RuntimeError(f"{step.label}: {P.app}: {fatal_message(rs) or 'failed'}")
+            # a transient run needs every output time back; a steady one only its last iteration
+            rs_rp = self._run("reconstructPar" if P.transient else "reconstructPar -latestTime",
+                              case, logs, job, total, step)
             if rs_rp.returncode != 0 or rs_rp.fatal:
                 with open(os.path.join(folder, "solver.log"), "a", errors="replace") as f:
                     f.write("\n===== reconstructPar =====\n" + "\n".join(logs))

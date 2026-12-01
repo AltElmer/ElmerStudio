@@ -189,3 +189,35 @@ def test_ras_field_dimensions(tmp_path):
         _turbulence_fields(FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=tm), str(d), 10, {}, "")
         for name, dims in fields.items():
             assert f"dimensions      {dims};" in dicts.read_text(str(d / name)), (tm, name)
+
+
+def test_parallel_solver_failure_is_reported_as_the_solvers(openfoam, monkeypatch):
+    """A failing parallel solver must be reported as such, not as the reconstructPar that follows it."""
+    import pytest
+    from elmerstudio.core.backends.openfoam.runner import FoamStudy
+    real = FoamStudy._run
+
+    def broken(self, command, *a, **k):
+        if command.startswith("mpirun"):
+            command += " -noSuchOption"             # a real OpenFOAM failure, exit code != 0
+        return real(self, command, *a, **k)
+    monkeypatch.setattr(FoamStudy, "_run", broken)
+    m, _g, st = _channel_model(nproc=2)
+    with pytest.raises(RuntimeError) as e:
+        _run_folders(m, st)
+    assert "reconstructPar" not in str(e.value) and "simpleFoam" in str(e.value), str(e.value)
+
+
+def test_parallel_transient_returns_every_output_time(openfoam):
+    """reconstructPar -latestTime left only the last time, so a transient parallel run 'wrote no result'."""
+    def frames(nproc):
+        m, _g, st = _channel_model(nproc=nproc)
+        B.add_step(m, st, "time")
+        study_steps(st)[0].enabled = False
+        step = study_steps(st)[0]
+        step.props.update({"times": "range(0,0.01,0.05)", "substeps": 2, "nproc": str(nproc)})
+        (folder,) = _run_folders(m, st)
+        return Solution(folder)
+    ser, par = frames(1), frames(2)
+    assert len(par.frames) == len(ser.frames) > 1
+    assert np.allclose(par.names(len(par.frames) - 1)["u"], ser.names(len(ser.frames) - 1)["u"], atol=1e-6)
