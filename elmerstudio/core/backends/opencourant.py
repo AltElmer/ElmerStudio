@@ -284,7 +284,7 @@ def parse_vtk_animation(source: str) -> list[tuple[float, dict[str, Any]]]:
 
 # --------------------------------------------------------------------------- energy time history
 
-_ENERGY_RE = re.compile(r"^\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)")
+_ENERGY_RE = re.compile(r"^\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)(?:\s+([-+0-9.eE]+))?")
 
 
 def parse_energy_history(path: str) -> dict[str, "np.ndarray"]:
@@ -300,7 +300,7 @@ def parse_energy_history(path: str) -> dict[str, "np.ndarray"]:
             if not m:
                 continue
             t.append(float(m.group(1))); Eint.append(float(m.group(2))); Ekin.append(float(m.group(3)))
-            if m.lastindex and m.lastindex >= 4:
+            if m.group(4) is not None:
                 Etot.append(float(m.group(4)))
             else:
                 Etot.append(Eint[-1] + Ekin[-1])

@@ -196,3 +196,15 @@ def test_studyrunner_without_solver_fails_loudly_and_uses_the_step_settings(monk
         assert len(decks) == 1
         text = open(decks[0]).read()
     assert "output interval 0.25 s" in text and "0.0005" in text, text
+
+
+def test_energy_balance_detects_an_unbalanced_file(tmp_path):
+    """Etot was never parsed (the regex had three groups), so a file whose Etot disagrees with Eint + Ekin
+    was reported as balanced. The shipped test built the unbalanced dict by hand and so never reached the parser."""
+    p = tmp_path / "energy.txt"
+    p.write_text("0.0 100 0 100\n0.1 80 15 999\n")
+    e = parse_energy_history(str(p))
+    assert e["Etot"].tolist() == [100.0, 999.0]
+    assert not energy_balanced(e, tol=1e-6)
+    p.write_text("0.0 100 0 100\n0.1 80 15 95\n0.2 60 30\n")        # balanced; the last row has no Etot column
+    assert energy_balanced(parse_energy_history(str(p)), tol=1e-6)
