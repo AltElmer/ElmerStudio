@@ -94,7 +94,7 @@ def _check(model: Model, study: Node):
 
     for step in steps:
         if step.kind not in STEP_MAP:
-            _fail(f"{step.label} is not a Stationary, Eigenfrequency, or Time Dependent step, the only study steps mapped to NASTRAN-95.")
+            _fail(f"{step.label} is not a Stationary or Eigenfrequency step, the only study steps mapped to NASTRAN-95.")
         if str(step.get("initsol", "") or ""):
             _fail(f"{step.label} takes its initial values from another study's solution.")
 
@@ -119,8 +119,6 @@ def _check_component(model: Model, study: Node, comp: Node):
             pid = physics_def(ph.kind).id
             if pid not in SUPPORTED_PHYSICS:
                 _fail(f"{ph.label} is not supported by the NASTRAN-95 backend (solves Solid Mechanics and Heat Transfer only).")
-            if step.kind == "study.time":
-                _fail(f"{step.label} is a Time Dependent step; NASTRAN-95 backend only supports Stationary and Eigenfrequency steps.")
             for f in ph.children:
                 if not f.enabled or f.kind in SUPPORTED_FEATURES[pid]:
                     continue

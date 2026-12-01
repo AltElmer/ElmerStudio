@@ -78,7 +78,7 @@ def test_refusals_without_geometry():
     # Acoustics (acpr) is refused
     m = B.new_model("2D", ["acpr"], "freq")
     err = check_model(m, m.studies()[0])
-    assert err is not None and "Frequency Domain is not a Stationary, Eigenfrequency, or Time Dependent step" in err
+    assert err is not None and "Frequency Domain is not a Stationary or Eigenfrequency step" in err
 
     # Axisymmetric components are refused
     m = B.new_model("2Daxi", ["solid"], "stationary")
@@ -93,12 +93,12 @@ def test_refusals_without_geometry():
     # Time dependent solid mechanics is refused (SOL 109 unverified)
     m = B.new_model("2D", ["solid"], "time")
     err = check_model(m, m.studies()[0])
-    assert err is not None and "Time Dependent" in err
+    assert err is not None and "is not a Stationary or Eigenfrequency step" in err and "Time Dependent step, the only" not in err
 
     # Time dependent heat transfer is refused
     m = B.new_model("2D", ["ht"], "time")
     err = check_model(m, m.studies()[0])
-    assert err is not None and "Time Dependent" in err
+    assert err is not None and "is not a Stationary or Eigenfrequency step" in err
 
     # Heat flux boundary is refused (M2 unverified)
     m = B.new_model("2D", ["ht"], "stationary")
@@ -650,9 +650,9 @@ def test_same_model_as_elmer(nastran, elmer):
 def test_reaction_forces_and_stress_components(nastran, elmer):
     """Test reaction forces and stress components for 2D and 3D axial bars (M1 scope).
     
-    NASTRAN stress components: Only sxx (axial stress) and reaction forces are verified.
-    syy/sxy/szz/syz/szx do NOT converge for CTETRA/CTRIA/CTRIM6 elements due to
-    mesh distortion and NASTRAN's element formulation - this is a known limitation.
+    This test checks the reaction forces and sxx (axial stress) against theory and Elmer.  The other components
+    are checked in test_stress_components_* below (rotation and plane strain, with no solver) and, for a bar in
+    uniaxial tension, are ~0 (sy, sxy) and nu*sxx (szz) in a run (measured: sy and sxy under 1e-5 of sxx, szz = nu*sxx).
     
     Checks:
     1. Sum of reactions on fixed end equals minus applied total force within 0.5%
@@ -805,3 +805,48 @@ def test_saved_nastran_solution_reopens_elsewhere(nastran):
     sol2 = Solution(os.path.join(wd2, st.tag, "sol_0_0"))
     assert sol2.meta["backend"] == "nastran"
     assert sol2.meta["status"] == "converged"
+
+
+# ---------------------------------------------------------------------------- 9b. stress components (no solver)
+def _converter(cell_type, nodes, rows, res, plan, sdim):
+    from types import SimpleNamespace
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    mesh = SimpleNamespace(nodes=np.array(nodes, float), bulk={1: [(cell_type, np.array(rows))]}, sdim=sdim)
+    return NastranConverter(mesh, res, plan)
+
+
+def test_stress_components_of_a_membrane_are_rotated_to_the_global_axes():
+    """CTRIA3 stresses are in the element system (x from G1 to G2): a triangle whose G1-G2 edge is at 45 degrees
+    to x must give the tensor R^T S R, whatever the element's own components are; plane strain adds szz = nu (sxx +
+    syy).  The expected values are computed here with a rotation matrix, not with the converter's formulas."""
+    from elmerstudio.core.backends.nastran.deck import NastranPlan
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    plan = NastranPlan(physics="solid", app="DISP", sol=1, title="t", plane_strain=True, domain_nu={1: 0.25})
+    for nx, ny, sxy in ((100.0, 0.0, 0.0), (0.0, 0.0, 40.0), (70.0, -30.0, 25.0)):
+        res = NastranResult()
+        res.membrane_stress_comp[1] = (nx, ny, sxy)
+        conv = _converter(2, [(0, 0, 0), (1, 1, 0), (0, 1, 0)], [[0, 1, 2]], res, plan, sdim=2)
+        out = conv._nodal_stress_components()
+        a = np.pi / 4
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])         # element axes in global components
+        S = R @ np.array([[nx, sxy], [sxy, ny]]) @ R.T
+        for node in range(3):
+            assert out["sx"][node] == pytest.approx(S[0, 0], abs=1e-9)
+            assert out["sy"][node] == pytest.approx(S[1, 1], abs=1e-9)
+            assert out["sxy"][node] == pytest.approx(S[0, 1], abs=1e-9)
+            assert out["szz"][node] == pytest.approx(0.25 * (S[0, 0] + S[1, 1]), abs=1e-9)
+
+
+def test_stress_components_of_a_solid_are_averaged_to_the_nodes():
+    """CTETRA stresses are in the basic system: no rotation, and the six components keep their names."""
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    res = NastranResult()
+    res.solid_stress_comp[1] = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)          # sx sy sz tyz txz txy
+    res.solid_stress_comp[2] = (3.0, 4.0, 5.0, 6.0, 7.0, 8.0)
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    out = _converter(4, nodes, [[0, 1, 2, 3], [0, 1, 2, 4]], res, None, sdim=3)._nodal_stress_components()
+    assert [out[k][0] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [2.0, 3.0, 4.0, 5.0, 6.0, 7.0]   # mean of both
+    assert [out[k][3] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]   # only the first
+    assert [out[k][4] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [3.0, 4.0, 5.0, 6.0, 7.0, 8.0]   # only the second
