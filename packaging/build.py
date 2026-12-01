@@ -238,8 +238,8 @@ def smoke():
     counts = report.get("counts", {})
     if elmer and counts.get("frames") != 1:
         raise SystemExit(f"selftest frames={counts.get('frames')} expected 1")
-    if elmer and counts.get("plots") != 1:
-        raise SystemExit(f"selftest plots={counts.get('plots')} expected 1")
+    if elmer and not (isinstance(counts.get("plots"), int) and counts["plots"] >= 1):
+        raise SystemExit(f"selftest plots={counts.get('plots')} expected at least 1")   # the heat_sink example has 2
     if not isinstance(counts.get("nodes"), int) or counts["nodes"] < 1:
         raise SystemExit(f"selftest nodes={counts.get('nodes')} expected >= 1")
 

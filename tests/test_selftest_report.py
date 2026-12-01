@@ -271,3 +271,26 @@ def test_frozen_app_without_embedded_commit_does_not_ask_git(tmp_path, monkeypat
     monkeypatch.setattr(sys, "executable", str(tmp_path / "ElmerStudio.exe"))
     monkeypatch.setattr(app.subprocess, "check_output", lambda *a, **k: pytest.fail("asked git"))
     assert app._get_commit() == "unknown"
+
+def test_a_run_with_several_plot_groups_is_accepted():
+    """The heat_sink example the smoke test opens has 2 plot groups (observed: counts.plots == 2 with Elmer): the
+    check must not demand exactly one."""
+    rep = json.loads(_healthy_json_report())
+    rep["counts"]["plots"] = 2
+    accepted, output = _run_smoke_with_report(json.dumps(rep), 0)
+    assert accepted is True, output
+
+
+def test_zero_plots_with_elmer_is_rejected():
+    rep = json.loads(_healthy_json_report())
+    rep["counts"]["plots"] = 0
+    accepted, output = _run_smoke_with_report(json.dumps(rep), 0)
+    assert accepted is False and "plots" in output.lower()
+
+
+def test_app_asks_for_the_commit_before_the_window_changes_the_environment():
+    """In the running app git was no longer found (FileNotFoundError: the window setup edits PATH), so the report
+    said commit "unknown" in a development checkout."""
+    src = (Path(__file__).resolve().parents[1] / "elmerstudio" / "app.py").read_text(encoding="utf-8")
+    main = src[src.index("def main("):]
+    assert main.index("_get_commit()") < main.index("MainWindow(")

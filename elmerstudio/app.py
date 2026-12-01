@@ -63,6 +63,8 @@ def main(argv=None):
     ap.add_argument("--selftest-compute", action="store_true", help=argparse.SUPPRESS)  # also solve + plot
     ap.add_argument("--selftest-ui", action="store_true", help=argparse.SUPPRESS)   # desktop acceptance checks
     args = ap.parse_args(argv)
+    # asked now: the window setup puts Elmer's folders on PATH and git is no longer found afterwards
+    commit = _get_commit() if args.quit_after else None
     if args.elmer_home:
         os.environ["ELMER_HOME"] = args.elmer_home
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
@@ -117,8 +119,6 @@ def main(argv=None):
             QTimer.singleShot(1500, _quit)
 
         def _quit():
-            commit = _get_commit()
-
             # Parse computed state
             frames = 0
             plots = 0
