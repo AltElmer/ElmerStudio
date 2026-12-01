@@ -94,7 +94,7 @@ def _pick_study(model: Model, wanted: str | None):
 
 def _derived_table(sol: Solution) -> tuple[list[str], list[list]]:
     """A small derived-values table for the solution's last frame, in COMSOL
-    style: frame value plus mean/max/min/volume-integral of the default field."""
+    style: frame value plus mean/max/min/domain integral of the default field (the integral is in field unit times m^3, m^2 or m by dimension)."""
     exprs = [r for r in (sol.available() or [])]
     scalar = None
     for a, _l, _u, kind in exprs:
@@ -105,7 +105,7 @@ def _derived_table(sol: Solution) -> tuple[list[str], list[list]]:
         scalar = "x"
     label, si = sol.describe(scalar)
     nf = len(sol.frames)
-    cols = ["frame", "time", f"{label} mean", f"{label} max", f"{label} min", f"{label} volint (m^3)"]
+    cols = ["frame", "time", f"{label} mean", f"{label} max", f"{label} min", f"{label} integral"]
     rows = []
     for fi in range(nf):
         fr = sol.frames[fi]
@@ -120,6 +120,18 @@ def _derived_table(sol: Solution) -> tuple[list[str], list[list]]:
         t = fr.value if fr.value is not None else float("nan")
         rows.append([fi + 1, t, mean, mx, mn, integ])
     return cols, rows
+
+
+def _write_json(obj: dict, dest: str | None, error: bool = False) -> None:
+    """The JSON document of a run: to the file *dest*, to stdout for ``-``, and without a destination to stdout (or to
+    stderr for an error report, so that stdout carries results only)."""
+    text = json.dumps(obj, indent=1, default=str)
+    if dest and dest != "-":
+        os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    else:
+        print(text, file=sys.stderr if error and not dest else sys.stdout)
 
 
 def _export_table(cols, rows, path: str) -> None:
@@ -175,7 +187,10 @@ def run_headless(argv: list[str] | None = None) -> int:
                     help="global parameter override (repeatable), e.g. --param V0=2[V]")
     ap.add_argument("--export", action="append", default=[], metavar="KIND:PATH",
                     help="export kind:path (table:<csv> or plot:<png>), repeatable")
-    ap.add_argument("--json", help="write the structured JSON summary to this file (default: stdout)")
+    ap.add_argument("--json", help="write the structured JSON summary to this file (default: stdout; - is stdout too)")
+    ap.add_argument("--keep", action="store_true",
+                    help="keep the case folders listed under solve.folders (mesh, SIF, results, solver log); "
+                         "they are deleted when the command ends otherwise")
     args = ap.parse_args(argv)
 
     if args.example is _EXAMPLE_LIST:
@@ -215,15 +230,10 @@ def run_headless(argv: list[str] | None = None) -> int:
                 "folders": [exc.folder],
                 "frames": 0,
                 "diagnostics": exc.diagnostics,
+                "folders_kept": args.keep,
             }
             summary["ok"] = False
-            out = json.dumps(summary, indent=1, default=str)
-            if args.json:
-                os.makedirs(os.path.dirname(os.path.abspath(args.json)) or ".", exist_ok=True)
-                with open(args.json, "w", encoding="utf-8") as f:
-                    f.write(out + "\n")
-            else:
-                print(out, file=sys.stderr)
+            _write_json(summary, args.json, error=True)
             return SolverError("solver run did not converge").exit_code
 
         sols = [Solution(f) for f in folders]
@@ -234,6 +244,7 @@ def run_headless(argv: list[str] | None = None) -> int:
             "folders": folders,
             "frames": len(last.frames),
             "diagnostics": last.meta.get("diagnostics"),
+            "folders_kept": args.keep,
         }
         cols, rows = _derived_table(last)
         summary["derived"] = {"columns": cols, "rows": rows}
@@ -254,41 +265,20 @@ def run_headless(argv: list[str] | None = None) -> int:
                 raise HeadlessError(f"unknown --export kind '{kind}' (use table or plot)")
 
         summary["ok"] = status == "converged"
-        out = json.dumps(summary, indent=1, default=str)
-        if args.json:
-            if args.json == "-":
-                print(out)
-            else:
-                os.makedirs(os.path.dirname(os.path.abspath(args.json)) or ".", exist_ok=True)
-                with open(args.json, "w", encoding="utf-8") as f:
-                    f.write(out + "\n")
-        else:
-            print(out)
+        _write_json(summary, args.json)
         return 0 if summary["ok"] else SolverError("solver did not converge").exit_code
     except SystemExit:
         raise
     except HeadlessError as exc:
         err = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "model": summary.get("model", {}),
                "study": summary.get("study", {})}
-        out = json.dumps(err, indent=1, default=str)
-        if args.json:
-            os.makedirs(os.path.dirname(os.path.abspath(args.json)) or ".", exist_ok=True)
-            with open(args.json, "w", encoding="utf-8") as f:
-                f.write(out + "\n")
-        else:
-            print(out, file=sys.stderr)
+        _write_json(err, args.json, error=True)
         return exc.exit_code
     except Exception as exc:
         err = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "model": summary.get("model", {}),
                "study": summary.get("study", {})}
-        out = json.dumps(err, indent=1, default=str)
-        if args.json:
-            os.makedirs(os.path.dirname(os.path.abspath(args.json)) or ".", exist_ok=True)
-            with open(args.json, "w", encoding="utf-8") as f:
-                f.write(out + "\n")
-        else:
-            print(out, file=sys.stderr)
+        _write_json(err, args.json, error=True)
         return InternalError(str(exc)).exit_code
     finally:
-        if workdir:
+        if workdir and not args.keep:
             discard_workdir(workdir)

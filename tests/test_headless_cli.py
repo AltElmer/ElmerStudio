@@ -22,17 +22,18 @@ import sys
 
 import pytest
 
-# The CLI tests run as subprocesses; the elmer fixture ensures Elmer is available
-# and the test is skipped if not.
-pytestmark = pytest.mark.usefixtures("elmer")
+# The CLI tests run as subprocesses. Only the tests that solve request the ``elmer`` fixture (and skip
+# without Elmer); the usage-error tests need no Elmer and must run everywhere.
 
 
 def _run(args, cwd=None):
     if cwd is None:
         cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""))
     return subprocess.run(
         [sys.executable, "-m", "elmerstudio", "run"] + args,
-        capture_output=True, text=True, cwd=cwd,
+        capture_output=True, text=True, cwd=cwd, env=env,
     )
 
 
@@ -49,7 +50,11 @@ def test_headless_run_example_json(tmp_path, elmer):
     assert d["solve"]["status"] == "converged"
     assert d["model"]["example"] == "capacitor"
     assert d["derived"]["columns"]
+    assert not any("(m^3)" in c for c in d["derived"]["columns"]), d["derived"]["columns"]   # the integral is not a volume
     assert d["derived"]["rows"]
+    # the case folders are deleted when the command ends (no --keep): the JSON must say so
+    assert d["solve"]["folders_kept"] is False
+    assert d["solve"]["folders"] and not any(os.path.exists(p) for p in d["solve"]["folders"]), d["solve"]
 
 
 def test_headless_param_override(tmp_path, elmer):
@@ -105,6 +110,40 @@ def test_headless_bad_export_kind_returns_exit2():
     assert res.returncode == 2, f"expected 2 got {res.returncode}: {res.stderr}"
     d = _json(res.stderr)
     assert d["ok"] is False
+
+def test_headless_json_dash_is_stdout_also_for_errors(tmp_path):
+    """``--json -`` means stdout; an error report used to be written to a file named "-" in the cwd."""
+    res = _run(["--example", "does-not-exist", "--json", "-"], cwd=str(tmp_path))
+    assert res.returncode == 2, f"expected 2 got {res.returncode}: {res.stderr}"
+    assert _json(res.stdout)["ok"] is False
+    assert not (tmp_path / "-").exists(), "an error report was written to a file named '-'"
+
+
+def test_headless_keep_keeps_the_case_folders_and_plot_export_does_not_leak_off_screen(tmp_path, elmer):
+    """``--keep``: the folders that solve.folders lists still exist (meta.json, results) after the run.  The same
+    in-process run exports a plot and must leave pyvista's global OFF_SCREEN as it was (the GUI creates its
+    plotters from it)."""
+    import shutil
+
+    import pyvista as pv
+
+    from elmerstudio.core.headless import run_headless
+
+    out = tmp_path / "summary.json"
+    before = pv.OFF_SCREEN
+    rc = run_headless(["--example", "capacitor", "--keep", "--export", f"plot:{tmp_path / 'p.png'}",
+                       "--json", str(out)])
+    assert pv.OFF_SCREEN == before, "the plot export changed pyvista.OFF_SCREEN for every later plotter"
+    d = _json(out.read_text())
+    folders = d["solve"]["folders"]
+    try:
+        assert rc == 0, d
+        assert d["solve"]["folders_kept"] is True
+        assert folders and all(os.path.isfile(os.path.join(p, "meta.json")) for p in folders), folders
+    finally:
+        for p in folders:
+            shutil.rmtree(os.path.dirname(os.path.dirname(p)), ignore_errors=True)   # the work folder
+
 
 def test_headless_example_lists_examples():
     res = _run(["--example"])
