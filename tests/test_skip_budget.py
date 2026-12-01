@@ -58,3 +58,10 @@ def test_the_budget_gate_is_quiet_when_within_budget():
                                "def test_s(): pytest.skip('x')\n"}, budget=1)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "DEBUG" not in r.stderr
+
+
+def test_budget_off_disables_the_gate_for_runners_without_a_solver():
+    files = {"test_a.py": "import pytest\ndef test_s(): pytest.skip('no solver here')\n"}
+    d = _session(files, budget="off")
+    assert d.returncode == 0, d.stdout + d.stderr
+    assert _session(files, budget=0).returncode == 1

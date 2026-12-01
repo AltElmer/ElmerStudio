@@ -49,7 +49,7 @@ def elmer():
 
 
 # Skip budget tracking.  A skipped test is not a passed test: CI sets ELMERSTUDIO_SKIP_BUDGET per job and the session
-# fails when more tests were skipped than that (a missing solver would otherwise turn the whole suite into skips).
+# fails when more tests were skipped than that ("off" disables it; a missing solver would otherwise turn the whole suite into skips).
 _skip_budget_count = 0
 
 
@@ -90,7 +90,10 @@ def pytest_sessionfinish(session, exitstatus):
     count, _skip_budget_count = _skip_budget_count, 0          # reset for a following session in the same process
     if exitstatus != 0:
         return  # already failed, don't mask the real failure
-    budget = int(os.environ.get("ELMERSTUDIO_SKIP_BUDGET", "5"))
+    raw = os.environ.get("ELMERSTUDIO_SKIP_BUDGET", "5").strip().lower()
+    if raw == "off":                      # a runner that has no solver at all: skipping is the design, not a loss
+        return
+    budget = int(raw)
     if count > budget:
         print(f"SKIP BUDGET EXCEEDED: {count} skipped (budget: {budget})")
         session.exitstatus = 1
