@@ -1057,12 +1057,8 @@ class GraphicsView(QWidget):
                 self._render_plotter.render()
                 self._render_plotter.screenshot(path, window_size=size)
             else:
-                # Interactive mode: use QtInteractor
-                self.plotter.render()
-                ren_win = self.plotter.ren_win
-                if ren_win is not None:
-                    ren_win.SetOffScreenRendering(1)
-                    ren_win.MakeCurrent()
+                # Interactive mode: the window the user looks at renders the image; it must stay an on-screen
+                # window (SetOffScreenRendering(1) on it is not undone and leaves the viewport off screen)
                 self.plotter.screenshot(path, window_size=size)
         finally:
             if export != working:
