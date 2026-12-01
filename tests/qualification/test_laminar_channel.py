@@ -102,19 +102,19 @@ def test_laminar_channel_changed_variant(elmer):
 
 
 # ---------------------------------------------------------------------- WRONG CONTROL (Elmer)
-# Slip/no-slip exchange: no-slip on walls vs slip
+# Slip walls instead of no-slip: the shear that shapes the parabola is gone, the flow becomes a plug
 def test_laminar_channel_wrong_slip(elmer):
-    """WRONG: Slip boundary condition on walls instead of no-slip -> plug flow."""
-    m, geo = _channel_model()
-    ph = m.component.child("physics.spf")
-    # Change wall BC from no-slip (default) to slip
-    walls = geo.select("boundary", ymin=0) + geo.select("boundary", ymax=0.01)
-    # Remove default no-slip and add slip
-    # The default no-slip is applied automatically for spf. Let's check if we can override.
-    # In ElmerStudio, wall BC is applied by default. To get slip, we need a specific feature.
-    # For now, test the OpenFOAM-style wrong control: different viscosity
-    pass  # This requires specific slip BC feature which may not exist
+    """WRONG: slip walls instead of no-slip -> plug flow at the outlet (u_max = U), not Poiseuille (u_max = 1.5 U)."""
+    m, geo = _channel_model()                                    # U = 1e-3 m/s, parabolic inlet with u_avg = U
+    m.component.child("physics.spf").child("spf.wall").props["cond"] = "slip"
+    sol = _solve_channel(m, geo, elmer)
 
+    P = sol.topo.nodes * sol.scale
+    mask = np.isclose(P[:, 0], 0.2, atol=1e-9)
+    u = sol.evaluate("velocity", sol.frame_index("last"))[mask, 0]
+    U = 0.001
+    assert u.max() == pytest.approx(U, rel=0.05), f"slip walls: outlet u_max={u.max()} not ~U={U} (plug flow)"
+    assert u.min() > 0.9 * U, f"slip walls: outlet u_min={u.min()} (a no-slip profile would reach 0)"
 
 # WRONG CONTROL: Wrong viscosity/density (kinematic viscosity nu = mu/rho preserved but individual values wrong)
 # Actually, the physics depends on nu = mu/rho for laminar flow profile.
