@@ -46,3 +46,10 @@ def test_summary_counts_are_computed_from_the_backends():
     cap = {"capabilities": [{"id": "a", "backends": [{"status": "qualified"}, {"status": "partly qualified"}]},
                             {"id": "b", "backends": [{"status": "qualified"}, {"status": "not qualified"}]}]}
     assert ledger.counts(cap) == {"total_physics": 2, "qualified": 2, "partly qualified": 1, "not qualified": 1}
+
+
+def test_yaml_is_a_declared_requirement():
+    """tools/capability_ledger.py imports yaml; CI installs requirements.txt + pytest only, so an undeclared PyYAML
+    made this module fail at collection and aborted the whole run (observed on a clean Linux venv)."""
+    reqs = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "pyyaml" in reqs
