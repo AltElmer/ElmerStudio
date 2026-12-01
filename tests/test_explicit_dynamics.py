@@ -159,3 +159,40 @@ def test_live_solver_skipped_without_binary():
         assert "/MAT/LAW36" in deck
         deck2 = write_engine_deck({"end_time": 1.0}, os.path.join(d, "m_0001.rad"))
         assert "/END" in deck2
+
+
+# --------------------------------------------------------------------- audit regressions: the StudyRunner path
+def _explicit_study():
+    m = B.new_model("2D")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w=str(L), h=str(H))
+    geo = build_geometry(m, display=False)
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", geo.select("boundary"), n=4)
+    st = m.studies()[0]
+    st.props["backend"] = "opencourant"
+    B.add_step(m, st, "explicit")
+    step = next(c for c in st.children if c.kind == "study.explicit")
+    step.props.update({"end_time": "3", "output_interval": "0.25", "time_step": "0.0005"})
+    return m, st
+
+
+def test_studyrunner_without_solver_fails_loudly_and_uses_the_step_settings(monkeypatch):
+    """The study runner entry point used to die with ModuleNotFoundError (wrong relative import), and once
+    fixed it silently 'succeeded' with no solution when no solver was installed; it also read its settings from the
+    study node, where they do not exist, so every deck carried the defaults."""
+    import pytest
+    from elmerstudio.core.backends import opencourant as oc
+    from elmerstudio.core.study_runner import StudyRunner
+    monkeypatch.setattr(oc, "find_opencourant", lambda preferred=None: None)
+    m, st = _explicit_study()
+    with tempfile.TemporaryDirectory() as d:
+        r = StudyRunner(m, st, d, None)
+        with pytest.raises(RuntimeError, match="not found"):
+            r.run()
+        decks = [os.path.join(dp, f) for dp, _dn, fn in os.walk(d) for f in fn if f.endswith("_0001.rad")]
+        assert len(decks) == 1
+        text = open(decks[0]).read()
+    assert "output interval 0.25 s" in text and "0.0005" in text, text

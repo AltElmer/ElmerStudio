@@ -371,17 +371,21 @@ class OpCourantStudy:
         Returns the list of solution folders (empty here: results are read
         back from the VTK/energy files the solver writes).
         """
-        from .geometry import build_geometry
-        from .meshing import build_mesh
+        from ..geometry import build_geometry
+        from ..meshing import build_mesh
         comp = sr.model.component
         case = sr.comp_dir(comp)
+        os.makedirs(case, exist_ok=True)
         with sr.model.scoped(comp):
             build_geometry(sr.model, display=False)
         mesh = build_mesh(sr.model)
         nodes = np.asarray(mesh.nodes, float)
         elements = [(gtype, np.asarray(conn, int))
                     for _dom, lst in (mesh.bulk or {}).items() for (gtype, conn) in lst]
-        study = sr.study
+        # the settings live on the Explicit Dynamics step, not on the study node
+        study = next((c for c in sr.study.children if c.kind == "study.explicit" and c.enabled), None)
+        if study is None:
+            raise RuntimeError(f"{sr.study.label} has no enabled Explicit Dynamics step")
         props = {
             "end_time": float(study.get("end_time", 1.0) or 1.0),
             "output_interval": float(study.get("output_interval", 0.1) or 0.1),
@@ -397,10 +401,14 @@ class OpCourantStudy:
         write_starter_deck(nodes, elements, props, starter_path)
         write_engine_deck(props, engine_path)
         self.inst = find_opencourant()
-        if self.available():
-            rc = self.run(
-                open(starter_path).read(), open(engine_path).read(), case)
-            self.logs.append(f"engine exit code {rc}")
-        else:
-            self.logs.append("OpenCourant/OpenRadioss not installed: decks written, live solve skipped")
-        return []
+        # A study that solved nothing must not look like a successful study: no solution folder is produced
+        # (results are not ingested into Studio yet), so every path ends in an error that says why.
+        if not self.available():
+            raise RuntimeError("OpenCourant/OpenRadioss starter and engine were not found (set OPENCOURANT_ROOT); "
+                               f"the decks were written to {case} but nothing was solved.")
+        rc = self.run(open(starter_path).read(), open(engine_path).read(), case)
+        self.logs.append(f"engine exit code {rc}")
+        if rc != 0:
+            raise RuntimeError(f"OpenCourant starter/engine failed with exit code {rc} (decks in {case}).")
+        raise RuntimeError("OpenCourant ran, but importing its results into Studio solutions is not implemented; "
+                           f"the raw output is in {case}.")
