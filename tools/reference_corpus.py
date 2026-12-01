@@ -240,7 +240,9 @@ def main():
         settle(app, w, lambda: not w.busy(), 600)
         if w.central.indexOf(w.conv) >= 0:
             w.central.setCurrentWidget(w.conv)
-        solved = True
+        # "solved" means a solution exists, not that Elmer was found: a failed solve must not be recorded as available
+        pgs0 = w.plot_groups()
+        solved = bool(pgs0) and w.solution_of(w._dataset_for(pgs0[0])) is not None
     else:
         # Elmer absent: explicitly capture "not computed" state
         w.tree.select(st)
@@ -249,7 +251,8 @@ def main():
     if solved:
         capture("08_solved_convergence")
     else:
-        capture("08_solved_convergence", availability="unavailable", reason="Elmer not available",
+        capture("08_solved_convergence", availability="unavailable",
+                reason="Elmer not available" if w.inst is None else "The solve produced no solution",
                 checks=[{"name": "solver_ran", "passed": False}])
     w.central.setCurrentIndex(0)
     # 9 invalid input

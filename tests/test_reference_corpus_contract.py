@@ -55,7 +55,7 @@ def corpus_without_elmer():
 
 
 @pytest.fixture(scope="module")
-def corpus_with_elmer():
+def corpus_with_elmer(elmer):
     """Run corpus with Elmer (default, no flag)."""
     with tempfile.TemporaryDirectory() as tmp:
         records, result = _run_corpus(Path(tmp), [])
