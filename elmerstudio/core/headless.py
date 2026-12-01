@@ -207,6 +207,17 @@ def run_headless(argv: list[str] | None = None) -> int:
                 raise HeadlessError(f"--param must be K=V, got: {item!r}")
             k, v = item.split("=", 1)
             overrides[k.strip()] = v.strip()
+        # Validate every --export before anything is solved: a usage error must exit 2 at once, not after a
+        # full solve (or as exit 3 on a machine without Elmer).
+        exports: list[tuple[str, str]] = []
+        for exp in args.export:
+            if ":" not in exp:
+                raise HeadlessError(f"--export must be KIND:PATH, got: {exp!r}")
+            kind, path = (s.strip() for s in exp.split(":", 1))
+            kind = {"csv": "table", "png": "plot"}.get(kind.lower(), kind.lower())
+            if kind not in ("table", "plot"):
+                raise HeadlessError(f"unknown --export kind '{kind}' (use table or plot)")
+            exports.append((kind, path))
 
         model, workdir, source_path = _load_source(args.source, args.example)
         _apply_params(model, overrides)
@@ -249,20 +260,12 @@ def run_headless(argv: list[str] | None = None) -> int:
         cols, rows = _derived_table(last)
         summary["derived"] = {"columns": cols, "rows": rows}
 
-        for exp in args.export:
-            if ":" not in exp:
-                raise HeadlessError(f"--export must be KIND:PATH, got: {exp!r}")
-            kind, path = exp.split(":", 1)
-            kind = kind.strip().lower()
-            path = path.strip()
-            if kind in ("table", "csv"):
+        for kind, path in exports:
+            if kind == "table":
                 _export_table(cols, rows, path)
-                summary["exports"]["table"] = path
-            elif kind in ("plot", "png"):
-                _export_plot(last, path)
-                summary["exports"]["plot"] = path
             else:
-                raise HeadlessError(f"unknown --export kind '{kind}' (use table or plot)")
+                _export_plot(last, path)
+            summary["exports"][kind] = path
 
         summary["ok"] = status == "converged"
         _write_json(summary, args.json)

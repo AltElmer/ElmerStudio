@@ -111,6 +111,18 @@ def test_headless_bad_export_kind_returns_exit2():
     d = _json(res.stderr)
     assert d["ok"] is False
 
+def test_bad_export_kind_is_rejected_before_any_solve(monkeypatch):
+    """A usage error in --export must exit 2 before Elmer is looked for (it used to surface only after a full
+    solve, and as exit 3 on a runner without Elmer)."""
+    from elmerstudio.core import headless
+
+    def _no_solve():
+        raise AssertionError("find_elmer was called: --export was validated after solving")
+
+    monkeypatch.setattr(headless, "find_elmer", _no_solve)
+    assert headless.run_headless(["--example", "capacitor", "--export", "badkind:out.csv"]) == 2
+
+
 def test_headless_json_dash_is_stdout_also_for_errors(tmp_path):
     """``--json -`` means stdout; an error report used to be written to a file named "-" in the cwd."""
     res = _run(["--example", "does-not-exist", "--json", "-"], cwd=str(tmp_path))
