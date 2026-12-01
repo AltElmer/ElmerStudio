@@ -82,25 +82,15 @@ def test_decompose_par_dict():
 
 
 # --------------------------------------------------------------------- geometry / mesh
-def test_axisymmetric_wedge_blockmesh_dict():
-    m, _g, _st = _channel_model(axi=True)
-    layout = analyse(m)
-    assert layout.wedge is True
-    text = block_mesh_dict(layout, {})
-    assert text.count("type wedge;") == 2
-    assert "wedgeLower" in text and "wedgeUpper" in text
-    assert "frontAndBack" not in text
-    assert "empty;" not in text
-
-
-def test_plan_case_accepts_axisymmetric():
-    m, _g, st = _channel_model(axi=True, turbulence="k_epsilon")
-    assert check_model(m, st) is None
-    layout = analyse(m)
-    step = study_steps(st)[0]
-    P = plan_case(m, st, step, layout)
-    assert P.turbulence == "k_epsilon"
-    assert P.nproc == 1
+def test_axisymmetric_component_is_refused():
+    """The wedge mesh is not implemented: blockMesh emitted flat z-faces, which OpenFOAM v2606 rejects
+    ("wedge wedgeLower plane aligns with a coordinate plane"), so axisymmetric studies must be refused up front."""
+    from elmerstudio.core.backends.openfoam.blocks import BlockRefusal
+    import pytest
+    m, _g, st = _channel_model(axi=True)
+    assert "axisymmetric" in check_model(m, st)
+    with pytest.raises(BlockRefusal, match="axisymmetric"):
+        analyse(m)
 
 
 def test_plan_case_writes_decompose_par_dict(tmp_path):

@@ -14,7 +14,7 @@ import numpy as np
 
 from ... import units
 from ...builder import physics_nodes, step_components, study_steps
-from ...model import Model, Node
+from ...model import Model, Node, is_axisymmetric
 from ...physics import COUPLINGS, FEATURES, physics_def
 from ...sif import SifContext, SifError, _entities, _features, parse_list, time_groups
 from . import dicts
@@ -74,6 +74,9 @@ def _check(model: Model, study: Node):
 def _check_component(model: Model, study: Node, comp: Node):
     from ...study_runner import cross_references
     where = f" ({comp.label})" if len(model.components()) > 1 else ""
+    if is_axisymmetric(comp):
+        _fail(f"2D axisymmetric components{where} are not supported by the OpenFOAM backend (a wedge mesh is not "
+              "verified).")
     refs = cross_references(model, comp)
     if refs:
         _fail(f"{comp.label} uses another component's results ({refs[0][0]}); values passed between components "
