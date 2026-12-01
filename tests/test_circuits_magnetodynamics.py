@@ -550,3 +550,64 @@ def test_massive_coil_voltage_driven(elmer):
     # circuit-matrix issue), so ``i_component(1)`` cannot be compared against
     # the closed-form I = V / R here. The encoded R and source = 1 V are pinned
     # instead; mutating either must make this test fail.
+
+
+def test_mf_result_variables_resolve(elmer):
+    """Regression: mf.J / mf.normJ / mf.Az used to name arrays Elmer never writes ("volume current",
+    "magnetic vector potential"), so those catalog variables raised 'Unknown symbol' in every solve.
+
+    Independent reference: an imposed external current density Jz = 1e6 A/m^2 must come back as |J| = 1e6.
+    """
+    m = B.new_model("2D", ["mf"], "stationary")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.02")
+    geo = build_geometry(m, display=False)
+    sm = comp.child("physics.mf")
+    dom = list(geo.select("domain"))
+    B.add_material(m, "Copper", all_domains=True)
+    B.add_feature(m, sm, "mf.ecd", dom, Jz="1e6[A/m^2]")
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", geo.select("boundary"), n=8)
+    folders = StudyRunner(m, m.studies()[0], tempfile.mkdtemp(prefix="es_mfvars_"), elmer).run()
+    sol = Solution(folders[-1])
+    bind_results(m, sol, geo)
+    normj = np.asarray(sol.evaluate("mf.normJ", 0), dtype=float)
+    assert abs(float(np.nanmax(normj)) - 1e6) < 1e-3 * 1e6
+    assert np.asarray(sol.evaluate("mf.J", 0), dtype=float).shape[1] == 3
+    assert float(np.nanmax(np.abs(np.asarray(sol.evaluate("mf.Az", 0), dtype=float)))) > 0.0
+    # Joule heating is computed by the field-calculation solver only when asked for
+    assert "mf.Q_loss" in [a[0] for a in sol.available(0)]
+
+
+def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
+    """Regression: mf.Q_loss was advertised but 'Calculate Joule Heating' was never requested, so the field did not
+    exist. Time-averaged eddy loss density of a harmonic phasor with E = -j*omega*A is  q = sigma*omega^2*|A|^2 / 2
+    (independent closed form, evaluated from Elmer's own Az phasor)."""
+    sigma, f = 5.998e7, 50.0
+    m = B.new_model("2D", ["mf"], "study.freq")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.1")
+    geo = build_geometry(m, display=False)
+    sm = comp.child("physics.mf")
+    B.add_material(m, "Copper", all_domains=True)
+    B.add_feature(m, sm, "mf.pot", geo.select("boundary", xmax=1e-6), A0="1[Wb/m]")
+    B.study_steps(m.studies()[0])[0].props["freqs"] = str(f)
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", geo.select("boundary"), n=40)
+    folders = StudyRunner(m, m.studies()[0], tempfile.mkdtemp(prefix="es_qloss_"), elmer).run()
+    sol = Solution(folders[-1])
+    bind_results(m, sol, geo)
+    q = np.asarray(sol.evaluate("mf.Q_loss", 0), dtype=float)
+    arr = sol.arrays(0)
+    a2 = arr["az re"] ** 2 + arr["az im"] ** 2
+    ref = 0.5 * sigma * (2 * np.pi * f) ** 2 * a2
+    sel = a2 > 0.05 * a2.max()          # where the phasor is well above numerical noise
+    assert sel.sum() > 20
+    ratio = q[sel] / ref[sel]
+    # nodal recovery is least accurate on the Dirichlet surface itself, so judge the bulk of the nodes
+    assert abs(float(np.median(ratio)) - 1.0) < 0.02, f"median Q_loss / (sigma*w^2*|A|^2/2) = {np.median(ratio):.3f}"
+    assert np.mean(np.abs(ratio - 1.0) < 0.05) > 0.9

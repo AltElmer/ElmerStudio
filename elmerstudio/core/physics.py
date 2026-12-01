@@ -893,6 +893,7 @@ def _mf_solvers(ph, ctx):
     calc = {"Equation": "MgDyn2D Fields", "Procedure": ("MagnetoDynamics", "MagnetoDynamicsCalcFields"),
             "Potential Variable": "Az", "Calculate Magnetic Field Strength": True,
             "Calculate Current Density": True, "Calculate Nodal Fields": True, "Calculate Elemental Fields": False,
+            "Calculate Joule Heating": True,
             **projection_linsys(ctx), "__post__": True}
     return [s, calc]
 
