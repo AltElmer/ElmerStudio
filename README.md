@@ -256,7 +256,7 @@ These are deliberately listed, so nobody assumes they exist. The full list, incl
   - the Application Builder;
   - reading or writing COMSOL `.mph` files.
 - **Partly supported:**
-  - k-epsilon turbulence for the spf interface (Wall Law wall functions on No slip walls): stationary studies, 2D and 2D axisymmetric; k-omega SST is not implemented;
+  - k-epsilon turbulence for the spf interface (Wall Law wall functions on No slip walls): stationary studies, 2D and 2D axisymmetric, checked against the log law with Elmer 9.0 only (the end-to-end tests skip themselves on an Elmer whose segregated iteration does not reach the coupling tolerance, as CI's Elmer 26.2 did not); a turbulent study needs the Coupling tolerance raised to 1e-5; k-omega SST is not implemented;
   - boundary layers are meshed in 2D and 2D axisymmetric models only;
   - Solid Mechanics in a Frequency Domain study: no stresses, zero-phase loads, and Roller/Symmetry only on boundaries perpendicular to a coordinate axis;
   - damping is Rayleigh damping only; a Time Dependent structural study starts at rest;
