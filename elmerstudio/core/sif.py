@@ -937,7 +937,11 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         for row in cnode.get("values", []):
             nm = str(row.get("name", "")).strip()
             if nm:
-                consts[nm] = row.get("expr", "0")
+                raw = str(row.get("expr", "0")).strip()
+                try:                    # a number, with or without Elmer's "Real" (a bare text would be written as a String)
+                    consts[nm] = float(raw[5:] if raw.lower().startswith("real ") else raw)
+                except ValueError:
+                    consts[nm] = raw
 
     # ---- write
     L = []

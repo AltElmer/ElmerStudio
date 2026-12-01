@@ -3,11 +3,13 @@
 Verifies that ``es.terminal`` (Capacitance Body) and ``es.infinity`` (Electric Infinity BC)
 boundary features are wired into the generated ``.sif`` (``Calculate Capacitance Matrix =
 True`` on ``StatElecSolver``, ``Electric Infinity BC = True`` on the infinity boundary),
-that the model solves, and that the computed capacitance matrix matches the published
-series-expansion reference values (normalised by ε₀):
+that the model solves, and that the computed capacitance matrix matches the exact solution for two
+spheres in free space (the bispherical-coordinate series, computed in this file and independent of the
+code under test; normalised by ε₀). Elmer writes the matrix as capacitance of each body to ground on the
+diagonal and the (positive) mutual capacitance off the diagonal; for a = 0.5 m, d = 2 m:
 
-- C̃₁₁ = C̃₂₂ ≈ 5.019  (self capacitance)
-- C̃₁₂ ≈ 1.691        (mutual capacitance)
+- C̃₁₁ = C̃₂₂ = 5.0428  (each sphere with both at the same potential)
+- C̃₁₂ = 1.6917        (mutual capacitance)
 
 Includes a negative control: a model without terminals must not request a capacitance matrix.
 """
@@ -48,19 +50,30 @@ def wide_step_path(tmp_path_factory):
     return str(step_path)
 
 
-# Reference values from Elmer Tutorial 12 (series expansion, normalised by ε₀).
-# The published values come from the same model family: two r = 0.5 m balls,
-# centres 2 m apart, inside an outer sphere of R = 5 m with Electric Infinity BC.
-REF_C11 = 5.019   # self capacitance
-REF_C12 = 1.691   # mutual capacitance
-# Tolerance justified by a mesh-convergence study (hmax 1.0 -> 0.125 m, geometry in m):
-# C11 5.0509 -> 5.0423, C12 1.6787 -> 1.6714; below hmax = 0.25 m the matrix moves by
-# < 0.1 % (discretization error < 0.1 %). The remaining gap to the reference values
-# (self +0.5 %, mutual -1.1 % at hmax = 0.25 m) is the Electric Infinity BC at R = 5 m
-# modeling error, not discretization. TOL_REL = 1.5 % covers both with margin.
-# Independent check of the mutual term: a Maxwell image-charge series for two isolated
-# spheres gives 1.692 (normalised by ε₀), i.e. within 0.06 % of REF_C12.
-TOL_REL = 0.015
+def two_spheres_in_free_space(radius: float, distance: float, terms: int = 200) -> tuple[float, float]:
+    """Exact capacitances of two equal conducting spheres in free space, normalised by ε₀ (= 1), in the form
+    Elmer writes them: (capacitance of one sphere to ground with both at the same potential, mutual capacitance).
+
+    Bispherical coordinates, cosh α = distance / (2 radius) (Smythe, Static and Dynamic Electricity, sect. 5.08):
+    both at +V:  C = 4π a sinh α Σ (-1)^(n-1) / sinh(nα)        (n = 1, 2, ...)
+    mutual:      C12 = 4π a sinh α Σ 1 / sinh(nα), n even
+    A far-apart sphere gives 4π a, the isolated sphere."""
+    alpha = np.arccosh(distance / (2 * radius))
+    n = np.arange(1, terms + 1)
+    inv = 1 / np.sinh(n * alpha)
+    prefactor = 4 * np.pi * radius * np.sinh(alpha)
+    return float(prefactor * np.sum(inv * (-1.0) ** (n - 1))), float(prefactor * np.sum(inv[1::2]))
+
+
+# Exact values for the model (a = 0.5 m, centres 2 m apart): 5.0428 and 1.6917.
+REF_C11, REF_C12 = two_spheres_in_free_space(0.5, 2.0)
+# Tolerances from a mesh-convergence study (hmax 1.0 -> 0.125 m, geometry in m): C11 5.0509 -> 5.0423,
+# C12 1.6787 -> 1.6714, below hmax = 0.25 m the matrix moves by < 0.1 %. The model stands the free space
+# in by an outer sphere of R = 5 m with an Electric Infinity BC; against the exact solution that leaves
+# self +0.02 % and mutual -1.1 % (observed at hmax = 0.25 m). The self term is tight (0.5 %);
+# the mutual term gets 1.5 % (as before).
+TOL_C11 = 0.005
+TOL_C12 = 0.015
 
 
 def _run_capacitance_model(elmer):
@@ -139,10 +152,23 @@ def test_capacitance_matrix_matches_reference(elmer):
     print(f"C11 = {c11:.6f}, reference = {REF_C11} (dev {(c11/REF_C11-1)*100:+.2f} %)")
     print(f"C12 = {c12:.6f}, reference = {REF_C12} (dev {(c12/REF_C12-1)*100:+.2f} %)")
 
-    assert c11 == pytest.approx(REF_C11, rel=TOL_REL), \
-        f"Self capacitance C11 = {c11:.4f} differs from reference {REF_C11} by more than {TOL_REL*100}%"
-    assert c12 == pytest.approx(REF_C12, rel=TOL_REL), \
-        f"Mutual capacitance C12 = {c12:.4f} differs from reference {REF_C12} by more than {TOL_REL*100}%"
+    assert c11 == pytest.approx(REF_C11, rel=TOL_C11), \
+        f"Self capacitance C11 = {c11:.4f} differs from the exact {REF_C11:.4f} by more than {TOL_C11*100}%"
+    assert c12 == pytest.approx(REF_C12, rel=TOL_C12), \
+        f"Mutual capacitance C12 = {c12:.4f} differs from the exact {REF_C12:.4f} by more than {TOL_C12*100}%"
+
+
+def test_physical_constant_typed_as_a_number_is_written_as_a_real():
+    """The Physical Constants table takes a plain number: '1' (not just Elmer's 'Real 1') must be written as a Real
+    (it was written as String "1", which Elmer does not read as a constant)."""
+    m = capacitance_matrix()
+    for text in ("1", "Real 1", "2.5e-3"):
+        m.root.child("global").child("constants").props["values"] = [
+            {"name": "Permittivity of Vacuum", "expr": text, "descr": ""}]
+        st = m.studies()[0]
+        sif = build_sif(m, st, st.children[0], build_geometry(m, display=False), 0).text
+        line = next(l for l in sif.splitlines() if l.strip().startswith("Permittivity of Vacuum"))
+        assert "= Real " in line and "String" not in line, line
 
 
 def test_no_terminal_no_capacitance_matrix():
@@ -205,8 +231,9 @@ def test_capacitance_changes_with_geometry(elmer, wide_step_path):
     assert C_wide is not None, "Wide model: StatElecSolver did not write cmatrix.dat"
     c12_wide = C_wide[0, 1]
     
-    # The original model has c12 ≈ 1.691 (balls at x=+/-1, distance 2)
-    # The wide model should have SMALLER mutual capacitance (balls further apart)
-    # We only check that it's different (and smaller), not the exact value
-    print(f"Wide model C12 = {c12_wide:.6f}, original C12 ≈ {REF_C12}")
+    # balls at x = +/-2 (distance 4): the exact mutual capacitance is 0.7983. The balls are nearer the outer
+    # sphere here, so the infinity condition costs more: -6 % observed, 10 % allowed.
+    _c11_exact, c12_exact = two_spheres_in_free_space(0.5, 4.0)
+    print(f"Wide model C12 = {c12_wide:.6f}, exact {c12_exact:.6f}, distance-2 model {REF_C12:.6f}")
     assert c12_wide < REF_C12, f"Mutual capacitance should decrease with larger separation, got {c12_wide:.4f} >= {REF_C12}"
+    assert c12_wide == pytest.approx(c12_exact, rel=0.10), f"C12 {c12_wide:.4f} vs exact {c12_exact:.4f}"

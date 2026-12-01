@@ -261,7 +261,8 @@ class Solution:
 
     @property
     def capacitance_matrix(self) -> np.ndarray | None:
-        """The capacitance matrix written by StatElecSolver (Farads), when the run
+        """The capacitance matrix written by StatElecSolver, in the unit system of the model (Farads with the SI
+        permittivity of vacuum; the example normalises it to 1), when the run
         included ``Calculate Capacitance Matrix = True`` (i.e. at least one
         ``es.terminal`` boundary). Reads ``cmatrix.dat`` from the solution folder on
         first access; None when no such file was written."""
