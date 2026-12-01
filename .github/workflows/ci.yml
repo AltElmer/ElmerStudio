@@ -21,7 +21,7 @@ jobs:
           - os: ubuntu-24.04
             backend: elmer
             elmer_version: "9.0"
-            skip_budget: "5"
+            skip_budget: "29"       # the 29 OpenFOAM tests (measured on Linux/Elmer 26.2); raise it with each new OpenFOAM/NASTRAN test
           - os: ubuntu-24.04
             backend: openfoam
             openfoam_version: "v2606"
