@@ -3228,7 +3228,6 @@ class MainWindow(QMainWindow):
                 sol = self.solution_of(self._dataset_for(node))
                 exprs = [e.strip() for e in str(node.get("expr", "")).split(",") if e.strip()] or [default_expr(sol)]
                 fi = sol.frame_index("last")
-                import numpy as np
                 P = sol.topo.nodes * sol.scale
                 cols = [P[:, 0], P[:, 1]] + ([P[:, 2]] if sol.sdim == 3 else []) + [sol.evaluate(e, fi) for e in exprs]
                 hdr = "x,y," + ("z," if sol.sdim == 3 else "") + ",".join(exprs)
