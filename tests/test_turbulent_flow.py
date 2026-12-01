@@ -298,8 +298,8 @@ def test_turbulent_channel_log_law(elmer, ke_channel_converges):
         m = B.new_model("2D", ["spf"], "stationary")
         geo, ph = _channel(m, "k_epsilon", U0="10", hmax=hmax)
         mat = _material(m)
-        rho = float(mat.props.get("Density", 1000.0))
-        mu = float(mat.props.get("Viscosity", 0.001))
+        rho = float(mat.props["values"]["rho"])      # the material the solve used (the keys "Density"/"Viscosity"
+        mu = float(mat.props["values"]["mu"])        # do not exist, so the old lookups silently fell back to 1000 / 1e-3)
         tmp = tempfile.mkdtemp(prefix="es_turb_")
         folders = _run_study(m, elmer, tmp, "1e-5")
         sol = Solution(folders[-1])
