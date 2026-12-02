@@ -355,7 +355,7 @@ class StudyRunner:
             return NastranStudy(self).run()
         if study_backend(self.study) == "opencourant":
             from .backends.opencourant import OpCourantStudy
-            return OpCourantStudy(self.inst).run_opencourant(self)
+            return OpCourantStudy(self).run()
         if self.inst is None:
             raise RuntimeError("Elmer was not found. Set the Elmer installation folder in Preferences.")
         steps = study_steps(self.study)

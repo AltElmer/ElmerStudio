@@ -167,8 +167,9 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                            section="Study Settings",
                            tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned "
                                "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
-                               "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; anything "
-                               "else is refused at Compute."),
+                               "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
+                               "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
+                               "anything else is refused at Compute."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
                       Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings"),
                       Prop("np", "Number of MPI processes:", "int", 1, section="Parallel Computing",
@@ -220,15 +221,15 @@ register(NodeType("study.explicit", "Explicit Dynamics", "expd", "explicit_dynam
          tip="Simulation end time (s)"),
     Prop("output_interval", "Output interval:", "string", "0.1", section="Study Settings", unit="s",
          tip="Time between written animation frames"),
-    Prop("time_step", "Time step (mass scaling):", "string", "0.001", section="Study Settings", unit="s",
-         tip="/DT/NODA/CST constant time step; OpenCourant mass-scales to meet it"),
-    Prop("materials", "Materials:", "physics_table", {}, section="Explicit Dynamics",
-         tip="Elastic-plastic materials: Johnson-Cook /MAT/LAW2 or bilinear /MAT/LAW36"),
+    Prop("min_dt", "Minimum time step (mass scaling):", "string", "", section="Study Settings", unit="s",
+         tip="Blank: the solver chooses the stable step. A value: /DT/NODA/CST adds mass to the nodes whose stable step "
+             "would be shorter, which changes the dynamics"),
     Prop("initial_velocity", "Initial velocity:", "string", "", section="Explicit Dynamics",
-         tip="[vx vy vz] applied to the whole body at t = 0"),
-    Prop("rigid_walls", "Rigid walls:", "physics_table", {}, section="Explicit Dynamics",
-         tip="/RWALL definitions"),
-    Prop("contact", "Surface contact (/INTER/TYPE7):", "bool", False, section="Explicit Dynamics"),
+         tip="vx vy [vz] in m/s, applied to every node at t = 0; the nodes of a Fixed Constraint stay at rest"),
+    Prop("yield_stress", "Yield stress:", "string", "", section="Explicit Dynamics", unit="Pa",
+         tip="Blank: linear elastic (/MAT/ELAST). A value: elastic-plastic with von Mises yield (/MAT/PLAS_JOHNS)"),
+    Prop("hardening", "Hardening modulus:", "string", "0", section="Explicit Dynamics", unit="Pa",
+         tip="Linear isotropic hardening, d(sigma_y)/d(plastic strain); 0 is perfectly plastic"),
     _phys_tbl]))
 register(NodeType("study.sweep", "Parametric Sweep", "param", "parametric_sweep", props=[
     Prop("stype", "Sweep type:", "choice", "specified",
