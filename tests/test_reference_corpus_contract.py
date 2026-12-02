@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _run_corpus(outdir: Path, extra_args=None) -> dict:
     """Run reference_corpus.py and return the index of records."""
     cmd = [
-        sys.executable,
+        sys.executable, "-X", "faulthandler",                    # a crash of the tool names the Python line
         str(ROOT / "tools" / "reference_corpus.py"),
         str(outdir),
         "--sizes", "1366x768"
@@ -31,7 +31,8 @@ def _run_corpus(outdir: Path, extra_args=None) -> dict:
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, env=env, timeout=180)
 
     index_file = outdir / "index.json"
-    assert index_file.exists(), f"No index.json: {result.stdout} {result.stderr}"
+    assert index_file.exists(), (f"No index.json (exit {result.returncode}): {result.stdout[-600:]} "
+                                 f"{result.stderr[-2500:]}")
     with open(index_file) as f:
         return json.load(f), result
 
