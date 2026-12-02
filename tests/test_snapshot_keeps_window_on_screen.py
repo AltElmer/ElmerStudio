@@ -34,6 +34,7 @@ def test_snapshot_leaves_the_live_window_on_screen():
     env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
     run = subprocess.run([sys.executable, "-c", CHILD, ROOT], env=env, capture_output=True, text=True, timeout=180)
     out = run.stdout.strip().splitlines()
-    if not out or out[-1] == "NOGL" or run.returncode != 0:
-        pytest.skip(f"no display / OpenGL for the interactive window: {run.stderr.strip()[-200:]}")
+    assert run.returncode == 0 and out, f"the child crashed: {run.stderr.strip()[-400:]}"
+    if out[-1] == "NOGL":
+        pytest.skip("no display / OpenGL for the interactive window")
     assert out[-1] == "RESULT 0 0 True", out[-1]
