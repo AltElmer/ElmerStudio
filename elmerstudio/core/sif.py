@@ -526,6 +526,26 @@ def _cartesian_roller(ctx: SifContext, b: int, kws: dict) -> dict:
     return out
 
 
+def _bc_kind(key: str) -> str | None:
+    if key.startswith(("Displacement", "Normal-Tangential Displacement")):
+        return "constraint"
+    if key.startswith(("Force", "Normal Force", "Spring")):
+        return "load"
+    return None
+
+
+def _stack_solid_bc(old: dict, new: dict) -> dict:
+    """A later Solid Mechanics boundary feature replaces the earlier one, except that a constraint (displacement,
+    roller) and a load (force, pressure, spring) on one boundary act together, as in COMSOL: a later load replaces
+    the earlier loads and keeps the constraints, and the other way round."""
+    kinds = {_bc_kind(k) for k in new}
+    if len(kinds) != 1 or None in kinds:
+        return dict(new)
+    kind = kinds.pop()
+    keep = {k: v for k, v in old.items() if _bc_kind(k) not in (None, kind)}
+    return {**keep, **new}
+
+
 def _entities(ctx: SifContext, node: Node, level: str, within=None) -> list[int]:
     avail = ctx.geo.numbers[level]
     if node.selection is None:
@@ -690,7 +710,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 kws.update(fn(f, ctx, None))
             # default features (insulation, wall, ...) act on the exterior boundaries only, as in COMSOL
             for b in _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb):
-                per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
+                if b in per and physics_def(ph.kind).id == "solid":
+                    per[b] = _stack_solid_bc(per[b], kws)       # a constraint and a load act together
+                else:
+                    per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
         for b, kws in per.items():
             if b in bc:
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:
