@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import numpy as np
 
-from ...results import Topology, topology_to_npz
+from ...results import Topology, stress_tensor, topology_to_npz
 from .deck import BULK_CELLS, NastranPlan
 from .parser import NastranResult
 
@@ -195,6 +195,9 @@ class NastranConverter:
         # Stress components
         stress_comp = self._nodal_stress_components()
         out.update(stress_comp)
+        tensor = stress_tensor(stress_comp, self.n_nodes)
+        if tensor is not None:
+            out["stress"] = tensor      # Elmer's array: solid.sx ... solid.sxz, with their units and labels, read it
         
         return out
 

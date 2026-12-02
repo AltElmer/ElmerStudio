@@ -850,3 +850,84 @@ def test_stress_components_of_a_solid_are_averaged_to_the_nodes():
     assert [out[k][0] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [2.0, 3.0, 4.0, 5.0, 6.0, 7.0]   # mean of both
     assert [out[k][3] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]   # only the first
     assert [out[k][4] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [3.0, 4.0, 5.0, 6.0, 7.0, 8.0]   # only the second
+
+
+# ---------------------------------------------------------------------------- 9c. same post-processing on both backends
+def _two_tet_solution(folder, backend, stress):
+    """A saved solution of two tetrahedra: *stress* is the nodal array an Elmer solution carries ("stress", columns
+    xx yy zz xy yz xz) or the converter's own output for "nastran"."""
+    import json
+    from types import SimpleNamespace
+
+    import pyvista as pv
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    nodes = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)], float)
+    bulk = {1: [(4, np.array([[0, 1, 2, 3], [0, 1, 2, 4]]))]}
+    mesh = SimpleNamespace(nodes=nodes, bulk=bulk, bnd={}, quality={}, sdim=3, scale=1.0, unit="m", order=1)
+    os.makedirs(os.path.join(folder, "results"))
+    conv = NastranConverter(mesh, NastranResult(), None)
+    conv.save_mesh_npz(os.path.join(folder, "mesh.npz"))
+    arrays = stress if backend == "nastran" else {"stress": stress}
+    conv.write_vtu(arrays, os.path.join(folder, "results", "case_t0001.vtu"))
+    with open(os.path.join(folder, "meta.json"), "w") as f:
+        json.dump({"kind": "study.stationary", "backend": backend, "catalog": []}, f)
+    return Solution(folder)
+
+
+def _expected_stress():
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    res = NastranResult()
+    res.solid_stress_comp[1] = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)          # sx sy sz tyz txz txy
+    res.solid_stress_comp[2] = (3.0, 4.0, 5.0, 6.0, 7.0, 8.0)
+    return res
+
+
+def test_nastran_stress_has_the_names_units_and_labels_of_the_elmer_path(tmp_path):
+    """The same expression gives the same numbers on an Elmer-shaped and a NASTRAN-shaped solution.  The Elmer-shaped
+    array is written out here from the values in the test, not computed by the code under test."""
+    from types import SimpleNamespace
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    conv = NastranConverter(SimpleNamespace(nodes=np.array(nodes, float), bulk={1: [(4, np.array([[0, 1, 2, 3], [0, 1, 2, 4]]))]},
+                                            sdim=3), _expected_stress(), None)
+    raw = conv.extract_point_data()
+    assert "stress" in raw
+    # per node: the mean over the elements that contain it; Elmer column order xx yy zz xy yz xz
+    e1, e2 = np.array([1.0, 2.0, 3.0, 6.0, 4.0, 5.0]), np.array([3.0, 4.0, 5.0, 8.0, 6.0, 7.0])
+    elmer_stress = np.array([(e1 + e2) / 2] * 3 + [e1, e2])
+    sn = _two_tet_solution(str(tmp_path / "nas"), "nastran", raw)
+    se = _two_tet_solution(str(tmp_path / "elm"), "elmer", elmer_stress)
+    expr = "solid.sx - 2*solid.sxy + solid.syz*solid.sz"
+    assert np.allclose(sn.evaluate(expr, 0), se.evaluate(expr, 0))
+    for var, col in zip(("solid.sx", "solid.sy", "solid.sz", "solid.sxy", "solid.syz", "solid.sxz"), range(6)):
+        assert np.allclose(sn.evaluate(var, 0), elmer_stress[:, col]), var
+    ent = {a: (lbl, unit, kind) for a, lbl, unit, kind in sn.available(0)}
+    ref = {a: (lbl, unit, kind) for a, lbl, unit, kind in se.available(0)}
+    for var in ("solid.sx", "solid.sy", "solid.sz", "solid.sxy", "solid.syz", "solid.sxz"):
+        assert ent[var] == ref[var] and ent[var][1] == "Pa", var
+    # the documented NASTRAN names still work, and are not offered a second time in the variable list
+    assert np.allclose(sn.evaluate("sx + sxy", 0), elmer_stress[:, 0] + elmer_stress[:, 3])
+    assert not {"sx", "sy", "sz", "sxy", "syz", "sxz"} & set(ent)
+
+
+def test_a_nastran_solution_saved_with_the_raw_names_only_still_has_the_elmer_names(tmp_path):
+    from types import SimpleNamespace
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    conv = NastranConverter(SimpleNamespace(nodes=np.array(nodes, float), bulk={1: [(4, np.array([[0, 1, 2, 3], [0, 1, 2, 4]]))]},
+                                            sdim=3), _expected_stress(), None)
+    raw = conv.extract_point_data()
+    raw.pop("stress")                                      # what the converter wrote before this mapping existed
+    old = _two_tet_solution(str(tmp_path / "old"), "nastran", raw)
+    assert np.allclose(old.evaluate("solid.sxy", 0), raw["sxy"])
+
+
+def test_plane_strain_szz_is_solid_sz_in_2d(tmp_path):
+    from elmerstudio.core.results import stress_tensor
+    t = stress_tensor({"sx": np.array([1.0]), "sy": np.array([2.0]), "sxy": np.array([3.0]), "szz": np.array([4.0])}, 1)
+    assert t.tolist() == [[1.0, 2.0, 4.0, 3.0, 0.0, 0.0]]
+    assert stress_tensor({}, 1) is None
