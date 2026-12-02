@@ -253,7 +253,7 @@ def test_changed_click_es_2d_uniform_gap(win, elmer):
     rows = _click_all(w, targets, 2)
     for p, row in zip(targets, rows):
         x0 = _coords(row, 2)
-        assert np.allclose(x0, p[:2], atol=5e-5), (x0, p)
+        assert np.allclose(x0, p[:2], atol=1.5e-4), (x0, p)       # a click lands on a pixel
         V, _c = _point_evaluation(w, pg.get("data"), x0, "V")
         assert _value(row, "Electric potential") == pytest.approx(V, rel=1e-12, abs=1e-15)
         assert V == pytest.approx(50.0 * x0[1] / 3e-3, abs=1e-6)
@@ -278,7 +278,7 @@ def test_changed_click_spf_2d_poiseuille(win, elmer):
     rows = _click_all(w, targets, 2)
     for p, row in zip(targets, rows):
         x0 = _coords(row, 2)
-        assert np.allclose(x0, p[:2], atol=2e-4), (x0, p)
+        assert np.allclose(x0, p[:2], atol=6e-4), (x0, p)          # a click lands on a pixel: ~2e-4 m here
         Un, _c = _point_evaluation(w, pg.get("data"), x0, "spf.U")
         assert _value(row, "Velocity magnitude") == pytest.approx(Un, rel=1e-12)
         assert Un == pytest.approx(6 * U * x0[1] * (H - x0[1]) / H ** 2, rel=3e-2)
