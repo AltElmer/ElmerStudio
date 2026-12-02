@@ -76,6 +76,14 @@ class GraphicsView(QWidget):
         self.tb = self.toolbar
         v.addWidget(self.toolbar)
         try:
+            import sys
+
+            from PySide6.QtGui import QGuiApplication
+            if sys.platform == "darwin" and QGuiApplication.platformName() == "offscreen":
+                # Qt's offscreen platform on macOS has no OpenGL ("This plugin does not support
+                # createPlatformOpenGLContext"): the first render through VTK crashes the process (SIGSEGV),
+                # so say there is no 3D view instead of building one
+                raise RuntimeError("the offscreen Qt platform on macOS has no OpenGL")
             import pyvista as pv
             from pyvistaqt import QtInteractor
             pv.global_theme.allow_empty_mesh = True
