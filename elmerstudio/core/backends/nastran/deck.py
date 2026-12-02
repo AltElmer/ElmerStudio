@@ -92,6 +92,8 @@ def _check(model: Model, study: Node):
             _fail(f"{step.label} is not a Stationary or Eigenfrequency step, the only study steps mapped to NASTRAN-95.")
         if str(step.get("initsol", "") or ""):
             _fail(f"{step.label} takes its initial values from another study's solution.")
+        if step.kind == "study.eigen" and str(step.get("analysis", "modal") or "modal") != "modal":
+            _fail(f"{step.label} is a prestressed or buckling analysis, which the NASTRAN-95 backend does not map.")
 
     for comp in comps:
         with model.scoped(comp):
@@ -114,6 +116,8 @@ def _check_component(model: Model, study: Node, comp: Node):
             pid = physics_def(ph.kind).id
             if pid not in SUPPORTED_PHYSICS:
                 _fail(f"{ph.label} is not supported by the NASTRAN-95 backend (solves Solid Mechanics and Heat Transfer only).")
+            if ph.get("nlgeom", False):
+                _fail(f"{ph.label} includes geometric nonlinearity, which the NASTRAN-95 backend does not solve.")
             for f in ph.children:
                 if not f.enabled or f.kind in SUPPORTED_FEATURES[pid]:
                     continue

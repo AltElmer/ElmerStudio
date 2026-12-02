@@ -29,6 +29,9 @@ Material properties used: Young's modulus (E), Poisson's ratio (ν), Density (ρ
 |Element order | | |Quadratic |Linear, Quadratic
 5+h|2D Approximation
 |2D approximation | | |Plane strain |Plane strain, Plane stress
+5+h|Geometric Nonlinearity
+|Include geometric nonlinearity +
+_Finite deformation (Green-Lagrange strain, Saint Venant-Kirchhoff material) in Stationary steps, solved by Newton iteration. Pressure loads follow the deformed surface. Ramp the loads with a parameter and a Parametric Sweep for large deformations_ | | |Off |Check box
 5+h|Elmer Solver
 |Additional Elmer solver keywords +
 _Lines appended verbatim to this interface's Solver section in the .sif file_ | | | |Text (multi-line)

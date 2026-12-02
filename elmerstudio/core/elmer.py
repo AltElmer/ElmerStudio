@@ -264,6 +264,8 @@ RE_TIME = re.compile(r"MAIN:\s+Time:\s+(\d+)/(\d+)\s+([-+\d.Ee]+)")
 RE_SCAN = re.compile(r"MAIN:\s+Scanning:\s+(\d+)/(\d+)")
 RE_EIG = re.compile(r"EigenSolve:\s+(\d+):\s+([-+\d.Ee]+)\s+([-+\d.Ee]+)")
 RE_EIG2 = re.compile(r"^\s*(\d+):\s+\(?\s*([-+\d.Ee]+)\s*,?\s+([-+\d.Ee]+)\)?\s*$")
+# a stability (buckling) analysis lists its load factors as "StabEigenSolve:  1   (65.72,0.0000)"
+RE_EIG3 = re.compile(r"^\s*(\d+)\s+\(\s*([-+\d.EeDd]+)\s*,\s*([-+\d.EeDd]+)\s*\)\s*$")
 RE_ERR = re.compile(r"^(ERROR::|.*Fatal|.*ERROR)", re.I)
 RE_WARN = re.compile(r"^WARNING::\s*(.*)")
 RE_STEADY = re.compile(r"MAIN:\s+Steady state iteration:\s+(\d+)")
@@ -303,7 +305,8 @@ class RunState:
             self.eigen.append(float(m.group(2)))
             return "eigen"
         if self.in_eigen:
-            m = RE_EIG2.match(line.split(":", 1)[1] if line.startswith("EigenSolve") else line)
+            body = line.split(":", 1)[1] if line.startswith(("EigenSolve", "StabEigenSolve")) else line
+            m = RE_EIG2.match(body) or RE_EIG3.match(body)
             if m:
                 self.eigen.append(float(m.group(2)))
                 return "eigen"

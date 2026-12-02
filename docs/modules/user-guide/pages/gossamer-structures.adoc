@@ -1,0 +1,94 @@
+= Prestress, buckling and large deformation
+:description: Prestressed eigenfrequencies, linear buckling and geometrically nonlinear Solid Mechanics: the theory in brief, the settings, and exactly what has been verified.
+
+Light structures such as tensioned membranes, cables, columns and slender booms behave unlike the stiff continuum of a first stress analysis, in two ways. A stress already present changes how the structure vibrates and when it buckles (_prestress_). And the deformation can become so large that equilibrium has to be written on the deformed shape (_geometric nonlinearity_). Both are available for Solid Mechanics. This page explains the theory just far enough to use them, and states what is checked against closed-form results and what is not.
+
+== Prestress: eigenfrequencies of a stressed structure
+
+A stress field latexmath:[\boldsymbol\sigma_0] makes the structure stiffer where it pulls and softer where it pushes. In the weak form the stiffness gains the geometric (initial-stress) term
+
+[latexmath]
+++++
+\mathbf{K} \;\to\; \mathbf{K} + \mathbf{K}_\sigma,\qquad
+(\mathbf{K}_\sigma)_{pq} = \int_\Omega \boldsymbol\sigma_0 : \left(\nabla\phi_p \otimes \nabla\phi_q\right)\,\mathrm{d}\Omega ,
+++++
+
+which acts only through the transverse slope of the displacement. For a pin-ended slender beam of length latexmath:[L] carrying the axial stress latexmath:[s] (tension positive), the n-th eigenfrequency follows from
+
+[latexmath]
+++++
+\omega_n^2 \;=\; \left(\frac{n\pi}{L}\right)^{4}\frac{EI}{\rho A} \;+\; \left(\frac{n\pi}{L}\right)^{2}\frac{s}{\rho},
+++++
+
+the bending term plus the string term: tension raises the frequencies, compression lowers them, and the higher the mode the smaller the relative change.
+
+In Elmer Studio:
+
+. Build the Solid Mechanics model with the loads that create the stress (Boundary Load, Body Load, Gravity, Rotating Frame, or a nonzero Prescribed Displacement) and the constraints.
+. Add an *Eigenfrequency* study step and set *Analysis* to *Prestressed eigenfrequency*.
+. Compute. Elmer first solves the model statically with its loads, forms the geometric stiffness from that stress, and returns the eigenfrequencies of the stressed structure. The loads play no further part in the eigenproblem.
+
+With the plain *Eigenfrequency* analysis the same loads change nothing, as before. A prestressed analysis without any load warns, because the stress is then zero.
+
+NOTE: A constraint and a load on one boundary apply together (a pin and a pull, say). Two constraints or two loads on a boundary follow the usual rule: the later one replaces the earlier.
+
+== Linear buckling
+
+Seen the other way round, compression lowers the frequencies until one of them reaches zero. That is the buckling load: the load factor latexmath:[\lambda] by which the loads of the model must be multiplied so that
+
+[latexmath]
+++++
+(\mathbf{K} + \lambda\,\mathbf{K}_\sigma)\,\mathbf{u} = \mathbf{0}.
+++++
+
+Set *Analysis* to *Linear buckling (critical load factors)*. The loads of the model are the reference load, the study lists the factors latexmath:[\lambda_1, \lambda_2, \dots] in place of frequencies (the *Frequency* slot of the solution, in Results and in the evaluation tables), and the mode shapes are the buckling modes. A positive factor buckles under the loads as given; a negative one under the loads reversed. For a column pinned at both ends the first factor times the applied axial stress is the Euler stress
+
+[latexmath]
+++++
+\sigma_{cr} = \frac{\pi^2 E I}{A L^2},\qquad P_{cr} = \frac{\pi^2 E I}{L^2},
+++++
+
+and the higher factors are latexmath:[n^2 \lambda_1] for the modes with n half-waves.
+
+Linear buckling is the bifurcation load of the linearised problem. Imperfections, plasticity and post-buckling behaviour need the nonlinear study below.
+
+== Geometric nonlinearity
+
+In the Solid Mechanics interface tick *Include geometric nonlinearity* (section _Geometric Nonlinearity_) to solve Stationary studies with finite deformation. Elmer's ElasticSolve then uses the Green-Lagrange strain latexmath:[\mathbf{E} = \tfrac12(\mathbf{F}^T\mathbf{F} - \mathbf{I})] with the Saint Venant-Kirchhoff material, latexmath:[\mathbf{S} = \lambda\,\mathrm{tr}(\mathbf{E})\mathbf{I} + 2\mu\,\mathbf{E}], and Newton iteration on the consistent tangent. This is the right model for large displacement and rotation with small strain, and a reasonable one for moderate strain (Saint Venant-Kirchhoff softens in strong compression; it is not for stretches below about 0.6).
+
+* A *Boundary Load* of type _Pressure_ follows the deformed surface (it is a normal traction on the current configuration); a force per area keeps its direction.
+* *Ramp the load* with a parameter: write the load as `+F0*lam+`, define `+lam+` under Parameters and add a *Parametric Sweep* over `+lam+`, for example `+0.2 0.4 0.6 0.8 1+`. With _Reuse solution from previous step_ on *Automatic* each step starts from the previous solution (continuation), so Newton converges at every step even when the final load is far out of reach of a single step.
+* The option applies to Stationary steps. Other steps with the box ticked are solved with small strains and say so in the Log.
+* A pressure that pulls outward (an inflation: a *negative* pressure in the Boundary Load, whose positive pressure pushes inward) converges at half the modulus; a compressive follower pressure beyond about 7 % of the modulus does not converge in Elmer's iteration (damping and more iterations do not help), and the study stops with an error rather than showing a wrong field.
+* Neo-Hookean and other hyperelastic laws, shells, membranes with wrinkling and contact are not part of this option; see xref:ROOT:known-limitations.adoc[Known limitations].
+
+== What has been verified
+
+Every statement below is a test in `tests/test_gossamer_structures.py` that runs ElmerSolver (the CI installs the nightly build of the official CSC package), and each one was seen to fail when the feature is switched off.
+
+[cols="3,2,2,1",options="header"]
+|===
+|Case |Closed form |Elmer Studio |Tolerance
+|Plain eigenfrequencies of the pin-ended beam (L = 1 m, depth L/50), latexmath:[\omega^2] of modes 1, 3, 5 |Timoshenko beam: 8.263e4, 6.634e6, 5.030e7 s^-2^ |8.263e4, 6.634e6, 5.031e7 (45.75 Hz) |2e-3 (measured 2e-4)
+|Shift of latexmath:[\omega^2] by an axial stress of +30 MPa and -30 MPa (0.46 of the Euler stress) |String term latexmath:[(n\pi/L)^2 s/\rho]: 3.7718e4, 3.3946e5, 9.4296e5 |The same to five digits, both signs |1e-3 (measured 1e-5)
+|latexmath:[\omega^2] under +30 MPa (modes 1, 3, 5) |Timoshenko beam: 1.2031e5, 6.9701e6, 5.1214e7 |1.2035e5, 6.9736e6, 5.1248e7 (55.2 Hz) |2e-3 (measured 4e-4 to 7e-4)
+|latexmath:[\omega^2] under -30 MPa (modes 1, 3, 5) |Timoshenko beam: 4.4957e4, 6.2979e6, 4.9380e7 |4.4915e4, 6.2947e6, 4.9362e7 (33.7 Hz) |2e-3 (measured 4e-4 to 9e-4)
+|Plain eigenfrequency study with the same load |Unchanged frequencies |Equal to 1e-9 |1e-9
+|Prestress of 30 MPa, 25 x 2, 50 x 2 and 100 x 4 quadratic elements |Mesh independent |Mode 1 differs by 3e-5 between the coarsest and the finest |1e-3
+|Buckling stress of the pin-ended column, modes 1, 3, 5 (load factor times the 1 MPa applied) |Euler stress with shear flexibility: 65.745, 588.0, 1613 MPa |65.724, 586.3, 1600 MPa; the factors change sign with the load |1e-3, 5e-3, 1e-2 (measured 3e-4, 2.9e-3, 7.8e-3)
+|Bar of Saint Venant-Kirchhoff material (nu = 0) pulled to stretch 1.5, in five load steps |latexmath:[u/L = \lambda - 1], with latexmath:[P = (E/2)\lambda(\lambda^2-1)]: 0.5 at the last step; small strains give 0.9375 |Equal at every step |1e-6
+|Block inflated by a follower pressure of E/2 (also E/4 and a push of 0.05 E) |latexmath:[\lambda = \sqrt{1 - 2p/E}]: u/L = 0.414214 for E/2; a fixed-direction pressure would give 0.3247, small strains 0.5 |0.414214 |1e-6
+|Cantilever, L/h = 40, dead tip load latexmath:[PL^2/EI = 2] (large rotation) |Elastica: tip deflection 0.49346 L, shortening 0.16064 L; small strains 0.6667 L and none |0.49374 L and 0.16081 L (160 x 6 elements; 80 x 4 and 40 x 2 agree to 4e-5) |2e-3 and 5e-3 (measured 6e-4 and 1.1e-3)
+|===
+
+Two limits of this work are worth stating. First, the prestress comes from the loads of the model through a static pass; Elmer's explicit material keywords `Pre Stress` and `Pre Strain` are not exposed, because the current Elmer solver (ElasticSolve, which StressSolve now delegates to) rejects them and the older assembly that accepts them treats them as a residual stress that relaxes through free ends. Second, nothing here is a membrane or a cable: those need the shell and plate interfaces (issue #2) and, for the prestressed plate, the Smitc `Tension` keyword. They are the next step.
+
+== A worked example: the tensioned beam
+
+. Geometry: a rectangle 0.5 m by 0.02 m (half of a 1 m beam; the cut at mid-span is a symmetry plane, which keeps the odd modes).
+. Solid Mechanics, 2D approximation _Plane stress_, quadratic elements; steel with latexmath:[\nu = 0].
+. *Prescribed Displacement* on the left edge with only the _y_ direction on (the pin), *Roller* on the right edge (the symmetry plane) and a *Boundary Load* on the left edge with latexmath:[F_x = -30\ \mathrm{MPa}] (a pull).
+. Mesh: mapped, 100 elements along the length and 4 across.
+. *Eigenfrequency* step with *Analysis* *Prestressed eigenfrequency*, four eigenfrequencies.
+
+The first frequency rises from the 45.75 Hz of the unloaded beam to 55.2 Hz (Timoshenko beam: 55.21 Hz); with the load reversed it drops to 33.7 Hz (33.74 Hz). The Euler-Bernoulli formula above gives 55.23 and 33.76 Hz: the 0.1 % between the two beam theories is the shear flexibility of a solid of depth L/50, which grows with the mode number.

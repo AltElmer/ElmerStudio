@@ -205,6 +205,15 @@ register(NodeType("study.time", "Time Dependent", "time", "time_dependent", prop
     Prop("coupling", "Max coupling iterations per step:", "int", 10, section="Study Settings"),
     _phys_tbl, _initsol]))
 register(NodeType("study.eigen", "Eigenfrequency", "eig", "eigenfrequency", props=[
+    Prop("analysis", "Analysis:", "choice", "modal",
+         choices=[("modal", "Eigenfrequency"),
+                  ("prestress", "Prestressed eigenfrequency (geometric stiffness of the loads)"),
+                  ("buckling", "Linear buckling (critical load factors)")],
+         section="Study Settings",
+         tip="Prestressed: Solid Mechanics solves its loads statically first, then the eigenfrequencies of the "
+             "structure stiffened (tension) or softened (compression) by that stress. Linear buckling: the "
+             "eigenvalues are the factors by which the loads must be scaled to buckle the structure, listed in "
+             "place of the eigenfrequencies"),
     Prop("neig", "Desired number of eigenfrequencies:", "int", 6, section="Study Settings"),
     Prop("shift", "Search for eigenfrequencies around:", default="0", unit="Hz", section="Study Settings"),
     _phys_tbl]))

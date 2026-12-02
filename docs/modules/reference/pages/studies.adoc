@@ -79,6 +79,8 @@ Study ribbon
 |===
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
+|Analysis +
+_Prestressed: Solid Mechanics solves its loads statically first, then the eigenfrequencies of the structure stiffened (tension) or softened (compression) by that stress. Linear buckling: the eigenvalues are the factors by which the loads must be scaled to buckle the structure, listed in place of the eigenfrequencies_ | | |Eigenfrequency |Eigenfrequency, Prestressed eigenfrequency (geometric stiffness of the loads), Linear buckling (critical load factors)
 |Desired number of eigenfrequencies | | |`+6+` |Integer
 |Search for eigenfrequencies around | |`+Hz+` |`+0+` |Expression
 5+h|Physics and Variables Selection

@@ -9,6 +9,7 @@
 ** xref:electrochemistry.adoc[Electrochemistry]
 ** xref:mesh.adoc[Mesh]
 ** xref:studies.adoc[Studies and solving]
+** xref:gossamer-structures.adoc[Prestress, buckling and large deformation]
 ** xref:results.adoc[Results]
 ** xref:elmer.adoc[Elmer under the hood]
 ** xref:openfoam.adoc[OpenFOAM backend]
