@@ -15,7 +15,7 @@ Study ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
 |Solver backend +
-_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95
+_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics)
 |Generate default plots | | |On |Check box
 |Generate convergence plots | | |On |Check box
 5+h|Parallel Computing
@@ -97,6 +97,32 @@ Study ribbon
 |Frequency unit | | |Hz |Hz, kHz, MHz
 |Frequencies +
 _A single value, a list, or range(start,step,stop)_ | | |`+500+` |Text
+5+h|Physics and Variables Selection
+|Physics and Variables Selection | | | |Table
+|===
+
+[#study-explicit]
+== Explicit Dynamics
+
+Study ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Study Settings
+|End time +
+_Simulation end time (s)_ | |`+s+` |`+1.0+` |Text
+|Output interval +
+_Time between written animation frames_ | |`+s+` |`+0.1+` |Text
+|Minimum time step (mass scaling) +
+_Blank: the solver chooses the stable step. A value: /DT/NODA/CST adds mass to the nodes whose stable step would be shorter, which changes the dynamics_ | |`+s+` | |Text
+5+h|Explicit Dynamics
+|Initial velocity +
+_vx vy [vz] in m/s, applied to every node at t = 0; the nodes of a Fixed Constraint stay at rest_ | | | |Text
+|Yield stress +
+_Blank: linear elastic (/MAT/ELAST). A value: elastic-plastic with von Mises yield (/MAT/PLAS_JOHNS)_ | |`+Pa+` | |Text
+|Hardening modulus +
+_Linear isotropic hardening, d(sigma_y)/d(plastic strain); 0 is perfectly plastic_ | |`+Pa+` |`+0+` |Text
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 |===
