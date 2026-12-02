@@ -916,6 +916,9 @@ def _spf_solvers(ph, ctx):
          "Variable": f"Flow Solution[Velocity:{d} Pressure:1]", "Stabilize": True}
     if ph.get("stokes", False):
         ctx.equation_extra["NS Convect"] = False
+    if ph.get("turbulence_model", "laminar") != "laminar":
+        ctx.warnings.append(f"{ph.label}: the turbulence model is solved by the OpenFOAM backend only; Elmer solves "
+                            "this flow as laminar.")
     s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 30), tol=1e-6, newton_after=5, relax=1.0)))
     return [s]
 
@@ -935,7 +938,21 @@ define_physics(PhysicsDef(
         {"label": "Pressure (spf)", "type": "surface" if sd == 3 else "contour", "expr": "p", "cmap": "RainbowLight", "dims": sd}],
     description="Incompressible laminar Navier-Stokes flow (P1-P1 stabilized). Elmer FlowSolve.",
     equation=r"$\rho\frac{\partial\mathbf{u}}{\partial t}+\rho(\mathbf{u}\cdot\nabla)\mathbf{u} = \nabla\cdot[-p\mathbf{I}+\mu(\nabla\mathbf{u}+\nabla\mathbf{u}^T)]+\mathbf{F},\ \ \nabla\cdot\mathbf{u}=0$"),
-    extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model")])
+    extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model"),
+                 Prop("turbulence_model", "Turbulence model:", "choice", "laminar",
+                      choices=[("laminar", "Laminar (none)"), ("k_epsilon", "RANS k-epsilon (kEpsilon)"),
+                               ("k_omega_sst", "RANS k-omega SST (kOmegaSST)")],
+                      section="Turbulence Model",
+                      tip="A Reynolds-averaged model with wall functions. Only the OpenFOAM solver backend solves it; "
+                          "Elmer always solves laminar flow."),
+                 Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="Turbulence Model",
+                      symbol="I", tip="Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k = 1.5 (U I)^2.",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
+                 Prop("turb_length", "Turbulence length scale:", "expr", "", unit="m", section="Turbulence Model",
+                      symbol="L", tip="Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and omega = sqrt(k) / (Cmu^0.25 L). "
+                                      "Empty: 7 % of the inlet's hydraulic length (the channel height in 2D, the "
+                                      "hydraulic diameter in 3D).",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar")])
 
 
 # =========================================================================== Pressure Acoustics, Frequency Domain
