@@ -417,8 +417,10 @@ def test_nonlinear_changed_variant_real_run_not_converged(elmer):
     ("one-way", "400", "1+0.001*T", False),
     ("independent", "400*(1+0.001*T)", "1+u^2", False),
 ])
-def test_cross_depends_topology(elmer, case_name, heat_k, pde_c, expected_cross):
-    """Real compiler test: cross_depends from SIF for three topologies of heat + PDE."""
+def test_cross_depends_topology(case_name, heat_k, pde_c, expected_cross):
+    """The SIF compiler flags cross_depends for two-way coupled physics only (heat <-> PDE).  It compiles the
+    study without solving (an earlier version ran Elmer and swallowed every exception before reading the flag)."""
+    from elmerstudio.core.sif import build_sif
     m = B.new_model("2D", ["ht", "pde"], "stationary")
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w="1", h="0.5")
     geo = build_geometry(m, display=False)
@@ -431,24 +433,7 @@ def test_cross_depends_topology(elmer, case_name, heat_k, pde_c, expected_cross)
     pde.child("pde.cfeq").props.update(c=pde_c, f="40", da="0")
     B.add_feature(m, pde, "pde.dir", geo.numbers["boundary"], r="0")
     st = m.studies()[0]
-    work = tempfile.mkdtemp(prefix=f"es_topo_{case_name}_")
-    try:
-        StudyRunner(m, st, work, elmer).run()
-    except StudyNotConverged:
-        pass  # The topology test cares about cross_depends, not convergence status
-    except Exception:
-        pass  # Other errors - still check cross_depends
-    
-    # Read cross_depends from meta.json
-    import json
-    got = {}
-    for root, _d, files in os.walk(work):
-        if "meta.json" in files:
-            meta = json.load(open(os.path.join(root, "meta.json")))
-            for s in meta.get("convergence", {}).get("solvers", []):
-                got[s["equation"]] = s.get("cross_depends")
-    
-    # Check both heat equation and coefficient form pde
-    main = {e: v for e, v in got.items() if e in ("heat equation", "coefficient form pde")}
-    assert set(main.values()) == {expected_cross}, \
-        f"{case_name}: cross_depends={main}, expected all {expected_cross}"
+    solvers = build_sif(m, st, B.study_steps(st)[0], geo, 100).meta["convergence"]["solvers"]
+    got = {s["equation"]: s["cross_depends"] for s in solvers if s["equation"] in ("heat equation", "coefficient form pde")}
+    assert set(got) == {"heat equation", "coefficient form pde"}, got
+    assert set(got.values()) == {expected_cross}, f"{case_name}: cross_depends={got}, expected all {expected_cross}"
