@@ -5,6 +5,7 @@ ribbon or status bar, every control named, the recovery checkpoint) run through 
 
 The checks themselves are proven to catch a defect in test_desktop.py (deliberately clipped label, a command
 removed from a collapsed group's menu)."""
+import json
 import os
 import subprocess
 import sys
@@ -33,5 +34,7 @@ def _selftest(scale: str, font: str | None = None):
 def test_desktop_at_display_scaling(scale, font):
     txt, log = _selftest(scale, font)
     problems = [ln for ln in log.splitlines() if ln.startswith("UI:")]
-    assert txt.startswith("OK"), log[-3000:]
-    assert "ui=ok" in txt, "\n".join(problems) or log[-3000:]
+    assert txt.strip(), log[-3000:]
+    report = json.loads(txt)              # the self-test report is JSON (schema 1) since the exit-code change
+    assert report["stages"]["geometry"] == "built", log[-3000:]
+    assert report["stages"]["ui"] == "ok", "\n".join(problems) or log[-3000:]
