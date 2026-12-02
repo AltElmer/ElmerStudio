@@ -5,8 +5,10 @@ This test catches:
 - Missing or wrong solver requirements per OS (Linux=elmer+nastran, Windows=nastran, macOS=none)
 - Missing install steps (asset names, checksums, NASTRAN_HOME export)
 """
-import yaml
 import os
+import re
+
+import yaml
 
 
 def test_ci_yaml_parses():
@@ -100,5 +102,31 @@ def test_every_required_solver_is_one_the_tests_know():
         else:
             named |= {n.strip() for n in value.split(",")}
     named.discard("")
-    assert {"elmer", "nastran"} <= named, named
+    assert {"elmer", "nastran", "opencourant"} <= named, named
     assert named <= set(SOLVERS), f"CI requires solvers that tests/conftest.py does not know: {sorted(named - set(SOLVERS))}"
+
+
+CI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "workflows", "ci.yml")
+
+
+def _ci() -> str:
+    with open(CI, encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def test_ci_installs_opencourant_pinned_by_tag_and_checksum():
+    text = _ci()
+    assert re.search(r"^  OPENCOURANT_RELEASE: latest-\d{8}$", text, re.M), "the release tag is pinned in the workflow env"
+    assert 'ASSET="OpenCourant_linux64.zip"' in text
+    assert re.search(r'EXPECTED="[0-9a-f]{64}"', text), "a sha256 of the asset"
+    assert 'echo "$EXPECTED  $DEST/$ASSET" | sha256sum -c -' in text, "the download is checked before it is unpacked"
+    assert text.index("sha256sum -c -") < text.index('unzip -q "$DEST/$ASSET"')
+    assert "OPENCOURANT_PATH=" in text and '>> "$GITHUB_ENV"' in text
+
+
+def test_workflow_step_names_hold_no_colon():
+    """A step name with ': ' in it is a YAML error that GitHub reports as a failed run without a job."""
+    for line in _ci().splitlines():
+        m = re.match(r"\s+- name: (.*)$", line)
+        if m and not m.group(1).startswith(('"', "'")):
+            assert ": " not in m.group(1), line

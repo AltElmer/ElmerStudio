@@ -12,6 +12,7 @@ concurrency:
 
 env:
   NASTRAN_RELEASE: v1.0.0
+  OPENCOURANT_RELEASE: latest-20261011
 
 jobs:
   test:
@@ -43,6 +44,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y elmerfem-csc
           (command -v ElmerSolver || command -v ElmerSolver_mpi) && ElmerGrid 2>&1 | head -n 3 || true
+
+      # The release's Linux x86_64 package: the starter and engine (exec/), the converters th_to_csv and anim_to_vtk, the
+      # reader libraries and the configuration files.  The tag is a build of one commit (cb760c2); the checksum pins it.
+      - name: Install OpenCourant (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASSET="OpenCourant_linux64.zip"
+          EXPECTED="6cb419677ca36d73acb96218cc0cf5e4f7d50494d9c7812ba27935e3c0f8ec94"
+          DEST="${RUNNER_TEMP}/opencourant"
+          mkdir -p "$DEST"
+          gh release download "${OPENCOURANT_RELEASE}" -R OpenCourant/OpenCourant -p "$ASSET" -D "$DEST"
+          echo "$EXPECTED  $DEST/$ASSET" | sha256sum -c -
+          unzip -q "$DEST/$ASSET" -d "$DEST"
+          chmod +x "$DEST"/OpenCourant/exec/*
+          echo "OPENCOURANT_PATH=$DEST/OpenCourant" >> "$GITHUB_ENV"
+          ls "$DEST/OpenCourant/exec"
 
       - name: Install NASTRAN-95 (Linux)
         if: runner.os == 'Linux'
@@ -119,7 +139,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           ELMERSTUDIO_TEST_MPI_HOME: /usr      # the PPA's Elmer is an MPI build: one study also runs on 2 processes
-          ELMERSTUDIO_TEST_REQUIRE: elmer,nastran   # installed above: a test that cannot find them fails, it does not skip
+          ELMERSTUDIO_TEST_REQUIRE: elmer,nastran,opencourant   # installed above: a test that cannot find them fails, it does not skip
         run: |
           ElmerSolver -v 2>&1 | head -n 8 || true
           command -v mpiexec || echo "no mpiexec: the MPI test will fail with the reason"
