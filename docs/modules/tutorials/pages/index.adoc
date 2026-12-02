@@ -78,6 +78,12 @@ A rough anode dissolves and levels out: a moving boundary, its mesh, and the ana
 xref:deforming-electrodes.adoc[Open →]
 ****
 
+.Capacitance of two balls
+****
+A capacitance matrix: STEP import, Capacitance Body terminals, an Electric Infinity boundary, and the exact bispherical series.
+
+xref:capacitance.adoc[Open →]
+****
 .NASTRAN-95
 ****
 image::ROOT:screenshots/tutorial_nastran_4_mode_shape.png[Cantilever mode shape from NASTRAN-95]
