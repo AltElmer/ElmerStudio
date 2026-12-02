@@ -27,7 +27,8 @@ jobs:
           - os: ubuntu-24.04
             backend: openfoam
             openfoam_version: "v2606"
-            skip_budget: "2"        # only the two tests that also need Elmer skip here
+            skip_budget: "3"        # two tests that also need Elmer + test_stop_kills_the_openfoam_process (its process check
+                                    # is written for WSL); all three seen in this job's -rs list
           - os: windows-latest      # no solver is installed on these two: the solver tests skip by design
             backend: engine
             skip_budget: "off"

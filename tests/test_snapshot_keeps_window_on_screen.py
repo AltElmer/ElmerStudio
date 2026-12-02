@@ -34,6 +34,8 @@ def test_snapshot_leaves_the_live_window_on_screen():
     env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
     run = subprocess.run([sys.executable, "-c", CHILD, ROOT], env=env, capture_output=True, text=True, timeout=180)
     out = run.stdout.strip().splitlines()
+    if "Failed to initialize OpenGL" in run.stderr:           # a runner without an OpenGL driver (Qt aborts)
+        pytest.skip("no OpenGL for the interactive window on this runner")
     assert run.returncode == 0 and out, f"the child crashed: {run.stderr.strip()[-400:]}"
     if out[-1] == "NOGL":
         pytest.skip("no display / OpenGL for the interactive window")
