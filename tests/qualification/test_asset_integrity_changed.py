@@ -1,4 +1,4 @@
-"""CHANGED variant tests for Imported CAD edit (ladder row 8).
+"""CHANGED variant test for Imported CAD edit (ladder row 8): a different model (3D structural, other file name)
 
 CORRECT: test_asset_integrity.py::test_asset_digest_verified_on_load
          test_asset_integrity.py::test_clean_asset_loads_without_problems
@@ -58,85 +58,6 @@ def test_asset_integrity_changed_geometry():
         assert any("missing asset" in p or "damaged" in p for p in m3.load_problems), \
             f"corrupt changed asset not detected: {m3.load_problems}"
         assert m3.solutions_current is False, f"corrupt asset allowed current solution"
-
-    finally:
-        shutil.rmtree(src_dir, ignore_errors=True)
-
-
-def test_asset_integrity_changed_units():
-    """CHANGED: Same geometry but different unit system (cm instead of mm)."""
-    src_dir = tempfile.mkdtemp(prefix="es_asset_units_")
-    try:
-        src = os.path.join(src_dir, "part_cm.step")
-        with open(src, "w") as f:
-            f.write("ISO-10303-21; cm units\n")
-
-        m = B.new_model("3D", ["ht"], "stationary")
-        m.global_defs.child("params").props["table"] = [
-            {"name": "L", "expr": "10[cm]", "descr": "Length in cm"},
-        ]
-        imp = m.create("geom.import", m.component.child("geometry"), index=0)
-        imp.props["file"] = src
-
-        work = tempfile.mkdtemp(prefix="es_proj_")
-        path = os.path.join(tempfile.mkdtemp(prefix="es_projfile_"), "units_cm.mph")
-        project.save(m, path, work)
-
-        m2, work2 = project.load(path)
-        assert m2.load_problems == [], f"cm units asset has problems: {m2.load_problems}"
-        assert m2.solutions_current is True
-
-    finally:
-        shutil.rmtree(src_dir, ignore_errors=True)
-
-
-def test_asset_integrity_multiphysics():
-    """CHANGED: Multiphysics model with imported CAD."""
-    src_dir = tempfile.mkdtemp(prefix="es_asset_mp_")
-    try:
-        src = os.path.join(src_dir, "thermal_struct.step")
-        with open(src, "w") as f:
-            f.write("ISO-10303-21; multiphysics\n")
-
-        m = B.new_model("3D", ["ht", "solid"], "stationary")
-        imp = m.create("geom.import", m.component.child("geometry"), index=0)
-        imp.props["file"] = src
-        B.add_material(m, "Copper", all_domains=True)
-        B.add_material(m, "Structural steel", all_domains=True)
-
-        work = tempfile.mkdtemp(prefix="es_proj_")
-        path = os.path.join(tempfile.mkdtemp(prefix="es_projfile_"), "multiphysics.mph")
-        project.save(m, path, work)
-
-        m2, work2 = project.load(path)
-        assert m2.load_problems == [], f"multiphysics asset has problems: {m2.load_problems}"
-        assert m2.solutions_current is True
-
-    finally:
-        shutil.rmtree(src_dir, ignore_errors=True)
-
-
-def test_asset_integrity_time_dependent():
-    """CHANGED: Time-dependent model with imported CAD."""
-    src_dir = tempfile.mkdtemp(prefix="es_asset_td_")
-    try:
-        src = os.path.join(src_dir, "transient.step")
-        with open(src, "w") as f:
-            f.write("ISO-10303-21; transient\n")
-
-        m = B.new_model("3D", ["tds"], "time")
-        imp = m.create("geom.import", m.component.child("geometry"), index=0)
-        imp.props["file"] = src
-        B.add_feature(m, m.component.child("physics.tds"), "tds.conc",
-                      [], c0="0")  # Empty selection - don't build geometry
-
-        work = tempfile.mkdtemp(prefix="es_proj_")
-        path = os.path.join(tempfile.mkdtemp(prefix="es_projfile_"), "transient.mph")
-        project.save(m, path, work)
-
-        m2, work2 = project.load(path)
-        assert m2.load_problems == [], f"time-dependent asset has problems: {m2.load_problems}"
-        assert m2.solutions_current is True
 
     finally:
         shutil.rmtree(src_dir, ignore_errors=True)

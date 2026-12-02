@@ -156,7 +156,6 @@ def test_three_pde_instances():
 # (Fourier series).  The quadratic elements of the default mesh come within about 1.5 % of it.
 POISSON_UNIT_SQUARE_MAX = 0.0736713532
 
-@pytest.mark.solver
 def test_two_pde_instances_real_solve_matches_analytic(elmer):
     """Two distinct PDE instances on disjoint domains must SOLVE and each match its own analytic answer.
     
@@ -192,7 +191,6 @@ def test_two_pde_instances_real_solve_matches_analytic(elmer):
     assert u2_max > u1_max * 1.5, f"u2 ({u2_max}) not sufficiently larger than u1 ({u1_max})"
 
 
-@pytest.mark.solver
 def test_pde_nonconverged_instance_reported_by_equation_name(elmer):
     """A nonconverged second PDE instance must be reported by the convergence judge with its equation name.
     

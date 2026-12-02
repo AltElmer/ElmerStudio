@@ -131,17 +131,15 @@ def test_busbar_omitted_thermal_coupling(elmer):
     assert Tavg > 350, f"Omitted thermal coupling average temp too low: {Tavg} K"
 
 
-# WRONG CONTROL 3: Wrong insulation (convection on ends too, changing current path)
-# Actually, this is more about wrong boundary assignment. Let's test reversed terminals.
-def test_busbar_reversed_terminals(elmer):
-    """WRONG: Potential on left, ground on right (reversed current direction)."""
-    m = _strip_busbar_model()
-    Tmax, Tmin, Tavg = _setup_and_solve_strip(m, elmer,
-        ground_left=False, ground_right=True, add_convection=True)
-    # Reversed direction should give same heating (symmetric)
-    # But we use this to test that the model responds to BC changes
-    assert Tmax > 300, f"Reversed terminals should still heat: {Tmax} K"
-    assert Tmax - Tmin < 10, f"Reversed terminals temp spread: {Tmax - Tmin} K"
+# Symmetry control: Joule heating goes with V^2, so reversing the polarity must leave the temperature field unchanged.
+# (This is not a wrong model: it fails if the terminal assignment or the sign of the potential is mishandled.)
+def test_busbar_reversed_polarity_gives_the_same_heating(elmer):
+    """Potential on the left and ground on the right gives the same temperatures as the baseline."""
+    base = _setup_and_solve_strip(_strip_busbar_model(), elmer, ground_left=True, ground_right=False)
+    rev = _setup_and_solve_strip(_strip_busbar_model(), elmer, ground_left=False, ground_right=True)
+    assert base[0] > 300                                  # the baseline does heat (a flat 293 K field would also be "equal")
+    for b, r, what in zip(base, rev, ("Tmax", "Tmin", "Tavg")):
+        assert r - 293.15 == pytest.approx(b - 293.15, rel=1e-3), f"{what}: reversed {r} K vs baseline {b} K"
 
 
 # ---------------------------------------------------------------------- CHANGED VARIANT

@@ -81,13 +81,14 @@ def test_transient_decay_wrong_time_origin(elmer):
 
 # WRONG: Missing frame (probe table has fewer rows than output frames)
 def test_transient_decay_missing_frame(elmer):
-    """WRONG: Probe table must have one row per output frame."""
+    """range(0,0.05,0.5) asks for 10 output times: the solution must hold 10 frames and the probe table 10 rows.
+    The count comes from the request, not from sol.frames, so a solver that drops a frame fails here too."""
     m, geo, st, L, avg, mx, pt, integ = _decay_model_with_probes()
     sol = _run_decay(m, st, L, 1.0, elmer, geo)
     cols, rows = probe_table(m, [(None, sol)])
-    # Output frames should match probe rows (excluding t=0 initial condition)
-    expected_frames = len(sol.frames)  # This should be 10 for range(0,0.05,0.5)
-    assert len(rows) == expected_frames, f"Probe rows {len(rows)} != frames {expected_frames}"
+    requested = 10
+    assert len(sol.frames) == requested, f"{len(sol.frames)} frames written for {requested} requested output times"
+    assert len(rows) == requested, f"Probe rows {len(rows)} != {requested} requested output times"
 
 
 # WRONG: Wrong output-step interpretation (e.g., probe samples at wrong times)

@@ -96,9 +96,8 @@ def test_corrupt_asset_produces_load_problem():
         # Delete the original file so the corrupted zip asset is used
         os.remove(src)
         m2, _ = project.load(bad)
-        assert any("missing asset" in p or "damaged" in p for p in m2.load_problems), \
-            f"corrupt asset not detected: {m2.load_problems}"
-        assert m2.solutions_saved != "included" or m2.load_problems, "corrupt asset allowed current solution"
+        assert any("damaged asset" in p for p in m2.load_problems), f"corrupt asset not detected: {m2.load_problems}"
+        assert m2.solutions_current is False and "damaged" in m2.solutions_stale_reason
     finally:
         shutil.rmtree(src_dir, ignore_errors=True)
 
@@ -149,16 +148,17 @@ def test_solutions_current_missing_asset():
         work = tempfile.mkdtemp(prefix="es_proj_")
         path = os.path.join(tempfile.mkdtemp(prefix="es_projfile_"), "corrupt.mph")
         project.save(m, path, work)
-        bad = path.replace(".mph", "_bad.mph")
+        bad = path.replace(".mph", "_missing.mph")
         with zipfile.ZipFile(path) as zin, zipfile.ZipFile(bad, "w") as zout:
             for it in zin.infolist():
-                data = zin.read(it.filename)
-                if "asset" in it.filename and it.filename.endswith(".step"):
-                    data = b"CORRUPTED"
-                zout.writestr(it, data)
-        os.remove(src)
+                if it.filename.startswith("assets/"):
+                    continue                                  # the stored copy is not in the archive at all
+                zout.writestr(it, zin.read(it.filename))
+        os.remove(src)                                        # and the original is gone too
         m2, _ = project.load(bad)
+        assert any("missing asset" in p for p in m2.load_problems), m2.load_problems
         assert m2.solutions_current is False, f"missing asset: solutions_current={m2.solutions_current}"
+        assert "missing" in m2.solutions_stale_reason
     finally:
         shutil.rmtree(src_dir, ignore_errors=True)
 

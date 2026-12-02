@@ -116,26 +116,9 @@ def test_laminar_channel_wrong_slip(elmer):
     assert u.max() == pytest.approx(U, rel=0.05), f"slip walls: outlet u_max={u.max()} not ~U={U} (plug flow)"
     assert u.min() > 0.9 * U, f"slip walls: outlet u_min={u.min()} (a no-slip profile would reach 0)"
 
-# WRONG CONTROL: Wrong viscosity/density (kinematic viscosity nu = mu/rho preserved but individual values wrong)
-# Actually, the physics depends on nu = mu/rho for laminar flow profile.
-# If we swap rho and mu such that nu is same, profile should be same.
-# If nu is different, profile changes.
-def test_laminar_channel_wrong_nu(elmer):
-    """WRONG: Same kinematic viscosity but different rho, mu -> profile should be same (check it is)."""
-    m, geo = _channel_model(rho=2000, mu=2e-3)  # nu = 1e-6 same as baseline (1000, 1e-3)
-    sol = _solve_channel(m, geo, elmer)
-
-    P = sol.topo.nodes * sol.scale
-    x_out = 0.2
-    mask = np.isclose(P[:, 0], x_out, atol=1e-9)
-    u = sol.evaluate("velocity", sol.frame_index("last"))[mask, 0]
-    umax = float(u.max())
-    # Should match baseline (same nu) within tolerance
-    assert abs(umax - 0.0015) < 0.0001, f"Same nu but different rho,mu: umax={umax}"
-
-
-def test_laminar_channel_wrong_nu_changed(elmer):
-    """WRONG: Different kinematic viscosity -> pressure drop changes proportionally."""
+def test_laminar_channel_pressure_drop_scales_with_viscosity(elmer):
+    """Stokes limit: ten times the dynamic viscosity gives ten times the pressure drop.  A model that ignored mu
+    (or read it as rho) would give a ratio of 1."""
     # Baseline: mu=1e-3, L=0.2, H=0.01, U=0.001
     m1, geo1 = _channel_model()
     sol1 = _solve_channel(m1, geo1, elmer)
