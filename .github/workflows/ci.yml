@@ -69,7 +69,8 @@ jobs:
           curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | sudo bash
           sudo apt-get update
           sudo apt-get install -y openfoam2606-default
-          source /usr/lib/openfoam/openfoam2606/etc/bashrc && foamVersion
+          set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
+          echo "WM_PROJECT_VERSION=$WM_PROJECT_VERSION"; command -v simpleFoam
           echo "OPENFOAM_ROOT=/usr/lib/openfoam/openfoam2606" >> $GITHUB_ENV
 
       - name: Install Python dependencies
@@ -91,7 +92,8 @@ jobs:
         env:
           OPENFOAM_ROOT: /usr/lib/openfoam/openfoam2606
         run: |
-          source /usr/lib/openfoam/openfoam2606/etc/bashrc && foamVersion
+          set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
+          command -v simpleFoam
           xvfb-run -a pytest tests/test_openfoam.py tests/test_gui_openfoam.py tests/test_foam_qualification.py -v -rs
 
       - name: Engine tests (no Elmer on this runner; solver tests skip)
