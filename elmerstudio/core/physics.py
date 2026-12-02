@@ -817,13 +817,22 @@ feature("mf.coil", "Coil excitation", "coil", "feature_domain", "domain", "bodyf
         ],
         equation=r"$\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)$"),
 feature("mf.mi", "Magnetic Insulation", "mi", "default_feature", "boundary", "bc",
-        lambda n, ctx, d=None: {"Az": 0.0}, default=True, equation=r"$\mathbf{n}\times\mathbf{A} = \mathbf{0}$")
+        lambda n, ctx, d=None: _az_bc(ctx, 0.0), default=True, equation=r"$\mathbf{n}\times\mathbf{A} = \mathbf{0}$")
 feature("mf.pot", "Magnetic Potential", "mpot", "feature_boundary", "boundary", "bc",
-        lambda n, ctx, d=None: {"Az": ctx.value(n.get("A0"))},
+        lambda n, ctx, d=None: _az_bc(ctx, ctx.value(n.get("A0"))),
         props=[Prop("A0", "Magnetic vector potential, z component:", default="0", unit="Wb/m", section="Magnetic Potential")],
         equation=r"$A_z = A_{0}$")
 feature("mf.pmc", "Perfect Magnetic Conductor", "pmc", "feature_boundary", "boundary", "bc", None,
         equation=r"$\mathbf{n}\times\mathbf{H} = \mathbf{0}$")
+
+
+def _az_bc(ctx, value):
+    """Dirichlet condition on the potential. The frequency-domain solver (variable Az[Az re:1 Az im:1]) has two real
+    unknowns, so the condition must name them: a plain "Az" constrained nothing, the boundary was left open and
+    a coil in the box carried no current (measured: i = 6e-15 A instead of 0.094 A). "re" gets the value, "im" zero."""
+    if getattr(ctx, "step", None) is not None and ctx.step.kind == "study.freq":
+        return {"Az re": value, "Az im": 0.0}
+    return {"Az": value}
 
 
 def _real_const(ctx, expr, what):

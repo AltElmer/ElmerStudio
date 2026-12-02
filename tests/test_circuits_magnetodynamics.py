@@ -640,6 +640,16 @@ def test_unsupported_coil_types_are_refused():
             build_sif(m, st, B.study_steps(st)[0], geo, 1)
 
 
+def test_harmonic_dirichlet_condition_names_both_components():
+    """Regression: in a frequency study the potential has two real unknowns (Az re, Az im); the plain 'Az = 0' left
+    the box boundary open and a coil in the box carried 6e-15 A instead of 0.094 A (see the solve test below)."""
+    text = _series_sif("study.freq", V0="1[V]")
+    bc = text[text.index("Boundary Condition 1"):]
+    assert "Az re = Real 0.0" in bc and "Az im = Real 0.0" in bc
+    assert not re.search(r"^\s*Az = ", bc, re.M)
+    assert re.search(r"^\s*Az = Real 0.0", _series_sif("stationary", V0="1[V]"), re.M)
+
+
 @pytest.mark.parametrize("V, R_ext", [(1.0, 10.0), (2.5, 0.1)])
 def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area(elmer, V, R_ext):
     """Voltage source + resistor + stranded coil, steady state.  Independent reference, worked out by hand:
@@ -677,6 +687,31 @@ def test_massive_coil_dc_current_is_v_sigma_a(elmer):
     I = 1.0 / (R_ext + R_coil)
     assert _cir_last(tab, "i_component(1)") == pytest.approx(I, rel=1e-4)
     assert _cir_last(tab, "v_component(2)") == pytest.approx(I * R_ext, rel=1e-4)
+
+
+def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy(elmer):
+    """Frequency domain at 50 Hz.  The impedance the circuit solve gives, Z = V / I, must be R_ext + R_coil + j w L
+    with L from the stored magnetic energy of a separate current-driven field solve (L = 2 W / I^2, no circuit).
+    Also the Joule loss and the field energy that the circuit solve itself writes."""
+    f, V, R_ext, N = 50.0, 1.0, 10.0, 100
+    w = 2 * math.pi * f
+    L = _inductance_from_energy(elmer)
+    R = R_ext + N**2 / (SIGMA_CU * COIL_W**2)
+    Z = complex(R, w * L)
+    m, geo, _coil, _air = _series_circuit_model("study.freq", N=N, R_ext=R_ext, V=V, freq=f)
+    _folder, tmp = _run_case(m, elmer, "es_harm_")
+    tab = _circuit_table(tmp)
+    I = complex(_cir_last(tab, "i_component(1) re"), _cir_last(tab, "i_component(1) im"))
+    Zc = V / I
+    assert Zc.real == pytest.approx(Z.real, rel=1e-3)
+    assert Zc.imag == pytest.approx(Z.imag, rel=1e-2)
+    assert abs(I) == pytest.approx(V / abs(Z), rel=1e-3)
+    # KVL: the source voltage is the sum of the component voltages, complex
+    vsum = complex(_cir_last(tab, "v_component(1) re") + _cir_last(tab, "v_component(2) re"),
+                   _cir_last(tab, "v_component(1) im") + _cir_last(tab, "v_component(2) im"))
+    assert vsum == pytest.approx(complex(V, 0), rel=1e-6)
+    # the field energy the solve reports for the current amplitude |I| is 1/2 L |I|^2
+    assert _cir_last(tab, "electromagnetic field energy") == pytest.approx(0.5 * L * abs(I)**2, rel=1e-2)
 
 
 def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
