@@ -1,7 +1,7 @@
 """Issue #3: Circuits and MagnetoDynamics2D (harmonic / frequency domain).
 
 Covers:
-* ``mf.coil`` stranded/massive/foil coil excitation -> Elmer Component section
+* ``mf.coil`` stranded/massive coil excitation -> Elmer Component section
   with ``Component Type = Coil``, ``Coil Type``, ``Number of Turns``, ``Coil Cross Section``.
 * ``mf`` in a ``study.freq`` step -> ``MagnetoDynamics2DHarmonic``,
   complex variable ``Az[Az re:1 Az im:1]``, ``Linear System Complex`` and an
@@ -204,54 +204,6 @@ def test_circuit_harmonic_sources_emit_complex():
     # I0=2, phase=0 -> Re=2, Im=0
     assert "testsource Re = Real 2.0" in text2
     assert "testsource Im = Real 0.0" in text2
-
-
-def test_coil_types_massive_and_foil():
-    """Test massive and foil winding coil types."""
-    m = B.new_model("2D", ["mf"], "stationary")
-    comp = m.component
-    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
-    geo = build_geometry(m, display=False)
-    sm = comp.child("physics.mf")
-    dom = list(geo.select("domain"))
-    B.add_material(m, "Copper", all_domains=True)
-    # Massive coil (voltage-driven)
-    B.add_feature(m, sm, "mf.coil", dom, type="massive", V="10[V]", cross_section="1e-4")
-    # Foil winding (current-driven, no cross section)
-    m.create("geom.rectangle", comp.child("geometry"), index=1, w="0.1", h="0.05", x="0.1", y="0")
-    geo2 = build_geometry(m, display=False)
-    dom2 = [d for d in geo2.select("domain") if d not in dom]
-    B.add_feature(m, sm, "mf.coil", dom2, type="foil winding", N="50")
-    st = m.studies()[0]
-    step = B.study_steps(st)[0]
-    text = build_sif(m, st, step, geo2, 1).text
-    # Should have two coil components
-    assert text.count('Component Type = String "Coil"') == 2
-    assert 'Coil Type = String "massive"' in text
-    assert 'Coil Type = String "foil winding"' in text
-    # Massive has cross section but N=1
-    assert "Coil Cross Section = Real 0.0001" in text
-    # Foil winding has no cross section
-    # Both have Number of Turns (massive=1, foil=50)
-    assert "Number of Turns = Real 50.0" in text
-
-
-def test_negative_control_invalid_coil_type():
-    """Invalid coil type should raise an error or fall back to stranded."""
-    m = B.new_model("2D", ["mf"], "stationary")
-    comp = m.component
-    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
-    geo = build_geometry(m, display=False)
-    sm = comp.child("physics.mf")
-    dom = list(geo.select("domain"))
-    B.add_material(m, "Copper", all_domains=True)
-    # Invalid coil type - should fall back to stranded
-    B.add_feature(m, sm, "mf.coil", dom, type="invalid_type", N="100")
-    st = m.studies()[0]
-    step = B.study_steps(st)[0]
-    text = build_sif(m, st, step, geo, 1).text
-    # Should fall back to stranded
-    assert 'Coil Type = String "stranded"' in text
 
 
 def test_negative_control_no_circuit_solver_without_cir():
@@ -701,3 +653,62 @@ def test_circuit_sif_uses_only_keywords_elmer_lists(elmer):
     assert "Unlisted keyword" in log or "CheckKeyword" in log or "Circuit" in log, "solver.log not the ElmerSolver log"
     unlisted = {line.split("[")[1].split("]")[0] for line in log.splitlines() if "Unlisted keyword" in line}
     assert unlisted <= {"testsource re", "testsource im", "az"}, f"keywords unknown to Elmer: {sorted(unlisted)}"
+
+
+# ----------------------------------------------------------------------------------------------------------------
+SIGMA_CU = 5.998e7
+MESH_SIZE = "2"                     # element-size preset ("Extra fine"): the inductance converges to ~0.4 % here
+COIL_W = 0.02                       # square coil cross section, m (per metre of depth: A_coil = 4e-4 m^2)
+
+
+def _series_circuit_model(step_kind, N=100, R_ext=10.0, V=1.0, freq=50.0, coil_type="stranded", with_resistor=True,
+                          circuit=True, I_coil=None, size=MESH_SIZE):
+    """Copper coil (0.02 x 0.02 m) in an air box (0.2 x 0.2 m); Az = 0 on the box.  With ``circuit`` a voltage source
+    (V volt) drives the coil through R_ext ohm; without it the coil is current-driven by ``I_coil`` amperes."""
+    m = B.new_model("2D", ["mf", "cir"] if circuit else ["mf"], step_kind)
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+    m.create("geom.rectangle", comp.child("geometry"), index=1, w=str(COIL_W), h=str(COIL_W), x=str(-COIL_W / 2),
+             y=str(-COIL_W / 2))
+    geo = build_geometry(m, display=False)
+    h = COIL_W / 2
+    coil = geo.select("domain", xmin=-h, xmax=h, ymin=-h, ymax=h)
+    air = [d for d in geo.select("domain") if d not in coil]
+    assert len(coil) == 1 and len(air) == 1
+    B.add_material(m, "Copper", domains=coil)
+    B.add_material(m, "Air", domains=air)
+    area = COIL_W * COIL_W
+    kw = {"type": coil_type, "N": str(N), "cross_section": f"{area}[m^2]"}
+    if I_coil is not None:
+        kw["I"] = f"{I_coil}[A]"
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", coil, **kw)
+    if circuit:
+        cir = comp.child("physics.cir")
+        if with_resistor:
+            m.create("cir.resistor", cir, R=f"{R_ext}[ohm]")
+        B.add_feature(m, cir, "cir.vsource", coil, V0=f"{V}[V]", phase="0")
+    if step_kind == "study.freq":
+        B.study_steps(m.studies()[0])[0].props["freqs"] = str(freq)
+    if size is not None:
+        comp.child("mesh").props["size"] = str(size)
+    return m, geo, coil, air
+
+
+def _run_case(m, elmer, prefix):
+    tmp = tempfile.mkdtemp(prefix=prefix)
+    folders = StudyRunner(m, m.studies()[0], tmp, elmer).run()
+    return folders[-1], tmp
+
+
+def test_unsupported_coil_types_are_refused():
+    """Foil windings (and any unknown type) used to be written as a half-formed Component or silently turned into a
+    stranded coil; they are refused until a verified path exists."""
+    for bad in ("foil winding", "invalid_type"):
+        m, geo, coil, _air = _series_circuit_model("stationary", circuit=False)
+        feat = next(n for n in m.component.child("physics.mf").children if n.kind == "mf.coil")
+        feat.props["type"] = bad
+        st = m.studies()[0]
+        with pytest.raises(ValueError, match="not supported"):
+            build_sif(m, st, B.study_steps(st)[0], geo, 1)
+
+
