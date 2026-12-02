@@ -27,7 +27,11 @@ def _run_corpus(outdir: Path, extra_args=None) -> dict:
     ]
     if extra_args:
         cmd.extend(extra_args)
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ)
+    if sys.platform != "darwin":
+        # macOS: Qt's offscreen platform has no OpenGL and the tool's first VTK render kills the process with SIGSEGV
+        # (macOS CI, exit -11), so there the tool runs on the native platform, as the app does
+        env["QT_QPA_PLATFORM"] = "offscreen"
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, env=env, timeout=180)
 
     index_file = outdir / "index.json"
