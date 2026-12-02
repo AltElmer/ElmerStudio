@@ -257,6 +257,34 @@ class Solution:
         self.moving = bool(self.meta.get("moving_mesh"))   # deforming electrodes: node coordinates per frame
         self._geom_frame = 0
         self._frame_nodes = None
+        self._cmatrix: np.ndarray | None = None
+
+    @property
+    def capacitance_matrix(self) -> np.ndarray | None:
+        """The capacitance matrix written by StatElecSolver, in the unit system of the model (Farads with the SI
+        permittivity of vacuum; the example normalises it to 1), when the run
+        included ``Calculate Capacitance Matrix = True`` (i.e. at least one
+        ``es.terminal`` boundary). Reads ``cmatrix.dat`` from the solution folder on
+        first access; None when no such file was written."""
+        if self._cmatrix is None:
+            path = os.path.join(self.folder, "cmatrix.dat")
+            if os.path.isfile(path):
+                try:
+                    self._cmatrix = np.loadtxt(path)
+                except (ValueError, OSError):   # malformed or unreadable matrix file
+                    pass                        # capacitance matrix unavailable for this run
+        return self._cmatrix
+
+    def capacitance_table(self):
+        """The capacitance matrix as (columns, rows) for a table: a "Body" column and one column per capacitance
+        body, one row per body (C[i][j] is the charge on body i at unit potential of body j).  None when the run
+        wrote no matrix."""
+        c = self.capacitance_matrix
+        if c is None:
+            return None
+        c = np.atleast_2d(np.asarray(c, float))
+        cols = ["Body"] + [f"Body {j + 1}" for j in range(c.shape[1])]
+        return cols, [[f"Body {i + 1}"] + [float(x) for x in row] for i, row in enumerate(c)]
 
     @property
     def catalog(self) -> list[tuple]:
