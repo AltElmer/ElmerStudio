@@ -275,6 +275,17 @@ class Solution:
                     pass                        # capacitance matrix unavailable for this run
         return self._cmatrix
 
+    def capacitance_table(self):
+        """The capacitance matrix as (columns, rows) for a table: a "Body" column and one column per capacitance
+        body, one row per body (C[i][j] is the charge on body i at unit potential of body j).  None when the run
+        wrote no matrix."""
+        c = self.capacitance_matrix
+        if c is None:
+            return None
+        c = np.atleast_2d(np.asarray(c, float))
+        cols = ["Body"] + [f"Body {j + 1}" for j in range(c.shape[1])]
+        return cols, [[f"Body {i + 1}"] + [float(x) for x in row] for i, row in enumerate(c)]
+
     @property
     def catalog(self) -> list[tuple]:
         """CATALOG plus this solution's own entries (species named per interface, from the SIF build)."""
