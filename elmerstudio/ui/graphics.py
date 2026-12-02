@@ -64,8 +64,6 @@ class GraphicsView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._ok = True
-        import os
-        offscreen = os.environ.get("QT_QPA_PLATFORM", "") == "offscreen"
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
@@ -79,25 +77,11 @@ class GraphicsView(QWidget):
         v.addWidget(self.toolbar)
         try:
             import pyvista as pv
+            from pyvistaqt import QtInteractor
             pv.global_theme.allow_empty_mesh = True
-            if offscreen:
-                # Use QtInteractor for interactive features (focus, picking) - works in offscreen Qt
-                from pyvistaqt import QtInteractor
-                self.plotter = QtInteractor(self, auto_update=False)
-                self.plotter.enable_anti_aliasing("ssaa") if hasattr(self.plotter, "enable_anti_aliasing") else None
-                if self.plotter.interactor is not None:
-                    v.addWidget(self.plotter.interactor, 1)
-                # Also create a base pyvista Plotter for reliable offscreen rendering (screenshots, animation)
-                pv.allow_new_attributes(True)
-                self._render_plotter = pv.Plotter(off_screen=True)
-            else:
-                # Use QtInteractor for interactive mode
-                from pyvistaqt import QtInteractor
-                self.plotter = QtInteractor(self, auto_update=False)
-                self.plotter.enable_anti_aliasing("ssaa") if hasattr(self.plotter, "enable_anti_aliasing") else None
-                if self.plotter.interactor is not None:
-                    v.addWidget(self.plotter.interactor, 1)
-                self._render_plotter = None
+            self.plotter = QtInteractor(self, auto_update=False)
+            self.plotter.enable_anti_aliasing("ssaa") if hasattr(self.plotter, "enable_anti_aliasing") else None
+            v.addWidget(self.plotter.interactor, 1)
         except Exception as exc:  # no usable OpenGL
             self._ok = False
             self.plotter = None
@@ -129,7 +113,7 @@ class GraphicsView(QWidget):
         self._scene = None              # the result scene shown, and its actors a click evaluates
         self._result_actors: dict = {}  # item index -> actor
         self._build_toolbar()
-        if self._ok and not offscreen:
+        if self._ok:
             self._setup_vtk()
             self._keys = _Keys(self)
             self.plotter.interactor.installEventFilter(self._keys)
@@ -725,9 +709,14 @@ class GraphicsView(QWidget):
             except Exception as exc:
                 self.status.emit(f"Annotation error: {exc}")
         if scene.title:
-            # Use pyvista's add_text for proper integration with QtInteractor
-            p.add_text(scene.title, position="upper_left", font_size=theme.plot_pt("plot_title"),
-                       color=_text_rgb, name="title")
+            import vtk
+            t = vtk.vtkTextActor()
+            t.SetInput(scene.title)
+            _font(t.GetTextProperty(), theme.plot_pt("plot_title"))
+            t.GetTextProperty().SetVerticalJustificationToTop()
+            t.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
+            t.SetPosition(0.008, 0.985)
+            p.add_actor(t, name="title")
         self.info.setText("")
         if bounds is not None:
             bb = (bounds[0], bounds[2], bounds[4], bounds[1], bounds[3], bounds[5])
@@ -1019,52 +1008,20 @@ class GraphicsView(QWidget):
             except Exception:
                 pass
 
-    def _sync_render_plotter(self):
-        """Synchronize the render plotter with the main plotter's scene for offscreen rendering."""
-        if not hasattr(self, '_render_plotter') or self._render_plotter is None:
-            return
-        # Clear the render plotter
-        self._render_plotter.clear()
-        # Copy actors from main plotter to render plotter
-        for name, actor_info in self._actors.items():
-            if isinstance(actor_info, tuple) and len(actor_info) >= 2:
-                mesh, kwargs = actor_info[0], actor_info[1]
-                self._render_plotter.add_mesh(mesh, **kwargs)
-        for idx, actor in self._result_actors.items():
-            mesh = actor.GetMapper().GetInput()
-            if mesh:
-                self._render_plotter.add_mesh(mesh)
-        # Copy camera position
-        self._render_plotter.camera_position = self.plotter.camera_position
-        # Copy background
-        bg = self.plotter.background_color
-        self._render_plotter.set_background(bg, top=bg)
-
     def snapshot(self, path, w=None, h=None):
         """Write an image in the export theme (white by default, whatever the working theme is), then go back."""
         if not self._ok:
-            raise RuntimeError("Graphics window not available (no OpenGL context)")
+            return
         size = (w, h) if w and h else None
         working = self.theme_name
         export = working if self.export_theme == "graphics" else self.export_theme
         if export != working:
             self.set_theme(export)
         try:
-            # Use dedicated render plotter for offscreen rendering, regular plotter for interactive
-            if hasattr(self, '_render_plotter') and self._render_plotter is not None:
-                # Offscreen mode: use base pyvista Plotter for reliable rendering
-                self._sync_render_plotter()
-                self._render_plotter.render()
-                self._render_plotter.screenshot(path, window_size=size)
-            else:
-                # Interactive mode: the window the user looks at renders the image; it must stay an on-screen
-                # window (SetOffScreenRendering(1) on it is not undone and leaves the viewport off screen)
-                self.plotter.screenshot(path, window_size=size)
+            self.plotter.screenshot(path, window_size=size)
         finally:
             if export != working:
                 self.set_theme(working)
-        if not os.path.exists(path):
-            raise RuntimeError(f"Screenshot failed to write file: {path}")
 
     def snapshot_dialog(self):
         fn, _ = QFileDialog.getSaveFileName(self, "Image Snapshot", "snapshot.png", "PNG image (*.png)")
