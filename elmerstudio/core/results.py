@@ -66,7 +66,7 @@ CATALOG = [
     ("mf.Hx", "magnetic field strength", 0, "Magnetic field, x component", "A/m", "scalar"),
     ("mf.Hy", "magnetic field strength", 1, "Magnetic field, y component", "A/m", "scalar"),
     # 0.5 B.H, from the two fields Elmer writes
-    ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H (smeared at material interfaces: integrate or take Max/Min over domains)", "J/m^3", "scalar"),
+    ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side)", "J/m^3", "scalar"),
     # Global scalar from SaveScalars (res: magnetic field energy); src is dummy (not in VTK arrays)
     ("mf.W_mag", "", None, "Magnetic field energy (global scalar; J/m in a planar 2D model)", "J", "scalar"),
     ("spf.u_vec", "velocity", "vec", "Velocity field", "m/s", "vector"),
@@ -583,6 +583,28 @@ class Solution:
             out.append(("z", "z-coordinate", "m", "scalar"))
         return out
 
+    def _wm_per_body(self, i: int, nodal):
+        """The nodal energy density 0.5 B.H from each body's own B and H.  Elmer's nodal B and H are averaged across
+        a material interface (nodal H in iron next to the interface comes out hundreds of times too high, and
+        0.5 B.H of the smeared pair goes negative).  Within a body 0.5 B.H = |B|^2 / (2 mu) of that body, so the
+        elemental fields of the body give a value that is non-negative and continuous inside it.  A node on an
+        interface belongs to two bodies and can carry one value only: it takes the larger, the energy density of
+        the side that stores the energy (a plot is drawn from nodal values); integrals over a body use
+        evaluate(..., side=body) and are not affected."""
+        out = np.array(nodal, dtype=float)
+        seen = np.zeros(len(out), bool)
+        for d in sorted(self.topo.bulk):
+            mask = self._node_mask("domain", [int(d)])
+            arr = self.arrays(i, side=int(d))
+            h, b = arr.get("magnetic field strength"), arr.get("magnetic flux density")
+            if mask is None or h is None or b is None or np.shape(h) != np.shape(b):
+                continue
+            w = 0.5 * np.sum(np.atleast_2d(h.T).T * np.atleast_2d(b.T).T, axis=1)
+            take = mask & (~seen | (w > out))
+            out[take] = w[take]
+            seen |= mask
+        return out
+
     def names(self, i: int, side: int | None = None) -> dict:
         arr = self.arrays(i, side)
         names: dict = {}
@@ -620,6 +642,8 @@ class Solution:
                 if b is None or np.shape(b) != np.shape(a):
                     continue
                 v = 0.5 * np.sum(np.atleast_2d(a.T).T * np.atleast_2d(b.T).T, axis=1)
+                if side is None and self.sides(i):
+                    v = self._wm_per_body(i, v)
             else:
                 if a.ndim < 2 or comp >= a.shape[1]:
                     continue

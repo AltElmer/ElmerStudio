@@ -32,7 +32,12 @@ from elmerstudio.core.study_runner import StudyRunner
 TOL_AGREE = 0.03   # side-resolved integral vs Elmer's scalar (observed 1.6 % on default + refined meshes)
 
 
+_SOLVED = {}
+
+
 def _solve():
+    if "sol" in _SOLVED:                 # read-only: the tests share the one run
+        return _SOLVED["sol"]
     import tempfile
     from elmerstudio.core.elmer import find_elmer
     inst = find_elmer()
@@ -40,7 +45,8 @@ def _solve():
     st = m.studies()[0]
     work = tempfile.mkdtemp(prefix="es_mf_energy_")
     folders = StudyRunner(m, st, work, inst).run()
-    return Solution(folders[-1])
+    _SOLVED["sol"] = Solution(folders[-1])
+    return _SOLVED["sol"]
 
 
 def _elmer_full(sol, i):
@@ -58,7 +64,7 @@ def test_mf_energy_evaluable(key, elmer):
     if key in ("magnetic_field_energy", "mf_w_mag"):
         assert float(v[0]) > 0.0      # global energy scalar
     else:
-        assert float(np.nanmax(v)) > 0.0    # energy density: positive where the field is. Not every node: at an iron surface Elmer's nodal H is smeared and 0.5 B.H of it goes negative
+        assert float(np.nanmax(v)) > 0.0    # energy density: positive where the field is
 
 
 def test_side_resolved_integral_matches_elmer(elmer):
@@ -111,3 +117,49 @@ def test_energy_scalar_is_the_work_of_the_coil(elmer):
     work = 0.5 * J0 * sol._integrate_values(sol.evaluate("Az", i), "domain", coil, revolved=True)
     assert work == pytest.approx(_elmer_full(sol, i), rel=0.03)
     assert work == pytest.approx(sol.evaluate("magnetic_field_energy", i)[0], rel=0.03)
+
+
+def _iron(sol, i):
+    """The iron core: the body with the largest per-body H-field jump is fixed by the model, so read it from there
+    (domain whose nodes lie in x <= 10 mm and |y| <= 30 mm)."""
+    P = sol.topo.nodes * sol.scale * 1e3                      # mm
+    for d in sorted(sol.topo.bulk):
+        nodes = np.unique(np.concatenate([np.asarray(c).ravel() for _gt, c in sol.topo.bulk[d]]))
+        if P[nodes, 0].max() <= 10 + 1e-6 and np.abs(P[nodes, 1]).max() <= 30 + 1e-6:
+            return d, nodes
+    raise AssertionError("no iron body")
+
+
+def test_plain_nodal_wm_is_non_negative_and_follows_the_body_material(elmer):
+    """Issue #12, nodal plot: 0.5 B.H of Elmer's smeared nodal B and H had 10 of 414 nodes negative (min -288,
+    max 594 J/m^3) on this model.  Per body, 0.5 B.H = |B|^2 / (2 mu) of that body: no node is negative, and at the
+    nodes that belong to the iron only the value is |B|^2 / (2 mu0 mur) with mur = 4000 and B the iron's own."""
+    sol = _solve()
+    i = sol.frame_index("last")
+    wm = sol.evaluate("mf_wm", i)
+    assert np.isfinite(wm).all()
+    assert wm.min() >= 0.0, f"{(wm < 0).sum()} of {wm.size} nodes negative, min {wm.min():.3g}"
+    d, iron_nodes = _iron(sol, i)
+    others = set()
+    for e, blocks in sol.topo.bulk.items():
+        if e != d:
+            others |= set(np.unique(np.concatenate([np.asarray(c).ravel() for _gt, c in blocks])).tolist())
+    only_iron = np.array([n for n in iron_nodes if n not in others])
+    assert only_iron.size > 20
+    B_iron = sol.evaluate("mf_normB", i, side=d)[only_iron]
+    mu0 = 4e-7 * math.pi
+    expected = B_iron ** 2 / (2 * mu0 * 4000.0)
+    assert expected.max() > 0.0
+    np.testing.assert_allclose(wm[only_iron], expected, rtol=1e-3, atol=1e-6 * expected.max())
+
+
+def test_nodal_wm_integral_by_body_is_unchanged(elmer):
+    """The per-body assembly is for the plain nodal field only: the integral over a body still uses that body's
+    own fields (sol.integrate), so the total stays Elmer's scalar and the plain nodal integral does not replace it."""
+    sol = _solve()
+    i = sol.frame_index("last")
+    side = sol.integrate("mf_wm", i, level="domain", revolved=True)
+    assert side == pytest.approx(_elmer_full(sol, i), rel=TOL_AGREE)
+    parts = [sol._integrate_values(sol.evaluate("mf_wm", i, side=d), "domain", [d], revolved=True)
+             for d in sorted(sol.topo.bulk)]
+    assert sum(parts) == pytest.approx(side, rel=1e-12)
