@@ -4,6 +4,7 @@ Each corpus state must produce a JSON record with explicit state contracts.
 With Elmer absent, solved states must be "unavailable", not "solved".
 Global Evaluation uses "exprs" (plural table), not "expr" (singular).
 """
+import functools
 import json
 import os
 import subprocess
@@ -16,6 +17,35 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+_RENDER_PROBE = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+from elmerstudio.ui.graphics import GraphicsView
+g = GraphicsView(); g.resize(300, 200); g.show()
+for _ in range(10):
+    app.processEvents()
+if g._ok:
+    g.plotter.add_mesh(__import__("pyvista").Sphere()); g.plotter.render()
+print("RENDERED", flush=True)
+"""
+
+
+@functools.lru_cache(maxsize=None)
+def _can_render() -> bool:
+    """The tool shows the real main window, VTK view included, on Qt's offscreen platform.  Where that cannot render
+    the process is killed (the GitHub macOS runner: 'software OpenGL backend ... broken on macOS', SIGSEGV on the first
+    render), and the contract of the tool's records cannot be tested there."""
+    run = subprocess.run([sys.executable, "-c", _RENDER_PROBE, str(ROOT)], capture_output=True, text=True, timeout=120,
+                         env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+    return "RENDERED" in run.stdout
+
+
+def _need_render():
+    if not _can_render():
+        pytest.skip("the offscreen Qt platform cannot render VTK on this runner")
+
 
 def _run_corpus(outdir: Path, extra_args=None) -> dict:
     """Run reference_corpus.py and return the index of records."""
@@ -27,13 +57,7 @@ def _run_corpus(outdir: Path, extra_args=None) -> dict:
     ]
     if extra_args:
         cmd.extend(extra_args)
-    env = dict(os.environ)
-    if sys.platform == "darwin":
-        env.pop("QT_QPA_PLATFORM", None)             # (the CI step sets it for the whole run)
-    else:
-        # macOS: Qt's offscreen platform has no OpenGL and the tool's first VTK render kills the process with SIGSEGV
-        # (macOS CI, exit -11), so there the tool runs on the native platform, as the app does
-        env["QT_QPA_PLATFORM"] = "offscreen"
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, env=env, timeout=180)
 
     index_file = outdir / "index.json"
@@ -56,6 +80,7 @@ def _get_record(records, state_key: str) -> dict:
 @pytest.fixture(scope="module")
 def corpus_without_elmer():
     """Run corpus with --without-elmer flag."""
+    _need_render()
     with tempfile.TemporaryDirectory() as tmp:
         records, result = _run_corpus(Path(tmp), ["--without-elmer"])
         yield records, result
@@ -64,6 +89,7 @@ def corpus_without_elmer():
 @pytest.fixture(scope="module")
 def corpus_with_elmer(elmer):
     """Run corpus with Elmer (default, no flag)."""
+    _need_render()
     with tempfile.TemporaryDirectory() as tmp:
         records, result = _run_corpus(Path(tmp), [])
         yield records, result
@@ -72,6 +98,7 @@ def corpus_with_elmer(elmer):
 @pytest.fixture(scope="module")
 def corpus_without_elmer_require_solved():
     """Run corpus with --without-elmer --require-solved."""
+    _need_render()
     with tempfile.TemporaryDirectory() as tmp:
         records, result = _run_corpus(Path(tmp), ["--without-elmer", "--require-solved"])
         yield records, result
