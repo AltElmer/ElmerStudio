@@ -12,7 +12,9 @@ concurrency:
 
 jobs:
   test:
-    name: Tests (${{ matrix.os }}, ${{ matrix.backend }})
+    # main's branch protection requires "Tests (ubuntu-24.04)", "Tests (windows-latest)" and "Tests (macos-latest)":
+    # keep those names; only the added OpenFOAM job carries a suffix
+    name: Tests (${{ matrix.os }}${{ matrix.backend == 'openfoam' && ', openfoam' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -35,7 +37,8 @@ jobs:
                                     # the GUI tests that need a rendered window, the MPI test, the snapshot test (no OpenGL)
           - os: macos-latest
             backend: engine
-            skip_budget: "197"      # the Windows list minus the snapshot test (that runs on macOS) plus the 7 reference-corpus contract\n                                    # tests, which skip here because VTK cannot render on the macOS runner (the tool is killed)
+            skip_budget: "197"      # the Windows list minus the snapshot test (that runs on macOS) plus the 7 reference-corpus contract
+                                    # tests, which skip here because VTK cannot render on the macOS runner (the tool is killed)
     env:
       PYTHONUNBUFFERED: "1"
       ELMERSTUDIO_SKIP_BUDGET: ${{ matrix.skip_budget }}
@@ -110,7 +113,7 @@ jobs:
         if: failure() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
-          name: failed-cases-linux
+          name: failed-cases-linux-${{ matrix.backend }}
           path: |
             /tmp/es_*/
             /tmp/elmerstudio_tests_*/
