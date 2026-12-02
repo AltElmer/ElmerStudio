@@ -33,6 +33,21 @@ Elmer Studio works out the unit of every expression from the units in brackets, 
 
 The value is still used, as its SI number (as in COMSOL). The field shows the message in orange under it, with the unit it deduced and the one it expected, and the node gets an orange triangle in the Model Builder. A plain number has no unit and is taken in the setting's unit. A unit belongs to the number or name in front of it: `+x/2[mm]+` is x divided by 2 mm.
 
+[#constants]
+== Physical Constants
+
+*Global Definitions › Physical Constants* sets the constants that Elmer reads from the *Constants* section of its input file. Right-click *Global Definitions* and choose *Physical Constants*; the node has one table with the columns _Name_, _Value_ and _Description_.
+
+[cols="2,1,3",options="header"]
+|===
+|Name |Value |Description
+|`+Permittivity of Vacuum+` |`+1+` |Normalised capacitance, C~ = C/ε~0~
+|===
+
+* The name is Elmer's keyword, spelled as Elmer spells it: `+Permittivity of Vacuum+`, `+Permeability of Vacuum+`, `+Stefan Boltzmann+`, `+Boltzmann Constant+` or `+Unit Charge+`. A row replaces the SI value Elmer Studio writes by default; a constant that has no row keeps its SI value.
+* The value is a number (`+1+`, `+2.5e-3+`), with or without Elmer's `+Real+` in front. It is not an expression: parameters and units are not evaluated here.
+* Changing a constant changes every quantity that is built on it. With `+Permittivity of Vacuum+` = 1, electric fields, fluxes, energies and the capacitance matrix of an electrostatics model come out divided by ε~0~, which is how the xref:tutorials:capacitance.adoc[capacitance tutorial] compares with a dimensionless closed form. Leave the node out, or the table empty, for SI results.
+* Disable the node to go back to the default constants without deleting the table.
 == Variables
 
 *Component 1 › Definitions › Variables* (menu:Home[Variables]) defines named expressions that may depend on space, time and the solution. For example:
