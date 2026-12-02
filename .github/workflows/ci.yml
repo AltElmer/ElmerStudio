@@ -12,14 +12,36 @@ concurrency:
 
 jobs:
   test:
-    name: Tests (${{ matrix.os }})
+    # main's branch protection requires "Tests (ubuntu-24.04)", "Tests (windows-latest)" and "Tests (macos-latest)":
+    # keep those names; only the added OpenFOAM job carries a suffix
+    name: Tests (${{ matrix.os }}${{ matrix.backend == 'openfoam' && ', openfoam' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-24.04
+            backend: elmer
+            elmer_version: "9.0"
+            skip_budget: "41"       # 29 OpenFOAM tests + 11 NASTRAN-95 tests (neither solver is installed here) + 1 test that
+                                    # only applies to a serial Elmer (the PPA's is an MPI build); counted from -rs on Kaggle's
+                                    # Linux/Elmer 26.2 and this job's own log. Raise it only with a new test of a missing solver.
+          - os: ubuntu-24.04
+            backend: openfoam
+            openfoam_version: "v2606"
+            skip_budget: "3"        # two tests that also need Elmer + test_stop_kills_the_openfoam_process (its process check
+                                    # is written for WSL); all three seen in this job's -rs list
+          - os: windows-latest      # no solver and no OpenGL driver here: every solver test skips by design
+            backend: engine
+            skip_budget: "191"      # = what the -rs list of the CI run shows: Elmer/ElmerGrid tests, 29 OpenFOAM, 11 NASTRAN-95,
+                                    # the GUI tests that need a rendered window, the MPI test, the snapshot test (no OpenGL)
+          - os: macos-latest
+            backend: engine
+            skip_budget: "197"      # the Windows list minus the snapshot test (that runs on macOS) plus the 7 reference-corpus contract
+                                    # tests, which skip here because VTK cannot render on the macOS runner (the tool is killed)
     env:
       PYTHONUNBUFFERED: "1"
+      ELMERSTUDIO_SKIP_BUDGET: ${{ matrix.skip_budget }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,7 +51,7 @@ jobs:
           cache: pip
 
       - name: Linux system libraries and Elmer (official CSC PPA)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.backend == 'elmer'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libgl1 libglu1-mesa libegl1 libgl1-mesa-dri \
@@ -41,13 +63,30 @@ jobs:
           sudo apt-get install -y elmerfem-csc
           (command -v ElmerSolver || command -v ElmerSolver_mpi) && ElmerGrid 2>&1 | head -n 3 || true
 
+      - name: Linux system libraries and OpenFOAM v2606
+        if: runner.os == 'Linux' && matrix.backend == 'openfoam'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1 libglu1-mesa libegl1 libgl1-mesa-dri \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 \
+            libxcb-xinerama0 libxcb-shape0 libxcb-randr0 libxcursor1 libxft2 libxinerama1 libfontconfig1 libdbus-1-3 \
+            gnupg2
+          # v2606 is the ESI (openfoam.com) release, installed into /usr/lib/openfoam/openfoamNNNN; the OpenFOAM
+          # Foundation repository (dl.openfoam.org) only carries openfoam11/12/13.
+          curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | sudo bash
+          sudo apt-get update
+          sudo apt-get install -y openfoam2606-default
+          set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
+          echo "WM_PROJECT_VERSION=$WM_PROJECT_VERSION"; command -v simpleFoam
+          echo "OPENFOAM_ROOT=/usr/lib/openfoam/openfoam2606" >> $GITHUB_ENV
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
 
       - name: Engine and solver tests (Linux, with Elmer)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.backend == 'elmer'
         env:
           ELMERSTUDIO_TEST_MPI_HOME: /usr      # the PPA's Elmer is an MPI build: one study also runs on 2 processes
         run: |
@@ -55,16 +94,14 @@ jobs:
           command -v mpiexec || echo "no mpiexec: the MPI test will fail with the reason"
           xvfb-run -a pytest tests -v -rs
 
-      - name: Keep failed solver cases (SIF, mesh, solver.log)
-        if: failure() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: failed-cases-linux
-          path: |
-            /tmp/es_*/
-            /tmp/elmerstudio_tests_*/
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: Engine and solver tests (Linux, with OpenFOAM)
+        if: runner.os == 'Linux' && matrix.backend == 'openfoam'
+        env:
+          OPENFOAM_ROOT: /usr/lib/openfoam/openfoam2606
+        run: |
+          set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
+          command -v simpleFoam
+          xvfb-run -a pytest tests/test_openfoam.py tests/test_gui_openfoam.py tests/test_foam_qualification.py -v -rs
 
       - name: Engine tests (no Elmer on this runner; solver tests skip)
         if: runner.os != 'Linux'
@@ -72,8 +109,19 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: pytest tests -v -rs
 
-      - name: GUI smoke test (drives the main window; Linux, software OpenGL)
-        if: runner.os == 'Linux'
+      - name: Keep failed solver cases (SIF, mesh, solver.log)
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-cases-linux-${{ matrix.backend }}
+          path: |
+            /tmp/es_*/
+            /tmp/elmerstudio_tests_*/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: GUI smoke test (drives the main window and solves with Elmer; Linux, software OpenGL)
+        if: runner.os == 'Linux' && matrix.backend == 'elmer'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           QT_QPA_PLATFORM: xcb

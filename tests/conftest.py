@@ -48,6 +48,57 @@ def elmer():
     return inst
 
 
+# Skip budget tracking.  A skipped test is not a passed test: CI sets ELMERSTUDIO_SKIP_BUDGET per job and the session
+# fails when more tests were skipped than that ("off" disables it; a missing solver would otherwise turn the whole suite into skips).
+_skip_budget_count = 0
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "skip_budget_exempt: a skip that is expected on this platform; not counted "
+                                       "against ELMERSTUDIO_SKIP_BUDGET")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    outcome.get_result().item = item
+
+
+def pytest_runtest_logreport(report):
+    """Count skips raised while a test is set up or run (pytest.skip, skipif, a skipping fixture)."""
+    global _skip_budget_count
+    if report.skipped and not hasattr(report, "wasxfail"):          # an xfail is reported as "skipped" too: not a skip
+        item = getattr(report, "item", None)
+        if item is None or not any(m.name == "skip_budget_exempt" for m in item.own_markers):
+            _skip_budget_count += 1
+
+
+def pytest_collectreport(report):
+    """A module skipped at import (pytest.importorskip / pytest.skip(allow_module_level=True)) never reaches
+    pytest_runtest_logreport: count it here, once per module, or a missing dependency drops tests silently."""
+    global _skip_budget_count
+    if report.skipped:
+        _skip_budget_count += 1
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Enforce the skip budget: fail if more tests were skipped than ELMERSTUDIO_SKIP_BUDGET allows (default 5).
+
+    Tests marked with @pytest.mark.skip_budget_exempt are not counted.
+    """
+    global _skip_budget_count
+    count, _skip_budget_count = _skip_budget_count, 0          # reset for a following session in the same process
+    if exitstatus != 0:
+        return  # already failed, don't mask the real failure
+    raw = os.environ.get("ELMERSTUDIO_SKIP_BUDGET", "5").strip().lower()
+    if raw == "off":                      # a runner that has no solver at all: skipping is the design, not a loss
+        return
+    budget = int(raw)
+    if count > budget:
+        print(f"SKIP BUDGET EXCEEDED: {count} skipped (budget: {budget})")
+        session.exitstatus = 1
+
+
 @pytest.fixture(scope="session")
 def nastran():
     from elmerstudio.core.backends.nastran.install import find_nastran
