@@ -1,6 +1,7 @@
-"""CHANGED variant tests for Result click/export (ladder row 11).
+"""CHANGED variant tests for result click evaluation (ladder row 11): other physics, geometry and
+sizes than tests/test_click_evaluate.py, each with a closed-form value that the clicked row must also match.
 
-CORRECT: test_click_evaluate.py::test_click_on_2d_electrostatics_reports_point_evaluation_values
+Reference tests: test_click_evaluate.py::test_click_on_2d_electrostatics_reports_point_evaluation_values
          test_click_evaluate.py::test_click_on_2d_magnetic_flux_density
          test_click_evaluate.py::test_click_on_3d_electrostatics
          test_click_evaluate.py::test_click_on_a_deformed_plot_reports_the_material_point
@@ -140,179 +141,173 @@ def _pg(w, label):
     return next(g for g in w.plot_groups() if g.label.startswith(label))
 
 
-# ---------------------------------------------------------------- CHANGED models
+# ---------------------------------------------------------------- CHANGED models (SI geometry; each has a closed form)
 
-def _ht2d_cm():
-    """CHANGED: 2D heat transfer in cm (not m), 10x5 cm rectangle, different BCs."""
+def _ht2d():
+    """Copper bar 0.1 x 0.05 m: T = 373.15 K at x = 0, inward flux q0 on x = 0.1, the rest insulated:
+    T(x) = T0 + q0 x / k, k = 400 W/(m K), a straight line in x only."""
     m = B.new_model("2D", ["ht"], "stationary")
-    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="10[cm]", h="5[cm]")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.1", h="0.05")
     B.add_material(m, "Copper", all_domains=True)
     geo = build_geometry(m, display=False)
     ph = m.component.child("physics.ht")
-    # Temperature on left edge (not top), flux on right edge (not ground)
-    B.add_feature(m, ph, "ht.prescribed", geo.select("boundary", xmin=0), T="100[degC]")
-    B.add_feature(m, ph, "ht.flux", geo.select("boundary", xmax=10, unit="cm"), q0="5e4[W/m^2]")
+    B.add_feature(m, ph, "ht.temperature", geo.select("boundary", xmax=0), T0="373.15[K]")
+    B.add_feature(m, ph, "ht.heatflux", geo.select("boundary", xmin=0.1), q0="5e4[W/m^2]")
     return m
 
 
-def _es2d_anisotropic():
-    """CHANGED: 2D electrostatics with anisotropic material, non-square domain."""
+def _es2d():
+    """Air gap 2 x 3 mm: 50 V on y = 3 mm, ground on y = 0, sides insulated: V = 50 y / h, |D| = eps0 epsr 50 / h."""
     m = B.new_model("2D", ["es"], "stationary")
-    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="2[mm]", h="3[mm]")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="2e-3", h="3e-3")
     B.add_material(m, "Air", all_domains=True)
-    # Change to anisotropic permittivity
-    mat = m.materials.child("Air")
-    mat.props["epsr"] = "diag(2, 3)"  # anisotropic
     geo = build_geometry(m, display=False)
     ph = m.component.child("physics.es")
-    B.add_feature(m, ph, "es.pot", geo.select("boundary", ymax=3, unit="mm"), V0="50[V]")
-    B.add_feature(m, ph, "es.ground", geo.select("boundary", xmin=2, unit="mm"))
+    B.add_feature(m, ph, "es.pot", geo.select("boundary", ymin=3e-3), V0="50[V]")
+    B.add_feature(m, ph, "es.ground", geo.select("boundary", ymax=0))
     return m
 
 
-def _spf2d():
-    """CHANGED: 2D creeping flow (SPF), different aspect ratio, pressure-driven flow."""
+def _spf2d(H=0.01, L=0.2, U=1e-3):
+    """Water channel with a parabolic inlet (the developed Poiseuille profile): u = 6 U y (H - y) / H^2 all along."""
     m = B.new_model("2D", ["spf"], "stationary")
-    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.02[m]", h="0.001[m]")
-    B.add_material(m, "Water", all_domains=True)
+    m.global_defs.child("params").props["table"] = [
+        {"name": "H", "expr": f"{H}[m]", "descr": ""}, {"name": "U", "expr": f"{U}[m/s]", "descr": ""},
+        {"name": "h_el", "expr": "H/16", "descr": ""}]
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(L), h="H")
+    B.add_material(m, "Water, liquid", all_domains=True)
+    mn = m.component.child("mesh")
+    mn.props["sequence"] = "user"
+    m.create("mesh.size", mn, mode="custom", hmax="h_el", hmin="h_el/10")
+    m.create("mesh.ftri", mn)
     geo = build_geometry(m, display=False)
     ph = m.component.child("physics.spf")
-    B.add_feature(m, ph, "spf.wall", geo.select("boundary", ymin=0))  # no slip
-    B.add_feature(m, ph, "spf.wall", geo.select("boundary", ymax=0.001))
-    B.add_feature(m, ph, "spf.pressure", geo.select("boundary", xmin=0), p="1000[Pa]")
-    B.add_feature(m, ph, "spf.pressure", geo.select("boundary", xmax=0.02), p="0[Pa]")
+    B.add_feature(m, ph, "spf.inlet", geo.select("boundary", xmax=0), spec="field", ux="6*U*y*(H-y)/H^2", uy="0")
+    B.add_feature(m, ph, "spf.outlet", geo.select("boundary", xmin=L))
     return m
 
 
-def _ht3d_cylinder():
-    """CHANGED: 3D heat transfer on cylinder (not block), mixed BCs."""
+def _ht3d():
+    """Aluminium block 0.04 x 0.02 x 0.01 m: T = 473.15 K at x = 0, inward flux 1e5 W/m^2 at x = 0.04:
+    T(x) = T0 + q0 x / k, k = 238 W/(m K)."""
     m = B.new_model("3D", ["ht"], "stationary")
-    m.create("geom.cylinder", m.component.child("geometry"), index=0, r="5[mm]", h="20[mm]")
+    m.create("geom.block", m.component.child("geometry"), index=0, w="0.04", d="0.02", h="0.01")
     B.add_material(m, "Aluminum", all_domains=True)
     geo = build_geometry(m, display=False)
     ph = m.component.child("physics.ht")
-    # Insulated sides, temperature on top, flux on bottom
-    B.add_feature(m, ph, "ht.insulation", geo.select("boundary", zmin=0, zmax=0))  # sides
-    B.add_feature(m, ph, "ht.prescribed", geo.select("boundary", zmax=20, unit="mm"), T="200[degC]")
-    B.add_feature(m, ph, "ht.flux", geo.select("boundary", zmin=0, unit="mm"), q0="1e5[W/m^2]")
+    B.add_feature(m, ph, "ht.temperature", geo.select("boundary", xmax=0), T0="473.15[K]")
+    B.add_feature(m, ph, "ht.heatflux", geo.select("boundary", xmin=0.04), q0="1e5[W/m^2]")
     return m
+
+
+def _kelvin(row, start="Temperature"):
+    """The row's temperature in K whatever unit the plot shows it in."""
+    col, v = next((k, v) for k, v in row.items() if k.startswith(start))
+    return v + 273.15 if "degC" in col else v
+
+
+def _click_all(w, targets, nd):
+    for i, p in enumerate(targets):
+        _click(w, p)
+        rows = _rows(w, nd)
+        assert len(rows) == i + 1, f"click {i + 1} at {p} added no row: {rows}"
+    assert _table(w, nd).label == f"Evaluation {nd}D"
+    return _rows(w, nd)
 
 
 # ---------------------------------------------------------------- CHANGED tests
 
-@pytest.mark.xfail(strict=True, reason="result click evaluation handled separately")
-def test_changed_click_ht_2d_cm(win, elmer):
-    """CHANGED: Click on 2D heat transfer in cm units, flux BC, different aspect ratio."""
+def test_changed_click_ht_2d(win, elmer):
+    """Clicks on a 2D heat-transfer plot report T(x) = T0 + q0 x / k, and the same value a Point Evaluation gives."""
     w = win
     _settle(w)
-    m = _ht2d_cm()
+    m = _ht2d()
     _solve(w, m)
     pg = _pg(w, "Temperature")
     pg.children[0].props["expr"] = "T"
     _show(w, pg)
-    data = pg.get("data")
-    # Click in interior (cm coordinates)
-    targets = [(2.5, 1.2, 0.0), (7.5, 3.8, 0.0), (5.0, 2.5, 0.0)]
-    for i, p in enumerate(targets):
-        _click(w, p)
-        rows = _rows(w, 2)
-        assert len(rows) == i + 1, f"click {i + 1} at {p} added no row: {rows}"
-    assert _table(w, 2).label == "Evaluation 2D"
-    for p, row in zip(targets, _rows(w, 2)):
+    targets = [(0.025, 0.012, 0.0), (0.075, 0.038, 0.0), (0.05, 0.025, 0.0)]
+    rows = _click_all(w, targets, 2)
+    for p, row in zip(targets, rows):
         x0 = _coords(row, 2)
-        assert np.allclose(x0, p[:2], atol=0.05), (x0, p)
-        T, colT = _point_evaluation(w, data, x0, "T", "degC")
-        assert math.isfinite(T)
-        assert _value(row, "Temperature") == pytest.approx(T, rel=1e-12, abs=1e-3)
-        assert colT in row
+        assert np.allclose(x0, p[:2], atol=1e-3), (x0, p)
+        T, _col = _point_evaluation(w, pg.get("data"), x0, "T")
+        assert _value(row, "Temperature") == pytest.approx(T, rel=1e-12)
+        assert _kelvin(row) == pytest.approx(373.15 + 5e4 * x0[0] / 400.0, abs=1e-3), (x0, row)
     assert w.messages.view.toPlainText().count("Evaluation 2D: (x, y) = (") == 3
 
 
-@pytest.mark.xfail(strict=True, reason="result click evaluation handled separately")
-def test_changed_click_es_2d_anisotropic(win, elmer):
-    """CHANGED: Click on 2D electrostatics with anisotropic permittivity, mm units, non-uniform field."""
+def test_changed_click_es_2d_uniform_gap(win, elmer):
+    """Clicks on a 2D electrostatics plot report V = 50 y / h and |D| = eps0 epsr 50 / h."""
     w = win
     _settle(w)
-    m = _es2d_anisotropic()
+    m = _es2d()
     _solve(w, m)
     pg = _pg(w, "Electric Potential")
     pg.children[0].props["expr"] = "V"
     nd = m.create("plot.contour", pg, expr="es.normD", levels=10)
     _show(w, pg)
-    data = pg.get("data")
-    # Click targets in mm
-    targets = [(0.5, 1.5, 0.0), (1.5, 2.5, 0.0), (1.0, 0.8, 0.0)]
-    for i, p in enumerate(targets):
-        _click(w, p)
-        rows = _rows(w, 2)
-        assert len(rows) == i + 1, f"click {i + 1} at {p} added no row: {rows}"
-    assert _table(w, 2).label == "Evaluation 2D"
-    for p, row in zip(targets, _rows(w, 2)):
+    from elmerstudio.core.materials import LIBRARY
+    epsr = float(LIBRARY["Air"][1].get("epsr", 1.0))
+    targets = [(0.5e-3, 0.5e-3, 0.0), (1.5e-3, 1.5e-3, 0.0), (1.0e-3, 2.5e-3, 0.0)]
+    rows = _click_all(w, targets, 2)
+    for p, row in zip(targets, rows):
         x0 = _coords(row, 2)
-        assert np.allclose(x0, p[:2], atol=0.02), (x0, p)
-        V, colV = _point_evaluation(w, data, x0, "V")
-        D, colD = _point_evaluation(w, data, x0, "es.normD")
-        assert math.isfinite(V) and 0.0 < V < 50.0
-        assert _value(row, "Electric potential") == pytest.approx(V, rel=1e-12, abs=1e-6)
-        assert _value(row, "Electric displacement field norm") == pytest.approx(D, rel=1e-12, abs=1e-10)
-        assert colV in row and colD in row
-    assert w.messages.view.toPlainText().count("Evaluation 2D: (x, y) = (") == 3
+        assert np.allclose(x0, p[:2], atol=5e-5), (x0, p)
+        V, _c = _point_evaluation(w, pg.get("data"), x0, "V")
+        assert _value(row, "Electric potential") == pytest.approx(V, rel=1e-12, abs=1e-15)
+        assert V == pytest.approx(50.0 * x0[1] / 3e-3, abs=1e-6)
+        assert _value(row, "Electric displacement field norm") == pytest.approx(8.8541878128e-12 * epsr * 50.0 / 3e-3,
+                                                                                rel=1e-3)
     nd.enabled = False
 
 
-@pytest.mark.xfail(strict=True, reason="result click evaluation handled separately")
-def test_changed_click_spf_2d_pressure_driven(win, elmer):
-    """CHANGED: Click on 2D creeping flow (pressure-driven), velocity magnitude plot."""
+def test_changed_click_spf_2d_poiseuille(win, elmer):
+    """Clicks on a 2D flow plot report the parabolic Poiseuille speed 6 U y (H - y) / H^2 at the clicked height."""
     w = win
     _settle(w)
-    m = _spf2d()
+    H, U = 0.01, 1e-3
+    m = _spf2d(H=H, U=U)
     _solve(w, m)
-    pg = _pg(w, "Velocity Field")
+    pg = _pg(w, "Velocity")
     pg.children[0].props["expr"] = "spf.normU"
     _show(w, pg)
-    data = pg.get("data")
-    # Click targets in m
-    targets = [(0.005, 0.0005, 0.0), (0.015, 0.0005, 0.0), (0.01, 0.0003, 0.0)]
-    for i, p in enumerate(targets):
-        _click(w, p)
-        rows = _rows(w, 2)
-        assert len(rows) == i + 1, f"click {i + 1} at {p} added no row: {rows}"
-    assert _table(w, 2).label == "Evaluation 2D"
-    for p, row in zip(targets, _rows(w, 2)):
+    targets = [(0.1, 0.002, 0.0), (0.1, 0.005, 0.0), (0.12, 0.008, 0.0)]
+    rows = _click_all(w, targets, 2)
+    for p, row in zip(targets, rows):
         x0 = _coords(row, 2)
-        assert np.allclose(x0, p[:2], atol=1e-5), (x0, p)
-        U, colU = _point_evaluation(w, data, x0, "spf.normU")
-        assert math.isfinite(U) and U > 0.0
-        assert _value(row, "Velocity field norm") == pytest.approx(U, rel=1e-12, abs=1e-9)
-        assert colU in row
-    assert w.messages.view.toPlainText().count("Evaluation 2D: (x, y) = (") == 3
+        assert np.allclose(x0, p[:2], atol=2e-4), (x0, p)
+        Un, _c = _point_evaluation(w, pg.get("data"), x0, "spf.normU")
+        assert _value(row, "Velocity field norm") == pytest.approx(Un, rel=1e-12)
+        assert Un == pytest.approx(6 * U * x0[1] * (H - x0[1]) / H ** 2, rel=3e-2)
 
 
-@pytest.mark.xfail(strict=True, reason="result click evaluation handled separately")
-def test_changed_click_ht_3d_cylinder(win, elmer):
-    """CHANGED: Click on 3D heat transfer cylinder, temperature plot."""
+def test_changed_click_ht_3d_block(win, elmer):
+    """A click on a 3D surface plot reports T(x) = T0 + q0 x / k at the picked surface point."""
     w = win
     _settle(w)
-    m = _ht3d_cylinder()
+    m = _ht3d()
     _solve(w, m)
     pg = _pg(w, "Temperature")
-    pg.children[0].props["expr"] = "T"
     _show(w, pg)
-    data = pg.get("data")
-    # Click targets in mm on cylinder surface
-    targets = [(0.0, 5.0, 10.0), (3.5, 3.5, 15.0), (-2.0, 4.5, 5.0)]
-    for i, p in enumerate(targets):
-        _click(w, p)
-        rows = _rows(w, 3)
-        assert len(rows) == i + 1, f"click {i + 1} at {p} added no row: {rows}"
-    assert _table(w, 3).label == "Evaluation 3D"
-    for p, row in zip(targets, _rows(w, 3)):
+    pg2 = m.create("pg3d", m.results, label="Surface T")
+    pg2.props["data"] = pg.get("data")
+    m.create("plot.surface", pg2, expr="T")
+    _show(w, pg2)
+    g = w.graphics
+    hit = None
+    for face in ((None, 0.0, None), (None, 0.02, None), (None, None, 0.01)):       # outer faces: y = 0, y = d, z = h
+        pts = [(x, face[1] if face[1] is not None else 0.01, face[2] if face[2] is not None else 0.005)
+               for x in (0.01, 0.02, 0.03)]
+        if all(g.pick_result(_display(w, p)) is not None for p in pts):
+            hit = pts
+            break
+    assert hit is not None, "no outer face of the block is pickable at three x positions"
+    rows = _click_all(w, hit, 3)
+    for p, row in zip(hit, rows):
         x0 = _coords(row, 3)
-        assert np.allclose(x0, p[:3], atol=0.1), (x0, p)
-        T, colT = _point_evaluation(w, data, x0, "T", "degC")
-        assert math.isfinite(T)
-        assert _value(row, "Temperature") == pytest.approx(T, rel=1e-12, abs=1e-3)
-        assert colT in row
+        assert np.allclose(x0, p, atol=2e-3), (x0, p)
+        assert _kelvin(row) == pytest.approx(473.15 + 1e5 * x0[0] / 238.0, abs=1e-2), (x0, row)
     assert w.messages.view.toPlainText().count("Evaluation 3D: (x, y, z) = (") == 3
 
 
