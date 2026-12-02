@@ -33,6 +33,7 @@ With the OpenFOAM study selected, menu:Study[Show OpenFOAM Input Files] lists th
 |2D geometry |Rectangles and unions of axis-aligned rectangles; one cell thick in z with `empty` front and back
 |3D geometry |Blocks and unions of axis-aligned blocks
 |Parametric sweeps |One OpenFOAM case per parameter value
+|Number of MPI processes (study setting) |decomposePar, mpirun -np N <solver> -parallel, econstructPar; the same setting Elmer uses
 |===
 
 === Feature mapping
@@ -55,6 +56,24 @@ OpenFOAM's incompressible solvers work with the *kinematic* pressure p/ρ and th
 |===
 
 The Outlet and the pressure Inlet set the pressure on the boundary and a zero normal gradient of the velocity. Studio's (and COMSOL's) outlet condition is a traction condition, [−p**I** + **K**]**n** = −p~0~**n**. The two agree where the flow crosses the boundary parallel, as in a fully developed outflow, and differ by the viscous normal stress elsewhere.
+
+[#Turbulence]
+=== Turbulence
+
+The Laminar Flow interface has a *Turbulence model* setting: laminar (default), RANS k-epsilon or RANS k-omega SST. Only OpenFOAM solves it; Elmer solves the flow as laminar and says so. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
+
+[cols="2,2,2,2",options="header"]
+|===
+|Boundary |k |psilon / omega |
+ut
+|Wall |kqRWallFunction |psilonWallFunction / omegaWallFunction |
+utkWallFunction
+|Inlet |ixedValue from I and U |ixedValue from k and L |calculated
+|Outlet, pressure inlet |inletOutlet |inletOutlet |calculated
+|Symmetry |`symmetryPlane` |`symmetryPlane` |`symmetryPlane`
+|===
+
+Wall functions need the first cell centre at 30 < y+ < 300; check it with OpenFOAM's yPlus function on the case in oam/. A 2D channel at Re_τ ≈ 1000 reproduces Dean's friction coefficient within 15 % (the test suite checks it).
 
 [cols="2,3",options="header"]
 |===
@@ -122,4 +141,4 @@ Each of these stops *Compute* before any file is written, with the reason:
 
 == Out of scope
 
-Unstructured meshes (`gmshToFoam`, `snappyHexMesh`), turbulence models, multiphase flow, conjugate heat transfer between regions, and parallel decomposition. Use Elmer for these, or run the exported case by hand.
+Unstructured meshes (`gmshToFoam`, `snappyHexMesh`), multiphase flow, conjugate heat transfer between regions, and RANS models other than k-epsilon and k-omega SST. Use Elmer for these, or run the exported case by hand.
