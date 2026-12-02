@@ -245,7 +245,7 @@ def test_changed_click_es_2d_uniform_gap(win, elmer):
     _solve(w, m)
     pg = _pg(w, "Electric Potential")
     pg.children[0].props["expr"] = "V"
-    nd = m.create("plot.contour", pg, expr="es.normD", levels=10)
+    nd = m.create("plot.surface", pg, expr="es.normD")      # (a contour of this uniform field draws nothing to click)
     _show(w, pg)
     from elmerstudio.core.materials import LIBRARY
     epsr = float(LIBRARY["Air"][1].get("epsr", 1.0))
@@ -269,8 +269,10 @@ def test_changed_click_spf_2d_poiseuille(win, elmer):
     H, U = 0.01, 1e-3
     m = _spf2d(H=H, U=U)
     _solve(w, m)
-    pg = _pg(w, "Velocity")
-    pg.children[0].props["expr"] = "spf.normU"
+    data = _pg(w, "Velocity").get("data")
+    pg = m.create("pg2d", m.results, label="Speed")
+    pg.props["data"] = data
+    m.create("plot.surface", pg, expr="spf.normU")
     _show(w, pg)
     targets = [(0.1, 0.002, 0.0), (0.1, 0.005, 0.0), (0.12, 0.008, 0.0)]
     rows = _click_all(w, targets, 2)

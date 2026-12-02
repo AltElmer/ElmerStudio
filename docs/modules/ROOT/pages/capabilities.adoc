@@ -454,8 +454,8 @@ Workflow rows with changed-variant and wrong-control tests. A test marked xfail 
   * `test_asset_integrity_changed.py::test_asset_integrity_changed_geometry`
 * **Save, reopen and recovery**
   * `test_recovery_changed.py::test_a_crashed_session_of_another_model_is_recovered`
-* **Click evaluation (all four changed variants are xfail today)**
-  * `test_click_evaluate_changed.py::test_changed_click_ht_2d_cm` (xfail: not evidence)
-  * `test_click_evaluate_changed.py::test_changed_click_es_2d_anisotropic` (xfail: not evidence)
-  * `test_click_evaluate_changed.py::test_changed_click_spf_2d_pressure_driven` (xfail: not evidence)
-  * `test_click_evaluate_changed.py::test_changed_click_ht_3d_cylinder` (xfail: not evidence)
+* **Click evaluation on a plot**
+  * `test_click_evaluate_changed.py::test_changed_click_ht_2d`
+  * `test_click_evaluate_changed.py::test_changed_click_es_2d_uniform_gap`
+  * `test_click_evaluate_changed.py::test_changed_click_spf_2d_poiseuille`
+  * `test_click_evaluate_changed.py::test_changed_click_ht_3d_block`

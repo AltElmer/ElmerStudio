@@ -94,8 +94,11 @@ def validate(cap: dict[str, Any], tests_dir: Path = TESTS_DIR) -> list[str]:
                                 f"generation backs it")
     for row in cap.get("qualification_ladder", []):
         for ev in row.get("tests", []):
-            if not resolve(ev, index)[0]:
+            exists, xfail, _fn = resolve(ev, index)
+            if not exists:
                 problems.append(f"qualification_ladder {row['row']}: test {ev!r} does not exist in tests/")
+            elif xfail:
+                problems.append(f"qualification_ladder {row['row']}: test {ev!r} is marked xfail (not evidence)")
     return problems
 
 

@@ -145,8 +145,9 @@ def main(argv=None):
             required_ok = True
             if w.geo is None:
                 required_ok = False
-            if state.get("computed") and args.selftest_compute and w.inst and w.model.studies():
-                # compute was requested but didn't converge
+            if args.selftest_compute and w.inst and w.model.studies():
+                # compute was requested: it must have run and produced frames (a compute that never started
+                # leaves state["computed"] empty and used to pass)
                 if compute_stage != "converged":
                     required_ok = False
             if args.selftest_ui:

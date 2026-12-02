@@ -275,7 +275,7 @@ qualification_ladder:
   - {row: transient_decay, name: "Transient decay with probes", tests: ["test_transient_decay.py::test_transient_decay_changed_variant", "test_transient_decay.py::test_transient_decay_wrong_time_origin"]}
   - {row: asset_integrity, name: "Imported CAD asset integrity (tampering is detected)", tests: ["test_asset_integrity_changed.py::test_asset_integrity_changed_geometry"]}
   - {row: recovery, name: "Save, reopen and recovery", tests: ["test_recovery_changed.py::test_a_crashed_session_of_another_model_is_recovered"]}
-  - {row: click_evaluate, name: "Click evaluation (all four changed variants are xfail today)", tests: ["test_click_evaluate_changed.py::test_changed_click_ht_2d_cm", "test_click_evaluate_changed.py::test_changed_click_es_2d_anisotropic", "test_click_evaluate_changed.py::test_changed_click_spf_2d_pressure_driven", "test_click_evaluate_changed.py::test_changed_click_ht_3d_cylinder"]}
+  - {row: click_evaluate, name: "Click evaluation on a plot", tests: ["test_click_evaluate_changed.py::test_changed_click_ht_2d", "test_click_evaluate_changed.py::test_changed_click_es_2d_uniform_gap", "test_click_evaluate_changed.py::test_changed_click_spf_2d_poiseuille", "test_click_evaluate_changed.py::test_changed_click_ht_3d_block"]}
 
 # Documentation summary. Counts of physics and backends are computed by tools/capability_ledger.py.
 summary:
@@ -284,3 +284,4 @@ summary:
     - "OpenFOAM v2606 (WSL)"
   last_updated: "2026-12-01"
   generated_by: "tools/capability_ledger.py"
+
