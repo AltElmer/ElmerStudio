@@ -836,7 +836,7 @@ def cut_points(ds, model, sdim, scale=1.0):
 
 def _xlabel_for(sol):
     return {"study.time": f"Time ({sol.meta.get('tunit', 's')})", "study.freq": "freq (Hz)",
-            "study.eigen": "eigfreq (Hz)"}.get(sol.kind, "Solution")
+            "study.eigen": "load factor" if sol.meta.get("analysis") == "buckling" else "eigfreq (Hz)"}.get(sol.kind, "Solution")
 
 
 def draw_1d(fig, pg: Node, model, get_solution, frame_sel, get_sweep=None, get_table=None):
@@ -1150,6 +1150,8 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
     kind = node.kind
     exprs = [r for r in (node.get("exprs") or []) if str(r.get("expr", "")).strip()]
     if kind == "eval.global" and not exprs:
+        if sol.kind == "study.eigen" and sol.meta.get("analysis") == "buckling":
+            return ["Mode", "Critical load factor"], [[i + 1, fr.value] for i, fr in enumerate(sol.frames)]
         if sol.kind == "study.eigen":
             cols = ["Mode", "Eigenfrequency (Hz)", "Angular frequency (rad/s)"]
             rows = [[i + 1, fr.value, 2 * math.pi * fr.value] for i, fr in enumerate(sol.frames)]
@@ -1164,7 +1166,7 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
     npt = len(points) if kind == "eval.point" else 1
     # rows: (leading cells, solution, frame index)
     head = {"study.time": f"Time ({sol.meta.get('tunit', 's')})", "study.freq": "freq (Hz)",
-            "study.eigen": "eigfreq (Hz)"}.get(sol.kind)
+            "study.eigen": "load factor" if sol.meta.get("analysis") == "buckling" else "eigfreq (Hz)"}.get(sol.kind)
     entries = []
     if sweep and node.get("solnum", "last") == "all":
         fac = units.unit_info(sweep_unit)[0] if sweep_unit else 1.0

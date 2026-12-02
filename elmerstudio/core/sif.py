@@ -612,6 +612,28 @@ def _check_solvers(solvers, phys_domains):
         by_proc.setdefault(proc, []).append(s.physics)
 
 
+PRESTRESS_LOADS = ("solid.bload", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.prestress")
+
+
+def _prestress_keywords(s, analysis: str, ctx):
+    """Solid Mechanics, prestressed eigenfrequency or linear buckling.  Elmer's StressSolve does two passes: a static
+    solve with the loads of the model, then an eigenvalue solve in which the geometric stiffness of the stress found
+    by the first pass is added to the stiffness (Geometric Stiffness: frequencies of the stressed structure) or
+    stands in place of the mass (Stability Analysis: eigenvalues are the load factors that buckle it)."""
+    kw = s.keywords
+    kw["Geometric Stiffness" if analysis == "prestress" else "Stability Analysis"] = True
+    kw["Eigen System Select"] = "Smallest Magnitude"
+    def drives_stress(f):
+        if f.kind != "solid.disp":      # a prescribed displacement stresses the structure only when it is not zero
+            return f.kind in PRESTRESS_LOADS
+        return any(f.get(f"on{c}", False) and str(f.get(f"u{c}", "0")).strip() not in ("", "0", "0.0") for c in "xyz")
+
+    loaded = [f for f in s.physics.children if f.enabled and drives_stress(f)]
+    if not loaded:
+        ctx.warnings.append(f"{s.physics.label}: no load or prescribed displacement, so the static pass leaves no stress "
+                            "and the geometric stiffness is zero (the result equals the plain eigenfrequencies)")
+
+
 def _parallel_solvers(solvers, ctx, nproc):
     """Settings that work on MPI processes.  Elmer's parallel direct solve is MUMPS only: a UMFPACK or banded
     solve is switched to MUMPS, which many builds lack (the run then stops), so they become BiCGStab with ILU(0).
@@ -790,6 +812,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             var_domains[nm] = sorted(int(d) for d in phys_domains[s.physics.tag])
     meta["var_domains"] = var_domains
     meta["pairs"] = meta_pairs
+    analysis = str(step.get("analysis", "modal") or "modal") if eigen else "modal"
+    meta["analysis"] = analysis
     if eigen:
         neig = int(step.get("neig", 6))
         meta["neig"] = neig
@@ -807,6 +831,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 for k in [k for k in s.keywords if k.startswith("Linear System Iterative") or k.startswith("Linear System Precond")]:
                     del s.keywords[k]
                 s.keywords["Calculate Stresses"] = False
+                if analysis != "modal":
+                    _prestress_keywords(s, analysis, ctx)
     if nproc > 1:
         _parallel_solvers(solvers, ctx, nproc)
 

@@ -2143,7 +2143,7 @@ class MainWindow(QMainWindow):
         sol = self.solution_of(self._dataset_for(node))
         if sol is None:
             return ""
-        return {"study.time": "Time (" + sol.meta.get("tunit", "s") + "):", "study.eigen": "Eigenfrequency (Hz):",
+        return {"study.time": "Time (" + sol.meta.get("tunit", "s") + "):", "study.eigen": "Load factor:" if sol.meta.get("analysis") == "buckling" else "Eigenfrequency (Hz):",
                 "study.freq": "Parameter value (freq (Hz)):"}.get(sol.kind, "")
 
     def result_variables(self, node, vector=False):

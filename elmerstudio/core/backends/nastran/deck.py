@@ -92,6 +92,8 @@ def _check(model: Model, study: Node):
             _fail(f"{step.label} is not a Stationary or Eigenfrequency step, the only study steps mapped to NASTRAN-95.")
         if str(step.get("initsol", "") or ""):
             _fail(f"{step.label} takes its initial values from another study's solution.")
+        if step.kind == "study.eigen" and str(step.get("analysis", "modal") or "modal") != "modal":
+            _fail(f"{step.label} is a prestressed or buckling analysis, which the NASTRAN-95 backend does not map.")
 
     for comp in comps:
         with model.scoped(comp):
