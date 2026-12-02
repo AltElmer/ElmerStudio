@@ -69,7 +69,7 @@ Every statement below is a test in `tests/test_gossamer_structures.py` that runs
 [cols="3,2,2,1",options="header"]
 |===
 |Case |Closed form |Elmer Studio |Tolerance
-||Plain eigenfrequencies of the pin-ended beam (L = 1 m, depth L/50), latexmath:[\omega^2] of modes 1, 3, 5 |Timoshenko beam: 8.263e4, 6.634e6, 5.030e7 s^-2^ |8.263e4, 6.634e6, 5.031e7 (45.75 Hz) |2e-3 (measured 2e-4)
+|Plain eigenfrequencies of the pin-ended beam (L = 1 m, depth L/50), latexmath:[\omega^2] of modes 1, 3, 5 |Timoshenko beam: 8.263e4, 6.634e6, 5.030e7 s^-2^ |8.263e4, 6.634e6, 5.031e7 (45.75 Hz) |2e-3 (measured 2e-4)
 |Shift of latexmath:[\omega^2] by an axial stress of +30 MPa and -30 MPa (0.46 of the Euler stress) |String term latexmath:[(n\pi/L)^2 s/\rho]: 3.7718e4, 3.3946e5, 9.4296e5 |The same to five digits, both signs |1e-3 (measured 1e-5)
 |latexmath:[\omega^2] under +30 MPa (modes 1, 3, 5) |Timoshenko beam: 1.2031e5, 6.9701e6, 5.1214e7 |1.2035e5, 6.9736e6, 5.1248e7 (55.2 Hz) |2e-3 (measured 4e-4 to 7e-4)
 |latexmath:[\omega^2] under -30 MPa (modes 1, 3, 5) |Timoshenko beam: 4.4957e4, 6.2979e6, 4.9380e7 |4.4915e4, 6.2947e6, 4.9362e7 (33.7 Hz) |2e-3 (measured 4e-4 to 9e-4)
