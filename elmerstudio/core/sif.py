@@ -728,8 +728,13 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         pd = physics_def(ph.kind)
         for s in pd.solvers(ph, ctx):
             post = bool(s.pop("__post__", False))
+            circ = s.pop("__circuit__", None)
             solvers.append(SolverEntry(ph, s, post))
+            solvers[-1].circuit = circ
     ctx._current_physics = None
+    # CircuitsAndDynamics adds the circuit unknowns to the field solver's matrix, so it must run before the field
+    # solver (Elmer's circuits2D cases: Circuits solver first); its output solvers run after everything else.
+    solvers.sort(key=lambda s: {"build": 0, "output": 2}.get(getattr(s, "circuit", None), 1))
     for s in solvers:
         if s.physics is not None and s.physics.tag in mortar and not s.post:
             s.keywords["Apply Mortar BCs"] = True

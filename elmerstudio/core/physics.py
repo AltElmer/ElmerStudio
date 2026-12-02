@@ -877,6 +877,8 @@ def _mf_solvers(ph, ctx):
     else:
         s = {"Equation": "MgDyn2D", "Procedure": ("MagnetoDynamics2D", "MagnetoDynamics2D"), "Variable": "Az"}
     s.update(ctx.solver_settings(ph, nonlin(maxit=1)))
+    if any(physics_def(p.kind).id == "cir" for p in ctx.active):
+        s["Export Lagrange Multiplier"] = True      # as in Elmer's circuits2D cases: the circuit couples through it
     calc = {"Equation": "MgDyn2D Fields", "Procedure": ("MagnetoDynamics", "MagnetoDynamicsCalcFields"),
             "Potential Variable": "Az", "Calculate Magnetic Field Strength": True,
             "Calculate Current Density": True, "Calculate Nodal Fields": True, "Calculate Elemental Fields": False,
@@ -900,216 +902,107 @@ define_physics(PhysicsDef(
     equation=r"$\nabla\times(\mu_0^{-1}\mu_r^{-1}\nabla\times\mathbf{A}) = \mathbf{J}_e$"))
 
 
+def _cir_source_name(node):
+    """Name of a circuit source: the entry of ``C.1.source.N`` and the stem of the body-force keyword that
+    carries its value ("<name> Re" / "<name> Im" in a frequency study, "<name>" otherwise). Elmer looks the
+    source up by this name, so both places must use the same string (the label "Voltage Source 1" never
+    matched the keyword, which made every source zero)."""
+    return re.sub(r"\W", "_", node.tag)
+
+
+def _cir_source_value(n, ctx, key, what):
+    """Body-force keywords of a circuit source: complex in a frequency study, plain real otherwise."""
+    amp = _real_const(ctx, n.get(key, "1"), what)
+    name = _cir_source_name(n)
+    if ctx.step.kind == "study.freq":
+        phase = math.radians(_real_const(ctx, n.get("phase", "0"), "Phase"))
+        # rounded: cos(pi/2) = 6e-17 is not a value anybody typed
+        return {f"{name} Re": round(amp * math.cos(phase), 12), f"{name} Im": round(amp * math.sin(phase), 12)}
+    return {name: amp}
+
+
 def _cir_solvers(ph, ctx):
     harmonic = ctx.step.kind == "study.freq"
     cad = {"Equation": "Circuits",
            "Procedure": ("CircuitsAndDynamics", "CircuitsAndDynamicsHarmonic" if harmonic else "CircuitsAndDynamics"),
            "Variable": "X",
            "No Matrix": True,
+           "__circuit__": "build",
            **projection_linsys(ctx)}
     out = {"Equation": "CircuitsOutput", "Procedure": ("CircuitsAndDynamics", "CircuitsOutput"),
-           "__post__": True}
+           "__post__": True, "__circuit__": "output"}
     # SaveScalars solver to write circuit results to file
+    # (every time step of a transient study, so the current history is in the file; once otherwise)
     save_scalars = {"Equation": "SaveScalars", "Procedure": ("SaveData", "SaveScalars"),
-                     "Exec Solver": "After Simulation",
-                     "Filename": "circuit.dat",
-                     "__post__": True}
-    # register lumped components (children of the `cir` physics node) as Elmer `Component` sections
-    # Only Resistor is supported by Elmer's CircuitsAndDynamics as a lumped component.
-    # Coils are handled by mf.coil (Component Type = Coil).
-    # Voltage/Current sources are defined via BodyForce with testsource Re/Im.
+                    "Exec Solver": "After Timestep" if ctx.step.kind == "study.time" else "After Simulation",
+                    "Filename": "circuit.dat",
+                    "__post__": True, "__circuit__": "output"}
+    # Lumped resistors become Elmer Component sections (Component Type = Resistor). Coils are Component
+    # sections written by mf.coil; sources are body-force keywords (see _cir_source_value).
     for child in ph.children:
         if child.kind == "cir.resistor":
-            val = child.get("R")
-            if val is None:
-                continue
-            try:
-                number = float(ctx.value(val))
-            except Exception:
-                m = re.match(r"\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)", str(val))
-                number = float(m.group(1)) if m else 0.0
-            key = ("Resistor", "Resistance", number)
+            number = _real_const(ctx, child.get("R", "10"), "Resistance")
+            key = ("Resistor", child.tag)
             if key in ctx._seen_components:
                 continue
             ctx._seen_components.add(key)
             ctx.components.append({"Name": child.label or "Resistor", "Component Type": "Resistor", "Resistance": number})
-    # Generate MATC circuit definitions for the CircuitsAndDynamics solver
     _generate_circuit_matc_definitions(ctx, ph)
     return [cad, out, save_scalars]
 
 
 def _cir_vsource(n, ctx, d=None):
-    """Generate BodyForce with testsource Re/Im for voltage source."""
-    harmonic = ctx.step.kind == "study.freq"
-    V0 = _real_const(ctx, n.get("V0", "1"), "Voltage amplitude")
-    phase = math.radians(_real_const(ctx, n.get("phase", "0"), "Phase"))
-    if harmonic:
-        re = V0 * math.cos(phase)
-        im = V0 * math.sin(phase)
-        # Round to 12 decimal places to avoid floating point artifacts like cos(pi/2) = 6e-17
-        return {"testsource Re": round(re, 12), "testsource Im": round(im, 12)}
-    else:
-        return {"testsource Re": V0}
+    """Voltage source: its voltage is the value of the body-force keyword named after the source."""
+    return _cir_source_value(n, ctx, "V0", "Voltage amplitude")
+
 
 def _cir_isource(n, ctx, d=None):
-    """Generate BodyForce with testsource Re/Im for current source.
-    Note: In Elmer, current sources are typically modeled by imposing current
-    via the circuit equations. This adds a source term."""
-    harmonic = ctx.step.kind == "study.freq"
-    I0 = _real_const(ctx, n.get("I0", "1"), "Current amplitude")
-    phase = math.radians(_real_const(ctx, n.get("phase", "0"), "Phase"))
-    if harmonic:
-        re = I0 * math.cos(phase)
-        im = I0 * math.sin(phase)
-        # Round to 12 decimal places to avoid floating point artifacts like cos(pi/2) = 6e-17
-        return {"testsource Re": round(re, 12), "testsource Im": round(im, 12)}
-    else:
-        return {"testsource Re": I0}
+    """Current source: its current is the value of the body-force keyword named after the source."""
+    return _cir_source_value(n, ctx, "I0", "Current amplitude")
 
 
 def _generate_circuit_matc_definitions(ctx, ph):
-    """Generate MATC circuit definitions for CircuitsAndDynamics solver.
-    
-    This creates the $ Circuits, $ C.1.variables, $ C.1.name.*, $ C.1.A, $ C.1.B, etc.
-    variables that the CircuitsAndDynamics solver expects.
-    
-    Implements a simple series circuit topology:
-    - All elements in series (same current)
-    - Sum of voltages = 0 (KVL)
-    - Voltage sources define their voltage via B matrix diagonal
-    
-    Includes circuit components (Resistors, Coils) and sources (cir.vsource, cir.isource).
-    Components are referenced by their 1-based index in the Component sections."""
-    # Circuit components: Resistors and Coils from ctx.components
-    # Both are part of the circuit topology
-    circuit_components = [c for c in ctx.components if c.get("Component Type") in ("Resistor", "Coil")]
-    
-    # Count circuit elements: sources + components
-    # Sources are features on domains (cir.vsource, cir.isource)
-    num_elements = len(circuit_components)
-    
-    # Also count sources from BodyForce features
-    sources = []
-    for child in ph.children:
-        if child.kind in ("cir.vsource", "cir.isource"):
-            sources.append(child)
-    
-    num_sources = len(sources)
-    total_elements = num_elements + num_sources
-    if total_elements == 0:
-        return
-    
-    n_vars = 2 * total_elements  # current and voltage for each element
-    
-    # Generate MATC definitions as strings to be added to SIF
-    lines = []
-    lines.append(f"$ Circuits = 1")
-    
-    # Permutation vector: identity for now (can be optimized later)
-    lines.append(f"$ C.1.perm = zeros({n_vars})")
-    for i in range(n_vars):
-        lines.append(f"$ C.1.perm({i}) = {i}")
-    
-    lines.append(f"$ C.1.variables = {n_vars}")
-    lines.append(f"$ C.1.A = zeros({n_vars},{n_vars})")
-    lines.append(f"$ C.1.B = zeros({n_vars},{n_vars})")
-    lines.append(f"$ C.1.Mre = zeros({n_vars},{n_vars})")
-    lines.append(f"$ C.1.Mim = zeros({n_vars},{n_vars})")
-    
-    # Variable names - need to map each element to its component index
-    # The Component sections are written in order of ctx.components
-    # Find the index of each circuit component in ctx.components
-    comp_indices = {}
-    for idx, comp in enumerate(ctx.components):
-        if comp.get("Component Type") in ("Resistor", "Coil"):
-            comp_indices[id(comp)] = idx + 1  # 1-based index
-    
-    var_idx = 1
-    # Sources first
-    for child in sources:
-        if child.kind == "cir.vsource":
-            lines.append(f'$ C.1.name.{var_idx} = "i_{child.label or 'Vsource'}"')
-            var_idx += 1
-            lines.append(f'$ C.1.name.{var_idx} = "v_{child.label or 'Vsource'}"')
-            var_idx += 1
-        elif child.kind == "cir.isource":
-            lines.append(f'$ C.1.name.{var_idx} = "i_{child.label or 'Isource'}"')
-            var_idx += 1
-            lines.append(f'$ C.1.name.{var_idx} = "v_{child.label or 'Isource'}"')
-            var_idx += 1
-    # Circuit components (resistors and coils) - use component index
-    for comp in circuit_components:
-        comp_id = comp_indices.get(id(comp), 1)
-        lines.append(f'$ C.1.name.{var_idx} = "i_component({comp_id})"')
-        var_idx += 1
-        lines.append(f'$ C.1.name.{var_idx} = "v_component({comp_id})"')
-        var_idx += 1
-    
-    # Build B matrix for series topology
-    # Variables layout: [i_src1, v_src1, i_src2, v_src2, ..., i_comp1, v_comp1, i_comp2, v_comp2, ...]
-    # For each element: even index = current, odd index = voltage
-    
-    # Equation 0: Voltage source definition (first source's voltage)
-    if sources:
-        lines.append(f"$ C.1.B(0,0) = 1")
-        lines.append(f'$ C.1.source.1 = "{sources[0].label or 'Source'}"')
-    
-    # For series circuit with multiple elements:
-    # KCL: all currents equal -> i_0 = i_2 = i_4 = ...
-    # KVL: sum of voltages = 0 -> v_0 + v_2 + v_4 + ... = 0 (for sources) + v_1 + v_3 + ... = 0 (for components)
-    
-    # Simple case: 1 source + 2 components (coil + resistor) = 6 variables
-    # Variables: 0=i_src, 1=v_src, 2=i_coil, 3=v_coil, 4=i_res, 5=v_res
-    # Eq 0: v_src = V0 (B(0,0)=1)
-    # Eq 1 (KVL): v_src + v_coil + v_res = 0 -> B(1,1)=1, B(1,3)=1, B(1,5)=1
-    # Eq 2 (KCL): i_src - i_coil = 0 -> B(2,0)=1, B(2,2)=-1
-    # Eq 3 (KCL): i_coil - i_res = 0 -> B(3,2)=1, B(3,4)=-1
-    # Eq 4,5: additional constraints or identity
-    
-    # General series topology for any number of elements
-    if total_elements >= 2:
-        # KVL equation (row 1): sum of all voltages = 0
-        # Voltage variables are at odd indices: 1, 3, 5, ...
-        kvl_terms = []
-        for elem_idx in range(total_elements):
-            var_idx_voltage = elem_idx * 2 + 1
-            kvl_terms.append(f"$ C.1.B(1,{var_idx_voltage}) = 1")
-        lines.extend(kvl_terms)
-        
-        # KCL equations (rows 2, 3, ...): consecutive currents equal.
-        # For n elements there are n-1 independent KCL equations forming a chain,
-        # so the last row index is total_elements (inclusive).
-        # Current variables are at even indices: 0, 2, 4, ...
-        for kcl_row in range(2, total_elements + 1):
-            # i_{kcl_row-2} - i_{kcl_row-1} = 0
-            var_idx_curr_prev = (kcl_row - 2) * 2
-            var_idx_curr_next = (kcl_row - 1) * 2
-            lines.append(f"$ C.1.B({kcl_row},{var_idx_curr_prev}) = 1")
-            lines.append(f"$ C.1.B({kcl_row},{var_idx_curr_next}) = -1")
-        
-        # Permutation vector: identity for now
-        # TODO: optimize permutation like Elmer test
-    
-    # Special case: 1 source + 1 component (2 elements, 4 variables)
-    if total_elements == 2 and len(sources) == 1 and len(circuit_components) == 1:
-        # Variables: 0=i_src, 1=v_src, 2=i_comp, 3=v_comp
-        # Eq 0: v_src = V0 (B(0,0)=1)
-        # Eq 1 (KVL): v_src + v_comp = 0 -> B(1,1)=1, B(1,3)=1
-        # Eq 2 (KCL): i_src - i_comp = 0 -> B(2,0)=1, B(2,2)=-1
-        # Eq 3: identity
-        lines.append(f"$ C.1.B(1,1) = 1")
-        lines.append(f"$ C.1.B(1,3) = 1")
-        lines.append(f"$ C.1.B(2,0) = 1")
-        lines.append(f"$ C.1.B(2,2) = -1")
-        # Permutation vector like Elmer test: [0, 3, 1, 2]
-        lines.append(f"$ C.1.perm(0) = 0")
-        lines.append(f"$ C.1.perm(1) = 3")
-        lines.append(f"$ C.1.perm(2) = 1")
-        lines.append(f"$ C.1.perm(3) = 2")
-    
-    # Store the MATC definitions in ctx for SIF generation
-    ctx.circuit_matc_defs = lines
+    """MATC circuit definition for Elmer's CircuitsAndDynamics, one series loop: source, then every coil and
+    resistor of the model (``cir.resistor`` and ``mf.coil``).
 
+    Layout, as in Elmer's own circuits2D_harmonic_stranded / _resistor cases (fem/tests):
+      variables  i_src, v_src, i_component(1), v_component(1), ...   (name.N, N from 1; row/column index N-1)
+      row 0      the source equation:  B(0,1) = 1 with ``source.1``  ->  v_src = source   (voltage source)
+                                       B(0,0) = 1                     ->  i_src = source   (current source)
+      row 1      Kirchhoff voltage law:  -v_src + sum(v_component) = 0
+      row 2j     Kirchhoff current law:  i_src - i_component(j) = 0     (j = 1..k)
+      row 2j+1   left empty: Elmer writes the component law (V = R I, or the coil's induction law) into the
+                 row of the component's voltage variable itself.
+    Putting the KCL rows on the odd rows too (the earlier layout) overwrote those component rows, so the
+    solution was identically zero."""
+    comps = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") in ("Resistor", "Coil")]
+    sources = [c for c in ph.children if c.kind in ("cir.vsource", "cir.isource") and c.enabled]
+    if not comps and not sources:
+        return
+    if len(sources) != 1:
+        raise ValueError("Electrical Circuit: a series circuit needs exactly one Voltage Source or Current Source "
+                         f"(found {len(sources)})")
+    if not comps:
+        raise ValueError("Electrical Circuit: add at least one Resistor or a Coil (Magnetic Fields) to the source")
+    src = sources[0]
+    nv = 2 * (1 + len(comps))
+    L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
+         f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
+         f"$ C.1.Mre = zeros({nv},{nv})", f"$ C.1.Mim = zeros({nv},{nv})"]
+    sname = _cir_source_name(src)
+    names = [f"i_{sname}", f"v_{sname}"]
+    for cid, _c in comps:
+        names += [f"i_component({cid})", f"v_component({cid})"]
+    L += [f'$ C.1.name.{k} = "{nm}"' for k, nm in enumerate(names, 1)]
+    L.append(f"$ C.1.B(0,{1 if src.kind == 'cir.vsource' else 0}) = 1")
+    L.append(f'$ C.1.source.1 = "{sname}"')
+    L.append("$ C.1.B(1,1) = -1")
+    for j in range(1, len(comps) + 1):
+        L.append(f"$ C.1.B(1,{2 * j + 1}) = 1")
+    for j in range(1, len(comps) + 1):
+        L.append(f"$ C.1.B({2 * j},0) = 1")
+        L.append(f"$ C.1.B({2 * j},{2 * j}) = -1")
+    ctx.circuit_matc_defs = L
 
 feature("cir.resistor", "Resistor", "resistor", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {},
@@ -1133,10 +1026,14 @@ define_physics(PhysicsDef(
     depvars={},
     defaults=[], domain=["cir.resistor", "cir.vsource", "cir.isource"], boundary=[], mat_props=[], solvers=_cir_solvers,
     studies=("stationary", "time", "freq"),
-    description="EXPERIMENTAL, not yet usable for results: writes the circuit definition and Component sections "
-                "for Elmer's CircuitsAndDynamics / CircuitsAndDynamicsHarmonic solvers, but with Elmer 9.0 the "
-                "circuit solve returns zero currents and voltages (checked on a source + resistor + coil model). "
-                "Coils are defined via the Magnetic Fields (mf) interface.",
+    description="A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any "
+                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Checked on Elmer 26.2, "
+                "2D Cartesian, against closed forms: the DC current of source + resistor + stranded coil "
+                "(I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), the frequency-domain "
+                "impedance R + j w L with L from the stored magnetic energy of a circuit-free field solve, and the "
+                "R-L step response in the time domain. Not checked: axisymmetric and 3D models, massive coils in the "
+                "frequency domain, time-varying sources (values are constants). Parallel branches and several sources "
+                "are not available.",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 
