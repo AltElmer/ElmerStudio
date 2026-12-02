@@ -176,5 +176,14 @@ def test_rod_beam_transient_changed_variant(elmer):
     assert np.max(np.abs(early - want0)) > 0.05 * abs(uh)
 
 
+def test_eigen_sif_asks_for_a_wide_krylov_space():
+    """Solver-free guard for the fix behind the test above: with only two modes requested, Elmer 26.2's default
+    Krylov space returned modes 1 and 5 of the rod and skipped 3, so the SIF must widen it."""
+    from elmerstudio.core.sif import build_sif
+    m, geo, st, _load = _rod_model(study="eigen")
+    text = build_sif(m, st, B.study_steps(st)[0], geo, 100).text
+    line = next(ln for ln in text.splitlines() if "Eigen System Lanczos Vectors" in ln)
+    assert int(line.split("=")[-1].split()[-1]) > 2 + 1, line
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

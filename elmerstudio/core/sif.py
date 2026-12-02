@@ -792,6 +792,13 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 s.keywords["Eigen Analysis"] = True
                 s.keywords["Eigen System Values"] = neig
                 s.keywords["Eigen System Select"] = "Smallest Magnitude"
+                # Elmer 26.2's ARPACK default (a Krylov space of about 2*neig) skips modes when few are asked for:
+                # a fixed-free rod with neig = 2 returned 1 and 5 times the first frequency, missing the 3rd.
+                # A larger space makes the lowest neig modes the ones returned.
+                ndof = ctx.sdim * max(ctx.n_nodes, 1)
+                ncv = min(ndof - 1, max(4 * neig, neig + 12))
+                if ncv > neig + 1:
+                    s.keywords["Eigen System Lanczos Vectors"] = ncv
                 s.keywords["Eigen System Convergence Tolerance"] = 1e-9
                 shift = float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
                 if shift:
