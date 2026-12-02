@@ -115,5 +115,12 @@ No settings.
 |`+mf.B+` |Magnetic flux density |`+T+`
 |`+mf.normB+` |Magnetic flux density norm |`+T+`
 |`+mf.normH+` |Magnetic field norm |`+A/m+`
+|`+mf.H+` |Magnetic field |`+A/m+`
+|`+mf.Bx+` |Magnetic flux density, x component |`+T+`
+|`+mf.By+` |Magnetic flux density, y component |`+T+`
+|`+mf.Hx+` |Magnetic field, x component |`+A/m+`
+|`+mf.Hy+` |Magnetic field, y component |`+A/m+`
+|`+mf.Wm+` |Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side) |`+J/m^3+`
+|`+mf.W_mag+` |Magnetic field energy (global scalar; J/m in a planar 2D model) |`+J+`
 |===
 
