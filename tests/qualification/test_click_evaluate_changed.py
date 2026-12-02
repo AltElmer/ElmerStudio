@@ -272,15 +272,15 @@ def test_changed_click_spf_2d_poiseuille(win, elmer):
     data = _pg(w, "Velocity").get("data")
     pg = m.create("pg2d", m.results, label="Speed")
     pg.props["data"] = data
-    m.create("plot.surface", pg, expr="spf.normU")
+    m.create("plot.surface", pg, expr="spf.U")
     _show(w, pg)
     targets = [(0.1, 0.002, 0.0), (0.1, 0.005, 0.0), (0.12, 0.008, 0.0)]
     rows = _click_all(w, targets, 2)
     for p, row in zip(targets, rows):
         x0 = _coords(row, 2)
         assert np.allclose(x0, p[:2], atol=2e-4), (x0, p)
-        Un, _c = _point_evaluation(w, pg.get("data"), x0, "spf.normU")
-        assert _value(row, "Velocity field norm") == pytest.approx(Un, rel=1e-12)
+        Un, _c = _point_evaluation(w, pg.get("data"), x0, "spf.U")
+        assert _value(row, "Velocity magnitude") == pytest.approx(Un, rel=1e-12)
         assert Un == pytest.approx(6 * U * x0[1] * (H - x0[1]) / H ** 2, rel=3e-2)
 
 
