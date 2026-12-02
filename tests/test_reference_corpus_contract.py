@@ -28,7 +28,9 @@ def _run_corpus(outdir: Path, extra_args=None) -> dict:
     if extra_args:
         cmd.extend(extra_args)
     env = dict(os.environ)
-    if sys.platform != "darwin":
+    if sys.platform == "darwin":
+        env.pop("QT_QPA_PLATFORM", None)             # (the CI step sets it for the whole run)
+    else:
         # macOS: Qt's offscreen platform has no OpenGL and the tool's first VTK render kills the process with SIGSEGV
         # (macOS CI, exit -11), so there the tool runs on the native platform, as the app does
         env["QT_QPA_PLATFORM"] = "offscreen"
