@@ -11,6 +11,7 @@ Feature contribution functions return a dict of SIF keywords for one of the sect
 from __future__ import annotations
 
 import re
+import math
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -791,28 +792,106 @@ feature("mf.al", "Ampere's Law", "al", "feature_domain", "domain", "material",
         default=True, props=matprop_props(["mur", "sigma"], "Constitutive Relations"),
         equation=r"$\nabla\times\mathbf{H} = \mathbf{J},\quad \mathbf{B}=\nabla\times\mathbf{A},\quad \mathbf{B}=\mu_0\mu_r\mathbf{H}$")
 feature("mf.init", "Initial Values", "init", "initial_values", "domain", "ic",
-        lambda n, ctx, d: {"Az": 0.0}, default=True, props=[])
+        # A frequency-domain (harmonic) solve must NOT carry an Initial Condition on the complex
+        # harmonic variable: Elmer's MagnetoDynamics2DHarmonic segfaults when one is present
+        # (Elmer's own circuits2D_harmonic_stranded reference gives no IC). Stationary/transient
+        # solves use Az = 0 as the initial guess.
+        lambda n, ctx, d: {} if getattr(ctx, "step", None) is not None and ctx.step.kind == "study.freq" else {"Az": 0.0},
+        default=True, props=[])
 feature("mf.ecd", "External Current Density", "ecd", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {"Current Density": ctx.value(n.get("Jz"))},
         props=[Prop("Jz", "External current density, out-of-plane component:", default="1e6", unit="A/m^2",
                     section="External Current Density", symbol="J_e,z")],
         equation=r"$\mathbf{J} = \mathbf{J}_e$")
+feature("mf.coil", "Coil excitation", "coil", "feature_domain", "domain", "bodyforce",
+        lambda n, ctx, d: _mf_coil(n, ctx, d),
+        props=[
+            Prop("type", "Coil type:", "choice", "stranded",
+                 choices=[("stranded", "Stranded (current-driven, or in a circuit)"),
+                          ("massive", "Massive (voltage-driven; in a circuit)")],
+                 section="Coil"),
+            Prop("I", "Coil current:", default="1", unit="A", section="Coil", symbol="I",
+                 visible=lambda p: p.get("type") == "stranded"),
+            Prop("N", "Number of turns:", default="1", unit="1", section="Coil", symbol="N"),
+            Prop("cross_section", "Coil cross section:", default="1e-4", unit="m^2", section="Coil", symbol="A_c"),
+        ],
+        equation=r"$\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)$"),
 feature("mf.mi", "Magnetic Insulation", "mi", "default_feature", "boundary", "bc",
-        lambda n, ctx, d=None: {"Az": 0.0}, default=True, equation=r"$\mathbf{n}\times\mathbf{A} = \mathbf{0}$")
+        lambda n, ctx, d=None: _az_bc(ctx, 0.0), default=True, equation=r"$\mathbf{n}\times\mathbf{A} = \mathbf{0}$")
 feature("mf.pot", "Magnetic Potential", "mpot", "feature_boundary", "boundary", "bc",
-        lambda n, ctx, d=None: {"Az": ctx.value(n.get("A0"))},
+        lambda n, ctx, d=None: _az_bc(ctx, ctx.value(n.get("A0"))),
         props=[Prop("A0", "Magnetic vector potential, z component:", default="0", unit="Wb/m", section="Magnetic Potential")],
         equation=r"$A_z = A_{0}$")
 feature("mf.pmc", "Perfect Magnetic Conductor", "pmc", "feature_boundary", "boundary", "bc", None,
         equation=r"$\mathbf{n}\times\mathbf{H} = \mathbf{0}$")
 
 
+def _az_bc(ctx, value):
+    """Dirichlet condition on the potential. The frequency-domain solver (variable Az[Az re:1 Az im:1]) has two real
+    unknowns, so the condition must name them: a plain "Az" constrained nothing, the boundary was left open and
+    a coil in the box carried no current (measured: i = 6e-15 A instead of 0.094 A). "re" gets the value, "im" zero."""
+    if getattr(ctx, "step", None) is not None and ctx.step.kind == "study.freq":
+        return {"Az re": value, "Az im": 0.0}
+    return {"Az": value}
+
+
+def _real_const(ctx, expr, what):
+    """Constant value of a feature setting, signs and units included ("-100", "5[A]", "2[cm^2]").
+    (Previously the sign was lost: a text scrape accepted only unsigned digits and silently substituted 1.)"""
+    v = ctx.value(expr)
+    m = re.fullmatch(r"\s*Real\s+(\S+)\s*", v.text)
+    if not m:
+        raise ValueError(f"{what}: '{expr}' must be a constant (it depends on a field or time)")
+    return float(m.group(1))
+
+
+def _mf_coil(n, ctx, d=None):
+    """A coil: an Elmer Component section (Component Type = Coil) that the circuit solver drives.
+    Stranded: N turns of thin wire filling the domain, current-driven (alone: J = N I / A_c; in a circuit: the
+    circuit current). Massive: one solid conductor, voltage-driven by a circuit.
+    Foil windings are not offered: they need Elmer's coil-solver inputs (thickness, winding direction) and
+    nothing here has verified them."""
+    ctype = n.get("type", "stranded")
+    if ctype not in ("stranded", "massive"):
+        raise ValueError(f"Coil type '{ctype}' is not supported (use stranded or massive)")
+    cross_section = _real_const(ctx, n.get("cross_section", "1e-4"), "Coil cross section")
+    turns = _real_const(ctx, n.get("N", "1"), "Number of turns") if ctype == "stranded" else 1.0
+
+    # A current-driven stranded coil with no circuit attached is a uniform current density N*I/A_c over the coil
+    # cross section. With a circuit present the circuit solver supplies the current instead.
+    jd = {}
+    if ctype == "stranded" and not any(physics_def(p.kind).id == "cir" for p in ctx.active):
+        jd = {"Current Density": turns * _real_const(ctx, n.get("I", "1"), "Coil current") / cross_section}
+
+    key = ("Coil", ctype, cross_section, turns, d)
+    if key in ctx._seen_components:
+        return jd
+    ctx._seen_components.add(key)
+
+    comp = {"Component Type": "Coil", "Coil Type": ctype, "Coil Cross Section": cross_section}
+    if ctype == "stranded":
+        comp["Number of Turns"] = turns
+    if d is not None:
+        comp["Master Bodies"] = d
+    comp["Name"] = f"{ctype.capitalize()} Coil {d if d is not None else ''}".strip()
+    ctx.components.append(comp)
+    return jd
+
+
 def _mf_solvers(ph, ctx):
-    s = {"Equation": "MgDyn2D", "Procedure": ("MagnetoDynamics2D", "MagnetoDynamics2D"), "Variable": "Az"}
+    harmonic = ctx.step.kind == "study.freq"
+    if harmonic:
+        s = {"Equation": "MgDyn2D", "Procedure": ("MagnetoDynamics2D", "MagnetoDynamics2DHarmonic"),
+             "Variable": "Az[Az re:1 Az im:1]", "Linear System Complex": True}
+    else:
+        s = {"Equation": "MgDyn2D", "Procedure": ("MagnetoDynamics2D", "MagnetoDynamics2D"), "Variable": "Az"}
     s.update(ctx.solver_settings(ph, nonlin(maxit=1)))
+    if any(physics_def(p.kind).id == "cir" for p in ctx.active):
+        s["Export Lagrange Multiplier"] = True      # as in Elmer's circuits2D cases: the circuit couples through it
     calc = {"Equation": "MgDyn2D Fields", "Procedure": ("MagnetoDynamics", "MagnetoDynamicsCalcFields"),
             "Potential Variable": "Az", "Calculate Magnetic Field Strength": True,
             "Calculate Current Density": True, "Calculate Nodal Fields": True, "Calculate Elemental Fields": False,
+            "Calculate Joule Heating": True,
             **projection_linsys(ctx), "__post__": True}
     return [s, calc]
 
@@ -820,6 +899,7 @@ def _mf_solvers(ph, ctx):
 define_physics(PhysicsDef(
     "mf", "Magnetic Fields", "physics_mf", "AC/DC", "Electromagnetic Fields",
     dims=("2D", "2Daxi"),
+    studies=("stationary", "time", "freq"),
     depvars={"Az": ("Az", "Magnetic vector potential, z component", "Wb/m")},
     defaults=[("mf.al", "domain"), ("mf.init", "domain"), ("mf.mi", "boundary")],
     domain=["mf.al", "mf.ecd", "mf.init"], boundary=["mf.mi", "mf.pot", "mf.pmc"],
@@ -829,6 +909,141 @@ define_physics(PhysicsDef(
          "contour": "Az"}],
     description="Magnetostatics with out-of-plane currents (2D, 2D axisymmetric). Elmer MagnetoDynamics2D.",
     equation=r"$\nabla\times(\mu_0^{-1}\mu_r^{-1}\nabla\times\mathbf{A}) = \mathbf{J}_e$"))
+
+
+def _cir_source_name(node):
+    """Name of a circuit source: the entry of ``C.1.source.N`` and the stem of the body-force keyword that
+    carries its value ("<name> Re" / "<name> Im" in a frequency study, "<name>" otherwise). Elmer looks the
+    source up by this name, so both places must use the same string (the label "Voltage Source 1" never
+    matched the keyword, which made every source zero)."""
+    return re.sub(r"\W", "_", node.tag)
+
+
+def _cir_source_value(n, ctx, key, what):
+    """Body-force keywords of a circuit source: complex in a frequency study, plain real otherwise."""
+    amp = _real_const(ctx, n.get(key, "1"), what)
+    name = _cir_source_name(n)
+    if ctx.step.kind == "study.freq":
+        phase = math.radians(_real_const(ctx, n.get("phase", "0"), "Phase"))
+        # rounded: cos(pi/2) = 6e-17 is not a value anybody typed
+        return {f"{name} Re": round(amp * math.cos(phase), 12), f"{name} Im": round(amp * math.sin(phase), 12)}
+    return {name: amp}
+
+
+def _cir_solvers(ph, ctx):
+    harmonic = ctx.step.kind == "study.freq"
+    cad = {"Equation": "Circuits",
+           "Procedure": ("CircuitsAndDynamics", "CircuitsAndDynamicsHarmonic" if harmonic else "CircuitsAndDynamics"),
+           "Variable": "X",
+           "No Matrix": True,
+           "__circuit__": "build",
+           **projection_linsys(ctx)}
+    out = {"Equation": "CircuitsOutput", "Procedure": ("CircuitsAndDynamics", "CircuitsOutput"),
+           "__post__": True, "__circuit__": "output"}
+    # SaveScalars solver to write circuit results to file
+    # (every time step of a transient study, so the current history is in the file; once otherwise)
+    save_scalars = {"Equation": "SaveScalars", "Procedure": ("SaveData", "SaveScalars"),
+                    "Exec Solver": "After Timestep" if ctx.step.kind == "study.time" else "After Simulation",
+                    "Filename": "circuit.dat",
+                    "__post__": True, "__circuit__": "output"}
+    # Lumped resistors become Elmer Component sections (Component Type = Resistor). Coils are Component
+    # sections written by mf.coil; sources are body-force keywords (see _cir_source_value).
+    for child in ph.children:
+        if child.kind == "cir.resistor":
+            number = _real_const(ctx, child.get("R", "10"), "Resistance")
+            key = ("Resistor", child.tag)
+            if key in ctx._seen_components:
+                continue
+            ctx._seen_components.add(key)
+            ctx.components.append({"Name": child.label or "Resistor", "Component Type": "Resistor", "Resistance": number})
+    _generate_circuit_matc_definitions(ctx, ph)
+    return [cad, out, save_scalars]
+
+
+def _cir_vsource(n, ctx, d=None):
+    """Voltage source: its voltage is the value of the body-force keyword named after the source."""
+    return _cir_source_value(n, ctx, "V0", "Voltage amplitude")
+
+
+def _cir_isource(n, ctx, d=None):
+    """Current source: its current is the value of the body-force keyword named after the source."""
+    return _cir_source_value(n, ctx, "I0", "Current amplitude")
+
+
+def _generate_circuit_matc_definitions(ctx, ph):
+    """MATC circuit definition for Elmer's CircuitsAndDynamics, one series loop: source, then every coil and
+    resistor of the model (``cir.resistor`` and ``mf.coil``).
+
+    Layout, as in Elmer's own circuits2D_harmonic_stranded / _resistor cases (fem/tests):
+      variables  i_src, v_src, i_component(1), v_component(1), ...   (name.N, N from 1; row/column index N-1)
+      row 0      the source equation:  B(0,1) = 1 with ``source.1``  ->  v_src = source   (voltage source)
+                                       B(0,0) = 1                     ->  i_src = source   (current source)
+      row 1      Kirchhoff voltage law:  -v_src + sum(v_component) = 0
+      row 2j     Kirchhoff current law:  i_src - i_component(j) = 0     (j = 1..k)
+      row 2j+1   left empty: Elmer writes the component law (V = R I, or the coil's induction law) into the
+                 row of the component's voltage variable itself.
+    Putting the KCL rows on the odd rows too (the earlier layout) overwrote those component rows, so the
+    solution was identically zero."""
+    comps = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") in ("Resistor", "Coil")]
+    sources = [c for c in ph.children if c.kind in ("cir.vsource", "cir.isource") and c.enabled]
+    if not comps and not sources:
+        return
+    if len(sources) != 1:
+        raise ValueError("Electrical Circuit: a series circuit needs exactly one Voltage Source or Current Source "
+                         f"(found {len(sources)})")
+    if not comps:
+        raise ValueError("Electrical Circuit: add at least one Resistor or a Coil (Magnetic Fields) to the source")
+    src = sources[0]
+    nv = 2 * (1 + len(comps))
+    L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
+         f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
+         f"$ C.1.Mre = zeros({nv},{nv})", f"$ C.1.Mim = zeros({nv},{nv})"]
+    sname = _cir_source_name(src)
+    names = [f"i_{sname}", f"v_{sname}"]
+    for cid, _c in comps:
+        names += [f"i_component({cid})", f"v_component({cid})"]
+    L += [f'$ C.1.name.{k} = "{nm}"' for k, nm in enumerate(names, 1)]
+    L.append(f"$ C.1.B(0,{1 if src.kind == 'cir.vsource' else 0}) = 1")
+    L.append(f'$ C.1.source.1 = "{sname}"')
+    L.append("$ C.1.B(1,1) = -1")
+    for j in range(1, len(comps) + 1):
+        L.append(f"$ C.1.B(1,{2 * j + 1}) = 1")
+    for j in range(1, len(comps) + 1):
+        L.append(f"$ C.1.B({2 * j},0) = 1")
+        L.append(f"$ C.1.B({2 * j},{2 * j}) = -1")
+    ctx.circuit_matc_defs = L
+
+feature("cir.resistor", "Resistor", "resistor", "feature_domain", "domain", "bodyforce",
+        lambda n, ctx, d: {},
+        props=[Prop("R", "Resistance:", default="10", unit="ohm", section="Resistor")],
+        equation=r"$V = R\,I$")
+feature("cir.vsource", "Voltage Source", "vsource", "feature_domain", "domain", "bodyforce",
+        lambda n, ctx, d: _cir_vsource(n, ctx, d),
+        props=[Prop("V0", "Voltage amplitude:", default="1", unit="V", section="Voltage Source"),
+               Prop("phase", "Phase:", default="0", unit="deg", section="Voltage Source")],
+        equation=r"$V = V_0 e^{j\phi}$ (harmonic) or $V = V_0$ (stationary/transient)")
+feature("cir.isource", "Current Source", "isource", "feature_domain", "domain", "bodyforce",
+        lambda n, ctx, d: _cir_isource(n, ctx, d),
+        props=[Prop("I0", "Current amplitude:", default="1", unit="A", section="Current Source"),
+               Prop("phase", "Phase:", default="0", unit="deg", section="Current Source")],
+        equation=r"$I = I_0 e^{j\phi}$ (harmonic) or $I = I_0$ (stationary/transient)")
+
+
+define_physics(PhysicsDef(
+    "cir", "Electrical Circuit", "physics_cir", "AC/DC", "Electric Circuits",
+    dims=("0D", "2D", "2Daxi", "3D"),
+    depvars={},
+    defaults=[], domain=["cir.resistor", "cir.vsource", "cir.isource"], boundary=[], mat_props=[], solvers=_cir_solvers,
+    studies=("stationary", "time", "freq"),
+    description="A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any "
+                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Checked on Elmer 26.2, "
+                "2D Cartesian, against closed forms: the DC current of source + resistor + stranded coil "
+                "(I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), the frequency-domain "
+                "impedance R + j w L with L from the stored magnetic energy of a circuit-free field solve, and the "
+                "R-L step response in the time domain. Not checked: axisymmetric and 3D models, massive coils in the "
+                "frequency domain, time-varying sources (values are constants). Parallel branches and several sources "
+                "are not available.",
+    equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 
 # =========================================================================== Laminar Flow
