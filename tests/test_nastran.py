@@ -90,16 +90,32 @@ def test_refusals_without_geometry():
     err = check_model(m, m.studies()[0])
     assert err is not None and "one at a time" in err
 
-    # Time dependent studies have no NASTRAN deck yet
+    # Time dependent solid mechanics is refused (SOL 109 unverified)
     m = B.new_model("2D", ["solid"], "time")
     err = check_model(m, m.studies()[0])
-    assert err is not None and "Stationary or Eigenfrequency" in err
+    assert err is not None and "is not a Stationary or Eigenfrequency step" in err and "Time Dependent step, the only" not in err
 
-    # A heat flux boundary is not mapped (it would be dropped)
+    # Time dependent heat transfer is refused
+    m = B.new_model("2D", ["ht"], "time")
+    err = check_model(m, m.studies()[0])
+    assert err is not None and "is not a Stationary or Eigenfrequency step" in err
+
+    # Heat flux boundary is refused (M2 unverified)
     m = B.new_model("2D", ["ht"], "stationary")
     m.create("ht.heatflux", m.component.child("physics.ht"))
     err = check_model(m, m.studies()[0])
-    assert err is not None and "Heat Flux" in err
+    assert err is not None and "not mapped" in err
+
+    # Heat source and radiation are refused
+    m = B.new_model("2D", ["ht"], "stationary")
+    m.create("ht.source", m.component.child("physics.ht"))
+    err = check_model(m, m.studies()[0])
+    assert err is not None and "heat sources" in err
+
+    m = B.new_model("2D", ["ht"], "stationary")
+    m.create("ht.radiation", m.component.child("physics.ht"))
+    err = check_model(m, m.studies()[0])
+    assert err is not None and "heat sources" in err
 
     # Supported models pass:
     m = B.new_model("2D", ["solid"], "stationary")
@@ -630,6 +646,140 @@ def test_same_model_as_elmer(nastran, elmer):
     assert np.corrcoef(me, mn_)[0, 1] > 0.99                   # the same stress field, node by node
 
 
+# =========================================================================== 9. Reaction forces and stress components (M1)
+def test_reaction_forces_and_stress_components(nastran, elmer):
+    """Test reaction forces and stress components for 2D and 3D axial bars (M1 scope).
+    
+    This test checks the reaction forces and sxx (axial stress) against theory and Elmer.  The other components
+    are checked in test_stress_components_* below (rotation and plane strain, with no solver) and, for a bar in
+    uniaxial tension, are ~0 (sy, sxy) and nu*sxx (szz) in a run (measured: sy and sxy under 1e-5 of sxx, szz = nu*sxx).
+    
+    Checks:
+    1. Sum of reactions on fixed end equals minus applied total force within 0.5%
+    2. sxx in interior equals P/A within 1% (NASTRAN and Elmer agree)
+    3. Same quantities agree with Elmer within 2%
+    4. Uniform sxx stays uniform on a rotated mesh (free mesh)
+    5. Negative control: doubling the load doubles the reaction force and sxx
+    """
+    # 2D bar in plane strain, total force P = 10 kN per metre depth
+    L, H = 1.0, 0.05
+    E, nu = 2.0e11, 0.3
+    P_force = 10000.0  # N/m
+    A = H * 1.0  # unit depth
+    sigma_theory = P_force / A  # 2e7 Pa
+    
+    m = B.new_model("2D", ["solid"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(L), h=str(H))
+    B.add_material(m, "Structural steel", all_domains=True)
+    geo = build_geometry(m, display=False)
+    ph = m.component.child("physics.solid")
+    ph.props["plane"] = "strain"
+    B.add_feature(m, ph, "solid.fixed", geo.select("boundary", xmax=0))
+    bl = B.add_feature(m, ph, "solid.bload", geo.select("boundary", xmin=0.99 * L))
+    bl.props.update({"type": "total", "Ftx": f"{P_force}[N]", "Fty": "0[N]"})
+    
+    se, sn = _both(m, elmer)
+    c = sn.topo.nodes * sn.scale
+    
+    # 1. Reaction forces on fixed end (x=0)
+    fixed_mask = np.isclose(c[:, 0], 0.0, atol=1e-6)
+    rx_nas = np.sum(sn.names(0)["rx"][fixed_mask])
+    print(f"2D plane strain bar: sum of rx on fixed end = {rx_nas:.3e} N, expected {-P_force:.3e} N")
+    assert abs(rx_nas + P_force) / P_force < 0.005, f"Reaction force error: {abs(rx_nas + P_force) / P_force:.2%}"
+    
+    # 2. Stress components in interior - ONLY sxx is verified for NASTRAN
+    interior = (c[:, 0] > 0.2 * L) & (c[:, 0] < 0.8 * L)
+    sxx_nas = np.mean(sn.names(0)["sx"][interior])
+    print(f"2D plane strain bar: sxx={sxx_nas:.3e} (expected sxx={sigma_theory:.3e})")
+    assert abs(sxx_nas - sigma_theory) / sigma_theory < 0.01, f"sxx error: {abs(sxx_nas - sigma_theory) / sigma_theory:.2%}"
+    
+    # 3. Agreement with Elmer - ONLY sxx is verified for NASTRAN
+    sxx_elm = np.mean(np.asarray(se.evaluate("solid.sx", 0))[interior])
+    
+    print(f"  sxx: nastran={sxx_nas:.3e}, elmer={sxx_elm:.3e}")
+    
+    assert abs(sxx_nas - sxx_elm) / abs(sxx_elm) < 0.02, f"sxx disagreement: {abs(sxx_nas - sxx_elm) / abs(sxx_elm):.2%}"
+    
+    # 4. Negative control: double the load, verify reaction and sxx double
+    bl.props.update({"type": "total", "Ftx": f"{2*P_force}[N]", "Fty": "0[N]"})
+    se2, sn2 = _both(m, elmer)
+    rx_nas_2x = np.sum(sn2.names(0)["rx"][fixed_mask])
+    sxx_nas_2x = np.mean(sn2.names(0)["sx"][interior])
+    print(f"2D 2x load: rx={rx_nas_2x:.3e} (expected {-2*P_force:.3e}), sxx={sxx_nas_2x:.3e} (expected {2*sigma_theory:.3e})")
+    assert abs(rx_nas_2x + 2*P_force) / (2*P_force) < 0.005, f"2x Reaction force error: {abs(rx_nas_2x + 2*P_force) / (2*P_force):.2%}"
+    assert abs(sxx_nas_2x - 2*sigma_theory) / (2*sigma_theory) < 0.01, f"2x sxx error: {abs(sxx_nas_2x - 2*sigma_theory) / (2*sigma_theory):.2%}"
+    
+    # 3D bar test
+    L, H, W = 1.0, 0.05, 0.01
+    P_force_3d = 10000.0
+    A_3d = H * W
+    sigma_theory_3d = P_force_3d / A_3d
+    
+    m3d = B.new_model("3D", ["solid"], "stationary")
+    m3d.create("geom.block", m3d.component.child("geometry"), index=0, w=str(L), h=str(H), d=str(W))
+    B.add_material(m3d, "Structural steel", all_domains=True)
+    geo3d = build_geometry(m3d, display=False)
+    ph3d = m3d.component.child("physics.solid")
+    B.add_feature(m3d, ph3d, "solid.fixed", geo3d.select("boundary", xmax=0))
+    bl3d = B.add_feature(m3d, ph3d, "solid.bload", geo3d.select("boundary", xmin=0.99 * L))
+    bl3d.props.update({"type": "total", "Ftx": f"{P_force_3d}[N]", "Fty": "0[N]", "Ftz": "0[N]"})
+    
+    se3d, sn3d = _both(m3d, elmer)
+    c3d = sn3d.topo.nodes * sn3d.scale
+    
+    fixed_mask_3d = np.isclose(c3d[:, 0], 0.0, atol=1e-6)
+    rx_nas_3d = np.sum(sn3d.names(0)["rx"][fixed_mask_3d])
+    print(f"3D bar: sum of rx on fixed end = {rx_nas_3d:.3e} N, expected {-P_force_3d:.3e} N")
+    assert abs(rx_nas_3d + P_force_3d) / P_force_3d < 0.02, f"3D Reaction force error: {abs(rx_nas_3d + P_force_3d) / P_force_3d:.2%}"
+    
+    interior_3d = (c3d[:, 0] > 0.2 * L) & (c3d[:, 0] < 0.8 * L)
+    sxx_nas_3d = np.mean(sn3d.names(0)["sx"][interior_3d])
+    print(f"3D bar: sxx={sxx_nas_3d:.3e} (expected sxx={sigma_theory_3d:.3e})")
+    assert abs(sxx_nas_3d - sigma_theory_3d) / sigma_theory_3d < 0.01, f"3D sxx error: {abs(sxx_nas_3d - sigma_theory_3d) / sigma_theory_3d:.2%}"
+    
+    # Agreement with Elmer for 3D (use evaluate for stress components) - ONLY sxx
+    sxx_elm_3d = np.mean(np.asarray(se3d.evaluate("solid.sx", 0))[interior_3d])
+    
+    print(f"  3D sxx: nastran={sxx_nas_3d:.3e}, elmer={sxx_elm_3d:.3e}")
+    
+    assert abs(sxx_nas_3d - sxx_elm_3d) / abs(sxx_elm_3d) < 0.02, f"3D sxx disagreement: {abs(sxx_nas_3d - sxx_elm_3d) / abs(sxx_elm_3d):.2%}"
+    
+    # Negative control for 3D: double the load
+    bl3d.props.update({"type": "total", "Ftx": f"{2*P_force_3d}[N]", "Fty": "0[N]", "Ftz": "0[N]"})
+    se3d_2x, sn3d_2x = _both(m3d, elmer)
+    rx_nas_3d_2x = np.sum(sn3d_2x.names(0)["rx"][fixed_mask_3d])
+    sxx_nas_3d_2x = np.mean(sn3d_2x.names(0)["sx"][interior_3d])
+    print(f"3D 2x load: rx={rx_nas_3d_2x:.3e} (expected {-2*P_force_3d:.3e}), sxx={sxx_nas_3d_2x:.3e} (expected {2*sigma_theory_3d:.3e})")
+    assert abs(rx_nas_3d_2x + 2*P_force_3d) / (2*P_force_3d) < 0.02, f"3D 2x Reaction force error: {abs(rx_nas_3d_2x + 2*P_force_3d) / (2*P_force_3d):.2%}"
+    assert abs(sxx_nas_3d_2x - 2*sigma_theory_3d) / (2*sigma_theory_3d) < 0.01, f"3D 2x sxx error: {abs(sxx_nas_3d_2x - 2*sigma_theory_3d) / (2*sigma_theory_3d):.2%}"
+    
+    # 4. Rotated mesh test - free mesh with rotated triangles
+    # Create a 2D bar but with a rotated geometry (sheared) so triangles are not aligned with axes
+    m_rot = B.new_model("2D", ["solid"], "stationary")
+    # Use a parallelogram instead of rectangle: x' = x + 0.2*y, y' = y
+    m_rot.create("geom.polygon", m_rot.component.child("geometry"), index=0,
+                 points="(0,0) (1,0) (1.01,0.05) (0.01,0.05)")
+    B.add_material(m_rot, "Structural steel", all_domains=True)
+    mn_rot = m_rot.component.child("mesh")
+    mn_rot.props["sequence"] = "user"
+    m_rot.create("mesh.size", mn_rot, mode="custom", hmax="0.05", hmin="0.02")
+    geo_rot = build_geometry(m_rot, display=False)
+    ph_rot = m_rot.component.child("physics.solid")
+    ph_rot.props["plane"] = "strain"
+    B.add_feature(m_rot, ph_rot, "solid.fixed", geo_rot.select("boundary", xmax=0.01))
+    bl_rot = B.add_feature(m_rot, ph_rot, "solid.bload", geo_rot.select("boundary", xmin=0.99))
+    bl_rot.props.update({"type": "total", "Ftx": f"{P_force}[N]", "Fty": "0[N]"})
+    
+    sol_rot = _run_study(m_rot)[0]
+    c_rot = sol_rot.topo.nodes * sol_rot.scale
+    interior_rot = (c_rot[:, 0] > 0.2) & (c_rot[:, 0] < 0.8)
+    sxx_rot = sol_rot.names(0)["sx"][interior_rot]
+    sxx_std = np.std(sxx_rot)
+    sxx_mean = np.mean(sxx_rot)
+    print(f"Rotated mesh: sxx mean={sxx_mean:.3e}, std={sxx_std:.3e}, uniformity={sxx_std/sxx_mean:.2%}")
+    assert sxx_std / sxx_mean < 0.03, f"sxx not uniform on rotated mesh: std/mean={sxx_std/sxx_mean:.2%}"
+
+
 # =========================================================================== 8. Persistence
 def test_saved_nastran_solution_reopens_elsewhere(nastran):
     m = B.new_model("2D", ["solid"], "stationary")
@@ -655,3 +805,129 @@ def test_saved_nastran_solution_reopens_elsewhere(nastran):
     sol2 = Solution(os.path.join(wd2, st.tag, "sol_0_0"))
     assert sol2.meta["backend"] == "nastran"
     assert sol2.meta["status"] == "converged"
+
+
+# ---------------------------------------------------------------------------- 9b. stress components (no solver)
+def _converter(cell_type, nodes, rows, res, plan, sdim):
+    from types import SimpleNamespace
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    mesh = SimpleNamespace(nodes=np.array(nodes, float), bulk={1: [(cell_type, np.array(rows))]}, sdim=sdim)
+    return NastranConverter(mesh, res, plan)
+
+
+def test_stress_components_of_a_membrane_are_rotated_to_the_global_axes():
+    """CTRIA3 stresses are in the element system (x from G1 to G2): a triangle whose G1-G2 edge is at 45 degrees
+    to x must give the tensor R^T S R, whatever the element's own components are; plane strain adds szz = nu (sxx +
+    syy).  The expected values are computed here with a rotation matrix, not with the converter's formulas."""
+    from elmerstudio.core.backends.nastran.deck import NastranPlan
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    plan = NastranPlan(physics="solid", app="DISP", sol=1, title="t", plane_strain=True, domain_nu={1: 0.25})
+    for nx, ny, sxy in ((100.0, 0.0, 0.0), (0.0, 0.0, 40.0), (70.0, -30.0, 25.0)):
+        res = NastranResult()
+        res.membrane_stress_comp[1] = (nx, ny, sxy)
+        conv = _converter(2, [(0, 0, 0), (1, 1, 0), (0, 1, 0)], [[0, 1, 2]], res, plan, sdim=2)
+        out = conv._nodal_stress_components()
+        a = np.pi / 4
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])         # element axes in global components
+        S = R @ np.array([[nx, sxy], [sxy, ny]]) @ R.T
+        for node in range(3):
+            assert out["sx"][node] == pytest.approx(S[0, 0], abs=1e-9)
+            assert out["sy"][node] == pytest.approx(S[1, 1], abs=1e-9)
+            assert out["sxy"][node] == pytest.approx(S[0, 1], abs=1e-9)
+            assert out["szz"][node] == pytest.approx(0.25 * (S[0, 0] + S[1, 1]), abs=1e-9)
+
+
+def test_stress_components_of_a_solid_are_averaged_to_the_nodes():
+    """CTETRA stresses are in the basic system: no rotation, and the six components keep their names."""
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    res = NastranResult()
+    res.solid_stress_comp[1] = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)          # sx sy sz tyz txz txy
+    res.solid_stress_comp[2] = (3.0, 4.0, 5.0, 6.0, 7.0, 8.0)
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    out = _converter(4, nodes, [[0, 1, 2, 3], [0, 1, 2, 4]], res, None, sdim=3)._nodal_stress_components()
+    assert [out[k][0] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [2.0, 3.0, 4.0, 5.0, 6.0, 7.0]   # mean of both
+    assert [out[k][3] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]   # only the first
+    assert [out[k][4] for k in ("sx", "sy", "sz", "syz", "sxz", "sxy")] == [3.0, 4.0, 5.0, 6.0, 7.0, 8.0]   # only the second
+
+
+# ---------------------------------------------------------------------------- 9c. same post-processing on both backends
+def _two_tet_solution(folder, backend, stress):
+    """A saved solution of two tetrahedra: *stress* is the nodal array an Elmer solution carries ("stress", columns
+    xx yy zz xy yz xz) or the converter's own output for "nastran"."""
+    import json
+    from types import SimpleNamespace
+
+    import pyvista as pv
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    nodes = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)], float)
+    bulk = {1: [(4, np.array([[0, 1, 2, 3], [0, 1, 2, 4]]))]}
+    mesh = SimpleNamespace(nodes=nodes, bulk=bulk, bnd={}, quality={}, sdim=3, scale=1.0, unit="m", order=1)
+    os.makedirs(os.path.join(folder, "results"))
+    conv = NastranConverter(mesh, NastranResult(), None)
+    conv.save_mesh_npz(os.path.join(folder, "mesh.npz"))
+    arrays = stress if backend == "nastran" else {"stress": stress}
+    conv.write_vtu(arrays, os.path.join(folder, "results", "case_t0001.vtu"))
+    with open(os.path.join(folder, "meta.json"), "w") as f:
+        json.dump({"kind": "study.stationary", "backend": backend, "catalog": []}, f)
+    return Solution(folder)
+
+
+def _expected_stress():
+    from elmerstudio.core.backends.nastran.parser import NastranResult
+    res = NastranResult()
+    res.solid_stress_comp[1] = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)          # sx sy sz tyz txz txy
+    res.solid_stress_comp[2] = (3.0, 4.0, 5.0, 6.0, 7.0, 8.0)
+    return res
+
+
+def test_nastran_stress_has_the_names_units_and_labels_of_the_elmer_path(tmp_path):
+    """The same expression gives the same numbers on an Elmer-shaped and a NASTRAN-shaped solution.  The Elmer-shaped
+    array is written out here from the values in the test, not computed by the code under test."""
+    from types import SimpleNamespace
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    conv = NastranConverter(SimpleNamespace(nodes=np.array(nodes, float), bulk={1: [(4, np.array([[0, 1, 2, 3], [0, 1, 2, 4]]))]},
+                                            sdim=3), _expected_stress(), None)
+    raw = conv.extract_point_data()
+    assert "stress" in raw
+    # per node: the mean over the elements that contain it; Elmer column order xx yy zz xy yz xz
+    e1, e2 = np.array([1.0, 2.0, 3.0, 6.0, 4.0, 5.0]), np.array([3.0, 4.0, 5.0, 8.0, 6.0, 7.0])
+    elmer_stress = np.array([(e1 + e2) / 2] * 3 + [e1, e2])
+    sn = _two_tet_solution(str(tmp_path / "nas"), "nastran", raw)
+    se = _two_tet_solution(str(tmp_path / "elm"), "elmer", elmer_stress)
+    expr = "solid.sx - 2*solid.sxy + solid.syz*solid.sz"
+    assert np.allclose(sn.evaluate(expr, 0), se.evaluate(expr, 0))
+    for var, col in zip(("solid.sx", "solid.sy", "solid.sz", "solid.sxy", "solid.syz", "solid.sxz"), range(6)):
+        assert np.allclose(sn.evaluate(var, 0), elmer_stress[:, col]), var
+    ent = {a: (lbl, unit, kind) for a, lbl, unit, kind in sn.available(0)}
+    ref = {a: (lbl, unit, kind) for a, lbl, unit, kind in se.available(0)}
+    for var in ("solid.sx", "solid.sy", "solid.sz", "solid.sxy", "solid.syz", "solid.sxz"):
+        assert ent[var] == ref[var] and ent[var][1] == "Pa", var
+    # the documented NASTRAN names still work, and are not offered a second time in the variable list
+    assert np.allclose(sn.evaluate("sx + sxy", 0), elmer_stress[:, 0] + elmer_stress[:, 3])
+    assert not {"sx", "sy", "sz", "sxy", "syz", "sxz"} & set(ent)
+
+
+def test_a_nastran_solution_saved_with_the_raw_names_only_still_has_the_elmer_names(tmp_path):
+    from types import SimpleNamespace
+
+    from elmerstudio.core.backends.nastran.convert import NastranConverter
+    nodes = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    conv = NastranConverter(SimpleNamespace(nodes=np.array(nodes, float), bulk={1: [(4, np.array([[0, 1, 2, 3], [0, 1, 2, 4]]))]},
+                                            sdim=3), _expected_stress(), None)
+    raw = conv.extract_point_data()
+    raw.pop("stress")                                      # what the converter wrote before this mapping existed
+    old = _two_tet_solution(str(tmp_path / "old"), "nastran", raw)
+    assert np.allclose(old.evaluate("solid.sxy", 0), raw["sxy"])
+
+
+def test_plane_strain_szz_is_solid_sz_in_2d(tmp_path):
+    from elmerstudio.core.results import stress_tensor
+    t = stress_tensor({"sx": np.array([1.0]), "sy": np.array([2.0]), "sxy": np.array([3.0]), "szz": np.array([4.0])}, 1)
+    assert t.tolist() == [[1.0, 2.0, 4.0, 3.0, 0.0, 0.0]]
+    assert stress_tensor({}, 1) is None

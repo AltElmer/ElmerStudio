@@ -105,6 +105,23 @@ UNIT_FAMILIES = [
 ]
 
 
+# NASTRAN-95 backend: nodal stress components under its own names; Elmer's "stress" array has the columns
+# xx yy zz xy yz xz, which the solid.sx ... solid.sxz catalog entries read
+NASTRAN_STRESS = ("sx", "sy", "sz", "sxy", "syz", "sxz")
+
+
+def stress_tensor(raw: dict, n: int):
+    """The (n, 6) Elmer "stress" array from the NASTRAN names sx, sy, sxy and, where present, szz (2D plane strain)
+    or sz, syz, sxz (3D); components the solution does not have are zero.  None when there are no stresses."""
+    if "sx" not in raw:
+        return None
+    cols = []
+    for k in NASTRAN_STRESS:
+        a = raw.get("szz") if k == "sz" and "sz" not in raw else raw.get(k)
+        cols.append(np.zeros(n) if a is None else np.asarray(a, float))
+    return np.column_stack(cols)
+
+
 def compatible_units(unit: str) -> list[str]:
     for fam in UNIT_FAMILIES:
         if unit in fam:
@@ -417,6 +434,10 @@ class Solution:
         comps = ("xx", "yy", "zz", "xy", "yz", "xz")
         if "stress" not in out and "stress_xx" in out:       # ResultOutputSolve writes tensor components apart
             out["stress"] = np.column_stack([out.get(f"stress_{c}", np.zeros(n)) for c in comps])
+        if "stress" not in out and self.meta.get("backend") == "nastran":
+            t = stress_tensor(out, n)          # a NASTRAN solution saved before it wrote the "stress" array
+            if t is not None:
+                out["stress"] = t
         for var, doms in (self.meta.get("var_domains") or {}).items():
             # a physics on some domains only: its fields (and their loads, fluxes, gradients) are undefined outside,
             # where Elmer writes zeros; leave them blank there, as COMSOL does
@@ -452,8 +473,9 @@ class Solution:
                     continue
                 out.append((alias, label, unit, kind))
         known = {c[1] for c in self.catalog}
+        nastran_raw = set(NASTRAN_STRESS) | {"szz"} if self.meta.get("backend") == "nastran" and "stress" in arr else ()
         for k, a in arr.items():
-            if k not in known and "eigenmode" not in k:
+            if k not in known and "eigenmode" not in k and k not in nastran_raw:    # raw names stay usable in expressions
                 out.append((k.replace(" ", "_"), k, "", "vector" if a.ndim == 2 and a.shape[1] in (2, 3) else "scalar"))
         out += [("x", "x-coordinate", "m", "scalar"), ("y", "y-coordinate", "m", "scalar")]
         if self.sdim == 3:

@@ -89,7 +89,7 @@ Each solution folder holds the NASTRAN case (`nastran/case.inp`, with `case.out`
 
 Variables (Elmer names, so the usual expressions such as `solid.disp` and `solid.mises` work):
 
-* Solid Mechanics: `displacement` (`u`, `v`, `w`), `disp_mag` and `vonmises`. The von Mises stress is the element value averaged at the nodes; in 2D plane strain it includes the out-of-plane stress ν(σ~1~ + σ~2~).
+* Solid Mechanics: `displacement` (`u`, `v`, `w`), `disp_mag` and `vonmises`. The von Mises stress is the element value averaged at the nodes; in 2D plane strain it includes the out-of-plane stress ν(σ~1~ + σ~2~). The stress components are averaged at the nodes the same way and are the result variables `solid.sx`, `solid.sy`, `solid.sz`, `solid.sxy`, `solid.syz` and `solid.sxz` of an Elmer solution, with the same label and unit (Pa; `solid.sz` is the out-of-plane stress of plane strain in 2D, `solid.syz` and `solid.sxz` are 0 in 2D), so one expression works on both backends; the raw names `sx`, `sy`, `sxy`, `szz` (2D plane strain), `sz`, `syz`, `sxz` (3D) still work in expressions; the forces of the constraints are `rx`, `ry`, `rz` and `reaction_force` at the constrained grid points.
 * Eigenfrequency: the eigenfrequencies and, for each mode, its mode shape (`displacement EigenMode1`, ...), selected by the mode in plots as for an Elmer solution. Stresses are not computed for modes.
 * Heat Transfer: `temperature` (`T`).
 
