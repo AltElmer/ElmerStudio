@@ -270,12 +270,15 @@ class Solution:
         status = self.meta.get("status", "converged")
         if status == "not converged":
             diags = self.meta.get("diagnostics", [])
-            if diags:
-                return f"not converged: {diags[0]}"
-            return "not converged"
-        if status == "failed":
-            return "failed"
-        return "converged"
+            label = f"not converged: {diags[0]}" if diags else "not converged"
+        elif status == "failed":
+            label = "failed"
+        else:
+            label = "converged"
+        stale = self.meta.get("stale")           # set by the window when the model file's stored assets no longer match
+        if stale:
+            label = f"STALE ({stale})" if label == "converged" else f"{label}; STALE ({stale})"
+        return label
 
     def _bflux(self, expr) -> bool:
         """True if *expr* reads a flux density reconstructed from nodal reaction loads."""

@@ -152,6 +152,7 @@ def load(path: str) -> tuple[Model, str]:
                     problems.append(f"damaged {name}")
         m = Model.from_dict(data)
         solutions_current = True
+        stale_reasons: list[str] = []          # why the stored solutions may not belong to the stored geometry
         if manifest is not None:
             for key, info in manifest.get("assets", {}).items():
                 tag, prop = key.split(":", 1)
@@ -174,12 +175,14 @@ def load(path: str) -> tuple[Model, str]:
                     if has_digest and (os.path.getsize(original_path) != expected_size or _sha256(original_path) != expected_sha):
                         problems.append(f"changed live original for asset {key}; relinked to embedded copy")
                         solutions_current = False
+                        stale_reasons.append(f"{os.path.basename(original_path)} changed on disk since the model was saved")
                         # Fall through to extract from archive
                     elif has_digest:
                         continue                              # the original is still there: keep using it
                 if entry not in names:
                     problems.append(f"missing asset {entry}")
                     solutions_current = False
+                    stale_reasons.append(f"the stored copy of {os.path.basename(original_path) or key} is missing")
                     continue
                 target = _safe_target(os.path.join(workdir, "_assets"), entry.split("/", 1)[1])
                 os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -189,8 +192,10 @@ def load(path: str) -> tuple[Model, str]:
                 if has_digest and (os.path.getsize(target) != expected_size or _sha256(target) != expected_sha):
                     problems.append(f"damaged asset {entry}")
                     solutions_current = False
+                    stale_reasons.append(f"the stored copy of {os.path.basename(original_path) or key} is damaged")
                 node.props[prop] = target                 # relinked to the packaged copy
         m.solutions_current = solutions_current
+        m.solutions_stale_reason = "; ".join(stale_reasons)
     m.file_path = path
     m.load_problems = problems
     m.solutions_saved = (manifest or {}).get("solutions", "included")

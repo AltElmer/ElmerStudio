@@ -1186,9 +1186,6 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
         for fi in frames:
             entries.append(([sol.frames[fi].value] if head else [], sol, fi))
         cols = [head] if head else []
-    # Add validity column if solution is not converged
-    if has_validity_marker:
-        cols.append("Solution Status")
     # 2D axisymmetric: integrate in the revolved geometry (COMSOL's default), so the measure gains a dimension
     rev = bool(node.get("revolved", True)) and sol.sdim == 2 and bool(sol.meta.get("axi"))
     idim = sol.sdim + 1 if rev else sol.sdim
@@ -1205,6 +1202,8 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
             cols.append(f"{name}{suffix} ({pretty_unit(u)})" if u else f"{name}{suffix}")
         if kind in ("eval.max", "eval.min"):
             cols.append("Location (x, y, z) (m)")
+    if has_validity_marker:                  # last column, like the value appended to every row below
+        cols.append("Solution Status")
     rows = []
     for lead, s, fi in entries:
         row = list(lead)

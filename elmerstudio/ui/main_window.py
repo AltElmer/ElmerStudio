@@ -738,6 +738,12 @@ class MainWindow(QMainWindow):
         self._slots = {}
         model.set_active(None)
         self.sol_cache.clear()
+        # solutions stored in a file whose assets changed or are damaged: flagged wherever they are shown until the
+        # study is computed again
+        self._stale_studies = {}
+        if getattr(model, "solutions_current", True) is False:
+            why = getattr(model, "solutions_stale_reason", "") or "the model file's stored assets do not match"
+            self._stale_studies = {st.tag: why for st in model.studies()}
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.rev = self._new_rev()
@@ -1156,6 +1162,10 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError):
             meta = {}
         status = meta.get("status", "converged")
+        stale = self._stale_studies.get(st.tag)
+        if stale and status != "failed":
+            return (f"{st.label}: STALE", "stale",
+                    f"These stored results may not belong to this model: {stale}. Compute the study again.")
         if status == "failed":
             return (f"{st.label}: failed", "error", "The last computation failed: see Messages and Log")
         if status == "not converged":
@@ -2101,6 +2111,11 @@ class MainWindow(QMainWindow):
                                   node=os.path.basename(os.path.dirname(folder)))
             self.sol_cache[folder] = sol
         sol = self.sol_cache[folder]
+        why = self._stale_studies.get(os.path.relpath(folder, self.workdir).replace("\\", "/").split("/")[0])
+        if why:
+            sol.meta["stale"] = why
+        else:
+            sol.meta.pop("stale", None)
         from ..core.nodes import bind_results
         sol = bind_results(self.model, sol, self.geo if not self.geo_stale else None)
         changed = getattr(sol, "params_changed", [])
@@ -2999,6 +3014,7 @@ class MainWindow(QMainWindow):
             self._live = None
             self._flush_log()
             self.sol_cache = {k: v for k, v in self.sol_cache.items() if not k.startswith(os.path.join(self.workdir, study.tag))}
+            self._stale_studies.pop(study.tag, None)          # computed again from this model: current
             ds = B.solution_dataset(self.model, study)
             steps = B.study_steps(study)
             step_kind = steps[-1].kind.split(".", 1)[1] if steps else "stationary"
