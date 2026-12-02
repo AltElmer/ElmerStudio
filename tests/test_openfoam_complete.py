@@ -138,6 +138,65 @@ def test_openfoam_uses_the_studys_mpi_setting_and_no_duplicate():
     st.props["np"] = 1
     assert plan_case(m, st, step, analyse(m)).nproc == 1
 
+# --------------------------------------------------------------------- RANS boundary conditions (issue #6, item 2)
+def _specs():
+    """A 2D channel's patches as write_fields sees them: inlet 1 (U = 0.1 m/s on 4 faces, H = 0.01 m), wall 2, wall 3,
+    outlet 4 (pressure), and a symmetry patch 5."""
+    nf = 4
+    ex = {"extent": np.array([0.0, 0.01, 0.001])}
+    return {1: {"kind": "inlet_normal", "faces": np.arange(nf), "U": np.tile([0.1, 0.0, 0.0], (nf, 1)), **ex},
+            2: {"kind": "wall", "faces": np.arange(nf), **ex}, 3: {"kind": "wall", "faces": np.arange(nf), **ex},
+            4: {"kind": "pressure", "faces": np.arange(nf), "p": np.zeros(nf), **ex},
+            5: {"kind": "symmetry", "faces": np.arange(nf), **ex}}
+
+
+def _patch(text, b):
+    """The body of patch bnd<b> in a boundaryField."""
+    i = text.index(f"bnd{b}")
+    return text[i:text.index("}", i)]
+
+
+def test_ras_boundary_conditions_follow_the_esi_conventions(tmp_path):
+    from elmerstudio.core.backends.openfoam.case import _turbulence_fields
+    I, Ub, Hc, Cmu = 0.05, 0.1, 0.01, 0.09
+    k = 1.5 * (Ub * I) ** 2
+    L = 0.07 * Hc
+    for tm, sec, want_sec in (("k_epsilon", "epsilon", Cmu ** 0.75 * k ** 1.5 / L),
+                              ("k_omega_sst", "omega", k ** 0.5 / (Cmu ** 0.25 * L))):
+        d = tmp_path / tm
+        d.mkdir()
+        P = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=tm, turb_intensity=I)
+        _turbulence_fields(P, str(d), 4, _specs(), "", 0.0)
+        txt = {n: dicts.read_text(str(d / n)) for n in ("k", sec, "nut")}
+        num = lambda s, key: float(s.split(key)[1].split(";")[0].split()[-1])          # noqa: E731
+        # inlet: derived from the intensity and the length scale, not an arbitrary constant
+        assert abs(num(_patch(txt["k"], 1), "value") - k) < 1e-5 * k
+        assert abs(num(_patch(txt[sec], 1), "uniform") - want_sec) < 1e-4 * want_sec
+        # wall functions, the ones OpenFOAM's tutorials use
+        assert "type kqRWallFunction;" in _patch(txt["k"], 2)
+        assert f"type {sec}WallFunction;" in _patch(txt[sec], 3)
+        assert "type nutkWallFunction;" in _patch(txt["nut"], 2)
+        # nut is calculated from k and epsilon|omega at inlet and outlet; the open outlet lets k, epsilon|omega
+        # leave by zero gradient when the flow leaves and take the inlet value when it comes in
+        for b in (1, 4):
+            assert "type calculated;" in _patch(txt["nut"], b), (tm, b)
+        assert "type inletOutlet;" in _patch(txt["k"], 4) and "type inletOutlet;" in _patch(txt[sec], 4)
+        assert "type symmetryPlane;" in _patch(txt["k"], 5)
+        # the initial fields start from the inlet state
+        assert abs(num(txt["k"], "internalField   uniform") - k) < 1e-6 * k
+
+
+def test_ras_inlet_turbulence_follows_the_user_intensity_and_length_scale(tmp_path):
+    from elmerstudio.core.backends.openfoam.case import turbulence_scales
+    P = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence="k_epsilon", turb_intensity=0.1, turb_length=0.002)
+    s = turbulence_scales(P, _specs())
+    k = 1.5 * (0.1 * 0.1) ** 2
+    assert abs(s["k"] - k) < 1e-15 and s["L"] == 0.002
+    assert abs(s["epsilon"] - 0.09 ** 0.75 * k ** 1.5 / 0.002) < 1e-12
+    assert abs(s["omega"] - k ** 0.5 / (0.09 ** 0.25 * 0.002)) < 1e-9
+    P.turb_length = None                                         # default: 7 % of the channel height
+    assert abs(turbulence_scales(P, _specs())["L"] - 0.07 * 0.01) < 1e-15
+
 # --------------------------------------------------------------------- geometry / mesh
 def test_axisymmetric_component_is_refused():
     """The wedge mesh is not implemented: blockMesh emitted flat z-faces, which OpenFOAM v2606 rejects

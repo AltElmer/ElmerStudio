@@ -488,44 +488,86 @@ def _decompose_par_dict(P: FoamPlan) -> str:
               "hierarchicalCoeffs\n{\n    n                (1 1 1);\n    delta            1e-10;\n    order            xyz;\n}\n")
 
 
-def _turb_bc(specs: dict, value: float, field: str) -> str:
-    """boundaryField for a scalar RAS field (k / epsilon / omega / nut)."""
-    wall = {"epsilon": "epsilonWallFunction;\nvalue uniform 0;", "omega": "omegaWallFunction;\nvalue uniform 0;"}.get(field, "zeroGradient;")
+CMU = 0.09                                          # the k-epsilon / k-omega model constant C_mu
+_OPEN = ("inlet_normal", "inlet_field", "pressure", "pressure_normal")
+
+
+def turbulence_scales(P: FoamPlan, specs: dict, speed_init: float = 0.0) -> dict:
+    """The inlet turbulence state from the user's intensity I and length scale L (OpenFOAM user-guide formulas):
+    k = 1.5 (U I)^2, epsilon = Cmu^0.75 k^1.5 / L, omega = sqrt(k) / (Cmu^0.25 L), nut = k/omega (Cmu k^2/epsilon).
+
+    U is the inflow speed; with no velocity inlet it is the largest initial speed, else the Bernoulli speed of the
+    largest pressure difference between the open boundaries.  L defaults to 7 % of the inlet's hydraulic length: the
+    channel height in 2D, 4 A / P of the (rectangular) inlet in 3D.  Returns per-patch arrays for the velocity
+    inlets ("k_in", "eps_in", "omega_in") and the reference values for everything else."""
+    vel = {b: s for b, s in specs.items() if s["kind"] in ("inlet_normal", "inlet_field")}
+    if vel:
+        uref = max(float(np.linalg.norm(s["U"], axis=1).max()) for s in vel.values())
+    elif speed_init > 0:
+        uref = speed_init
+    else:
+        pv = [float(np.mean(s["p"])) for s in specs.values() if "p" in s]
+        uref = float(np.sqrt(2 * (max(pv) - min(pv)))) if len(pv) > 1 else 0.0
+    L = P.turb_length
+    if L is None:
+        ref = vel or {b: s for b, s in specs.items() if s["kind"] in _OPEN}
+        size = []
+        for s in ref.values():
+            ext = np.sort(np.asarray(s["extent"])[:P.sdim])[::-1]          # in-plane extents, largest first
+            size.append(float(ext[0]) if P.sdim == 2 else 2 * ext[0] * ext[1] / (ext[0] + ext[1]))
+        L = 0.07 * max(size) if size and max(size) > 0 else 1.0
+    I = P.turb_intensity
+
+    def scales(u):
+        k = np.maximum(1.5 * (np.asarray(u) * I) ** 2, 1e-12)
+        return k, CMU ** 0.75 * k ** 1.5 / L, np.sqrt(k) / (CMU ** 0.25 * L)
+    k0, e0, w0 = (float(x) for x in scales(uref))
+    out = {"k": k0, "epsilon": e0, "omega": w0, "nut": CMU * k0 ** 2 / e0 if P.turbulence == "k_epsilon" else k0 / w0,
+           "L": L, "U": uref}
+    for b, s in vel.items():
+        k, e, w = scales(np.linalg.norm(s["U"], axis=1))
+        out[b] = {"k": k, "epsilon": e, "omega": w}
+    return out
+
+
+def _turb_bc(specs: dict, ref: dict, field: str) -> str:
+    """boundaryField of a scalar RAS field (k / epsilon / omega / nut), ESI conventions: kqRWallFunction,
+    epsilonWallFunction and omegaWallFunction on walls with nutkWallFunction for nut; nut `calculated` elsewhere;
+    the inlet values from the intensity and length scale; inletOutlet where a pressure condition lets flow either way."""
+    v0 = ref[field]
+    wall = {"k": "kqRWallFunction", "epsilon": "epsilonWallFunction", "omega": "omegaWallFunction",
+            "nut": "nutkWallFunction"}[field]
     body = ""
     for b, s in sorted(specs.items()):
-        kind = s["kind"]
-        if kind in ("inlet_normal", "inlet_field"):
-            body += _entry(f"bnd{b}", f"type fixedValue;\nvalue uniform {dicts.fmt(value)};")
-        elif kind == "symmetry":
+        kind, nf = s["kind"], len(s["faces"])
+        if kind == "symmetry":
             body += _entry(f"bnd{b}", "type symmetryPlane;")
         elif kind == "wall":
-            body += _entry(f"bnd{b}", f"type {wall}" if field != "nut" else "type nutkWallFunction;\nvalue uniform 0;")
-        else:                                           # pressure, pressure_normal, slip, zero
+            body += _entry(f"bnd{b}", f"type {wall};\nvalue uniform {dicts.fmt(0.0 if field == 'nut' else v0)};")
+        elif field == "nut":
+            body += _entry(f"bnd{b}", f"type calculated;\nvalue uniform {dicts.fmt(v0)};")
+        elif kind in ("inlet_normal", "inlet_field"):
+            body += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(ref[b][field], nf)};")
+        elif kind in ("pressure", "pressure_normal"):
+            body += _entry(f"bnd{b}", f"type inletOutlet;\ninletValue uniform {dicts.fmt(v0)};\n"
+                                      f"value uniform {dicts.fmt(v0)};")
+        else:                                           # slip
             body += _entry(f"bnd{b}", "type zeroGradient;")
     return body
 
 
-def _turbulence_fields(P: FoamPlan, tdir: str, n_cells: int, specs: dict, empty: str) -> None:
-    """0/k, 0/epsilon|omega and 0/nut initial fields for a RAS simulation."""
-    k0, nut0 = 1.0e-4, 1.0e-5
-    tm = {"k_epsilon": ("epsilon", 1.0e-4, "[0 2 -3 0 0 0 0]"),
-          "k_omega_sst": ("omega", 1.0e1, "[0 0 -1 0 0 0 0]")}.get(P.turbulence)   # omega is 1/s
-    if tm is None:
+def _turbulence_fields(P: FoamPlan, tdir: str, n_cells: int, specs: dict, empty: str, speed_init: float = 0.0) -> None:
+    """0/k, 0/epsilon|omega and 0/nut for a RAS simulation, started from the inlet turbulence state."""
+    sec, dim = {"k_epsilon": ("epsilon", "[0 2 -3 0 0 0 0]"),
+                "k_omega_sst": ("omega", "[0 0 -1 0 0 0 0]")}.get(P.turbulence, (None, None))   # omega is 1/s
+    if sec is None:
         return
-    sec, v0, dim = tm
-    kf = (dicts.header("volScalarField", "k", "0")
-          + f"dimensions      [0 2 -2 0 0 0 0];\n\ninternalField   uniform {dicts.fmt(k0)};\n\n"
-            f"boundaryField\n{{\n{_turb_bc(specs, k0, 'k')}{empty}}}\n")
-    dicts.write(os.path.join(tdir, "k"), kf)
-    sf = (dicts.header("volScalarField", sec, "0")
-          + f"dimensions      {dim};\n\ninternalField   uniform {dicts.fmt(v0)};\n\n"
-            f"boundaryField\n{{\n{_turb_bc(specs, v0, sec)}{empty}}}\n")
-    dicts.write(os.path.join(tdir, sec), sf)
-    nf = (dicts.header("volScalarField", "nut", "0")
-          + f"dimensions      [0 2 -1 0 0 0 0];\n\ninternalField   uniform {dicts.fmt(nut0)};\n\n"
-            f"boundaryField\n{{\n{_turb_bc(specs, nut0, 'nut')}{empty}}}\n")
-    dicts.write(os.path.join(tdir, "nut"), nf)
-
+    ref = turbulence_scales(P, specs, speed_init)
+    for name, dims in (("k", "[0 2 -2 0 0 0 0]"), (sec, dim), ("nut", "[0 2 -1 0 0 0 0]")):
+        text = (dicts.header("volScalarField", name, "0")
+                + f"dimensions      {dims};\n\ninternalField   uniform {dicts.fmt(ref[name])};\n\n"
+                  f"boundaryField\n{{\n{_turb_bc(specs, ref, name)}{empty}}}\n")
+        dicts.write(os.path.join(tdir, name), text)
 
 def _normals(pm, fl) -> np.ndarray:
     p = pm.points[pm.faces[fl]]
@@ -543,7 +585,9 @@ def boundary_specs(P: FoamPlan, pm) -> dict:
         vals = {k: evaluate_at(e, P.params, C) for k, e in ex.items()}
         own = pm.owner[fl]
         d = np.abs(np.einsum("ij,ij->i", n, C - pm.cell_centres[own]))
-        out[b] = {"kind": kind, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d}
+        pts = pm.points[np.unique(pm.faces[fl])]
+        out[b] = {"kind": kind, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
+                  "extent": np.ptp(pts, axis=0)}
     return out
 
 
@@ -614,7 +658,7 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                       f"dimensions      [0 2 -2 0 0 0 0];\n\ninternalField   {dicts.field_value(pk, len(pk))};\n\n"
                       f"boundaryField\n{{\n{pbody}{empty}}}\n")
         if P.turbulence:
-            _turbulence_fields(P, tdir, pm.n_cells, specs, empty)
+            _turbulence_fields(P, tdir, pm.n_cells, specs, empty, float(np.linalg.norm(U, axis=1).max()))
     else:
         T = internal("T")
         tb = ""
