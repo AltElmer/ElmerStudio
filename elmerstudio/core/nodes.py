@@ -171,7 +171,8 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
                       Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings"),
                       Prop("np", "Number of MPI processes:", "int", 1, section="Parallel Computing",
-                           tip="Requires an MPI-enabled Elmer (ElmerSolver_mpi and mpiexec)."),
+                           tip="Elmer: requires an MPI-enabled Elmer (ElmerSolver_mpi and mpiexec). OpenFOAM: the "
+                               "case is decomposed over this many ranks (decomposePar, mpirun, reconstructPar)."),
                       Prop("nonconv", "When nonlinear or coupling iterations do not converge:", "choice", "stop",
                            choices=[("stop", "Stop with an error"),
                                     ("keep", "Keep the solution, marked not converged")],

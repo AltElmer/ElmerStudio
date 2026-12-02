@@ -49,7 +49,7 @@ def _channel_model(axi=False, turbulence="laminar", nproc=1):
     st = m.studies()[0]
     st.props["backend"] = "openfoam"
     if nproc > 1:
-        study_steps(st)[0].props["nproc"] = str(nproc)
+        st.props["np"] = nproc                       # the study's Number of MPI processes (also the Elmer path's)
     return m, geo, st
 
 
@@ -80,6 +80,63 @@ def test_decompose_par_dict():
     P = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence="laminar", nproc=2)
     assert "method             simple;" in _decompose_par_dict(P)
 
+
+# --------------------------------------------------------------------- settings reachable from the GUI (issue #6, item 1)
+def test_turbulence_settings_are_props_of_the_laminar_flow_interface():
+    """The settings window builds its fields from the node type's Props: a key read with .get() but defined by no
+    Prop can never be set by the user."""
+    from elmerstudio.core.model import node_type
+    props = {p.key: p for p in node_type("physics.spf").props}
+    tm = props["turbulence_model"]
+    assert tm.kind == "choice" and [c[0] for c in tm.choices] == ["laminar", "k_epsilon", "k_omega_sst"]
+    assert tm.default == "laminar"
+    assert props["turb_intensity"].default == "0.05" and props["turb_length"].default == ""
+    # intensity and length scale only matter (and only show) once a RANS model is chosen
+    assert not props["turb_intensity"].visible({"turbulence_model": "laminar"})
+    assert props["turb_intensity"].visible({"turbulence_model": "k_epsilon"})
+    assert props["turb_length"].visible({"turbulence_model": "k_omega_sst"})
+
+
+def test_every_turbulence_choice_in_the_settings_reaches_the_plan():
+    from elmerstudio.core.model import node_type
+    choices = [c[0] for c in next(p for p in node_type("physics.spf").props if p.key == "turbulence_model").choices]
+    for value in choices:
+        m, _g, st = _channel_model()
+        ph = m.component.child("physics.spf")
+        assert ph.props["turbulence_model"] == "laminar"                 # a new interface starts laminar
+        ph.props["turbulence_model"] = value
+        P = plan_case(m, st, study_steps(st)[0], analyse(m))
+        assert P.turbulence == (None if value == "laminar" else value)
+
+
+def test_turbulence_intensity_and_length_scale_reach_the_plan():
+    import pytest
+    from elmerstudio.core.backends.openfoam.case import FoamRefusal
+    m, _g, st = _channel_model(turbulence="k_epsilon")
+    ph = m.component.child("physics.spf")
+    ph.props.update({"turb_intensity": "0.1", "turb_length": "H/10"})
+    P = plan_case(m, st, study_steps(st)[0], analyse(m))
+    assert P.turb_intensity == pytest.approx(0.1) and P.turb_length == pytest.approx(H / 10)
+    ph.props["turb_length"] = ""
+    assert plan_case(m, st, study_steps(st)[0], analyse(m)).turb_length is None
+    ph.props["turb_intensity"] = "0"
+    with pytest.raises(FoamRefusal, match="intensity"):
+        plan_case(m, st, study_steps(st)[0], analyse(m))
+
+
+def test_openfoam_uses_the_studys_mpi_setting_and_no_duplicate():
+    """One decision, one setting: the study's Number of MPI processes (np), as the Elmer path reads it."""
+    from elmerstudio.core.model import node_type
+    assert "np" in {p.key for p in node_type("study").props}
+    assert not [k for k in ("study.stationary", "study.time", "study.eigen", "study.freq")
+                if "nproc" in {p.key for p in node_type(k).props}], "a second, step-level process count"
+    m, _g, st = _channel_model(nproc=2)
+    step = study_steps(st)[0]
+    assert plan_case(m, st, step, analyse(m)).nproc == 2
+    step.props["nproc"] = "4"                                              # a stale per-step key is not a setting
+    assert plan_case(m, st, step, analyse(m)).nproc == 2
+    st.props["np"] = 1
+    assert plan_case(m, st, step, analyse(m)).nproc == 1
 
 # --------------------------------------------------------------------- geometry / mesh
 def test_axisymmetric_component_is_refused():
@@ -208,7 +265,7 @@ def test_parallel_transient_returns_every_output_time(openfoam):
         B.add_step(m, st, "time")
         study_steps(st)[0].enabled = False
         step = study_steps(st)[0]
-        step.props.update({"times": "range(0,0.01,0.05)", "substeps": 2, "nproc": str(nproc)})
+        step.props.update({"times": "range(0,0.01,0.05)", "substeps": 2})
         (folder,) = _run_folders(m, st)
         return Solution(folder)
     ser, par = frames(1), frames(2)

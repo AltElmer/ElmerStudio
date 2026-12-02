@@ -124,6 +124,8 @@ class FoamPlan:
     k: float = 1.0
     cp: float = 1.0
     turbulence: str | None = None             # None | "k_epsilon" | "k_omega_sst" (RANS), None => laminar
+    turb_intensity: float = 0.05              # RANS inlet turbulence intensity I (fraction of the inflow speed)
+    turb_length: float | None = None          # RANS turbulence length scale L (m); None => 7 % of the inlet's size
     nproc: int = 1                            # >1 => run in parallel (decomposePar / mpirun / reconstructPar)
     tol: float = 1e-7                         # SIMPLE: initial-residual tolerance
     maxit: int = 2000
@@ -207,12 +209,22 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
     P.turbulence = ph.get("turbulence_model", "laminar")
     if P.turbulence not in (None, "laminar", "k_epsilon", "k_omega_sst"):
         _fail(f"{ph.label}: unknown turbulence model '{P.turbulence}' (laminar, k_epsilon or k_omega_sst).")
+    if P.turbulence == "laminar":
+        P.turbulence = None
+    if P.turbulence:
+        P.turb_intensity = ex.const(ph.get("turb_intensity", "0.05"), f"{ph.label}: turbulence intensity")
+        if not 0 < P.turb_intensity <= 1:
+            _fail(f"{ph.label}: the turbulence intensity must be a fraction in (0, 1] (it is {P.turb_intensity:g}).")
+        if str(ph.get("turb_length", "") or "").strip():
+            P.turb_length = ex.const(ph.get("turb_length"), f"{ph.label}: turbulence length scale")
+            if P.turb_length <= 0:
+                _fail(f"{ph.label}: the turbulence length scale must be positive (it is {P.turb_length:g} m).")
 
-    # ---- MPI parallelism: one OpenFOAM case split over nproc subdomains
+    # ---- MPI parallelism: the study's Number of MPI processes (the setting the Elmer path uses)
     try:
-        P.nproc = max(int(step.get("nproc", 1) or 1), 1)
+        P.nproc = max(int(study.get("np", 1) or 1), 1)
     except (TypeError, ValueError):
-        _fail(f"{step.label}: 'nproc' must be a positive integer (it is '{step.get('nproc')}').")
+        _fail(f"{study.label}: the number of MPI processes must be a positive integer (it is '{study.get('np')}').")
 
     # ---- materials: one constant value for all domains
     def material(kind, keys):
