@@ -21,7 +21,9 @@ jobs:
           - os: ubuntu-24.04
             backend: elmer
             elmer_version: "9.0"
-            skip_budget: "29"       # the 29 OpenFOAM tests (measured on Linux/Elmer 26.2); raise it with each new OpenFOAM/NASTRAN test
+            skip_budget: "41"       # 29 OpenFOAM tests + 11 NASTRAN-95 tests (neither solver is installed here) + 1 test that
+                                    # only applies to a serial Elmer (the PPA's is an MPI build); counted from -rs on Kaggle's
+                                    # Linux/Elmer 26.2 and this job's own log. Raise it only with a new test of a missing solver.
           - os: ubuntu-24.04
             backend: openfoam
             openfoam_version: "v2606"
