@@ -17,6 +17,7 @@ with nu = 0 stretched by the nominal traction P has lambda stretch and nominal s
 import math
 import tempfile
 
+import numpy as np
 import pytest
 
 from elmerstudio.core import builder as B
@@ -141,11 +142,13 @@ def test_prestress_without_any_load_warns():
     assert any("geometric stiffness is zero" in w for w in res.meta["warnings"])
 
 
-def test_nastran_backend_refuses_prestress():
+def test_nastran_backend_refuses_prestress_and_nonlinear_geometry():
     m, _geo, st, step = beam("prestress", SIG)
     assert "prestressed or buckling" in check_model(m, st)
     step.props["analysis"] = "modal"
     assert check_model(m, st) is None
+    m.component.child("physics.solid").props["nlgeom"] = True
+    assert "geometric nonlinearity" in check_model(m, st)
 
 
 def test_buckling_load_factors_are_read_from_the_stability_log():
@@ -216,3 +219,158 @@ def test_buckling_load_factors_are_the_euler_loads(elmer):
     assert abs(lam[0] * s - SIG_CR) > abs(lam[0] * s - sigma_euler(1))
     rev = eigenvalues("buckling", s, elmer)
     assert rev[:3] == pytest.approx([-x for x in lam[:3]], rel=1e-9)
+
+
+# --------------------------------------------------------------------------- geometric nonlinearity
+EN, LN = 1e6, 1.0                                         # modulus (Pa) and length of the stretched bar
+
+
+def stretch_for(P):
+    """Stretch lambda of the Saint Venant-Kirchhoff bar (nu = 0) under the nominal stress P: solve
+    P = (E/2) lambda (lambda^2 - 1) by bisection (monotone for lambda > 1)."""
+    lo, hi = 1.0, 10.0
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if 0.5 * EN * mid * (mid * mid - 1) < P else (lo, mid)
+    return (lo + hi) / 2
+
+
+def nl_model(kind, nlgeom=True, extra=""):
+    """kind 'bar': a bar (2D, plane strain, nu = 0) fixed in x at x = 0 and pulled by the nominal traction
+    Fx = P_load*lam at x = LN; 'block': a quarter block with symmetry planes x = 0, y = 0 and the pressure
+    p = -P_load*lam on x = LN and y = LN (p < 0 pulls).  lam is a parameter, ramped by a Parametric Sweep."""
+    m = B.new_model("2D", ["solid"], "stationary")
+    m.global_defs.child("params").props["table"] = [{"name": "lam", "expr": "1", "descr": "load factor"}]
+    w, h = (LN, 0.1) if kind == "bar" else (LN, LN)
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(w), h=str(h))
+    geo = build_geometry(m, display=False)
+    sm = m.component.child("physics.solid")
+    sm.props.update(nlgeom=nlgeom, solver_extra=extra)
+    sm.child("solid.lemm").props.update(E_src="user", E=f"{EN!r}[Pa]", nu_src="user", nu="0",
+                                        rho_src="user", rho="1000")
+    left, right = geo.select("boundary", xmax=0), geo.select("boundary", xmin=w)
+    bottom, top = geo.select("boundary", ymax=0), geo.select("boundary", ymin=h)
+    B.add_feature(m, sm, "solid.disp", left, onx=True, ux="0")
+    B.add_feature(m, sm, "solid.disp", bottom, onx=False, ony=True, uy="0")
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", bottom + top, n=4)
+    B.add_feature(m, mesh, "mesh.distribution", left + right, n=2)
+    return m, sm, geo, right, top
+
+
+def ramp(m, st, values):
+    m.create("study.sweep", st, index=0, pname="lam", pvalues=" ".join(f"{v!r}" for v in values), punit="")
+
+
+def tip_u(sol, x=None, axis=0):
+    xs = sol.topo.nodes[:, 0] * sol.scale
+    on = np.isclose(xs, xs.max() if x is None else x, atol=1e-9)
+    assert on.sum() >= 3
+    return float(np.mean(sol.evaluate("u" if axis == 0 else "v", 0)[on]))
+
+
+def test_uniaxial_stretch_follows_the_saint_venant_kirchhoff_law(elmer):
+    """Nominal traction ramped to P = (E/2) 1.5 (1.5^2 - 1) = 0.9375 E (stretch 1.5) in five steps: u(L)/L = lambda - 1
+    from the cubic.  A uniform deformation is represented exactly on any mesh, so the tolerance is the Newton one
+    (1e-9) with margin: 1e-6.  Control: the small-strain model gives u/L = P/E, 87 % high at the last step."""
+    factors = [0.2, 0.4, 0.6, 0.8, 1.0]
+    pmax = 0.5 * EN * 1.5 * (1.5 ** 2 - 1)
+    m, sm, geo, right, _top = nl_model("bar")
+    B.add_feature(m, sm, "solid.bload", right, Fx=f"{pmax!r}*lam")
+    ramp(m, m.studies()[0], factors)
+    sols = solve(m, geo, m.studies()[0], elmer)
+    assert len(sols) == len(factors)
+    for f, sol in zip(factors, sols):
+        assert tip_u(sol) / LN == pytest.approx(stretch_for(f * pmax) - 1, rel=1e-6, abs=1e-9), f
+    assert stretch_for(pmax) == pytest.approx(1.5, rel=1e-12)
+    lin = nl_model("bar", nlgeom=False)
+    B.add_feature(lin[0], lin[1], "solid.bload", lin[3], Fx=f"{pmax!r}")
+    u_lin = tip_u(solve(lin[0], lin[2], lin[0].studies()[0], elmer)[-1]) / LN
+    assert u_lin == pytest.approx(pmax / EN, rel=1e-6)
+    assert u_lin > 1.8 * 0.5                                                  # 0.9375 against the exact 0.5
+
+
+def test_follower_pressure_on_a_block(elmer):
+    """A quarter block under the pressure p on its two free faces, uniformly stretched by lambda in x and y: the
+    Cauchy stress equals the follower pressure, so S = -p and (lambda^2 - 1)/2 = -p/E.  Inflation (p = -E/2, the
+    pressure pulling outward) gives lambda = sqrt(2), where a pressure that kept its reference direction would give
+    1.3247 (the root of lambda^3 - lambda = 1) and the small-strain model 1.5; a light push (p = 0.05 E) gives
+    sqrt(0.9).  Every load step agrees to 1e-6: a uniform field is exact on any mesh.  Elmer's iteration does not
+    converge for a push beyond about 0.07 E (documented limitation), and the study then stops with an error."""
+    steps = [0.25, 0.5, 0.75, 1.0]
+    for p_over_e in (-0.5, -0.25, 0.05):
+        m, sm, geo, right, top = nl_model("block")
+        B.add_feature(m, sm, "solid.bload", right + top, type="pressure", p=f"{p_over_e * EN!r}*lam")
+        ramp(m, m.studies()[0], steps)
+        sols = solve(m, geo, m.studies()[0], elmer)
+        for f, sol in zip(steps, sols):
+            lam = math.sqrt(1 - 2 * f * p_over_e)
+            assert tip_u(sol) / LN == pytest.approx(lam - 1, rel=1e-6), (p_over_e, f)
+    assert math.sqrt(2) - 1 != pytest.approx(1.3247 - 1, rel=0.05)         # follower and fixed-direction differ
+    assert math.sqrt(2) - 1 != pytest.approx(0.5, rel=0.05)                # follower and small strain differ
+
+
+def elastica_tip(alpha, n=4000):
+    """Tip of a cantilever of unit length under a vertical dead tip load, alpha = P L^2/EI (Bisshopp and Drucker):
+    theta'' = -alpha cos(theta), theta(0) = 0, theta'(1) = 0, by RK4 shooting on theta'(0) (bisection).
+    Returns (downward deflection, horizontal shortening)."""
+    def shoot(c):
+        y = np.array([0.0, c, 0.0, 0.0])           # theta, theta', x, y (downward)
+        f = lambda v: np.array([v[1], -alpha * math.cos(v[0]), math.cos(v[0]), math.sin(v[0])])
+        hs = 1.0 / n
+        for _ in range(n):
+            k1 = f(y); k2 = f(y + hs / 2 * k1); k3 = f(y + hs / 2 * k2); k4 = f(y + hs * k3)
+            y = y + hs / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+        return y
+    lo, hi = 0.0, 10.0 * alpha
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if shoot(mid)[1] > 0 else (mid, hi)    # theta'(1) > 0: the guess was too big
+    y = shoot((lo + hi) / 2)
+    return y[3], 1.0 - y[2]
+
+
+def test_cantilever_large_rotation_follows_the_elastica(elmer):
+    """A slender cantilever (L/h = 40, plane strain, nu = 0) under the dead tip load alpha = P L^2/EI = 2, ramped in
+    five steps, turns the tip by about 40 degrees: tip deflection 0.4935 L, shortening 0.1606 L (elastica), where
+    linear beam theory gives alpha/3 = 0.667 L and no shortening.  The solid model adds shear flexibility and
+    discretization error: the 40 x 2, 80 x 4 and 160 x 6 quadratic meshes give 0.493718, 0.493735 and 0.493736 (1e-5
+    apart, so the mesh error is gone) against the elastica's 0.493457, i.e. 0.06 % on the deflection and 0.1 % on
+    the shortening are the model's own (shear flexibility): the tolerances are 2e-3 and 5e-3.  Control: with the
+    small-strain model the same load gives alpha/3 (35 % high)."""
+    alpha, h = 2.0, LN / 40
+    P = alpha * EN * h ** 3 / 12 / LN ** 2                   # tip load per unit depth
+    want_v, want_u = elastica_tip(alpha)
+    assert want_v == pytest.approx(0.4935, abs=5e-4) and want_u == pytest.approx(0.1606, abs=2e-4)
+
+    def cantilever(nlgeom):
+        m = B.new_model("2D", ["solid"], "stationary")
+        m.global_defs.child("params").props["table"] = [{"name": "lam", "expr": "1", "descr": "load factor"}]
+        m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(LN), h=str(h))
+        geo = build_geometry(m, display=False)
+        sm = m.component.child("physics.solid")
+        sm.props.update(nlgeom=nlgeom, disc="2")
+        sm.child("solid.lemm").props.update(E_src="user", E=f"{EN!r}[Pa]", nu_src="user", nu="0",
+                                            rho_src="user", rho="1000")
+        left, right = geo.select("boundary", xmax=0), geo.select("boundary", xmin=LN)
+        B.add_feature(m, sm, "solid.fixed", left)
+        B.add_feature(m, sm, "solid.bload", right, Fy=f"-{P / h!r}*lam")
+        mesh = m.component.child("mesh")
+        mesh.props["sequence"] = "user"
+        m.create("mesh.mapped", mesh)
+        B.add_feature(m, mesh, "mesh.distribution", geo.select("boundary", ymax=0) + geo.select("boundary", ymin=h), n=80)
+        B.add_feature(m, mesh, "mesh.distribution", left + right, n=4)
+        return m, geo
+
+    m, geo = cantilever(True)
+    ramp(m, m.studies()[0], [0.2, 0.4, 0.6, 0.8, 1.0])
+    sol = solve(m, geo, m.studies()[0], elmer)[-1]
+    v, u = -tip_u(sol, axis=1), -tip_u(sol, axis=0)
+    assert v / LN == pytest.approx(want_v, rel=2e-3)
+    assert u / LN == pytest.approx(want_u, rel=5e-3)
+    m, geo = cantilever(False)
+    lin = solve(m, geo, m.studies()[0], elmer)[-1]
+    assert -tip_u(lin, axis=1) / LN == pytest.approx(alpha / 3, rel=2e-3)
+    assert abs(tip_u(lin, axis=0)) < 1e-6 * LN                    # no shortening in the small-strain model
