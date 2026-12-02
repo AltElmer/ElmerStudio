@@ -26,7 +26,7 @@ capabilities:
       - name: "OpenFOAM v2606 (chtMultiRegionFoam)"
         version: "v2606"
         status: "partly qualified"
-        evidence: ["test_gui_openfoam.py::test_choose_openfoam_compute_plot", "test_openfoam.py::test_heat_block_linear_is_exact", "test_openfoam.py::test_transient_conduction_against_the_series_solution"]
+        evidence: ["test_openfoam.py::test_heat_block_linear_is_exact", "test_openfoam.py::test_transient_conduction_against_the_series_solution"]
         limitations: ["laminar only, one physics per step, blockMesh only, no turbulence"]
     features:
       domain: ["ht.solid", "ht.fluid", "ht.source", "ht.init"]
@@ -102,8 +102,9 @@ capabilities:
     backends:
       - name: "Elmer StatCurrentSolver"
         version: "9.0+"
-        status: "qualified"
-        evidence: ["test_tutorial_busbar.py::test_busbar_tutorial", "test_examples_build_and_generate_sif[busbar]"]
+        status: "partly qualified"
+        evidence: ["test_tutorial_busbar.py::test_busbar_tutorial", "test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating", "test_examples_build_and_generate_sif[busbar]"]
+        limitations: ["the busbar tests check bounds (Tmax above ambient, small spread), symmetry and monotonicity, not an analytic Joule-heating balance; the primary-current solver is verified analytically through the cd interface (test_electrochemistry.py::test_newman_disc_axisymmetric)"]
     features:
       domain: ["ec.cc", "ec.init"]
       boundary: ["ec.ground", "ec.pot", "ec.ncd", "ec.ins"]
@@ -135,9 +136,9 @@ capabilities:
         limitations: ["Butler-Volmer, Tafel, linearized, user-defined kinetics; no double-layer capacitance, no total-power electrode condition"]
       - name: "Elmer ModelPDE (AdvDiffSolver, Robin form)"
         version: "9.0+"
-        status: "partly qualified"
-        evidence: ["test_electrochemistry.py::test_strip_kinetics"]
-        limitations: ["used when ht already uses HeatSolve"]
+        status: "not qualified"
+        evidence: []
+        limitations: ["used when ht already uses HeatSolve; no test selects this backend (test_strip_kinetics runs the HeatSolve form)"]
     features:
       domain: ["cd.elyte", "cd.source", "cd.init"]
       boundary: ["cd.es", "cd.pot", "cd.ncd", "cd.ins", "cd.sym"]
@@ -158,7 +159,7 @@ capabilities:
     backends:
       - name: "Elmer MagnetoDynamics2D"
         version: "9.0+"
-        status: "partly qualified"
+        status: "not qualified"
         evidence: ["test_examples_build_and_generate_sif[coil]", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
         limitations: ["no test compares a magnetic solution with a closed form: the evidence is input-file generation and a solved-and-clicked field that is only checked to be finite and positive"]
     features:
@@ -233,7 +234,7 @@ capabilities:
       - name: "Elmer AdvDiffSolver (ModelPDE)"
         version: "9.0+"
         status: "qualified"
-        evidence: ["test_pipeline.py::test_diffusion_1d_like", "test_pde_instances.py::test_two_pde_instances_real_solve_matches_analytic"]
+        evidence: ["test_pipeline.py::test_diffusion_1d_like", "test_migration.py::test_migration_gives_the_exact_exponential_profile", "test_stabilization.py::test_leveque_wall_flux_and_profile_to_the_outlet", "test_probes.py::test_probe_table_follows_the_exact_decay"]
     features:
       domain: ["tds.fp", "tds.source", "tds.init"]
       boundary: ["tds.conc", "tds.flux", "tds.ins"]
@@ -261,19 +262,19 @@ capabilities:
       domain: ["pde.coeff"]
       boundary: ["pde.dirichlet", "pde.neumann", "pde.robin"]
     result_variables: ["pde.u", "pde.flux"]
-    notes: "General-purpose PDE interface. Elmer solver auto-selected based on equation type."
+    notes: "General-purpose PDE interface. Elmer solver auto-selected based on equation type. Only the stationary Poisson case is checked against a closed form; the time, eigen and freq studies are not qualified."
 
 # Qualification ladder: workflow rows with changed-variant and wrong-control tests (tests/qualification/).
 # Tests marked xfail are listed but are not evidence.
 qualification_ladder:
-  - {row: busbar, name: "Joule-heated busbar", tests: ["test_busbar.py::test_busbar_correct_baseline", "test_busbar.py::test_busbar_short_circuit", "test_busbar.py::test_busbar_omitted_thermal_coupling", "test_busbar.py::test_busbar_changed_variant"]}
+  - {row: busbar, name: "Joule-heated busbar", tests: ["test_busbar.py::test_busbar_correct_baseline", "test_busbar.py::test_busbar_short_circuit", "test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating", "test_busbar.py::test_busbar_omitted_thermal_coupling", "test_busbar.py::test_busbar_changed_variant"]}
   - {row: two_species, name: "Two transport species", tests: ["test_two_species.py::test_two_species_changed_variant", "test_two_species.py::test_two_species_changed_order"]}
   - {row: structural_rod, name: "Structural rod: frequency response, eigenfrequency, transient", tests: ["test_structural_rod.py::test_rod_beam_changed_variant", "test_structural_rod.py::test_rod_beam_eigen_changed_variant", "test_structural_rod.py::test_rod_beam_transient_changed_variant"]}
   - {row: assembly, name: "Assembly conduction across an identity pair", tests: ["test_assembly.py::test_assembly_changed_variant", "test_assembly.py::test_assembly_3d_changed_variant"]}
-  - {row: laminar_channel, name: "Laminar channel", tests: ["test_laminar_channel.py::test_laminar_channel_changed_variant", "test_laminar_channel.py::test_laminar_channel_wrong_nu_changed"]}
+  - {row: laminar_channel, name: "Laminar channel", tests: ["test_laminar_channel.py::test_laminar_channel_changed_variant", "test_laminar_channel.py::test_laminar_channel_wrong_slip", "test_laminar_channel.py::test_laminar_channel_pressure_drop_scales_with_viscosity"]}
   - {row: transient_decay, name: "Transient decay with probes", tests: ["test_transient_decay.py::test_transient_decay_changed_variant", "test_transient_decay.py::test_transient_decay_wrong_time_origin"]}
   - {row: asset_integrity, name: "Imported CAD asset integrity (tampering is detected)", tests: ["test_asset_integrity_changed.py::test_asset_integrity_changed_geometry"]}
-  - {row: recovery, name: "Save, reopen and recovery", tests: ["test_recovery_changed.py::test_recovery_changed_structural_model", "test_recovery_changed.py::test_recovery_changed_time_dependent_job", "test_recovery_changed.py::test_recovery_changed_assembly_multiphysics", "test_recovery_changed.py::test_recovery_changed_complex_geometry"]}
+  - {row: recovery, name: "Save, reopen and recovery", tests: ["test_recovery_changed.py::test_a_crashed_session_of_another_model_is_recovered"]}
   - {row: click_evaluate, name: "Click evaluation (all four changed variants are xfail today)", tests: ["test_click_evaluate_changed.py::test_changed_click_ht_2d_cm", "test_click_evaluate_changed.py::test_changed_click_es_2d_anisotropic", "test_click_evaluate_changed.py::test_changed_click_spf_2d_pressure_driven", "test_click_evaluate_changed.py::test_changed_click_ht_3d_cylinder"]}
 
 # Documentation summary. Counts of physics and backends are computed by tools/capability_ledger.py.
