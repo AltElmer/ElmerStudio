@@ -4,7 +4,6 @@ Each corpus state must produce a JSON record with explicit state contracts.
 With Elmer absent, solved states must be "unavailable", not "solved".
 Global Evaluation uses "exprs" (plural table), not "expr" (singular).
 """
-import functools
 import json
 import os
 import subprocess
@@ -17,35 +16,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_RENDER_PROBE = r"""
-import sys
-sys.path.insert(0, sys.argv[1])
-from PySide6.QtWidgets import QApplication
-app = QApplication([])
-from elmerstudio.ui.graphics import GraphicsView
-g = GraphicsView(); g.resize(300, 200); g.show()
-for _ in range(10):
-    app.processEvents()
-if g._ok:
-    g.plotter.add_mesh(__import__("pyvista").Sphere()); g.plotter.render()
-print("RENDERED", flush=True)
-"""
-
-
-@functools.lru_cache(maxsize=None)
-def _can_render() -> bool:
-    """The tool shows the real main window, VTK view included, on Qt's offscreen platform.  Where that cannot render
-    the process is killed (the GitHub macOS runner: 'software OpenGL backend ... broken on macOS', SIGSEGV on the first
-    render), and the contract of the tool's records cannot be tested there."""
-    run = subprocess.run([sys.executable, "-c", _RENDER_PROBE, str(ROOT)], capture_output=True, text=True, timeout=120,
-                         env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
-    return "RENDERED" in run.stdout
-
-
 def _need_render():
-    if not _can_render():
-        pytest.skip("the offscreen Qt platform cannot render VTK on this runner")
-
+    """tools/reference_corpus.py shows the real main window, VTK view included, on Qt's offscreen platform.  On the
+    GitHub macOS runner ('software OpenGL backend ... known to be broken on macOS') it is killed by SIGSEGV (exit -11)
+    after its first state, on the offscreen platform and the native one alike, and no Python trace comes out of it
+    (faulthandler is silent).  Until that is understood the tool's contract is tested on Linux and Windows only."""
+    if sys.platform == "darwin":
+        pytest.skip("the reference-corpus tool crashes (SIGSEGV in the VTK view) on the macOS runner")
 
 def _run_corpus(outdir: Path, extra_args=None) -> dict:
     """Run reference_corpus.py and return the index of records."""
