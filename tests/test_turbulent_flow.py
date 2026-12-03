@@ -119,20 +119,26 @@ def ke_channel_converges(elmer):
 # model changes") stopped resetting K to Clip*KMax in KESolver's positivity
 # clip before flooring epsilon at rho*Cmu*K^2/mu. On this channel that turns
 # the converging segregated iteration into a limit cycle (k-epsilon change
-# oscillating 1e-2..3e-1 for 1000+ iterations). Bisected from source builds
+# oscillating 1e-4..3e-1 for 1000+ iterations). Bisected from source builds
 # (51b546432 good at 448 iterations, 8c12e563b bad); restoring the reset on
 # 8c12e563b converges in 35 iterations and keeps Step_ke / Step_ke_vec passing.
+# release-26.2 (April 2026) predates it and converges in 62 iterations.
 _KE_FLOOR_REGRESSION = datetime.date(2026, 9, 9)
 
 
 def _ke_floor_regression(version: str):
     """True if this ElmerSolver build carries upstream 5c6a1c29f, False if it
-    predates it, None if the build date cannot be read. `version` is
-    elmer_version() output, e.g. "26.2-unknown (Rev: unknown, Compiled: 2026-12-01)"."""
-    m = re.match(r"\s*(\d+)\.", version or "")
+    predates it, None if that cannot be told. `version` is elmer_version()
+    output, e.g. "26.2-unknown (Rev: unknown, Compiled: 2026-12-01)".
+    Releases up to 26.2 predate the commit whatever their compile date; devel
+    builds are judged by compile date (a devel snapshot older than its build
+    date would be misjudged as affected, i.e. skipped, never wrongly failed)."""
+    m = re.match(r"\s*(\d+)\.(\d+)", version or "")
     if not m:
         return None
-    if int(m.group(1)) < 26:          # 9.x and earlier releases predate it
+    if (int(m.group(1)), int(m.group(2))) < (26, 0):     # 9.x and earlier
+        return False
+    if "Rev: Release" in version and (int(m.group(1)), int(m.group(2))) <= (26, 2):
         return False
     d = re.search(r"Compiled:\s*(\d{4})-(\d{2})-(\d{2})", version)
     if not d:
@@ -162,6 +168,8 @@ def _skip_unless_ke_converges(ke_channel_converges, elmer):
     ("26.2-unknown (Rev: unknown, Compiled: 2026-09-06)", False),   # 51b546432: converges
     ("26.2-unknown (Rev: unknown, Compiled: 2026-12-01)", True),    # 8c12e563b: limit cycle
     ("26.2-unknown (Rev: unknown, Compiled: 2026-09-09)", True),
+    ("26.2 (Rev: Release, Compiled: 2026-12-03)", False),          # release-26.2 built late
+    ("26.3 (Rev: Release, Compiled: 2026-12-03)", True),
     ("26.2 (Rev: NA, Compiled: NA)", None),
     ("", None),
 ])
