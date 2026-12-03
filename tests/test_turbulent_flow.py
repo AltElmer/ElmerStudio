@@ -14,13 +14,17 @@ takes a couple of minutes.
 """
 from __future__ import annotations
 
+import datetime
 import math
+import re
+import sys
 import tempfile
 
 import numpy as np
 import pytest
 
 from elmerstudio.core import builder as B
+from elmerstudio.core.elmer import elmer_version
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.nodes import bind_results
 from elmerstudio.core.results import Solution
@@ -95,9 +99,8 @@ def ke_channel_converges(elmer):
     """Feature probe: does this ElmerSolver converge a segregated k-epsilon
     channel (the finest mesh used by the end-to-end tests, hmax=6e-4) to the
     coupling tolerance within the iteration budget? Runs the real solver and
-    returns True only on convergence; False when this Elmer's segregated fixed
-    point does not reach the tolerance, so the end-to-end tests skip honestly
-    instead of failing on an Elmer-version property this repo cannot change."""
+    returns True only on convergence. On False, _skip_unless_ke_converges skips
+    on Elmer builds carrying upstream 5c6a1c29f and fails on every other build."""
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "k_epsilon", U0="10", hmax="6e-4")
     tmp = tempfile.mkdtemp(prefix="es_probe_ke_")
@@ -112,14 +115,71 @@ def ke_channel_converges(elmer):
         return False
 
 
-def _skip_unless_ke_converges(ke_channel_converges):
-    if not ke_channel_converges:
-        pytest.skip(
-            "this ElmerSolver does not converge the segregated k-epsilon "
-            "channel to the coupling tolerance within the iteration budget "
-            "(Elmer-version-dependent segregated fixed point). End-to-end "
-            "convergence is an Elmer-solver property, not an elmerstudio "
-            "claim; SIF-generation tests cover the interface.")
+# Upstream Elmer devel commit 5c6a1c29f (2026-09-09, "Sanitizing turbulence
+# model changes") stopped resetting K to Clip*KMax in KESolver's positivity
+# clip before flooring epsilon at rho*Cmu*K^2/mu. On this channel that turns
+# the converging segregated iteration into a limit cycle (k-epsilon change
+# oscillating 1e-2..3e-1 for 1000+ iterations). Bisected from source builds
+# (51b546432 good at 448 iterations, 8c12e563b bad); restoring the reset on
+# 8c12e563b converges in 35 iterations and keeps Step_ke / Step_ke_vec passing.
+_KE_FLOOR_REGRESSION = datetime.date(2026, 9, 9)
+
+
+def _ke_floor_regression(version: str):
+    """True if this ElmerSolver build carries upstream 5c6a1c29f, False if it
+    predates it, None if the build date cannot be read. `version` is
+    elmer_version() output, e.g. "26.2-unknown (Rev: unknown, Compiled: 2026-12-01)"."""
+    m = re.match(r"\s*(\d+)\.", version or "")
+    if not m:
+        return None
+    if int(m.group(1)) < 26:          # 9.x and earlier releases predate it
+        return False
+    d = re.search(r"Compiled:\s*(\d{4})-(\d{2})-(\d{2})", version)
+    if not d:
+        return None
+    return datetime.date(*map(int, d.groups())) >= _KE_FLOOR_REGRESSION
+
+
+def _skip_unless_ke_converges(ke_channel_converges, elmer):
+    """Skip only on Elmer builds that carry the upstream regression; anywhere
+    else a non-converging channel is an elmerstudio failure."""
+    if ke_channel_converges:
+        return
+    version = elmer_version(elmer)
+    affected = _ke_floor_regression(version)
+    if affected is False:
+        pytest.fail(f"k-epsilon channel did not converge on ElmerSolver {version!r}, "
+                    "which predates the upstream 5c6a1c29f regression: this is an elmerstudio failure")
+    pytest.skip(
+        f"ElmerSolver {version!r} "
+        + ("carries" if affected else "is a devel build of unknown date and may carry")
+        + " upstream Elmer 5c6a1c29f (2026-09-09), whose KESolver epsilon floor no longer resets K; "
+        "the k-epsilon channel limit-cycles there and converges on 9.0 and on devel before that commit.")
+
+
+@pytest.mark.parametrize("version, expected", [
+    ("9.0 (Rev: Release, Compiled: 2024-07-04)", False),
+    ("26.2-unknown (Rev: unknown, Compiled: 2026-09-06)", False),   # 51b546432: converges
+    ("26.2-unknown (Rev: unknown, Compiled: 2026-12-01)", True),    # 8c12e563b: limit cycle
+    ("26.2-unknown (Rev: unknown, Compiled: 2026-09-09)", True),
+    ("26.2 (Rev: NA, Compiled: NA)", None),
+    ("", None),
+])
+def test_ke_floor_regression_detection(version, expected):
+    assert _ke_floor_regression(version) is expected
+
+
+@pytest.mark.parametrize("version, outcome", [
+    ("9.0 (Rev: Release, Compiled: 2024-07-04)", pytest.fail.Exception),
+    ("26.2-unknown (Rev: unknown, Compiled: 2026-09-06)", pytest.fail.Exception),
+    ("26.2-unknown (Rev: unknown, Compiled: 2026-12-01)", pytest.skip.Exception),
+])
+def test_unconverged_ke_fails_unless_upstream_regression(monkeypatch, version, outcome):
+    """A non-converging channel is only excused on builds carrying 5c6a1c29f."""
+    monkeypatch.setattr(sys.modules[__name__], "elmer_version", lambda inst: version)
+    with pytest.raises(outcome):
+        _skip_unless_ke_converges(False, None)
+    _skip_unless_ke_converges(True, None)     # converged: neither skip nor fail
 
 
 def test_turbulence_sif_emits_k_epsilon():
@@ -171,11 +231,9 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     raises StudyNotConverged otherwise, so reaching here means converged), and
     turbulence results (k, epsilon) are written to the VTU output.
 
-    Gated on ke_channel_converges: on an Elmer whose segregated k-epsilon fixed
-    point does not reach the coupling tolerance within the budget (Elmer 26.2
-    CSC PPA on Linux, per CI), this test skips rather than failing on an
-    Elmer-version property this repo cannot change."""
-    _skip_unless_ke_converges(ke_channel_converges)
+    Gated on ke_channel_converges: skips only on Elmer devel builds that carry
+    upstream 5c6a1c29f (see _ke_floor_regression); fails anywhere else."""
+    _skip_unless_ke_converges(ke_channel_converges, elmer)
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "k_epsilon", U0="10")
     tmp = tempfile.mkdtemp(prefix="es_turb_")
@@ -292,7 +350,7 @@ def test_turbulent_channel_log_law(elmer, ke_channel_converges):
     refinement-supported tolerance below.
 
     Gated on ke_channel_converges (see test_turbulent_channel_solve)."""
-    _skip_unless_ke_converges(ke_channel_converges)
+    _skip_unless_ke_converges(ke_channel_converges, elmer)
     errors = []
     for hmax in ("1.2e-3", "6e-4"):
         m = B.new_model("2D", ["spf"], "stationary")
