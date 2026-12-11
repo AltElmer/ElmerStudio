@@ -14,7 +14,7 @@ import pytest
 
 from elmerstudio.core import builder as B
 from elmerstudio.core.study_runner import StudyCancelled, StudyRunner
-from tests.test_openfoam_complete import _channel_model
+from test_openfoam_complete import _channel_model
 
 
 def _solver_pids(inst) -> set:
