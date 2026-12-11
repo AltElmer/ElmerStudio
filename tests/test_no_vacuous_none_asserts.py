@@ -30,7 +30,7 @@ def _collect_violations(root: Path) -> list[str]:
     for py in sorted(root.rglob("*.py")):
         if py.name == Path(__file__).name:
             continue  # do not scan this guard itself
-        lines = py.read_text().splitlines()
+        lines = py.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
             if not IF_NONE_RE.match(line):
                 continue

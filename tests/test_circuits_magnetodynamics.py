@@ -4,8 +4,8 @@ Covers:
 * ``mf.coil`` stranded/massive coil excitation -> Elmer Component section
   with ``Component Type = Coil``, ``Coil Type``, ``Number of Turns``, ``Coil Cross Section``.
 * ``mf`` in a ``study.freq`` step -> ``MagnetoDynamics2DHarmonic``,
-  complex variable ``Az[Az re:1 Az im:1]``, ``Linear System Complex`` and an
-  ``Angular Frequency`` in the Simulation section.
+  complex variable ``Az[Az re:1 Az im:1]``, ``Linear System Complex`` and the
+  ``Frequency`` of the study in the Simulation section (Elmer takes omega = 2 pi Frequency).
 * ``cir`` lumped circuit (resistor, voltage/current source) ->
   ``Component`` sections (Resistor only) plus ``CircuitsAndDynamics`` /
   ``CircuitsAndDynamicsHarmonic`` / ``CircuitsOutput`` solver blocks.
@@ -68,11 +68,12 @@ def test_mf_coil_emits_component():
 
 def test_mf_harmonic_emits_complex_system():
     m, geo, st, dom = _mf_model("study.freq")
+    B.study_steps(st)[0].props["freqs"] = "50"
     text = _sif_text(m, st, "study.freq")
     assert "MagnetoDynamics2DHarmonic" in text
     assert "Az[Az re:1 Az im:1]" in text
     assert "Linear System Complex" in text
-    assert "Angular Frequency" in text
+    assert "  Frequency = Real 50.0" in text and "Angular Frequency" not in text
     # Coil component still present in harmonic study
     assert 'Component Type = String "Coil"' in text
     assert 'Coil Type = String "stranded"' in text
@@ -137,30 +138,34 @@ def test_negative_control_no_circuit_solver_without_cir():
     assert "CircuitsOutput" not in text
 
 
-def test_mf_stationary_solve(elmer):
-    """End-to-end stationary mf solve: a nonzero B field in a current-carrying
-    conductor (the mf solve pipeline runs through Elmer and produces a field)."""
+def test_mf_stationary_solve_matches_the_field_of_a_round_wire(elmer):
+    """End-to-end stationary mf solve against Ampere's law.  A round conductor (radius a = 5 mm, J = 1e6 A/m^2,
+    I = J pi a^2) in an air disc of radius 50 mm: B is azimuthal, mu0 J r / 2 inside the conductor and mu0 I / (2 pi r)
+    outside, whatever the outer boundary (the field of a radially symmetric current needs only the enclosed
+    current).  Measured on the default mesh: within 0.6 % at r = 2.5, 10, 20 and 30 mm (the largest error, 1.1 %, is
+    at 4 mm, next to the conductor's polygonal surface)."""
+    mu0 = 4e-7 * math.pi
+    J, a = 1e6, 5e-3
     m = B.new_model("2D", ["mf"], "stationary")
     comp = m.component
-    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.02")
+    g = comp.child("geometry")
+    air = m.create("geom.circle", g, index=0, r="0.05")
+    wire = m.create("geom.circle", g, index=1, r="0.005")
+    m.create("geom.union", g, index=2, input=[air.tag, wire.tag])
+    B.add_material(m, "Air", all_domains=True)
     geo = build_geometry(m, display=False)
-    sm = comp.child("physics.mf")
-    dom = list(geo.select("domain"))
-    B.add_material(m, "Copper", all_domains=True)
-    B.add_feature(m, sm, "mf.ecd", dom, Jz="1e6[A/m^2]")
-    mesh = m.component.child("mesh")
-    mesh.props["sequence"] = "user"
-    m.create("mesh.mapped", mesh)
-    for b in (list(geo.select("boundary")),):
-        B.add_feature(m, mesh, "mesh.distribution", b, n=8)
-    tmp = tempfile.mkdtemp(prefix="es_mf_")
-    folders = StudyRunner(m, m.studies()[0], tmp, elmer).run()
+    inside = geo.select("domain", xmin=-0.0051, xmax=0.0051, ymin=-0.0051, ymax=0.0051)
+    assert len(inside) == 1
+    B.add_material(m, "Copper", inside)
+    B.add_feature(m, comp.child("physics.mf"), "mf.ecd", inside, Jz="1e6[A/m^2]")
+    folders = StudyRunner(m, m.studies()[0], tempfile.mkdtemp(prefix="es_mf_"), elmer).run()
     sol = Solution(folders[-1])
     bind_results(m, sol, geo)
-    b = sol.evaluate("mf.normB", 0)
-    b = np.asarray(b, dtype=float) if b is not None else np.array([0.0])
-    assert float(np.nanmax(np.abs(b))) > 0.0, "stationary mf solve produced no magnetic field"
-
+    r = np.array([2.5, 10.0, 20.0, 30.0]) * 1e-3
+    b = np.asarray(sol.point_eval("mf.normB", 0, np.column_stack([r, np.zeros(len(r))])), dtype=float)
+    expected = np.where(r <= a, mu0 * J * r / 2, mu0 * J * math.pi * a * a / (2 * math.pi * r))
+    assert np.all(np.isfinite(b))
+    np.testing.assert_allclose(b, expected, rtol=0.01)
 
 def test_skin_depth_harmonic_eddy_currents(elmer):
     """Numeric verification: skin depth in a conducting slab (harmonic).
@@ -244,8 +249,7 @@ def test_skin_depth_harmonic_eddy_currents(elmer):
         region (away from the surface boundary layer and the grounded far edge)."""
         d = delta(freq)
         mask = xs_ > 0.002   # 1D region, just outside the surface boundary layer
-        if np.sum(mask) < 4:
-            return float("nan")
+        assert np.sum(mask) >= 4, f"only {np.sum(mask)} samples in the 1D region"
         y = np.log(np.maximum(az_num[mask], 1e-15))
         c = np.polyfit(xs_[mask], y, 1)
         return -1.0 / c[0] if c[0] < 0 else float("nan")
@@ -257,8 +261,7 @@ def test_skin_depth_harmonic_eddy_currents(elmer):
         az_ana = np.array([analytical(x, f) for x in xs_])
         d = delta(f)
         mask = xs_ > 0.002   # 1D region, just outside the surface boundary layer
-        if np.sum(mask) < 4:
-            continue
+        assert np.sum(mask) >= 4, f"{f} Hz: only {np.sum(mask)} samples in the 1D region"
         nn = az_num[mask] / az_num[mask][0]
         aa = az_ana[mask] / az_ana[mask][0]
         rel_err = float(np.max(np.abs(nn - aa) / np.maximum(aa, 1e-12)))
@@ -443,8 +446,10 @@ def test_circuit_sif_uses_only_keywords_elmer_lists(elmer):
     B.add_feature(m2, mesh, "mesh.distribution", geo2.select("boundary"), n=8)
     folders = StudyRunner(m2, m2.studies()[0], tempfile.mkdtemp(prefix="es_kw_"), elmer).run()
     log = open(os.path.join(folders[-1], "solver.log"), errors="replace").read()
-    assert "Unlisted keyword" in log or "CheckKeyword" in log or "Circuit" in log, "solver.log not the ElmerSolver log"
     unlisted = {line.split("[")[1].split("]")[0] for line in log.splitlines() if "Unlisted keyword" in line}
+    # The source's keyword is named after the source, so Elmer always reports it: that shows the keyword check ran
+    # on this SIF (a log without the check would pass the next line for nothing).
+    assert "vsource1" in unlisted, "no keyword check in solver.log"
     assert unlisted <= {"vsource1", "az"}, f"keywords unknown to Elmer: {sorted(unlisted)}"
 
 
