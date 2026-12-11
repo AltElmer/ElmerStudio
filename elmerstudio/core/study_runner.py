@@ -67,6 +67,55 @@ def component_dir(model: Model, study_dir: str, comp_tag: str) -> str:
 
 _XREF = re.compile(r"(?<![\w.])(comp\w*)\.(\w+)(\()?")
 
+# Elmer's keyword-checking messages (ModelDescription.F90, CheckKeyWord): a keyword
+# was not found in the section it was used in ("Unlisted keyword"), given the wrong
+# type ("is given wrong type"), or a section is not referenced by any body
+# ("not used in any Body"). With "Check Keywords Warn" (what sif.py writes) Elmer
+# keeps running, so these are user-visible warnings that an emitted SIF keyword is
+# being ignored by the solver -- exactly the silent-ignore this guard prevents.
+_KEYWORD_PROBLEM = re.compile(
+    r"Unlisted keyword:|is given wrong type:|not used in any Body", re.IGNORECASE
+)
+_UNLISTED_IN_VALUES = re.compile(
+    r"Unlisted keyword:\s*\[([^\]]*)\]\s*in section:\s*\[(?:initial|boundary) condition", re.IGNORECASE)
+_VARIABLE = re.compile(r"^\s+Variable\s*=\s*(.+?)\s*$", re.M)
+
+
+def solver_variables(sif_text: str) -> set[str]:
+    """The names (lower case) of the variables the solvers of a SIF solve: `-dofs 2 Displacement` gives
+    displacement, `Flow Solution[Velocity:2 Pressure:1]` gives flow solution."""
+    out = set()
+    for v in _VARIABLE.findall(sif_text):
+        v = re.sub(r"\[.*\]$", "", v.strip())
+        v = re.sub(r"^(?:-\w+(?:\s+\d+)?\s+)+", "", v)
+        out.add(v.strip().lower())
+    return out
+
+
+def keyword_problems(lines, variables=(), seen: set | None = None) -> list[str]:
+    """Return the solver.log lines that report a keyword as not found / not used / wrong type, each once.
+    Used both live (in :meth:`_run_elmer`) and by tests.
+
+    A value given in an Initial or Boundary Condition under the name of a variable the solvers solve for (`u` of a
+    Coefficient Form PDE, `phil` of a Current Distribution) is not a keyword Elmer could list in SOLVER.KEYWORDS,
+    and Elmer reads it: those lines are left out; pass the names from :func:`solver_variables`.  A line that
+    repeats (a parallel run reports it once per partition) is returned once; *seen* carries that memory from one
+    call to the next."""
+    names = {v.lower() for v in variables}
+    seen = set() if seen is None else seen
+    out = []
+    for ln in lines:
+        if not _KEYWORD_PROBLEM.search(ln):
+            continue
+        m = _UNLISTED_IN_VALUES.search(ln)
+        if m and m.group(1).strip().lower() in names:
+            continue
+        key = ln.strip()
+        if key not in seen:
+            seen.add(key)
+            out.append(ln)
+    return out
+
 
 def cross_references(model: Model, comp: Node) -> list[tuple[str, str, str, str]]:
     """References from *comp*'s settings to other components: [(text, component tag, name, argument)]; the
@@ -460,7 +509,7 @@ class StudyRunner:
                                 tfac = units.unit_info(live["tunit"])[0]
                                 live["times"] = [t / tfac for t in live.get("times", [])]
                                 self.emit("live", (folder, live))
-                            rs = self._run_elmer(folder, step, job, total)
+                            rs = self._run_elmer(folder, step, job, total, solver_variables(sif.text))
                             meta = dict(sif.meta)
                             meta["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
                                                   if n.selection is not None and n.selection.named}
@@ -537,8 +586,9 @@ class StudyRunner:
             self._nproc = n
         return self._nproc
 
-    def _run_elmer(self, folder, step, job, total) -> RunState:
+    def _run_elmer(self, folder, step, job, total, variables=()) -> RunState:
         nproc = self.nproc
+        seen_keywords: set = set()
         pc = partition_command(self.inst, nproc)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if pc:
@@ -557,6 +607,8 @@ class StudyRunner:
             line = line.rstrip("\n")
             ev = rs.feed(line)
             self.emit("log", line)
+            for problem in keyword_problems([line], variables, seen_keywords):
+                self.emit("warning", problem)
             if ev == "conv":
                 self.emit("conv", rs.conv[-1])
             elif ev == "step" and rs.step[1]:

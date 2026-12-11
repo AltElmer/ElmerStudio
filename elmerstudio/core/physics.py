@@ -917,8 +917,12 @@ feature("mf.al", "Ampere's Law", "al", "feature_domain", "domain", "material",
         lambda n, ctx, d: {"Relative Permeability": ctx.matval(n, "mur", d), "Electric Conductivity": ctx.matval(n, "sigma", d)},
         default=True, props=matprop_props(["mur", "sigma"], "Constitutive Relations"),
         equation=r"$\nabla\times\mathbf{H} = \mathbf{J},\quad \mathbf{B}=\nabla\times\mathbf{A},\quad \mathbf{B}=\mu_0\mu_r\mathbf{H}$")
+# "Initial Values" of the magnetic fields interface write no Elmer keyword.  Az starts at 0 without one, so the
+# value would change nothing; and SOLVER.KEYWORDS lists Az for boundary conditions only, so an "Az = 0" in an
+# Initial Condition makes every run print an "Unlisted keyword" warning.  A harmonic solve in particular must carry no
+# initial condition on its complex variable.
 feature("mf.init", "Initial Values", "init", "initial_values", "domain", "ic",
-        lambda n, ctx, d: {"Az": 0.0}, default=True, props=[])
+        lambda n, ctx, d: {}, default=True, props=[])
 feature("mf.ecd", "External Current Density", "ecd", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {"Current Density": ctx.value(n.get("Jz"))},
         props=[Prop("Jz", "External current density, out-of-plane component:", default="1e6", unit="A/m^2",
@@ -1248,7 +1252,13 @@ def _tds_tp(n, ctx, d):
     if tds_stabilized(n.parent):
         # AdvectionDiffusion's own keyword, also the FluxSolver's coefficient (ModelPDE's Diffusion Coefficient
         # would be read by any other ModelPDE in the domain).  Convection: the Equation section (_tds_tp_eq)
-        return {f"{tds_var(n.parent)} Diffusivity": ctx.value(n.get("D"))}
+        out = {f"{tds_var(n.parent)} Diffusivity": ctx.value(n.get("D"))}
+        if _tds_velocity(n, ctx) is None:
+            # AdvectionDiffusion looks for '<variable> Convection Field Variable' in the Equation section first and then
+            # for 'Convection Field Variable' in the Material section.  Only the second is listed in SOLVER.KEYWORDS
+            # (the first has the name of the variable in it), so the keyword check does not report this one.
+            out["Convection Field Variable"] = "Flow Solution"
+        return out
     out = {"Diffusion Coefficient": ctx.value(n.get("D")), "Time Derivative Coefficient": 1.0}
     vel = _tds_velocity(n, ctx)
     if vel is None:
@@ -1272,7 +1282,6 @@ def _tds_tp_eq(n, ctx, d):
     vel = _tds_velocity(n, ctx)
     if vel is None:
         out[f"{var} Convection"] = "Computed"
-        out[f"{var} Convection Field Variable"] = "Flow Solution"
     elif vel:
         out[f"{var} Convection"] = "Constant"
         for i, v in enumerate(vel):
