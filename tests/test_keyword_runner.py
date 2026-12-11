@@ -15,7 +15,7 @@ from elmerstudio.core.elmer import run_case_blocking, write_case
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.meshing import build_mesh
 from elmerstudio.core.sif import build_sif
-from elmerstudio.core.study_runner import keyword_problems
+from elmerstudio.core.study_runner import keyword_problems, solver_variables
 
 BOGUS_KEY = "BogusDeckKeyZ9"
 
@@ -61,6 +61,28 @@ def test_keyword_problems_scanner():
     assert len(found) == 2
     assert any("bogusdeckkeyz9" in ln for ln in found)
     assert any("AnotherBogus" in ln for ln in found)
+
+
+def test_keyword_problems_are_reported_once():
+    """A parallel run reports a keyword once per partition: the scan returns it once, however many lines say so."""
+    line = "CheckKeyword:  Unlisted keyword: [bogus] in section: [equation 1]"
+    assert keyword_problems([line] * 4 + ["other", line + " "]) == [line]
+    seen = set()                                   # the live scan, a line at a time, keeps its memory in `seen`
+    assert [p for ln in [line, line, "other", line] for p in keyword_problems([ln], seen=seen)] == [line]
+
+
+def test_values_under_a_solved_variables_name_are_not_keyword_problems():
+    """`u = ...` in an Initial or Boundary Condition of a Coefficient Form PDE is read by Elmer; the name of a
+    variable cannot be listed in SOLVER.KEYWORDS, so Elmer reports it as unlisted.  Any other name, or the same name
+    in another section, still counts."""
+    lines = ["CheckKeyword:  Unlisted keyword: [u] in section: [initial condition 1]",
+             "CheckKeyword:  Unlisted keyword: [u] in section: [boundary condition 3]",
+             "CheckKeyword:  Unlisted keyword: [u] in section: [material 1]",
+             "CheckKeyword:  Unlisted keyword: [v] in section: [initial condition 1]"]
+    assert keyword_problems(lines, variables={"u"}) == lines[2:]
+    assert keyword_problems(lines) == lines
+    sif = 'Solver 1\n  Variable = u\n  Variable = -dofs 2 Displacement\n  Variable = Flow Solution[Velocity:2 Pressure:1]\n'
+    assert solver_variables(sif) == {"u", "displacement", "flow solution"}
 
 
 # ------------------------------------------------------------------ negative control: bogus deck is flagged
@@ -121,3 +143,18 @@ def test_run_elmer_emits_keyword_problems_as_warnings(monkeypatch):
     r._run_elmer(".", SimpleNamespace(label="Step 1"), 0, 1)
     assert [p for k, p in events if k == "warning"] == [bad]
     assert [p for k, p in events if k == "log"] == [ln.rstrip("\n") for ln in log]
+
+
+@pytest.mark.parametrize("pid, kind", [("pde", "pde.dir"), ("cd", "cd.pot")])
+def test_solver_variable_name_in_a_condition_is_not_reported(elmer, tmp_path, pid, kind):
+    """Elmer reports `u` (a Coefficient Form PDE) and `phil` (a Current Distribution) as unlisted in the initial and
+    boundary conditions, though it reads them (so the control: the raw log does contain the report); the run's
+    warnings leave them out."""
+    from test_keyword_guard import _model, _sif
+
+    m, _ph, geo = _model(pid, "2D", "stationary", [(kind, {})])
+    sif = _sif(m, geo)
+    rs = _run_sif(tmp_path, elmer, sif, build_mesh(m).to_elmer())
+    raw = keyword_problems(rs.lines)
+    assert any("Unlisted keyword" in ln for ln in raw), "Elmer no longer reports the variable's name: drop the exemption"
+    assert keyword_problems(rs.lines, solver_variables(sif)) == []
