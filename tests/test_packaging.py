@@ -1,0 +1,40 @@
+"""The installed package carries what the application opens from its own folders."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STEP = "elmerstudio/core/cad/capacitance_two_balls.step"
+
+
+def test_wheel_contains_the_step_file_of_the_capacitance_example(tmp_path):
+    """The capacitance example and its tutorial import elmerstudio/core/cad/capacitance_two_balls.step; a wheel that
+    leaves it out (no package-data) installs an example that cannot be built."""
+    pytest.importorskip("setuptools")
+    src = tmp_path / "src"
+    src.mkdir()
+    for name in ("pyproject.toml", "README.md"):
+        shutil.copy(os.path.join(ROOT, name), src / name)
+    shutil.copytree(os.path.join(ROOT, "elmerstudio"), src / "elmerstudio", ignore=shutil.ignore_patterns("__pycache__"))
+    out = tmp_path / "wheel"
+    run = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-q",
+                          "-w", str(out), str(src)], capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stderr[-2000:]
+    (wheel,) = [f for f in os.listdir(out) if f.endswith(".whl")]
+    with zipfile.ZipFile(out / wheel) as z:
+        assert STEP in z.namelist(), [n for n in z.namelist() if "/cad/" in n]
+        assert z.read(STEP) == open(os.path.join(ROOT, STEP), "rb").read()
+
+
+def test_pyinstaller_spec_collects_the_cad_folder():
+    """The portable build is made from the spec, which must list the folder (the spec itself runs only under
+    PyInstaller; this reads it)."""
+    with open(os.path.join(ROOT, "packaging", "elmerstudio.spec"), encoding="utf-8") as f:
+        text = f.read()
+    assert '"elmerstudio", "core", "cad"' in text and 'os.path.join("elmerstudio", "core", "cad")' in text
