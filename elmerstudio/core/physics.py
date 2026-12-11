@@ -1184,7 +1184,7 @@ define_physics(PhysicsDef(
 # Launder and Spalding (1974), which are also KESolver's defaults.
 KE_CONSTANTS = {"KE SigmaK": 1.0, "KE SigmaE": 1.3, "KE C1": 1.44, "KE C2": 1.92, "KE Cmu": 0.09, "KE Clip": 1.0e-6}
 def SPF_TURBULENT(vis):
-    return (vis.get("__physics") or {}).get("turbulence_model", "laminar") != "laminar"
+    return (vis.get("__physics") or {}).get("turbulence_model", "laminar") == "k_epsilon"
 
 
 def _spf_turbulent(node) -> bool:
@@ -1366,6 +1366,10 @@ def _spf_solvers(ph, ctx):
          "Variable": f"Flow Solution[Velocity:{d} Pressure:1]", "Stabilize": True}
     if ph.get("stokes", False):
         ctx.equation_extra["NS Convect"] = False
+    if ph.get("turbulence_model", "laminar") == "k_omega_sst":
+        from .sif import SifError
+        raise SifError(f"{ph.label}: k-omega SST is solved by the OpenFOAM backend only; with Elmer choose k-epsilon "
+                       "or laminar flow")
     if not _spf_turbulent(ph):
         s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 30), tol=1e-6, newton_after=5, relax=1.0)))
         return [s]
@@ -1424,23 +1428,32 @@ define_physics(PhysicsDef(
     equation=r"$\rho\frac{\partial\mathbf{u}}{\partial t}+\rho(\mathbf{u}\cdot\nabla)\mathbf{u} = \nabla\cdot[-p\mathbf{I}+\mu(\nabla\mathbf{u}+\nabla\mathbf{u}^T)]+\mathbf{F},\ \ \nabla\cdot\mathbf{u}=0$"),
     extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model"),
                  Prop("turbulence_model", "Turbulence model:", "choice", "laminar",
-                      choices=[("laminar", "None (laminar flow)"), ("k_epsilon", "k-epsilon")],
-                      section="Turbulence",
-                      tip="k-epsilon: Reynolds-averaged flow with the standard k-epsilon model (Elmer KESolver) and "
-                          "wall functions on No slip walls. Stationary studies, 2D and 2D axisymmetric."),
-                 Prop("turb_relax", "Under-relaxation factor:", default="0.75", section="Turbulence",
-                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar",
-                      tip="Of the flow and of the turbulence solve in every segregated iteration. k-epsilon's "
-                          "fixed point is unstable, so both solves are damped with the same factor. 0.75 is the "
-                          "value verified to converge the segregated channel at 1e-5 coupling tolerance; a damping "
-                          "factor other than 1 in the study's Solver Configurations takes its place."),
-                 Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Turbulence",
-                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar",
-                      tip="Largest number of flow and turbulence solves in turn. Segregated k-epsilon converges "
-                          "only tenths of a percent per iteration once wall functions are valid, so a well-posed "
-                          "turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 "
+                      choices=[("laminar", "Laminar (none)"), ("k_epsilon", "RANS k-epsilon (kEpsilon)"),
+                               ("k_omega_sst", "RANS k-omega SST (kOmegaSST)")],
+                      section="Turbulence Model",
+                      tip="A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary "
+                          "studies, 2D and 2D axisymmetric) and OpenFOAM. k-omega SST: OpenFOAM only."),
+                 Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="Turbulence Model",
+                      symbol="I", tip="OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet "
+                                      "k = 1.5 (U I)^2.",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
+                 Prop("turb_length", "Turbulence length scale:", "expr", "", unit="m", section="Turbulence Model",
+                      symbol="L", tip="OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and "
+                                      "omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length "
+                                      "(the channel height in 2D, the hydraulic diameter in 3D).",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
+                 Prop("turb_relax", "Under-relaxation factor:", default="0.75", section="Turbulence Model",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon",
+                      tip="Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. "
+                          "k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.75 "
+                          "is the value verified to converge the segregated channel at 1e-5 coupling tolerance; a "
+                          "damping factor other than 1 in the study's Solver Configurations takes its place."),
+                 Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Turbulence Model",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon",
+                      tip="Elmer backend. Largest number of flow and turbulence solves in turn. Segregated k-epsilon "
+                          "converges only tenths of a percent per iteration once wall functions are valid, so a "
+                          "well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 "
                           "coupling tolerance. The study's Max coupling iterations applies instead when larger.")])
-
 
 # =========================================================================== Pressure Acoustics, Frequency Domain
 feature("acpr.pam", "Pressure Acoustics", "pam", "feature_domain", "domain", "material",

@@ -29,13 +29,17 @@ Material properties used: Density (ρ), Dynamic viscosity (μ).
 |Element order | | |Linear |Linear, Quadratic
 5+h|Physical Model
 |Neglect inertial term (Stokes flow) | | |Off |Check box
-5+h|Turbulence
+5+h|Turbulence Model
 |Turbulence model +
-_k-epsilon: Reynolds-averaged flow with the standard k-epsilon model (Elmer KESolver) and wall functions on No slip walls. Stationary studies, 2D and 2D axisymmetric._ | | |None (laminar flow) |None (laminar flow), k-epsilon
+_A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary studies, 2D and 2D axisymmetric) and OpenFOAM. k-omega SST: OpenFOAM only._ | | |Laminar (none) |Laminar (none), RANS k-epsilon (kEpsilon), RANS k-omega SST (kOmegaSST)
+|Turbulence intensity +
+_OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k = 1.5 (U I)^2._ |I | |`+0.05+` |Expression
+|Turbulence length scale +
+_OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length (the channel height in 2D, the hydraulic diameter in 3D)._ |L |`+m+` | |Expression
 |Under-relaxation factor +
-_Of the flow and of the turbulence solve in every segregated iteration. k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.75 is the value verified to converge the segregated channel at 1e-5 coupling tolerance; a damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.75+` |Expression
+_Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.75 is the value verified to converge the segregated channel at 1e-5 coupling tolerance; a damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.75+` |Expression
 |Segregated iterations +
-_Largest number of flow and turbulence solves in turn. Segregated k-epsilon converges only tenths of a percent per iteration once wall functions are valid, so a well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when larger._ | | |`+2500+` |Integer
+_Elmer backend. Largest number of flow and turbulence solves in turn. Segregated k-epsilon converges only tenths of a percent per iteration once wall functions are valid, so a well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when larger._ | | |`+2500+` |Integer
 5+h|Elmer Solver
 |Additional Elmer solver keywords +
 _Lines appended verbatim to this interface's Solver section in the .sif file_ | | | |Text (multi-line)

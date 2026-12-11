@@ -143,6 +143,17 @@ def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str) -> tupl
     return ("not converged", [f"{label}: {p}" for p in problems]) if problems else ("converged", [])
 
 
+def mpi_command(app: str, nproc: int) -> str:
+    """The shell command that runs *app* on *nproc* ranks. Open MPI refuses more ranks than the machine has slots
+    ("not enough slots available") unless told to oversubscribe, and counts physical cores (a CI runner or a laptop
+    has fewer than a study may ask for); the flag is added when this machine's mpirun is Open MPI, which is the one
+    that knows it (MPICH and Microsoft MPI would reject it)."""
+    if nproc <= 1:
+        return app
+    probe = '$(mpirun --version 2>&1 | grep -qi "open mpi" && echo --oversubscribe)'
+    return f"mpirun {probe} -np {nproc} {app} -parallel"
+
+
 def preview_files(model, study) -> list[tuple[str, str]]:
     """The dictionaries a Compute would write for the study's first step, without running anything:
     [(relative path, text)].  The fields in 0/ need the blockMesh mesh, so they are summarized per patch."""
@@ -277,12 +288,31 @@ class FoamStudy:
         if un is not None and un["nFaces"]:
             raise RuntimeError(f"{step.label}: blockMesh left {un['nFaces']} boundary faces without a patch")
         specs = write_fields(P, pm, case, time_name(P.t0) if P.transient else "0")
+        if P.nproc > 1:
+            rs_dp = self._run("decomposePar -force", case, logs, job, total, step)
+            if rs_dp.returncode != 0 or rs_dp.fatal:
+                with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
+                    f.write("\n".join(logs))
+                raise RuntimeError(f"{step.label}: decomposePar: {fatal_message(rs_dp) or 'failed'}")
         topo, pmap = topology(pm, layout)
         topo.comp_tag = comp.tag
         topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
+        solver_cmd = mpi_command(P.app, P.nproc)
         r.emit("message", f"blockMesh: {pm.n_cells} cells, {len(pm.points)} points; "
-                          f"{step.label}: solving {P.app} (case folder {case})")
-        rs = self._run(P.app, case, logs, job, total, step, P)
+                          f"{step.label}: solving {solver_cmd} (case folder {case})")
+        rs = self._run(solver_cmd, case, logs, job, total, step, P)
+        if P.nproc > 1:
+            if rs.returncode != 0 or rs.fatal:      # report the solver's own failure, not reconstructPar's
+                with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
+                    f.write("\n".join(logs))
+                raise RuntimeError(f"{step.label}: {P.app}: {fatal_message(rs) or 'failed'}")
+            # a transient run needs every output time back; a steady one only its last iteration
+            rs_rp = self._run("reconstructPar" if P.transient else "reconstructPar -latestTime",
+                              case, logs, job, total, step)
+            if rs_rp.returncode != 0 or rs_rp.fatal:
+                with open(os.path.join(folder, "solver.log"), "a", errors="replace") as f:
+                    f.write("\n===== reconstructPar =====\n" + "\n".join(logs))
+                raise RuntimeError(f"{step.label}: reconstructPar: {fatal_message(rs_rp) or 'failed'}")
         if P.app == "simpleFoam" and rs.simple_converged is None and rs.ended and rs.returncode == 0 \
                 and not rs.fatal:
             rs.change = self._last_change(case, P, logs, job, total, step)
