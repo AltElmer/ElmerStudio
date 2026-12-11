@@ -294,3 +294,17 @@ def test_app_asks_for_the_commit_before_the_window_changes_the_environment():
     src = (Path(__file__).resolve().parents[1] / "elmerstudio" / "app.py").read_text(encoding="utf-8")
     main = src[src.index("def main("):]
     assert main.index("_get_commit()") < main.index("MainWindow(")
+
+def test_the_commit_is_embedded_in_every_build_including_no_smoke(tmp_path):
+    """--no-smoke builds used to ship without .commit, so the frozen app reported its commit as unknown."""
+    calls = []
+    with patch.object(sys, "argv", ["build.py", "--skip-pyinstaller", "--no-smoke"]), \
+         patch.object(build_pkg, "make_icons"), \
+         patch.object(build_pkg, "bundle_dir", return_value=str(tmp_path)), \
+         patch.object(build_pkg, "_embed_commit", side_effect=lambda d: calls.append(d)), \
+         patch.object(build_pkg, "smoke", side_effect=lambda: calls.append("smoke")), \
+         patch.object(build_pkg, "package_windows", return_value=[]), \
+         patch.object(build_pkg, "package_macos", return_value=[]), \
+         patch.object(build_pkg, "package_linux", return_value=[]):
+        build_pkg.main()
+    assert calls == [str(tmp_path)]                       # embedded, and smoke() skipped

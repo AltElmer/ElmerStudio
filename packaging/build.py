@@ -253,8 +253,8 @@ def main():
     if not args.skip_pyinstaller:
         run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", DIST,
              "--workpath", os.path.join(ROOT, "build"), os.path.join(PKG, "elmerstudio.spec")])
+    _embed_commit(bundle_dir())              # every bundle carries its commit, smoke-tested or not
     if not args.no_smoke:
-        _embed_commit(bundle_dir())
         smoke()
     if sys.platform == "win32":
         files = package_windows()
