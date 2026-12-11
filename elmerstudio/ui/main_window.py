@@ -1431,6 +1431,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, f"Some stored solution files are missing or damaged:\n\n{text}")
         elif getattr(m, "solutions_saved", "included") == "excluded":
             self.messages.add("This file was saved without solutions; compute the studies to see results.")
+        for note in getattr(m, "load_notes", []):      # not damage: say what happened, without the damage wording
+            self.messages.add(f"{os.path.basename(fn)}: {note}", "warning")
         if m.component is not None:
             self.build_geometry()
 

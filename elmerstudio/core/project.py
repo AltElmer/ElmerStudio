@@ -128,10 +128,12 @@ def _safe_target(root: str, rel: str) -> str:
 
 def load(path: str) -> tuple[Model, str]:
     """Open a model file; returns (model, working folder holding its solutions).  model.load_problems lists
-    stored files that are missing or damaged (their solutions cannot be shown); raises ProjectError for unsafe
-    archives."""
+    stored files that are missing or damaged (their solutions cannot be shown); model.load_notes lists what is worth
+    telling the user but is not damage (an imported file that changed since the save, an asset without a stored
+    checksum); raises ProjectError for unsafe archives."""
     workdir = new_workdir()
     problems: list[str] = []
+    notes: list[str] = []                  # not damage: an imported file changed on disk, or the archive has no checksum
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         data = json.loads(z.read("model.json").decode("utf-8"))
@@ -163,22 +165,23 @@ def load(path: str) -> tuple[Model, str]:
                 expected_sha = info.get("sha256")
                 original_path = str(node.props.get(prop, ""))
                 entry = info.get("entry", "")
-                # If manifest has no digest, we cannot verify; record but still extract and relink
+                # If manifest has no digest, we cannot verify; say so (solutions_current is left unchanged: no
+                # evidence of tampering)
                 if expected_sha is None:
-                    problems.append(f"digest not available for asset {key}")
-                    # Leave solutions_current unchanged (no evidence of tampering)
+                    notes.append(f"digest not available for asset {key}")
                     has_digest = False
                 else:
                     has_digest = True
                 if os.path.isfile(original_path):
                     # Verify live original matches manifest (only if we have a digest)
                     if has_digest and (os.path.getsize(original_path) != expected_size or _sha256(original_path) != expected_sha):
-                        problems.append(f"changed live original for asset {key}; relinked to embedded copy")
+                        notes.append(f"{os.path.basename(original_path)}: the original changed on disk since the model "
+                                     f"was saved (asset {key}); the copy stored in the model file is used")
                         solutions_current = False
                         stale_reasons.append(f"{os.path.basename(original_path)} changed on disk since the model was saved")
                         # Fall through to extract from archive
-                    elif has_digest:
-                        continue                              # the original is still there: keep using it
+                    else:
+                        continue          # unchanged, or nothing to compare with: keep using the original
                 if entry not in names:
                     problems.append(f"missing asset {entry}")
                     solutions_current = False
@@ -198,5 +201,6 @@ def load(path: str) -> tuple[Model, str]:
         m.solutions_stale_reason = "; ".join(stale_reasons)
     m.file_path = path
     m.load_problems = problems
+    m.load_notes = notes
     m.solutions_saved = (manifest or {}).get("solutions", "included")
     return m, workdir

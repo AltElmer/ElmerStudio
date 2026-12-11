@@ -211,3 +211,20 @@ def test_a_stale_solution_is_marked_wherever_it_is_shown(case, win):
     win.export_node(csv)
     with open(csv.props["file"]) as f:
         assert "STALE" in f.readline()
+
+def test_a_changed_original_is_not_reported_as_a_damaged_file(case, win):
+    """Opening a model whose imported file changed on disk says so; it is not 'stored file(s) missing or damaged'."""
+    m, work, _folder = case["good"]
+    src = os.path.join(tempfile.mkdtemp(prefix="es_changed_src_"), "part.step")
+    with open(src, "w") as f:
+        f.write("ISO-10303-21; HEADER; ENDSEC; DATA; ENDSEC; END-ISO-10303-21;\n")
+    m.create("geom.import", m.component.child("geometry"), index=0).props["file"] = src
+    path = os.path.join(tempfile.mkdtemp(prefix="es_changed_"), "m.esm")
+    project.save(m, path, work)
+    with open(src, "a") as f:
+        f.write("changed\n")
+    win.no_modal = True
+    win.open_file(path)
+    text = win.messages.view.toPlainText()
+    assert "changed on disk" in text and "part.step" in text, text
+    assert "missing or damaged" not in text, text

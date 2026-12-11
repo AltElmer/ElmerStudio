@@ -67,8 +67,8 @@ def test_changed_live_original_is_reported():
         with open(src, "w") as f:
             f.write("ISO-10303-21; CHANGED\n")
         m2, work2 = project.load(path)
-        assert any("changed" in p.lower() or "mismatch" in p.lower() for p in m2.load_problems), \
-            f"changed live original not reported: {m2.load_problems}"
+        assert any("changed" in p.lower() for p in m2.load_notes), f"changed live original not reported: {m2.load_notes}"
+        assert m2.load_problems == [], f"a changed original is not damage: {m2.load_problems}"
     finally:
         shutil.rmtree(src_dir, ignore_errors=True)
 
@@ -191,8 +191,10 @@ def test_solutions_current_no_digest_archive():
                 zout.writestr(it, data)
         m2, _ = project.load(bad)
         assert m2.solutions_current is True, f"no-digest asset: solutions_current={m2.solutions_current}"
-        assert any("digest not available" in p for p in m2.load_problems), \
-            f"no-digest asset missing problem: {m2.load_problems}"
+        assert m2.by_tag("imp1").props["file"] == src, "an original that is still there must be kept, as before digests existed"
+        assert m2.load_problems == []
+        assert any("digest not available" in p for p in m2.load_notes), \
+            f"no-digest asset missing note: {m2.load_notes}"
     finally:
         shutil.rmtree(src_dir, ignore_errors=True)
 
@@ -231,7 +233,7 @@ def test_no_digest_archive_still_relinks_to_embedded_when_original_missing():
         assert os.path.isfile(asset_path), f"embedded asset not extracted: {asset_path}"
         assert "ISO-10303-21; original" in open(asset_path).read(), f"embedded asset content wrong"
         assert m2.solutions_current is True, f"no-digest missing original: solutions_current={m2.solutions_current}"
-        assert any("digest not available" in p for p in m2.load_problems), \
-            f"no-digest asset missing problem: {m2.load_problems}"
+        assert any("digest not available" in p for p in m2.load_notes), \
+            f"no-digest asset missing note: {m2.load_notes}"
     finally:
         shutil.rmtree(src_dir, ignore_errors=True)
