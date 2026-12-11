@@ -22,6 +22,7 @@ RE_IO_ERROR = re.compile(r"I/O SUBSYSTEM ERROR NUMBER\s+(\d+)")
 RE_IO_FILE = re.compile(r"ON FILE\s+\d+\s+NAME=(\S+)")
 RE_EIGEN_HEADER = re.compile(r"R\s*E\s*A\s*L\s+E\s*I\s*G\s*E\s*N\s*V\s*A\s*L\s*U\s*E\s*S")
 RE_EIGVEC_HEADER = re.compile(r"R E A L   E I G E N V E C T O R   N O \.\s+(\d+)")
+RE_SPCFORCE_HEADER = re.compile(r"F O R C E S   O F   S I N G L E - P O I N T   C O N S T R A I N T")
 
 
 @dataclass
@@ -116,11 +117,7 @@ def parse_output(out_text: str) -> NastranResult:
         if "T E M P E R A T U R E   V E C T O R" in line:
             section = "TEMP"
             continue
-        # SPCFORCE table header appears as:
-        #   "F O R C E S   O F   S I N G L E - P O I N T   C O N S T R A I N T"
-        # Remove all spaces for matching
-        nospace = line.replace(" ", "")
-        if "FORCESOFSINGLE" in nospace or "SINGLEPOINTCONSTRAINT" in nospace:
+        if RE_SPCFORCE_HEADER.search(line):     # "F O R C E S   O F   S I N G L E - P O I N T   C O N S T R A I N T"
             section = "SPCFORCE"
             continue
         if "S T R E S S" in line or "F O R C E S   I N   R O D" in line:
@@ -137,13 +134,16 @@ def parse_output(out_text: str) -> NastranResult:
         if RE_EIGEN_HEADER.search(line):
             section = "EIGEN"
             continue
-        if "END OF JOB" in line:
+        if "PAGE" in line or ("NASTRAN" in line and "TITLE" in line) or "END OF JOB" in line:
+            # Page banner or end of job: a table continues on the next page under its header again
             section = None
             section_subtype = None
             continue
-        if "PAGE" in line or ("NASTRAN" in line and "TITLE" in line):
-            # Page banner: tables continue on the next page under their headers again
-            # Do NOT reset section here; the section continues across pages
+        if sum(len(t) == 1 and t.isalpha() for t in line.split()) >= 6:
+            # The spaced title of a table this parser does not read ("L O A D   V E C T O R", the element forces):
+            # its rows must not be read as the rows of the table before it, also when it shares the page
+            section = None
+            section_subtype = None
             continue
 
         if section in ("DISP", "EIGVEC"):

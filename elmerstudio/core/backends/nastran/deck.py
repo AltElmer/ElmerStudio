@@ -1,16 +1,11 @@
 """Model -> NASTRAN-95 card deck: refusal rules, planning, and Bulk Data writer.
 
-Supports (M1 - verified):
+Supports:
 - Solid Mechanics (physics.solid): Linear Statics (SOL 1), Normal Modes (SOL 3)
-- Heat Transfer in Solids (physics.ht): Steady Heat Conduction (HEAT 1, fixed temperatures only)
-- Elements: CTRIA3, CQUAD4 (2D, unit depth), CTETRA, CHEXA, CPENTA (3D)
+- Heat Transfer in Solids (physics.ht): Steady Heat Conduction (HEAT 1, fixed temperatures)
+- Elements: CTRIA3, CQUAD4 (2D, unit depth), CTETRA (3D); hexahedra and prisms are refused
 - Properties & Materials: PSHELL, MAT1, MAT4
 - BCs & Loads: SPC1, SPC, FORCE (consistent nodal loads of boundary and body loads), GRAV
-
-Not supported (M2/M3 - unverified):
-- Heat flux boundary (CHBDY, PHBDY, QBDY1)
-- Convection (MAT4 film coefficient)
-- Transient SOL 109 / DISP 9 / TSTEP / DAREA
 """
 from __future__ import annotations
 
@@ -54,9 +49,10 @@ BULK_CELLS = {
     9: [("CTRIA3", c) for c in TRI6_SPLIT],
     4: [("CTETRA", (0, 1, 2, 3))],
     11: [("CTETRA", c) for c in TET10_SPLIT],
-    5: [("CHEXA", tuple(range(8)))],
-    6: [("CPENTA", tuple(range(6)))],
 }
+# Hexahedra and prisms (ElmerGrid and extruded meshes) are not mapped: NASTRAN-95 v1.0.0 stops on the CHEXA and CPENTA
+# cards a deck can carry ("TOO MANY FIELDS", "ILLEGAL NAME FOR BULK DATA CARD CPENTA"; its own cards are CHEXA1,
+# CHEXA2 and CWEDGE), so the mesh is refused before a deck is written.
 # Boundary elements split the same way (a 3-node edge of a 6-node triangle is two 2-node edges of its CTRIA3s).
 BOUNDARY_CELLS = {1: ((0, 1),), 8: ((0, 2), (2, 1)), 2: ((0, 1, 2),), 9: TRI6_SPLIT, 3: ((0, 1, 2, 3),)}
 # Not CTRIM6 (NASTRAN-95's 6-node membrane): it fails the constant stress patch test on coarse free meshes, with
@@ -64,7 +60,13 @@ BOUNDARY_CELLS = {1: ((0, 1),), 8: ((0, 2), (2, 1)), 2: ((0, 1, 2),), 9: TRI6_SP
 # are exact for uniform states and converge like linear triangles in bending (a finer mesh than Elmer's needs).
 _GMSH_NAMES = {1: "2-node line", 8: "3-node line", 10: "9-node quadrilateral", 16: "8-node quadrilateral",
                17: "20-node hexahedron", 12: "27-node hexahedron", 18: "15-node prism", 13: "18-node prism",
-               7: "pyramid", 14: "pyramid", 19: "pyramid"}
+               7: "pyramid", 14: "pyramid", 19: "pyramid", 5: "8-node hexahedron", 6: "6-node prism"}
+
+
+# Heat transfer features that would otherwise be dropped from the deck, with the reason given for each
+_UNMAPPED_HEAT = {"ht.source": "heat sources are not supported",
+                  "ht.radiation": "surface-to-ambient radiation is not supported",
+                  "ht.heatflux": "a heat flux boundary is not supported"}
 
 
 class NastranRefusal(RuntimeError):
@@ -124,8 +126,8 @@ def _check_component(model: Model, study: Node, comp: Node):
                     continue
                 if f.kind in FEATURES and FEATURES[f.kind].section == "post":
                     continue
-                if f.kind in ("ht.source", "ht.radiation", "ht.heatflux"):
-                    _fail(f"{f.label} ({ph.label}) is not mapped to NASTRAN-95 (heat sources, radiation, and heat flux not supported).")
+                if f.kind in _UNMAPPED_HEAT:
+                    _fail(f"{f.label} ({ph.label}) is not mapped to NASTRAN-95: {_UNMAPPED_HEAT[f.kind]}.")
                 _fail(f"{f.label} ({ph.label}) is not mapped to NASTRAN-95.")
             for f in ph.children:
                 if f.enabled and f.kind == "solid.gravity" and f.get("rho_src", "mat") != "mat":
@@ -286,7 +288,7 @@ def write_deck(plan: NastranPlan, mesh, model: Model, out_path: str, overrides: 
                 raise NastranRefusal(f"The mesh has {_GMSH_NAMES.get(gt, f'type {gt}')} elements, which are not "
                                      f"mapped to NASTRAN-95: use a free triangular (2D) or tetrahedral (3D) mesh.")
     # PS=3456 for 2D solid (plane membrane: no out-of-plane translation, no rotations); omit for HEAT
-    # For 3D solid: add PS=456 to constrain rotations 4,5,6 (no stiffness from CTETRA/CHEXA)
+    # For 3D solid: add PS=456 to constrain rotations 4,5,6 (no stiffness from CTETRA)
     if sdim == 2 and plan.physics == "solid":
         default_spc = "3456"
     elif sdim == 3 and plan.physics == "solid":
@@ -377,12 +379,12 @@ def write_deck(plan: NastranPlan, mesh, model: Model, out_path: str, overrides: 
             mat_cards.append(f"MAT1,{mid},{_fmt8(E)},,{_fmt8(nu)},{_fmt8(rho)}")
             if sdim == 2:
                 prop_cards.append(f"PSHELL,{mid},{mid},{_fmt8(plan.thickness)},{mid},1.0,{mid}")
-            # 3D solid elements (CTETRA, CHEXA, CPENTA) reference MID directly, no PSOLID
+            # 3D solid elements (CTETRA) reference MID directly, no PSOLID
         else:
             mat_cards.append(f"MAT4,{mid},{_fmt8(k_therm)},{_fmt8(cp_therm)},{_fmt8(rho)}")
             if sdim == 2:
                 prop_cards.append(f"PSHELL,{mid},{mid},{_fmt8(plan.thickness)}")
-            # 3D thermal solid elements (CTETRA, CHEXA, CPENTA) reference MID directly, no PSOLID
+            # 3D thermal solid elements (CTETRA) reference MID directly, no PSOLID
 
     elem_cards = []
     eid = 1
@@ -453,7 +455,6 @@ def write_deck(plan: NastranPlan, mesh, model: Model, out_path: str, overrides: 
         raise NastranRefusal(f"{f.label} is on a boundary that is not perpendicular to the x, y or z axis; "
                              f"NASTRAN-95 constrains displacements in the global axes only.")
 
-    # Solid mechanics boundary conditions
     if active_ph:
         for f in active_ph.children:
             if not f.enabled:

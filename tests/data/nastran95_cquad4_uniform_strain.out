@@ -1,0 +1,41 @@
+1     One general CQUAD4 under a uniform strain                             /    95 SUN SOLARIS NASTRAN    / DEC 11, ** / PAGE     6
+
+0
+
+                                             D I S P L A C E M E N T   V E C T O R
+
+      POINT ID.   TYPE          T1             T2             T3             R1             R2             R3
+             1      G      0.0            0.0            0.0            0.0            0.0            0.0
+             2      G      1.000000E-04   0.0            0.0            0.0            0.0            0.0
+             3      G      1.300000E-04   0.0            0.0            0.0            0.0            0.0
+             4      G      1.000000E-05   0.0            0.0            0.0            0.0            0.0
+             5      S      0.0
+1     One general CQUAD4 under a uniform strain                             /    95 SUN SOLARIS NASTRAN    / DEC 11, ** / PAGE     7
+
+0
+
+                              S T R E S S E S   I N   S C A L A R   S P R I N G S        ( C E L A S 2 )
+      ELEMENT         STRESS           ELEMENT         STRESS           ELEMENT         STRESS           ELEMENT         STRESS
+        ID.                              ID.                              ID.                              ID.
+          100      0.0
+1     One general CQUAD4 under a uniform strain                             /    95 SUN SOLARIS NASTRAN    / DEC 11, ** / PAGE     8
+
+0
+
+                  S T R E S S E S   I N   G E N E R A L   Q U A D R I L A T E R A L   E L E M E N T S      ( C Q U A D 4 )
+                                                  (IN STRESS COORDINATE SYSTEM)
+
+  ELEMENT      FIBRE               STRESSES IN STRESS COORD. SYSTEM             PRINCIPAL STRESSES (ZERO SHEAR)            MAX
+    ID.       DISTANCE           NORMAL-X       NORMAL-Y      SHEAR-XY       ANGLE         MAJOR           MINOR          SHEAR
+0       1   -5.000000E-01      2.070773E+07   7.863697E+06  -4.234298E+06   -16.6992    2.197802E+07    6.593406E+06   7.692308E+06
+             5.000000E-01      2.070773E+07   7.863697E+06  -4.234298E+06   -16.6992    2.197802E+07    6.593406E+06   7.692308E+06
+
+
+
+
+                                        * * * END OF JOB * * *
+1
+ JOB TITLE =  One general CQUAD4 under a uniform strain
+ DATE: 12/11/**
+ END TIME: 16: 8:45
+ TOTAL WALL CLOCK TIME      0 SEC.
