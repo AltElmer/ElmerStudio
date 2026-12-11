@@ -120,7 +120,7 @@ No settings.
 |`+mf.By+` |Magnetic flux density, y component |`+T+`
 |`+mf.Hx+` |Magnetic field, x component |`+A/m+`
 |`+mf.Hy+` |Magnetic field, y component |`+A/m+`
-|`+mf.Wm+` |Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side) |`+J/m^3+`
-|`+mf.W_mag+` |Magnetic field energy (global scalar; J/m in a planar 2D model) |`+J+`
+|`+mf.Wm+` |Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side); the energy per volume in a linear material only: Elmer's own energy is the integral of H.dB |`+J/m^3+`
+|`+mf.W_mag+` |Magnetic field energy (global scalar from Elmer, J/m in a planar 2D model): the integral of H.dB, which is the integral of 0.5 B.H in a linear material |`+J+`
 |===
 

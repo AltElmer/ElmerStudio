@@ -66,9 +66,9 @@ CATALOG = [
     ("mf.Hx", "magnetic field strength", 0, "Magnetic field, x component", "A/m", "scalar"),
     ("mf.Hy", "magnetic field strength", 1, "Magnetic field, y component", "A/m", "scalar"),
     # 0.5 B.H, from the two fields Elmer writes
-    ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side)", "J/m^3", "scalar"),
+    ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side); the energy per volume in a linear material only: Elmer's own energy is the integral of H.dB", "J/m^3", "scalar"),
     # Global scalar from SaveScalars (res: magnetic field energy); src is dummy (not in VTK arrays)
-    ("mf.W_mag", "", None, "Magnetic field energy (global scalar; J/m in a planar 2D model)", "J", "scalar"),
+    ("mf.W_mag", "", None, "Magnetic field energy (global scalar from Elmer, J/m in a planar 2D model): the integral of H.dB, which is the integral of 0.5 B.H in a linear material", "J", "scalar"),
     ("spf.u_vec", "velocity", "vec", "Velocity field", "m/s", "vector"),
     ("spf.U", "velocity", "mag", "Velocity magnitude", "m/s", "scalar"),
     ("spf.u", "velocity", 0, "Velocity field, x component", "m/s", "scalar"),
@@ -991,12 +991,12 @@ class Solution:
         e = SHORT.get(expr.strip(), expr.strip())
         if e in ("x", "y", "z", "r"):
             return f"{e}-coordinate", "m"
+        for name, _src, label, unit2d, unit_axi, _turn in SCALARS:       # first: the catalog lists them with one unit
+            if name == e or name.replace(".", "_") == e:
+                return label, unit_axi if self.meta.get("axi") else unit2d
         for alias, src, comp, label, unit, kind in self.catalog:
             if alias == e or alias.replace(".", "_") == e:
                 return label, unit
-        for name, _src, label, unit2d, unit_axi, _turn in SCALARS:
-            if name == e or name.replace(".", "_") == e:
-                return label, unit_axi if self.meta.get("axi") else unit2d
         from .acoustics import EFC_LABELS, EFC_NAME, INCIDENT_LABELS
         m = EFC_NAME.fullmatch(e)
         if m:
