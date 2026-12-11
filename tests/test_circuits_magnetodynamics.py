@@ -66,6 +66,14 @@ def test_mf_coil_emits_component():
     assert "Linear System Complex" not in text
 
 
+def test_coil_excitation_is_offered_in_the_add_menu():
+    """mf.coil was registered but missing from the interface's list of features, so the GUI could not add it (only a
+    script could): the circuit interface has no coil to drive then."""
+    from elmerstudio.core.model import node_type
+    m = B.new_model("2D", ["mf"], "stationary")
+    assert "mf.coil" in node_type("physics.mf").children(m.component.child("physics.mf"))
+
+
 def test_mf_harmonic_emits_complex_system():
     m, geo, st, dom = _mf_model("study.freq")
     B.study_steps(st)[0].props["freqs"] = "50"

@@ -65,6 +65,23 @@ latexmath:[\mathbf{J} = \mathbf{J}_e]
 |External current density, out-of-plane component |J_e,z |`+A/m^2+` |`+1e6+` |Expression
 |===
 
+[#mf-coil]
+=== Coil excitation
+
+Selection: Domains · Physics ribbon › Domains, or right-click the interface in the Model Builder
+
+latexmath:[\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Coil
+|Coil type | | |Stranded (current-driven, or in a circuit) |Stranded (current-driven, or in a circuit), Massive (voltage-driven; in a circuit)
+|Coil current |I |`+A+` |`+1+` |Expression
+|Number of turns |N |`+1+` |`+1+` |Expression
+|Coil cross section |A_c |`+m^2+` |`+1e-4+` |Expression
+|===
+
 [#mf-init]
 === Initial Values
 
@@ -105,25 +122,6 @@ Selection: Boundaries · Physics ribbon › Boundaries, or right-click the inter
 latexmath:[\mathbf{n}\times\mathbf{H} = \mathbf{0}]
 
 No settings.
-
-== Other features
-
-[#mf-coil]
-=== Coil excitation
-
-Selection: Domains
-
-latexmath:[\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)]
-
-[cols="3,1,1,2,3",options="header",stripes=even]
-|===
-|Setting |Symbol |Unit |Default |Choices / type
-5+h|Coil
-|Coil type | | |Stranded (current-driven, or in a circuit) |Stranded (current-driven, or in a circuit), Massive (voltage-driven; in a circuit)
-|Coil current |I |`+A+` |`+1+` |Expression
-|Number of turns |N |`+1+` |`+1+` |Expression
-|Coil cross section |A_c |`+m^2+` |`+1e-4+` |Expression
-|===
 
 == Result variables
 

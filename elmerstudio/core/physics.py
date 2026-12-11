@@ -902,7 +902,7 @@ define_physics(PhysicsDef(
     studies=("stationary", "time", "freq"),
     depvars={"Az": ("Az", "Magnetic vector potential, z component", "Wb/m")},
     defaults=[("mf.al", "domain"), ("mf.init", "domain"), ("mf.mi", "boundary")],
-    domain=["mf.al", "mf.ecd", "mf.init"], boundary=["mf.mi", "mf.pot", "mf.pmc"],
+    domain=["mf.al", "mf.ecd", "mf.coil", "mf.init"], boundary=["mf.mi", "mf.pot", "mf.pmc"],
     mat_props=["mur", "sigma"], solvers=_mf_solvers,
     plots=lambda ph, sd, st: [
         {"label": "Magnetic Flux Density Norm (mf)", "type": "surface", "expr": "normB", "cmap": "RainbowLight", "dims": sd,
