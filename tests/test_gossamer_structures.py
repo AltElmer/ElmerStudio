@@ -142,6 +142,33 @@ def test_prestress_without_any_load_warns():
     assert any("geometric stiffness is zero" in w for w in res.meta["warnings"])
 
 
+@pytest.mark.parametrize("analysis", ["prestress", "buckling"])
+def test_axisymmetric_prestress_and_buckling_are_refused_with_a_message(analysis):
+    """Elmer's StressSolve stops with "Only cartesian coordinate system is allowed" for Geometric Stiffness and for
+    Stability Analysis in an axisymmetric model; the SIF is refused up front, the plain analysis is still written."""
+    from elmerstudio.core.sif import SifError
+    m, geo, st, step = beam(analysis, SIG)
+    m.component.props["sdim"] = "2Daxi"
+    with pytest.raises(SifError, match="axisymmetric"):
+        build_sif(m, st, step, geo, 100)
+    step.props["analysis"] = "modal"
+    assert "Geometric Stiffness" not in build_sif(m, st, step, geo, 100).text
+
+
+def test_eigenfrequency_shift_is_not_used_for_buckling_load_factors():
+    """The shift is a frequency, written as (2 pi f)^2 for Eigen System Shift; a load factor has no such shift."""
+    from elmerstudio.core.model import node_type
+    shift = next(p for p in node_type("study.eigen").props if p.key == "shift")
+    assert shift.visible({"analysis": "modal"}) and shift.visible({"analysis": "prestress"})
+    assert not shift.visible({"analysis": "buckling"})
+    for analysis, expected in (("modal", True), ("prestress", True), ("buckling", False)):
+        m, geo, st, step = beam(analysis, SIG)
+        step.props["shift"] = "100"
+        text = build_sif(m, st, step, geo, 100).text
+        assert ("Eigen System Shift" in text) is expected, analysis
+        if expected:
+            assert f"Eigen System Shift = Real {(2 * math.pi * 100) ** 2:.6f}" in text
+
 def test_nastran_backend_refuses_prestress_and_nonlinear_geometry():
     m, _geo, st, step = beam("prestress", SIG)
     assert "prestressed or buckling" in check_model(m, st)

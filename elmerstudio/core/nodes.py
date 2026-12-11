@@ -215,7 +215,8 @@ register(NodeType("study.eigen", "Eigenfrequency", "eig", "eigenfrequency", prop
              "eigenvalues are the factors by which the loads must be scaled to buckle the structure, listed in "
              "place of the eigenfrequencies"),
     Prop("neig", "Desired number of eigenfrequencies:", "int", 6, section="Study Settings"),
-    Prop("shift", "Search for eigenfrequencies around:", default="0", unit="Hz", section="Study Settings"),
+    Prop("shift", "Search for eigenfrequencies around:", default="0", unit="Hz", section="Study Settings",
+         visible=lambda p: p.get("analysis", "modal") != "buckling"),
     _phys_tbl]))
 register(NodeType("study.freq", "Frequency Domain", "freq", "frequency_domain", props=[
     Prop("funit", "Frequency unit:", "choice", "Hz", choices=[("Hz", "Hz"), ("kHz", "kHz"), ("MHz", "MHz")],

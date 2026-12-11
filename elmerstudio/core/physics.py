@@ -375,8 +375,9 @@ def _solid_solvers(ph, ctx):
     if ph.get("nlgeom", False):
         if ctx.step.kind == "study.stationary":
             # finite deformation: Elmer's ElasticSolve with Large Deflection (Green-Lagrange strain, Saint
-            # Venant-Kirchhoff material), Newton iterations on the consistent tangent.  Force and pressure loads
-            # act on the current configuration; ramp them with a Parametric Sweep (continuation).
+            # Venant-Kirchhoff material), Newton iterations on the consistent tangent.  Only pressure loads
+            # follow the deforming surface (Elmer's Normal Force); force loads keep their direction. Ramp the loads
+            # with a Parametric Sweep (continuation).
             s["Procedure"] = ("ElasticSolve", "ElasticSolver")
             s["Large Deflection"] = True
             s.update(ctx.solver_settings(ph, nonlin(maxit=30, tol=1e-9, newton_after=0)))

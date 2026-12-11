@@ -30,6 +30,8 @@ In Elmer Studio:
 
 With the plain *Eigenfrequency* analysis the same loads change nothing, as before. A prestressed analysis without any load warns, because the stress is then zero.
 
+NOTE: Prestressed eigenfrequencies and linear buckling need a 2D or 3D component: for an axisymmetric one Elmer's geometric stiffness stops (it works in Cartesian coordinates only), so Elmer Studio refuses the study with a message. The setting *Search for eigenfrequencies around* is a frequency in Hz; it is not shown for a buckling analysis and does not enter it (the results are load factors).
+
 NOTE: A constraint and a load on one boundary apply together (a pin and a pull, say). Two constraints or two loads on a boundary follow the usual rule: the later one replaces the earlier.
 
 == Linear buckling

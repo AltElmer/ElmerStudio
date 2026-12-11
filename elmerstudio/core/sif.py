@@ -620,6 +620,11 @@ def _prestress_keywords(s, analysis: str, ctx):
     solve with the loads of the model, then an eigenvalue solve in which the geometric stiffness of the stress found
     by the first pass is added to the stiffness (Geometric Stiffness: frequencies of the stressed structure) or
     stands in place of the mass (Stability Analysis: eigenvalues are the load factors that buckle it)."""
+    if ctx.axi:
+        # StressSolve stops with "Only cartesian coordinate system is allowed" for either option
+        raise SifError(f"{s.physics.label}: prestressed eigenfrequencies and linear buckling are not available for an "
+                       "axisymmetric model (Elmer's geometric stiffness works in Cartesian coordinates only); use a "
+                       "2D or 3D component, or the plain Eigenfrequency analysis")
     kw = s.keywords
     kw["Geometric Stiffness" if analysis == "prestress" else "Stability Analysis"] = True
     kw["Eigen System Select"] = "Smallest Magnitude"
@@ -823,7 +828,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 s.keywords["Eigen System Values"] = neig
                 s.keywords["Eigen System Select"] = "Smallest Magnitude"
                 s.keywords["Eigen System Convergence Tolerance"] = 1e-9
-                shift = float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
+                # the shift is a frequency (Hz); a buckling analysis has load factors, for which it means nothing
+                shift = 0.0 if analysis == "buckling" else float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
                 if shift:
                     s.keywords["Eigen System Shift"] = float((2 * math.pi * shift) ** 2)
                 s.keywords["Linear System Solver"] = "Direct"
