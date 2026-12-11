@@ -638,6 +638,19 @@ def _parallel_solvers(solvers, ctx, nproc):
                             f"iteration does not converge")
 
 
+def lanczos_vectors(neig: int, ndof: int) -> int | None:
+    """Size of the Krylov space to ask ARPACK for, or None to leave Elmer's default.
+
+    ARPACK's space cannot be larger than the system it works on, and Elmer's system leaves out the constrained
+    degrees of freedom: asking for more vectors than there are free ones stops the solve ("Error with DNAUPD, info =
+    -9999", seen on a 6 node mesh with one face fixed, 9 of 18 dofs free, from 10 vectors up).  The constrained
+    count is not known here, so the space is limited to half of all dofs; a model with more than half of its dofs
+    constrained is not a model worth an eigenfrequency study."""
+    wide = max(4 * neig, neig + 12)
+    ncv = min(wide, max(ndof // 2, neig + 2))
+    return ncv if ncv > neig + 1 else None
+
+
 def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, overrides=None,
               output_name="case", continuation: str | None = None, quasi_static_time: float | None = None,
               skip_post: bool = False, save_restart: bool = False, initial_restart: bool = False,
@@ -795,9 +808,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 # Elmer 26.2's ARPACK default (a Krylov space of about 2*neig) skips modes when few are asked for:
                 # a fixed-free rod with neig = 2 returned 1 and 5 times the first frequency, missing the 3rd.
                 # A larger space makes the lowest neig modes the ones returned.
-                ndof = ctx.sdim * max(ctx.n_nodes, 1)
-                ncv = min(ndof - 1, max(4 * neig, neig + 12))
-                if ncv > neig + 1:
+                ncv = lanczos_vectors(neig, ctx.sdim * max(ctx.n_nodes, 1))
+                if ncv:
                     s.keywords["Eigen System Lanczos Vectors"] = ncv
                 s.keywords["Eigen System Convergence Tolerance"] = 1e-9
                 shift = float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
