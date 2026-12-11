@@ -164,13 +164,29 @@ def add_step(m: Model, st: Node, step_kind: str) -> Node:
     kind = step_kind if step_kind.startswith("study.") else f"study.{step_kind}"
     idx = next((i for i, c in enumerate(st.children) if c.kind == "study.solvers"), len(st.children))
     step = m.create(kind, st, index=idx)
-    step.label = f"Step {sum(1 for c in st.children if c.kind in ('study.stationary', 'study.time', 'study.eigen', 'study.freq'))}: {node_type(kind).title}"
+    step.label = f"Step {sum(1 for c in st.children if c.kind in _nodes.STEP_KINDS)}: {node_type(kind).title}"
     step.props["physics"] = {ph.tag: True for ph in all_physics(m)}
     return step
 
 
 def study_steps(st: Node) -> list[Node]:
+    """The enabled steps the Elmer, NASTRAN-95 and OpenFOAM backends solve.  An Explicit Dynamics step is solved by
+    OpenCourant only and is not listed here; ``explicit_steps`` lists it."""
     return [c for c in st.children if c.kind in ("study.stationary", "study.time", "study.eigen", "study.freq") and c.enabled]
+
+
+def explicit_steps(st: Node) -> list[Node]:
+    return [c for c in st.children if c.kind == "study.explicit" and c.enabled]
+
+
+def explicit_step_refusal(st: Node, solver: str) -> str | None:
+    """Why *solver* (not OpenCourant) cannot compute *st*: it has an Explicit Dynamics step, which only the OpenCourant
+    backend solves.  None when it has none."""
+    ex = explicit_steps(st)
+    if not ex:
+        return None
+    return (f"{ex[0].label} is an Explicit Dynamics step, which only the OpenCourant backend solves; {solver} would "
+            f"ignore it. Choose OpenCourant as the solver backend of {st.label}, or disable the step.")
 
 
 def study_sweep(st: Node) -> Node | None:

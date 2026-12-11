@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from .. import APP_NAME, DOCS_URL, FILE_EXT, __version__
 from ..core import builder as B
+from ..core.nodes import STEP_KINDS
 from ..core import project, recovery, units
 from ..core.helpmap import help_url
 from ..core.elmer import elmer_version, find_elmer, write_case
@@ -1807,8 +1808,8 @@ class MainWindow(QMainWindow):
                             "x1": f"{b[3]:.6g}", "y1": f"{(b[1] + b[4]) / 2:.6g}", "z1": f"{(b[2] + b[5]) / 2:.6g}"})
         if kind.startswith("study.") and "physics" in n.props:
             n.props["physics"] = {ph.tag: True for ph in B.all_physics(self.model)}
-        if kind in ("study.stationary", "study.time", "study.eigen", "study.freq"):
-            steps = [c for c in parent.children if c.kind.startswith("study.") and c.kind not in ("study.sweep", "study.solvers")]
+        if kind in STEP_KINDS:
+            steps = [c for c in parent.children if c.kind in STEP_KINDS]
             n.label = f"Step {len(steps)}: {nt.title}"
         self._mark(n)
         self.tree.refresh(select=n if select else None)
