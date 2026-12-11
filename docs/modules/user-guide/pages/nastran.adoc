@@ -59,9 +59,9 @@ Every mesh node becomes a `GRID` card (grid ID = node number). NASTRAN-95 has no
 
 * a 6-node triangle into 4 `CTRIA3` (with `PSHELL`, unit thickness);
 * a 10-node tetrahedron into 8 `CTETRA`;
-* linear triangles, quadrilaterals, tetrahedra, hexahedra and prisms map one to one to `CTRIA3`, `CQUAD4`, `CTETRA`, `CHEXA` and `CPENTA`.
+* linear triangles, quadrilaterals and tetrahedra map one to one to `CTRIA3`, `CQUAD4` and `CTETRA`.
 
-Quadratic quadrilaterals, hexahedra and prisms (from mapped or swept meshes) and pyramids are refused: use a free triangular or tetrahedral mesh. In 2D the grid points carry `PS=3456` (a plane membrane), in 3D `PS=456` (solid elements have no rotational stiffness).
+Quadratic quadrilaterals, hexahedra and prisms (from mapped or swept meshes) and pyramids are refused (NASTRAN-95 v1.0.0 rejects the `CHEXA` and `CPENTA` cards, so linear hexahedra and prisms are refused as well): use a free triangular or tetrahedral mesh. In 2D the grid points carry `PS=3456` (a plane membrane), in 3D `PS=456` (solid elements have no rotational stiffness).
 
 NASTRAN-95's own 6-node membrane `CTRIM6` is not used: on coarse free meshes it does not reproduce a uniform stress state, with element stresses off by 30 to 50 percent in pure tension.
 
@@ -89,7 +89,7 @@ Each solution folder holds the NASTRAN case (`nastran/case.inp`, with `case.out`
 
 Variables (Elmer names, so the usual expressions such as `solid.disp` and `solid.mises` work):
 
-* Solid Mechanics: `displacement` (`u`, `v`, `w`), `disp_mag` and `vonmises`. The von Mises stress is the element value averaged at the nodes; in 2D plane strain it includes the out-of-plane stress ν(σ~1~ + σ~2~).
+* Solid Mechanics: `displacement` (`u`, `v`, `w`), `disp_mag` and `vonmises`. The von Mises stress is the element value averaged at the nodes; in 2D plane strain it includes the out-of-plane stress ν(σ~1~ + σ~2~). The stress components are averaged at the nodes the same way and are the result variables `solid.sx`, `solid.sy`, `solid.sz`, `solid.sxy`, `solid.syz` and `solid.sxz` of an Elmer solution, with the same label and unit (Pa; `solid.sz` is the out-of-plane stress of plane strain in 2D, `solid.syz` and `solid.sxz` are 0 in 2D), so an expression written with these names runs on both backends. The names, labels and units are the same; the numbers are not: NASTRAN-95's elements have constant strain, so the components of a bending case differ from Elmer's by the discretisation, the small ones (`solid.sy`, `solid.sz`, `solid.syz`, `solid.sxz` in a beam) by more than the large ones. What is checked against Elmer on the same mesh is `solid.sx` of a bar in tension (within 2%, and against P/A) and, for a bending case on triangles, `solid.sx` and `solid.sxy` as fields (correlation above 0.99 and 0.9; on quadrilaterals only `solid.sx`, above 0.98, because `solid.sxy` is constant over each large element); a bar turned by 30 degrees checks all in-plane components against theory on triangles and quadrilaterals; the other components are checked for their rotation and averaging only. The raw names `sx`, `sy`, `sxy`, `szz` (2D plane strain), `sz`, `syz`, `sxz` (3D) still work in expressions; the forces of the constraints are `rx`, `ry`, `rz` and `reaction_force` at the constrained grid points (their sum equals the applied force in the bar tests).
 * Eigenfrequency: the eigenfrequencies and, for each mode, its mode shape (`displacement EigenMode1`, ...), selected by the mode in plots as for an Elmer solution. Stresses are not computed for modes.
 * Heat Transfer: `temperature` (`T`).
 
