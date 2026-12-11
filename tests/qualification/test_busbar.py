@@ -143,17 +143,21 @@ def test_busbar_reversed_polarity_gives_the_same_heating(elmer):
 # ---------------------------------------------------------------------- CHANGED VARIANT
 # Different dimensions, values, units (mm, different params)
 def test_busbar_changed_variant(elmer):
-    """Changed inputs: Different params (mm, different values) but same qualitative bounds."""
-    m = _strip_busbar_model(
-        L=0.05, W=0.01,  # 50mm x 10mm
-        sigma=3.5e7, k=200, htc=10, Vtot=0.01,  # different material/voltage
-        rho=2700, Cp=900  # aluminum-like
-    )
+    """Changed inputs against a closed form.  The strip is uniformly heated, q = sigma (V/L)^2 (the potential is
+    linear in x), and both ends are insulated, so T does not depend on x.  Per unit length, q W is carried away by
+    convection on the two long sides: the surface temperature is Ts = Ta + q W / (2 h).  Across the width the
+    temperature is a parabola with a rise of q W^2 / (8 k) from the surface to the centre: Tmax = Ts + q W^2 / (8 k),
+    Tmin = Ts.  (The mesh holds the parabola to well under a millikelvin of this, so the match is tight.)"""
+    L, W, sigma, k, htc, Vtot = 0.05, 0.01, 3.5e7, 200, 10, 0.01          # 50 mm x 10 mm, aluminium-like
+    m = _strip_busbar_model(L=L, W=W, sigma=sigma, k=k, htc=htc, Vtot=Vtot, rho=2700, Cp=900)
     Tmax, Tmin, Tavg = _setup_and_solve_strip(m, elmer,
         ground_left=True, ground_right=False, add_convection=True)
-    assert Tmax > 300, f"CHANGED variant Tmax not above ambient: {Tmax} K"
-    assert Tmax - Tmin < 10, f"CHANGED variant temp difference >= 10 K: {Tmax - Tmin} K"
-    assert Tavg > 293.15, f"CHANGED variant average not above ambient: {Tavg} K"
+    Ta = 293.15
+    q = sigma * (Vtot / L) ** 2
+    Ts = Ta + q * W / (2 * htc)
+    assert Tmin - Ta == pytest.approx(Ts - Ta, rel=1e-6), f"surface temperature {Tmin} K, closed form {Ts} K"
+    assert Tmax - Ta == pytest.approx(Ts + q * W**2 / (8 * k) - Ta, rel=1e-6), f"Tmax {Tmax} K"
+    assert Tmin <= Tavg <= Tmax
 
 
 if __name__ == "__main__":

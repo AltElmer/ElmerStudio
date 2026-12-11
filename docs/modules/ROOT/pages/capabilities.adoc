@@ -169,9 +169,10 @@ Conflicts with ec (Electric Currents) on same component.
 ==== Backends
 
 * **Elmer StatCurrentSolver** (9.0+) — [Partly qualified]
-  * the busbar tests check bounds (Tmax above ambient, small spread), symmetry and monotonicity, not an analytic Joule-heating balance; the primary-current solver is verified analytically through the cd interface (test_electrochemistry.py::test_newman_disc_axisymmetric)
+  * the busbar tutorial test checks bounds (Tmax above ambient, small spread) and the reversed-polarity test checks symmetry; only test_busbar_changed_variant compares the Joule-heated temperatures with a closed form (a uniformly heated 2D strip, no current-density or 3D comparison); the primary-current solver is verified analytically through the cd interface (test_electrochemistry.py::test_newman_disc_axisymmetric)
   * Evidence: `test_tutorial_busbar.py::test_busbar_tutorial`
   * Evidence: `test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating`
+  * Evidence: `test_busbar.py::test_busbar_changed_variant`
   * Evidence: `test_core.py::test_examples_build_and_generate_sif[busbar]`
 
 ==== Features
