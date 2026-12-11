@@ -159,6 +159,8 @@ For a = 0.5 m and d = 2 m, α = arccosh 2 = 1.3170 and the series gives:
 
 For comparison, an isolated sphere has C = 4πa = 6.283; the second sphere, 2 m away, lowers the self capacitance to 5.04 and couples the two bodies with C~12~ = 1.69.
 
+The Elmer tutorials manual quotes C~10~ ≈ 5.019 and C~12~ ≈ 1.691 for this case. Its C~10~, the capacitance of a ball to ground at infinity, is the entry called C~11~ on this page. The manual's 5.019 lies 0.5 % below the exact series value 5.0428 used here; its 1.691 agrees with 1.6917.
+
 These are the checks in `+tests/test_tutorial_capacitance.py+`, which builds this model, solves it and computes the series itself, independent of the model:
 
 * *The matrix is read back as written*: `+Solution.capacitance_matrix+` equals the `+cmatrix.dat+` that Elmer wrote, with shape 2 × 2.

@@ -27,7 +27,7 @@ pytest tests -v                     # solver tests are skipped without Elmer
 python tests/test_gui_smoke.py      # drives the real main window
 ----
 
-CI runs the tests on Linux (with Elmer from the CSC PPA), Windows and macOS on every push.
+CI runs the tests on every push: on Linux with Elmer from the CSC PPA, NASTRAN-95 and OpenCourant, in a Linux job with OpenFOAM, and on Windows and macOS without Elmer (the Elmer solver tests skip there; each job has a skip budget, so a solver that goes missing fails the run).
 
 == Building the documentation
 
