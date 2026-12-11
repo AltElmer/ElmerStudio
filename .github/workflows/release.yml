@@ -1,6 +1,7 @@
 name: Packages
 
 # One self-contained executable per platform and architecture: download it and run it, nothing to unpack or install.
+# No ARM builds for Windows or Linux: PyPI has no VTK wheel for Windows ARM64 and no gmsh wheel for Linux aarch64.
 # Push a tag  v1.2.3  to publish a GitHub Release; run manually to get workflow artifacts only.
 on:
   push:
@@ -20,8 +21,6 @@ jobs:
         include:
           - name: windows-x64
             os: windows-latest
-          - name: windows-arm64
-            os: windows-11-arm
           - name: macos-arm64
             os: macos-latest
           - name: macos-x64
@@ -29,9 +28,6 @@ jobs:
           - name: linux-x86_64
             os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
             appimagetool: appimagetool-x86_64.AppImage
-          - name: linux-aarch64
-            os: ubuntu-22.04-arm
-            appimagetool: appimagetool-aarch64.AppImage
     env:
       PYTHONUNBUFFERED: "1"
     steps:
