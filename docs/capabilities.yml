@@ -23,11 +23,11 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_pipeline.py::test_heat_block_linear", "test_pipeline.py::test_heat_source_slab", "test_pipeline.py::test_transient_heat", "test_assembly_pairs.py::test_temperature_is_continuous_across_the_pair"]
-      - name: "OpenFOAM v2606 (chtMultiRegionFoam)"
+      - name: "OpenFOAM v2606 (laplacianFoam)"
         version: "v2606"
         status: "partly qualified"
         evidence: ["test_openfoam.py::test_heat_block_linear_is_exact", "test_openfoam.py::test_transient_conduction_against_the_series_solution"]
-        limitations: ["laminar only, one physics per step, blockMesh only, no turbulence"]
+        limitations: ["conduction in solids only (laplacianFoam): no convection, no coupling between regions, blockMesh only"]
     features:
       domain: ["ht.solid", "ht.fluid", "ht.source", "ht.init"]
       boundary: ["ht.temperature", "ht.heatflux", "ht.radiation", "ht.insulation", "ht.symmetry"]
@@ -79,7 +79,7 @@ capabilities:
       - name: "Elmer StatElecSolver"
         version: "9.0+"
         status: "qualified"
-        evidence: ["test_pipeline.py::test_capacitor_2d", "test_examples_build_and_generate_sif[capacitor]"]
+        evidence: ["test_pipeline.py::test_capacitor_2d", "test_core.py::test_examples_build_and_generate_sif[capacitor]"]
     features:
       domain: ["es.ccm", "es.scharge", "es.init"]
       boundary: ["es.ground", "es.pot", "es.scd", "es.zc"]
@@ -103,7 +103,7 @@ capabilities:
       - name: "Elmer StatCurrentSolver"
         version: "9.0+"
         status: "partly qualified"
-        evidence: ["test_tutorial_busbar.py::test_busbar_tutorial", "test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating", "test_examples_build_and_generate_sif[busbar]"]
+        evidence: ["test_tutorial_busbar.py::test_busbar_tutorial", "test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating", "test_core.py::test_examples_build_and_generate_sif[busbar]"]
         limitations: ["the busbar tests check bounds (Tmax above ambient, small spread), symmetry and monotonicity, not an analytic Joule-heating balance; the primary-current solver is verified analytically through the cd interface (test_electrochemistry.py::test_newman_disc_axisymmetric)"]
     features:
       domain: ["ec.cc", "ec.init"]
@@ -160,7 +160,7 @@ capabilities:
       - name: "Elmer MagnetoDynamics2D"
         version: "9.0+"
         status: "not qualified"
-        evidence: ["test_examples_build_and_generate_sif[coil]", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
+        evidence: ["test_core.py::test_examples_build_and_generate_sif[coil]", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
         limitations: ["no test compares a magnetic solution with a closed form: the evidence is input-file generation and a solved-and-clicked field that is only checked to be finite and positive"]
     features:
       domain: ["mf.al", "mf.ecd", "mf.init"]
@@ -184,7 +184,7 @@ capabilities:
       - name: "Elmer FlowSolve (NavierStokesSolver)"
         version: "9.0+"
         status: "qualified"
-        evidence: ["test_pipeline.py::test_poiseuille_2d", "test_examples_build_and_generate_sif[flow_cylinder]"]
+        evidence: ["test_pipeline.py::test_poiseuille_2d", "test_core.py::test_examples_build_and_generate_sif[flow_cylinder]"]
       - name: "OpenFOAM v2606 (simpleFoam/pimpleFoam)"
         version: "v2606"
         status: "partly qualified"
@@ -254,10 +254,11 @@ capabilities:
     couplings:
       - "Identity pairs (continuity for u)"
     backends:
-      - name: "Elmer ModelPDE (AdvDiffSolver/ElasticSolve/etc.)"
+      - name: "Elmer ModelPDE"
         version: "9.0+"
-        status: "qualified"
+        status: "partly qualified"
         evidence: ["test_pde_instances.py::test_two_pde_instances_real_solve_matches_analytic"]
+        limitations: ["one solved test, a stationary Poisson problem compared with its closed form; the other equation types (convection, wave, eigen) and the time, eigen and freq studies have no solved test"]
     features:
       domain: ["pde.coeff"]
       boundary: ["pde.dirichlet", "pde.neumann", "pde.robin"]

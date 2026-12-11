@@ -11,8 +11,10 @@ Outputs:
 - updates docs/modules/ROOT/pages/comsol-users.adoc (links to capabilities)
 - updates docs/modules/ROOT/pages/known-limitations.adoc (link to the per-physics limitations)
 
-The ledger is a public claim.  A backend may be "qualified" only when at least one test it cites exists, is not
-marked xfail, and does more than generate an input file (see SMOKE_ONLY).  Summary counts are computed, never typed.
+The ledger is a public claim.  Every citation must be file.py::test_function; the function must exist, contain an
+assertion, and not be skipped or xfailed (by decorator, class or module pytestmark, or an opening pytest.skip).  A
+backend may be "qualified" only when at least one test it cites passes those checks and does more than generate an
+input file (see SMOKE_ONLY).  Summary counts are computed, never typed.
 """
 from __future__ import annotations
 
@@ -41,34 +43,106 @@ def load_capabilities() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------------------- evidence checking
-def _index_tests(tests_dir: Path = TESTS_DIR) -> dict[str, dict[str, bool]]:
-    """{file name: {test function name: is_xfail}} for every test module under tests/."""
-    index: dict[str, dict[str, bool]] = {}
+def _is_skip_or_xfail(node: ast.expr) -> str:
+    """"skip" / "xfail" when a decorator or pytestmark entry unconditionally skips or xfails, else "".
+
+    ``skipif(cond)`` is conditional and therefore fine; ``skipif(True)`` is not.  Any xfail counts: an expected
+    failure is not evidence.
+    """
+    text = ast.unparse(node)
+    if "xfail" in text:
+        return "xfail"
+    call = node if isinstance(node, ast.Call) else None
+    base = ast.unparse(call.func) if call else text
+    if base.endswith("mark.skip"):
+        return "skip"
+    if base.endswith("mark.skipif") and call and call.args and isinstance(call.args[0], ast.Constant) \
+            and call.args[0].value is True:
+        return "skip"
+    return ""
+
+
+def _marks(nodes: list[ast.expr]) -> str:
+    for n in nodes:
+        found = _is_skip_or_xfail(n)
+        if found:
+            return found
+    return ""
+
+
+def _module_marks(tree: ast.Module) -> str:
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets):
+            value = node.value
+            found = _marks(list(value.elts) if isinstance(value, (ast.List, ast.Tuple)) else [value])
+            if found:
+                return found
+    return ""
+
+
+def _asserts(fn: ast.AST) -> bool:
+    """True when the function body checks something: an assert statement, pytest.raises/warns, an approx comparison
+    or an ``assert_*`` helper call (numpy.testing and friends)."""
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assert):
+            return True
+        if isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if name in ("raises", "warns", "approx") or name.startswith("assert"):
+                return True
+    return False
+
+
+def _unconditional_skip(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """A top-level ``pytest.skip(...)`` / ``pytest.xfail(...)`` statement stops the test before it checks anything."""
+    for stmt in fn.body:
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) \
+                and ast.unparse(stmt.value.func) in ("pytest.skip", "pytest.xfail"):
+            return True
+    return False
+
+
+def _index_tests(tests_dir: Path = TESTS_DIR) -> dict[str, dict[str, dict[str, Any]]]:
+    """{file name: {test function name: {"asserts": bool, "disabled": "" | "skip" | "xfail"}}}."""
+    index: dict[str, dict[str, dict[str, Any]]] = {}
     for p in sorted(tests_dir.rglob("test_*.py")):
         tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+        module_off = _module_marks(tree)
         funcs = index.setdefault(p.name, {})
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-                funcs[node.name] = any("xfail" in ast.unparse(d) for d in node.decorator_list)
+
+        def visit(body: list[ast.stmt], inherited: str) -> None:
+            for node in body:
+                if isinstance(node, ast.ClassDef):
+                    visit(node.body, inherited or _marks(node.decorator_list))
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+                    off = inherited or _marks(node.decorator_list) or ("skip" if _unconditional_skip(node) else "")
+                    prior = funcs.get(node.name)
+                    funcs[node.name] = {"asserts": _asserts(node) or bool(prior and prior["asserts"]),
+                                        "disabled": off or (prior["disabled"] if prior else "")}
+
+        visit(tree.body, module_off)
     return index
 
 
-def resolve(evidence: str, index: dict[str, dict[str, bool]]) -> tuple[bool, bool, str]:
-    """(exists, is_xfail, test function name) for a ledger test id such as ``test_x``, ``file.py`` or
-    ``dir/file.py::test_x[param]``."""
-    fpart, _, fn = evidence.rpartition("::")
-    if not fpart and evidence.endswith(".py"):
-        fpart, fn = evidence, ""
-    fname = fpart.replace("\\", "/").rsplit("/", 1)[-1] if fpart else ""
+def resolve(evidence: str, index: dict[str, dict[str, dict[str, Any]]]) -> tuple[str, str]:
+    """(problem, function name) for a ledger test id; the problem is "" when the citation is a valid ``file::function``
+    naming a test that exists, asserts something and is not skipped or xfailed.  ``dir/file.py::test_x[param]`` is
+    accepted; a bare file name or a bare function name is not."""
+    fpart, sep, fn = evidence.rpartition("::")
     fn = fn.split("[", 1)[0]
-    if fname and fname not in index:
-        return False, False, fn
-    if not fn:
-        return True, False, fn
-    for f in ([fname] if fname else list(index)):
-        if fn in index[f]:
-            return True, index[f][fn], fn
-    return False, False, fn
+    if not sep or not fpart.endswith(".py") or not fn:
+        return "must name a test as file.py::test_function", fn
+    fname = fpart.replace("\\", "/").rsplit("/", 1)[-1]
+    if fname not in index:
+        return "names a test file that does not exist in tests/", fn
+    info = index[fname].get(fn)
+    if info is None:
+        return f"names no test function {fn!r} in {fname}", fn
+    if info["disabled"]:
+        return f"is marked {info['disabled']} (not evidence)", fn
+    if not info["asserts"]:
+        return "has no assertion (a test that checks nothing is not evidence)", fn
+    return "", fn
 
 
 def validate(cap: dict[str, Any], tests_dir: Path = TESTS_DIR) -> list[str]:
@@ -82,23 +156,18 @@ def validate(cap: dict[str, Any], tests_dir: Path = TESTS_DIR) -> list[str]:
                 problems.append(f"{where}: unknown status {b['status']!r}")
             backing = 0
             for ev in b.get("evidence", []):
-                exists, xfail, fn = resolve(ev, index)
-                if not exists:
-                    problems.append(f"{where}: evidence {ev!r} does not exist in tests/")
-                elif xfail:
-                    problems.append(f"{where}: evidence {ev!r} is marked xfail")
+                problem, fn = resolve(ev, index)
+                if problem:
+                    problems.append(f"{where}: evidence {ev!r} {problem}")
                 elif fn not in SMOKE_ONLY:
                     backing += 1
             if b["status"] == "qualified" and not backing:
-                problems.append(f"{where}: status 'qualified' but no existing, non-xfail test beyond input-file "
-                                f"generation backs it")
+                problems.append(f"{where}: status 'qualified' but no valid test beyond input-file generation backs it")
     for row in cap.get("qualification_ladder", []):
         for ev in row.get("tests", []):
-            exists, xfail, _fn = resolve(ev, index)
-            if not exists:
-                problems.append(f"qualification_ladder {row['row']}: test {ev!r} does not exist in tests/")
-            elif xfail:
-                problems.append(f"qualification_ladder {row['row']}: test {ev!r} is marked xfail (not evidence)")
+            problem, _fn = resolve(ev, index)
+            if problem:
+                problems.append(f"qualification_ladder {row['row']}: test {ev!r} {problem}")
     return problems
 
 
@@ -216,7 +285,7 @@ def generate_capabilities_adoc(cap: dict[str, Any]) -> str:
         for row in ladder:
             lines.append(f"* **{row['name']}**")
             for t in row.get("tests", []):
-                note = " (xfail: not evidence)" if resolve(t, index)[1] else ""
+                note = " (not evidence)" if resolve(t, index)[0] else ""
                 lines.append(f"  * `{t}`{note}")
         lines.append("")
 
