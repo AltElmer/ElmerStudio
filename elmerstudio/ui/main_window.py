@@ -3288,7 +3288,7 @@ class MainWindow(QMainWindow):
                 # Add solution validity marker to header
                 validity = getattr(sol, "validity_label", None)
                 if validity and validity != "converged":
-                    hdr = f"% Solution Status: {validity}\n" + hdr
+                    hdr = f"Solution Status: {validity}\n" + hdr          # savetxt prefixes every header line with "% "
                 np.savetxt(fn, np.column_stack(cols), delimiter=",", header=hdr, comments="% ")
             elif node.kind == "export.vtu":
                 sol = self.solution_of(self._dataset_for(node))

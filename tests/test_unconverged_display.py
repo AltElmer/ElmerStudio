@@ -160,6 +160,8 @@ def test_tree_node_and_exports_in_the_window(case, win):
         with open(csv.props["file"]) as f:
             first = f.readline()
         assert ("not converged" in first.lower()) is expect, first
+        if expect:                  # one comment prefix, not two ("% % Solution Status")
+            assert first.startswith("% Solution Status: not converged") and not first.startswith("% %"), first
         grid = pv.read(vtu.props["file"])
         status = str(grid.field_data["SolutionStatus"]) if "SolutionStatus" in grid.field_data else ""
         assert ("not converged" in status.lower()) is expect, list(grid.field_data.keys())
