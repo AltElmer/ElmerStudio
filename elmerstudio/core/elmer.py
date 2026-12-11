@@ -192,7 +192,7 @@ def elmer_version(inst: ElmerInstall, timeout=20) -> str:
         v = m.group(1).strip() if m else ""
         m2 = re.search(r"Compiled:\s*([^\n]+)", txt)
         if m2 and "ompiled" not in v:
-            v += f" (compiled {m2.group(1).strip()})"
+            v += f" (Compiled: {m2.group(1).strip()})"
         inst.version = v
         return v
     except Exception:

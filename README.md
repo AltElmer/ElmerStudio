@@ -247,7 +247,6 @@ These are deliberately listed, so nobody assumes they exist. The full list, incl
 - **Not available yet:**
   - curved shells and beams (Elmer's ShellSolver and BeamSolver3D need surface and line bodies in 3D); flat plates in bending are available in 2D (the Plate interface);
   - 3D magnetic fields (A-V formulation);
-  - turbulence;
   - contact, nonlinear materials and prestressed (harmonic perturbation) structural analysis;
   - damped (complex) eigenfrequencies;
   - boundary elements (BEM) and perfectly matched layers: open acoustic domains use Spherical Wave Radiation, and the field beyond the mesh comes from the Exterior Field Calculation;
@@ -258,6 +257,7 @@ These are deliberately listed, so nobody assumes they exist. The full list, incl
   - the Application Builder;
   - reading or writing COMSOL `.mph` files.
 - **Partly supported:**
+  - k-epsilon turbulence for the spf interface (Wall Law wall functions on No slip walls): stationary studies, 2D and 2D axisymmetric, checked against the log law with Elmer 9.0 (the channel also converges on Elmer 26.2, on Elmer devel from before 9 September 2026; devel from the upstream fix 35631f95b of 4 December 2026 on should converge again, not yet re-run here); Elmer devel compiled between 9 September 2026 (upstream commit 5c6a1c29f) and 4 December 2026 (upstream fix 35631f95b, reported as ElmerCSC/elmerfem#1014) does not converge it, because its KESolver epsilon floor no longer resets k, so the end-to-end tests skip on those builds (and on the one ambiguous build day, 4 December 2026) and fail on any other, including a build whose date cannot be read; a turbulent study stops its coupling iteration at a tolerance of 1e-5 at the tightest, because 1e-6 stalls near 1e-4 and never converges (a tighter value is raised to 1e-5 with a warning); KESolver runs plain Galerkin on Elmer 9.x, because it only recognises the Stabilization Method value bubbles and Elmer's reference case with Bubbles diverged on this channel (NaN); on current Elmer devel the same keyword selects KESolver's SUPG option, not yet tested here; k-omega SST is not implemented;
   - boundary layers are meshed in 2D and 2D axisymmetric models only;
   - Solid Mechanics in a Frequency Domain study: no stresses, zero-phase loads, and Roller/Symmetry only on boundaries perpendicular to a coordinate axis;
   - damping is Rayleigh damping only; a Time Dependent structural study starts at rest;
