@@ -4,13 +4,13 @@
 :description: A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any number of Resistors and coils (Magnetic Fields interface) in a single loop
 :page-math: true
 
-A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any number of Resistors and coils (Magnetic Fields interface) in a single loop. Checked on Elmer 26.2, 2D Cartesian, against closed forms: the DC current of source + resistor + stranded coil (I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), the frequency-domain impedance R + j w L with L from the stored magnetic energy of a circuit-free field solve, and the R-L step response in the time domain. Not checked: axisymmetric and 3D models, massive coils in the frequency domain, time-varying sources (values are constants). Parallel branches and several sources are not available.
+A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any number of Resistors and coils (Magnetic Fields interface) in a single loop. Offered in 2D Cartesian models only, the one checked, against closed forms: the DC current of source + resistor + stranded coil (I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), the frequency-domain impedance R + j w L with L from the stored magnetic energy of a circuit-free field solve, and the R-L step response in the time domain. Not checked: massive coils in the frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models, parallel branches and several sources are not available.
 
 [cols="1,3"]
 |===
 |Category |AC/DC › Electric Circuits
 |Name (tag) |`+cir+`
-|Space dimensions |0D, 2D, 2D axisymmetric, 3D
+|Space dimensions |2D
 |Studies |Stationary, Time Dependent, Frequency Domain
 |Dependent variables |
 |Default features |

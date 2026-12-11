@@ -1031,18 +1031,18 @@ feature("cir.isource", "Current Source", "isource", "feature_domain", "domain", 
 
 define_physics(PhysicsDef(
     "cir", "Electrical Circuit", "physics_cir", "AC/DC", "Electric Circuits",
-    dims=("0D", "2D", "2Daxi", "3D"),
+    dims=("2D",),
     depvars={},
     defaults=[], domain=["cir.resistor", "cir.vsource", "cir.isource"], boundary=[], mat_props=[], solvers=_cir_solvers,
     studies=("stationary", "time", "freq"),
     description="A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any "
-                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Checked on Elmer 26.2, "
-                "2D Cartesian, against closed forms: the DC current of source + resistor + stranded coil "
+                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Offered in 2D Cartesian "
+                "models only, the one checked, against closed forms: the DC current of source + resistor + stranded coil "
                 "(I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), the frequency-domain "
                 "impedance R + j w L with L from the stored magnetic energy of a circuit-free field solve, and the "
-                "R-L step response in the time domain. Not checked: axisymmetric and 3D models, massive coils in the "
-                "frequency domain, time-varying sources (values are constants). Parallel branches and several sources "
-                "are not available.",
+                "R-L step response in the time domain. Not checked: massive coils in the frequency domain, "
+                "time-varying sources (values are constants). Axisymmetric and 3D models, parallel branches and "
+                "several sources are not available.",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 

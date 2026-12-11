@@ -879,13 +879,11 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         if not freqs:
             raise SifError("Frequency Domain: no frequencies given")
         meta["freqs"] = freqs
-        is_mf = any(physics_def(p.kind).id == "mf" for p in ctx.active)
         if len(freqs) == 1:
-            sim.update({"Simulation Type": "Steady State", "Steady State Max Iterations": 1, "Output Intervals": [1]})
-            if is_mf:                                   # MagnetoDynamics2DHarmonic expects angular frequency
-                sim["Angular Frequency"] = 2 * math.pi * freqs[0]
-            else:
-                sim["Frequency"] = float(freqs[0])
+            # Elmer reads "Frequency" (ListGetAngularFrequency, Lists.F90: omega = 2 pi Frequency, and only if there
+            # is none "Angular Frequency"), the same for every harmonic solver, MagnetoDynamics2DHarmonic included
+            sim.update({"Simulation Type": "Steady State", "Steady State Max Iterations": 1, "Output Intervals": [1],
+                        "Frequency": float(freqs[0])})
         else:
             rows = "\n".join(f"      {i + 1} {fmt_num(f)}" for i, f in enumerate(freqs))
             sim.update({"Simulation Type": "Scanning", "Timestep Intervals": [len(freqs)], "Timestep Sizes": ["1"],
