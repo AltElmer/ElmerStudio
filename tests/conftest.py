@@ -82,7 +82,7 @@ def pytest_collectreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Enforce the skip budget: fail if more tests were skipped than ELMERSTUDIO_SKIP_BUDGET allows (default 5).
+    """Enforce the skip budget: fail if more tests were skipped than ELMERSTUDIO_SKIP_BUDGET allows (only when the variable is set).
 
     Tests marked with @pytest.mark.skip_budget_exempt are not counted.
     """
@@ -90,8 +90,8 @@ def pytest_sessionfinish(session, exitstatus):
     count, _skip_budget_count = _skip_budget_count, 0          # reset for a following session in the same process
     if exitstatus != 0:
         return  # already failed, don't mask the real failure
-    raw = os.environ.get("ELMERSTUDIO_SKIP_BUDGET", "5").strip().lower()
-    if raw == "off":                      # a runner that has no solver at all: skipping is the design, not a loss
+    raw = os.environ.get("ELMERSTUDIO_SKIP_BUDGET", "").strip().lower()
+    if raw in ("", "off"):                  # a runner that has no solver at all: skipping is the design, not a loss
         return
     budget = int(raw)
     if count > budget:

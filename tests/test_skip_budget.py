@@ -14,13 +14,16 @@ from pathlib import Path
 CONFTEST = Path(__file__).with_name("conftest.py")
 
 
-def _session(files: dict[str, str], budget: int) -> subprocess.CompletedProcess:
+def _session(files: dict[str, str], budget) -> subprocess.CompletedProcess:
     d = tempfile.mkdtemp(prefix="es_skipbudget_")
     try:
         shutil.copy(CONFTEST, os.path.join(d, "conftest.py"))
         for name, text in files.items():
             Path(d, name).write_text(text, encoding="utf-8")
-        env = dict(os.environ, ELMERSTUDIO_SKIP_BUDGET=str(budget), PYTHONPATH="")
+        env = dict(os.environ, PYTHONPATH="")
+        env.pop("ELMERSTUDIO_SKIP_BUDGET", None)
+        if budget is not None:
+            env["ELMERSTUDIO_SKIP_BUDGET"] = str(budget)
         return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--strict-markers", d],
                               cwd=d, env=env, capture_output=True, text=True, timeout=120)
     finally:
@@ -73,3 +76,16 @@ def test_an_expected_failure_is_not_a_skip():
                                "@pytest.mark.xfail(strict=True)\n"
                                "def test_known_broken(): assert False\n"}, budget=0)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_without_the_variable_no_budget_applies():
+    """A local or Kaggle run on a machine without a solver sets nothing: skips must not fail it."""
+    r = _session({"test_a.py": "import pytest\n"
+                               "def test_s(): pytest.skip('no solver')\n"
+                               "def test_t(): pytest.skip('no solver')\n"
+                               "def test_u(): pytest.skip('no solver')\n"
+                               "def test_v(): pytest.skip('no solver')\n"
+                               "def test_w(): pytest.skip('no solver')\n"
+                               "def test_x(): pytest.skip('no solver')\n"}, budget=None)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SKIP BUDGET EXCEEDED" not in r.stdout
