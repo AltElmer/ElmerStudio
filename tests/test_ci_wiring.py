@@ -1,0 +1,138 @@
+"""Static test: CI workflow YAML must parse and declare correct ELMERSTUDIO_TEST_REQUIRE per OS.
+
+This test catches:
+- YAML syntax errors (e.g., unquoted colon in step name)
+- Missing or wrong solver requirements per OS (Linux=elmer+nastran, Windows=nastran, macOS=none)
+- Missing install steps (asset names, checksums, NASTRAN_HOME export)
+"""
+import yaml
+import os
+
+
+def test_ci_yaml_parses():
+    """The CI workflow must be valid YAML (no unquoted colons in step names, etc.)."""
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        data = yaml.safe_load(f)
+    assert data is not None
+    assert "jobs" in data
+    assert "test" in data["jobs"]
+
+
+def test_ci_requires_solvers_per_os():
+    """Each OS job step must set ELMERSTUDIO_TEST_REQUIRE correctly for its solvers.
+
+    Linux: elmer,nastran (both installed in the workflow)
+    Windows: nastran (NASTRAN-95 installed, no Elmer)
+    macOS: (empty - no solvers installed)
+    """
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        data = yaml.safe_load(f)
+
+    job = data["jobs"]["test"]
+    steps = job["steps"]
+
+    # Find the test steps by their names
+    linux_step = None
+    nonlinux_step = None
+    for step in steps:
+        name = step.get("name", "")
+        if "Engine and solver tests (Linux" in name:
+            linux_step = step
+        elif "Engine tests (no Elmer on this runner" in name:
+            nonlinux_step = step
+
+    assert linux_step is not None, "Linux test step not found"
+    assert nonlinux_step is not None, "Non-Linux test step not found"
+
+    # Linux step: requires elmer AND nastran
+    linux_env = linux_step.get("env", {})
+    linux_require = linux_env.get("ELMERSTUDIO_TEST_REQUIRE", "")
+    assert "elmer" in linux_require.lower(), f"Linux step missing 'elmer' in ELMERSTUDIO_TEST_REQUIRE: {linux_require}"
+    assert "nastran" in linux_require.lower(), f"Linux step missing 'nastran' in ELMERSTUDIO_TEST_REQUIRE: {linux_require}"
+
+    # Non-Linux step: requires nastran on Windows, empty on macOS
+    nonlinux_env = nonlinux_step.get("env", {})
+    nonlinux_require = nonlinux_env.get("ELMERSTUDIO_TEST_REQUIRE", "")
+    # The YAML uses a conditional: ${{ runner.os == 'Windows' && 'nastran' || '' }}
+    # We just verify the expression is present (yaml loads it as a string)
+    assert "Windows" in nonlinux_require and "nastran" in nonlinux_require, \
+        f"Non-Linux step missing conditional nastran for Windows: {nonlinux_require}"
+
+
+def _step(steps, name_start):
+    found = [s for s in steps if s.get("name", "").startswith(name_start)]
+    assert len(found) == 1, f"expected one step named '{name_start}...', found {len(found)}"
+    return found[0]
+
+
+def _code(step):
+    """The commands of a step's run script, without its comment lines (a comment must not satisfy a check)."""
+    return "\n".join(l for l in step["run"].splitlines() if not l.lstrip().startswith("#"))
+
+
+def test_ci_installs_nastran_with_checksums():
+    """The install steps must check the archive's SHA-256 in the script they run (not just mention it in a comment)."""
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
+
+    linux = _step(steps, "Install NASTRAN-95 (Linux)")
+    assert linux["if"] == "runner.os == 'Linux'"
+    run = _code(linux)
+    assert "nastran95-v1.0.0-linux-x86_64.tar.gz" in run
+    # the checksum is fed to sha256sum -c, which exits non-zero on a mismatch (set -e is on)
+    assert "set -euo pipefail" in run
+    assert 'echo "$EXPECTED  $DEST/$ASSET" | sha256sum -c -' in run
+    assert 'EXPECTED="6a97cd11975041367c0ababa560dddbd556a50b0bff1b9f6eb2ecaedf1c0d73b"' in run
+    assert 'echo "NASTRAN_HOME=$NAS_HOME" >> "$GITHUB_ENV"' in run
+    # extraction comes after the check
+    assert run.index("sha256sum -c") < run.index("tar -xzf")
+
+    windows = _step(steps, "Install NASTRAN-95 (Windows)")
+    assert windows["if"] == "runner.os == 'Windows'"
+    run = _code(windows)
+    assert "nastran95-v1.0.0-windows-x86_64.zip" in run
+    assert '$expected = "35399cefb508db4745725f3c61bf3df134b302ff94b251bfa663b7f2ef60f726"' in run
+    assert "Get-FileHash" in run and "-ne $expected" in run     # a mismatch is compared and turned into a failure
+    assert "exit 1" in run
+    assert "NASTRAN_HOME=$nasHome" in run
+    assert run.index("Get-FileHash") < run.index("Expand-Archive")
+
+
+def test_ci_checks_that_studio_finds_the_installed_nastran():
+    """After the install, a step must fail unless Elmer Studio's own discovery finds NASTRAN-95 with its rf directory."""
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    check = _step(steps, "Check that Elmer Studio finds the installed NASTRAN-95")
+    assert "find_nastran" in _code(check) and "sys.exit(0 if i and i.rf_dir else" in _code(check)
+    assert check["if"] == "runner.os != 'macOS'"
+    # it runs after the install and the Python dependencies, before the tests
+    assert names.index("Install NASTRAN-95 (Windows)") < names.index("Install Python dependencies") < names.index(check["name"])
+    assert names.index(check["name"]) < names.index("Engine and solver tests (Linux, with Elmer)")
+
+def test_every_required_solver_is_one_the_tests_know():
+    """The names CI puts in ELMERSTUDIO_TEST_REQUIRE must be the solvers of tests/conftest.py (SOLVERS): a renamed
+    or mistyped name would make the session stop at its start (or, if the check were weakened, require nothing)."""
+    import re
+
+    from conftest import SOLVERS
+
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
+    named = set()
+    for step in steps:
+        value = step.get("env", {}).get("ELMERSTUDIO_TEST_REQUIRE")
+        if value is None:
+            continue
+        if "${{" in value:      # an expression: the names are the literals it answers with, not the ones it compares
+            named |= set(re.findall(r"(?:&&|\|\|)\s*'([^']*)'", value))
+        else:
+            named |= {n.strip() for n in value.split(",")}
+    named.discard("")
+    assert {"elmer", "nastran"} <= named, named
+    assert named <= set(SOLVERS), f"CI requires solvers that tests/conftest.py does not know: {sorted(named - set(SOLVERS))}"
