@@ -44,7 +44,7 @@ def _run_smoke_with_report(report_content: str, child_exit: int) -> tuple[bool, 
              patch.object(build_pkg.subprocess, "run", fake_run), \
              patch.object(build_pkg.subprocess, "check_output", return_value="abc123"):
             try:
-                build_pkg.smoke()
+                build_pkg.smoke("ElmerStudio")
                 return True, "accepted"
             except SystemExit as e:
                 return False, str(e)
@@ -295,16 +295,47 @@ def test_app_asks_for_the_commit_before_the_window_changes_the_environment():
     main = src[src.index("def main("):]
     assert main.index("_get_commit()") < main.index("MainWindow(")
 
-def test_the_commit_is_embedded_in_every_build_including_no_smoke(tmp_path):
-    """--no-smoke builds used to ship without .commit, so the frozen app reported its commit as unknown."""
-    calls = []
-    with patch.object(sys, "argv", ["build.py", "--skip-pyinstaller", "--no-smoke"]), \
+
+def test_the_commit_is_written_before_pyinstaller_runs(tmp_path):
+    """A onefile executable has no folder to write .commit into afterwards: build.py writes packaging/.commit first
+    and the spec collects it, so every build carries its commit, smoke-tested or not."""
+    order = []
+    with patch.object(sys, "argv", ["build.py", "--no-smoke"]), \
          patch.object(build_pkg, "make_icons"), \
-         patch.object(build_pkg, "bundle_dir", return_value=str(tmp_path)), \
-         patch.object(build_pkg, "_embed_commit", side_effect=lambda d: calls.append(d)), \
-         patch.object(build_pkg, "smoke", side_effect=lambda: calls.append("smoke")), \
-         patch.object(build_pkg, "package_windows", return_value=[]), \
-         patch.object(build_pkg, "package_macos", return_value=[]), \
-         patch.object(build_pkg, "package_linux", return_value=[]):
+         patch.object(build_pkg, "write_commit", side_effect=lambda: order.append("commit")), \
+         patch.object(build_pkg, "run", side_effect=lambda cmd, **k: order.append("pyinstaller")), \
+         patch.object(build_pkg, "release_file", return_value=str(tmp_path / "x")), \
+         patch.object(build_pkg, "smoke", side_effect=lambda exe: order.append("smoke")), \
+         patch.object(build_pkg.os.path, "getsize", return_value=0):
         build_pkg.main()
-    assert calls == [str(tmp_path)]                       # embedded, and smoke() skipped
+    assert order == ["commit", "pyinstaller"]              # written first, and smoke() skipped with --no-smoke
+
+
+def test_the_spec_collects_the_commit_and_builds_onefile_outside_linux():
+    spec_src = (ROOT / "packaging" / "elmerstudio.spec").read_text(encoding="utf-8")
+    assert '".commit"' in spec_src and "datas += [(commit, \".\")]" in spec_src
+    assert 'ONEFILE = not sys.platform.startswith("linux")' in spec_src
+
+
+def test_the_smoke_test_runs_the_release_file_itself():
+    """What is released is what was tested: smoke() starts the file it is given, the one in dist/release/."""
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd[0])
+        return subprocess.CompletedProcess(cmd, 1)
+    with patch.object(build_pkg.subprocess, "run", fake_run):
+        with pytest.raises(SystemExit):
+            build_pkg.smoke("dist/release/ElmerStudio-9.9.9-windows-x64.exe")
+    assert seen == ["dist/release/ElmerStudio-9.9.9-windows-x64.exe"]
+
+
+def test_onefile_app_reads_the_commit_from_its_unpacked_data_folder(tmp_path, monkeypatch):
+    from elmerstudio import app
+    meipass = tmp_path / "_MEI1234"
+    meipass.mkdir()
+    (meipass / ".commit").write_text("cafe123\n")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Downloads" / "ElmerStudio-1.2.0-windows-x64.exe"))
+    assert app._get_commit() == "cafe123"

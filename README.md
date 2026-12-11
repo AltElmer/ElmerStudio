@@ -18,7 +18,7 @@ original icons and no COMSOL assets.
 
 ## Download
 
-Prebuilt portable bundles and installers (Windows setup + portable zip, macOS .dmg, Linux AppImage + tarball) are attached to each [GitHub Release](https://github.com/AltElmer/ElmerStudio/releases); every build is self-tested by launching the frozen app (and solving/plotting when Elmer is present). The packages do **not** include Elmer itself — install it separately (below). macOS builds are unsigned: right-click > Open the first time.
+Each [GitHub Release](https://github.com/AltElmer/ElmerStudio/releases) has one self-contained executable per platform: Windows x64 (`.exe`; Windows on ARM can run it through x64 emulation, not tested here), macOS (Apple silicon and Intel) and Linux x86_64 (`.AppImage`). Download it and run it: nothing to unpack or install. There is no Linux ARM build yet (gmsh publishes no wheel for it); run from source there. Each file is self-tested in CI by launching it on an example. The executables do **not** include Elmer itself — install it separately (below). A browser download is not marked executable on Linux and macOS: run `chmod +x` on the file first. The macOS executable is unsigned: right-click > Open the first time (or `xattr -d com.apple.quarantine` on the file). On Windows and macOS every start first unpacks the app (about 190 MB) into a temporary folder, so it starts more slowly than an installed program.
 
 ## Run it from source
 

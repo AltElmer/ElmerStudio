@@ -1,6 +1,7 @@
 name: Packages
 
-# Portable bundles + installers for Windows, macOS and Linux.
+# One self-contained executable per platform and architecture: download it and run it, nothing to unpack or install.
+# No ARM builds for Windows or Linux: PyPI has no VTK wheel for Windows ARM64 and no gmsh wheel for Linux aarch64.
 # Push a tag  v1.2.3  to publish a GitHub Release; run manually to get workflow artifacts only.
 on:
   push:
@@ -12,7 +13,7 @@ permissions:
 
 jobs:
   bundle:
-    name: Bundle (${{ matrix.name }})
+    name: Executable (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -22,8 +23,11 @@ jobs:
             os: windows-latest
           - name: macos-arm64
             os: macos-latest
+          - name: macos-x64
+            os: macos-15-intel
           - name: linux-x86_64
-            os: ubuntu-22.04          # older glibc -> AppImage/tarball run on more distributions
+            os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
+            appimagetool: appimagetool-x86_64.AppImage
     env:
       PYTHONUNBUFFERED: "1"
     steps:
@@ -43,25 +47,19 @@ jobs:
             libxcb-xinerama0 libxcb-shape0 libxcb-randr0 libxcursor1 libxft2 libxinerama1 libfontconfig1 libdbus-1-3 \
             file desktop-file-utils
           curl -fsSL -o /usr/local/bin/appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/${{ matrix.appimagetool }}"
           chmod +x /usr/local/bin/appimagetool
-
-      - name: Inno Setup (Windows installer compiler)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Build, self-test and package (Windows / macOS)
+      - name: Build and self-test the executable (Windows / macOS)
         if: runner.os != 'Linux'
         run: python packaging/build.py
 
-      - name: Build, self-test and package (Linux)
+      - name: Build and self-test the executable (Linux)
         if: runner.os == 'Linux'
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -72,36 +70,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ElmerStudio-${{ matrix.name }}
-          path: |
-            dist/ElmerStudio-*.zip
-            dist/ElmerStudio-*.exe
-            dist/ElmerStudio-*.dmg
-            dist/ElmerStudio-*.tar.gz
-            dist/ElmerStudio-*.AppImage
+          path: dist/release/*
           if-no-files-found: error
           compression-level: 0
-
-  python-package:
-    name: Wheel and sdist
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: |
-          python -m pip install --upgrade build
-          python -m build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ElmerStudio-python
-          path: dist/*
-          if-no-files-found: error
 
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [bundle, python-package]
+    needs: [bundle]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -114,5 +90,5 @@ jobs:
         run: |
           ls -l artifacts
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
-            --title "Elmer Studio ${GITHUB_REF_NAME}" --generate-notes \
-            --notes "Portable bundles and installers. Elmer itself is installed separately (see README)."
+            --title "Elmer Studio ${GITHUB_REF_NAME}" \
+            --notes "One executable per platform: download it and run it. Elmer itself is installed separately (see README)."
