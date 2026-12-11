@@ -644,8 +644,8 @@ def lanczos_vectors(neig: int, ndof: int) -> int | None:
     ARPACK's space cannot be larger than the system it works on, and Elmer's system leaves out the constrained
     degrees of freedom: asking for more vectors than there are free ones stops the solve ("Error with DNAUPD, info =
     -9999", seen on a 6 node mesh with one face fixed, 9 of 18 dofs free, from 10 vectors up).  The constrained
-    count is not known here, so the space is limited to half of all dofs; a model with more than half of its dofs
-    constrained is not a model worth an eigenfrequency study."""
+    count is not known here, so the space is limited to half of all dofs; a coarse mesh with more than half of its dofs
+    constrained can still exceed it (Elmer then stops with the DNAUPD error)."""
     wide = max(4 * neig, neig + 12)
     ncv = min(wide, max(ndof // 2, neig + 2))
     return ncv if ncv > neig + 1 else None
