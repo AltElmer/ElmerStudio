@@ -51,7 +51,7 @@ NOTE: With the constant left out, Elmer Studio writes the SI value 8.854 × 10^-
 == Geometry
 
 . Click *Geometry 1* and set _Length unit_ to `+m+`.
-. Click menu:Geometry[Import]. In *Import 1* browse to `+capacitance_two_balls.step+` (in the `+cad+` folder of the Elmer Studio package) and keep _Repair imported geometry_ checked.
+. Click menu:Geometry[Import]. In *Import 1* browse to `+capacitance_two_balls.step+` (in the `+elmerstudio/core/cad+` folder of the installation; the file is part of the package) and keep _Repair imported geometry_ checked.
 . Press kbd:[F8] (*Build All Objects*).
 
 The file holds one solid, the air between the outer sphere and the two balls, with two spherical cavities.
@@ -88,7 +88,15 @@ IMPORTANT: Each terminal needs a different _Capacitance body number_. Two surfac
 
 The balls would need an infinite air region.
 The outer sphere of radius 5 m stands in for it, and the Electric Infinity condition replaces the zero-charge condition there, so the field is not forced to turn tangential at the sphere.
-The result still depends a little on the radius of the outer sphere; the comparison below measures how much.
+
+The condition is not an infinite element.
+Elmer writes a Robin condition that uses the distance r from the *origin* of the coordinate system: latexmath:[-\varepsilon\,\partial V/\partial n = \varepsilon\,V\,(\mathbf{r}\cdot\mathbf{n})/r^2].
+A field that falls off as 1/r from the origin satisfies it exactly.
+It is therefore right only on a sphere centred on the origin, with the sources near it.
+Here the outer sphere is centred on the origin and the balls sit at x = ±1 m, close to it.
+The field of the two balls is not purely 1/r (it has dipole and higher terms), which the condition does not match; the comparison below shows the effect on C~12~.
+If you move the model off the origin, or use a boundary that is not a sphere, the condition is only approximate.
+Elmer Studio warns when the selected boundary is clearly not a sphere centred on the origin.
 See xref:reference:physics-es.adoc[] for the settings of both features.
 
 == Mesh

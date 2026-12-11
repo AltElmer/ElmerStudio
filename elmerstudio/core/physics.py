@@ -435,9 +435,37 @@ feature("es.terminal", "Capacitance Body (terminal)", "trm", "feature_boundary",
         props=[Prop("V0", "Electric potential:", default="1[V]", unit="V", section="Capacitance Body", symbol="V₀"),
                Prop("Capacitance Body", "Capacitance body number:", default=1, unit="", section="Capacitance Body", symbol="n")],
         equation=r"$V = V_0,\quad Q_i = \int_{\Gamma_i} \mathbf{n}\cdot\mathbf{D}\,d\Gamma,\quad C_{ij}=Q_i/V_j$")
-feature("es.infinity", "Electric Infinity BC", "inf", "feature_boundary", "boundary", "bc",
-        lambda n, ctx, d=None: {"Electric Infinity BC": True},
-        equation=r"$\mathbf{n}\cdot\mathbf{D} = 0\ \text{at infinity (infinite element)}$")
+def _es_infinity(n, ctx, d=None):
+    """Elmer's 'Electric Infinity BC' (StatElecSolve.F90, StatElecBoundary) is a Robin condition built on the position
+    vector r from the ORIGIN: -eps dV/dn = eps V (r.n) / r^2, which a field V ~ 1/r of sources at the origin satisfies
+    exactly.  It stands in for infinity only on a sphere centred on the origin that encloses the sources near it; say
+    so when the selected boundary is clearly not that."""
+    bbs = [ctx.geo.bbox_of["boundary"][b] for b in (n.selection.resolve(ctx.geo.numbers["boundary"]) if n.selection else [])
+           if b in ctx.geo.bbox_of["boundary"]]
+    if bbs:
+        lo = [min(bb[i] for bb in bbs) for i in range(ctx.sdim)]
+        hi = [max(bb[i + 3] for bb in bbs) for i in range(ctx.sdim)]
+        half = [(h - l) / 2 for l, h in zip(lo, hi)]
+        size = max(half) or 1.0
+        off = [(h + l) / 2 for l, h in zip(lo, hi)]
+        if max(abs(o) for o in off) > 0.02 * size or (max(half) - min(half)) > 0.02 * size:
+            msg = (f"{n.label}: Elmer's Electric Infinity BC takes the distance r from the origin and assumes the "
+                   "boundary is a sphere centred on the origin, with the sources near it; this boundary is "
+                   f"{'not centred on the origin' if max(abs(o) for o in off) > 0.02 * size else 'not a sphere'} "
+                   "(bounding box), so the condition is only approximate there")
+            if msg not in ctx.warnings:
+                ctx.warnings.append(msg)
+    return {"Electric Infinity BC": True}
+
+
+feature("es.infinity", "Electric Infinity BC", "inf", "feature_boundary", "boundary", "bc", _es_infinity,
+        equation=r"$-\varepsilon\,\partial V/\partial n = \varepsilon\,V\,(\mathbf{r}\cdot\mathbf{n})/r^2$",
+        description="Open boundary for a field that falls off as 1/r. Elmer writes the Robin condition above with r the "
+                    "position vector measured from the origin of the coordinate system. It holds exactly for the "
+                    "1/r (monopole) part of the field of sources at the origin, on a sphere centred on the origin; "
+                    "dipole and higher terms, a boundary that is not a sphere centred on the origin, and sources "
+                    "far from the origin make it an approximation. It is not an infinite element and it is not the "
+                    "zero-flux condition on D.")
 feature("es.ground", "Ground", "gnd", "feature_boundary", "boundary", "bc",
         lambda n, ctx, d=None: {"Potential": 0.0}, equation=r"$V = 0$")
 feature("es.pot", "Electric Potential", "pot", "feature_boundary", "boundary", "bc",

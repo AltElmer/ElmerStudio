@@ -141,9 +141,11 @@ latexmath:[V = V_0,\quad Q_i = \int_{\Gamma_i} \mathbf{n}\cdot\mathbf{D}\,d\Gamm
 [#es-infinity]
 === Electric Infinity BC
 
+Open boundary for a field that falls off as 1/r. Elmer writes the Robin condition above with r the position vector measured from the origin of the coordinate system. It holds exactly for the 1/r (monopole) part of the field of sources at the origin, on a sphere centred on the origin; dipole and higher terms, a boundary that is not a sphere centred on the origin, and sources far from the origin make it an approximation. It is not an infinite element and it is not the zero-flux condition on D.
+
 Selection: Boundaries · Physics ribbon › Boundaries, or right-click the interface in the Model Builder
 
-latexmath:[\mathbf{n}\cdot\mathbf{D} = 0\ \text{at infinity (infinite element)}]
+latexmath:[-\varepsilon\,\partial V/\partial n = \varepsilon\,V\,(\mathbf{r}\cdot\mathbf{n})/r^2]
 
 No settings.
 

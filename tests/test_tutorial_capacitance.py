@@ -148,10 +148,6 @@ def test_capacitance_matrix_matches_reference(elmer):
     c11 = C[0, 0]
     c12 = C[0, 1]  # Elmer writes mutual capacitance as positive off-diagonal
 
-    print(f"Computed capacitance matrix:\n{C}")
-    print(f"C11 = {c11:.6f}, reference = {REF_C11} (dev {(c11/REF_C11-1)*100:+.2f} %)")
-    print(f"C12 = {c12:.6f}, reference = {REF_C12} (dev {(c12/REF_C12-1)*100:+.2f} %)")
-
     assert c11 == pytest.approx(REF_C11, rel=TOL_C11), \
         f"Self capacitance C11 = {c11:.4f} differs from the exact {REF_C11:.4f} by more than {TOL_C11*100}%"
     assert c12 == pytest.approx(REF_C12, rel=TOL_C12), \
@@ -169,6 +165,35 @@ def test_physical_constant_typed_as_a_number_is_written_as_a_real():
         sif = build_sif(m, st, st.children[0], build_geometry(m, display=False), 0).text
         line = next(l for l in sif.splitlines() if l.strip().startswith("Permittivity of Vacuum"))
         assert "= Real " in line and "String" not in line, line
+
+
+def _sphere_model(x_centre):
+    """A sphere of radius 2 m centred at (x_centre, 0, 0) with an Electric Infinity BC on its surface."""
+    m = B.new_model("3D", ["es"], "stationary")
+    g = m.component.child("geometry")
+    g.props["unit"] = "m"
+    m.create("geom.sphere", g, index=0, tag="sph", r="2", x=str(x_centre), y="0", z="0")
+    B.add_material(m, "Air", all_domains=True)
+    geo = build_geometry(m, display=False)
+    es = m.component.child("physics.es")
+    B.add_feature(m, es, "es.infinity", list(geo.numbers["boundary"]))
+    st = m.studies()[0]
+    return build_sif(m, st, st.children[0], geo, 0)
+
+
+def test_infinity_condition_warns_when_the_boundary_is_not_centred_on_the_origin():
+    """Elmer's Electric Infinity BC measures r from the origin: a sphere centred there gives no warning, the same
+    sphere moved 1 m away does (negative control: the warning is not always on)."""
+    assert not any("Electric Infinity" in w for w in _sphere_model(0).meta["warnings"])
+    warned = [w for w in _sphere_model(1.0).meta["warnings"] if "Electric Infinity" in w]
+    assert len(warned) == 1 and "not centred on the origin" in warned[0], warned
+
+
+def test_the_capacitance_example_does_not_trigger_the_infinity_warning():
+    m = capacitance_matrix()
+    st = m.studies()[0]
+    sif = build_sif(m, st, st.children[0], build_geometry(m, display=False), 0)
+    assert not any("Electric Infinity" in w for w in sif.meta["warnings"]), sif.meta["warnings"]
 
 
 def test_no_terminal_no_capacitance_matrix():
@@ -234,6 +259,5 @@ def test_capacitance_changes_with_geometry(elmer, wide_step_path):
     # balls at x = +/-2 (distance 4): the exact mutual capacitance is 0.7983. The balls are nearer the outer
     # sphere here, so the infinity condition costs more: -6 % observed, 10 % allowed.
     _c11_exact, c12_exact = two_spheres_in_free_space(0.5, 4.0)
-    print(f"Wide model C12 = {c12_wide:.6f}, exact {c12_exact:.6f}, distance-2 model {REF_C12:.6f}")
     assert c12_wide < REF_C12, f"Mutual capacitance should decrease with larger separation, got {c12_wide:.4f} >= {REF_C12}"
     assert c12_wide == pytest.approx(c12_exact, rel=0.10), f"C12 {c12_wide:.4f} vs exact {c12_exact:.4f}"
