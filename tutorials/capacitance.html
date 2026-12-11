@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Capacitance of Two Balls :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/tutorials/capacitance.html">
+    <link rel="prev" href="deforming-electrodes.html">
+    <link rel="next" href="nastran.html">
+    <meta name="description" content="Compute the capacitance matrix of two conducting balls in free space with Capacitance Body terminals and an Electric Infinity condition, and compare it with the exact bispherical series.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+    <script>
+      window.MathJax = { tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+                         options: { ignoreHtmlClass: 'nostem|nolatexmath' } };
+    </script>
+    <script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js"></script>
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/openfoam.html">OpenFOAM backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/opencourant.html">OpenCourant backend</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Laminar Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>Tutorials</li>
+    <li><a href="capacitance.html">Capacitance of two balls</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/tutorials/pages/capacitance.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Capacitance of Two Balls</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Two conducting balls of radius 0.5 m hang in free space, their centres 2 m apart.
+You import the geometry from a STEP file, mark each ball as a terminal, let the field extend to infinity with an <strong>Electric Infinity</strong> condition, and read the 2 × 2 capacitance matrix from the Table window.
+The matrix is then compared with the exact solution for two spheres, a series in bispherical coordinates.</p>
+</div>
+<div class="ulist">
+<div class="title">What you will learn</div>
+<ul>
+<li>
+<p>Import a solid with cavities from a STEP file.</p>
+</li>
+<li>
+<p>Mark conductors as terminals with <strong>Capacitance Body (terminal)</strong> and number them.</p>
+</li>
+<li>
+<p>Stand in for free space with an <strong>Electric Infinity</strong> boundary on an outer sphere.</p>
+</li>
+<li>
+<p>Set the <strong>Permittivity of Vacuum</strong> to 1 under <strong>Physical Constants</strong>, to get capacitances divided by ε<sub>0</sub>.</p>
+</li>
+<li>
+<p>Read the capacitance matrix and check it against a closed-form solution.</p>
+</li>
+</ul>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<caption class="title">Table 1. Model at a glance</caption>
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 66.6667%;">
+</colgroup>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Space dimension</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">3D</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Physics</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Electrostatics (es)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Study</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Stationary</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Geometry</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Imported from <code>capacitance_two_balls.step</code>: air between an outer sphere of radius 5 m and two balls of radius 0.5 m at x = ±1 m</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mesh</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Free tetrahedral, maximum element size 0.25 m</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Result</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Capacitance matrix C<sub>11</sub>, C<sub>12</sub>, C<sub>21</sub>, C<sub>22</sub> (normalised by ε<sub>0</sub>)</p></td>
+</tr>
+</tbody>
+</table>
+<div class="admonitionblock tip">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+The model is also in the Application Library as <strong>Capacitance matrix - two conductors with Electric Infinity BC</strong>; see <a href="application-library.html" class="xref page">Application Library examples</a>. It follows the capacitance example of the Elmer tutorials (Tutorial 12). This page builds it from the start.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="start-a-new-model"><a class="anchor" href="#start-a-new-model"></a>Start a new model</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <span class="menuseq"><b class="menu">File</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">New</b></span> (<span class="keyseq"><kbd>Ctrl</kbd>+<kbd>N</kbd></span>) and choose <strong>Model Wizard</strong>.</p>
+</li>
+<li>
+<p>On <strong>Select Space Dimension</strong>, choose <strong>3D</strong>.</p>
+</li>
+<li>
+<p>On <strong>Select Physics</strong>, expand <strong>AC/DC › Electric Fields and Currents</strong>, select <strong>Electrostatics (es)</strong> and click <strong>Add</strong>.</p>
+</li>
+<li>
+<p>Click <strong>Study</strong>, select <strong>General Studies › Stationary</strong> and click <strong>Done</strong>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p><strong>Electrostatics (es)</strong> comes with <strong>Charge Conservation 1</strong>, <strong>Initial Values 1</strong> and <strong>Zero Charge 1</strong>: every boundary has zero charge until you add a terminal or a potential.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="physical-constants"><a class="anchor" href="#physical-constants"></a>Physical constants</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The capacitances come out as pure geometry numbers when ε<sub>0</sub> is 1.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Right-click <strong>Global Definitions</strong> and choose <strong>Physical Constants</strong>.</p>
+</li>
+<li>
+<p>In the Settings of <strong>Physical Constants 1</strong>, enter one row in the table: <em>Name</em> <code>Permittivity of Vacuum</code>, <em>Value</em> <code>1</code>, <em>Description</em> <code>Normalised capacitance C/ε0</code>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The value is a plain number, with or without Elmer&#8217;s <code>Real</code> in front.
+See <a href="../user-guide/definitions.html#constants" class="xref page">Physical Constants</a>.</p>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+With the constant left out, Elmer Studio writes the SI value 8.854 × 10<sup>-12</sup> F/m and the matrix is in farads. The exact series below is then multiplied by ε<sub>0</sub>.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="geometry"><a class="anchor" href="#geometry"></a>Geometry</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Geometry 1</strong> and set <em>Length unit</em> to <code>m</code>.</p>
+</li>
+<li>
+<p>Click <span class="menuseq"><b class="menu">Geometry</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Import</b></span>. In <strong>Import 1</strong> browse to <code>capacitance_two_balls.step</code> (in the <code>elmerstudio/core/cad</code> folder of the installation; the file is part of the package) and keep <em>Repair imported geometry</em> checked.</p>
+</li>
+<li>
+<p>Press <kbd>F8</kbd> (<strong>Build All Objects</strong>).</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The file holds one solid, the air between the outer sphere and the two balls, with two spherical cavities.
+The Geometry Statistics report 1 domain and 3 boundaries: the outer sphere (the boundary with the largest area) and the two ball surfaces.
+A STEP file carries its length unit and is scaled to the unit of the geometry; see <a href="../user-guide/geometry.html#_importing_cad" class="xref page">Importing CAD</a>.</p>
+</div>
+<div class="admonitionblock tip">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+The balls are not domains, because the field is only computed in the air. A conductor is modelled by its surface and a terminal.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="materials"><a class="anchor" href="#materials"></a>Materials</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Add Material</b></span>.</p>
+</li>
+<li>
+<p>Select <strong>Built-in › Air</strong> and click <strong>Add to Component</strong>. It covers the one domain.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Its relative permittivity is 1, so together with ε<sub>0</sub> = 1 the permittivity is 1 everywhere.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="physics"><a class="anchor" href="#physics"></a>Physics</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="terminals"><a class="anchor" href="#terminals"></a>Terminals</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Electrostatics (es)</strong> and click <span class="menuseq"><b class="menu">Physics</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="submenu">Boundaries</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Capacitance Body (terminal)</b></span>.</p>
+</li>
+<li>
+<p>In <strong>Capacitance Body (terminal) 1</strong>, click the surface of the ball at negative x in the Graphics window. Keep <em>Electric potential</em> at <code>1[V]</code> and set <em>Capacitance body number</em> to <code>1</code>.</p>
+</li>
+<li>
+<p>Add a second <strong>Capacitance Body (terminal)</strong> the same way, click the ball at positive x and set <em>Capacitance body number</em> to <code>2</code>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>A terminal sets the potential of its surface to V<sub>0</sub> and, when at least one terminal exists, Elmer Studio asks the solver for the capacitance matrix.
+For each body in turn Elmer sets that body to 1 V and the others to 0 V, and integrates the charge on every body: the entry C<sub>ij</sub> is the charge on body i when body j is at one volt.
+The number identifies the row and column of a body in the matrix, so the numbers must be 1, 2, &#8230;&#8203; without gaps.</p>
+</div>
+<div class="admonitionblock important">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-important" title="Important"></i>
+</td>
+<td class="content">
+Each terminal needs a different <em>Capacitance body number</em>. Two surfaces with the same number are one conductor; an unused number leaves an empty row.
+</td>
+</tr>
+</table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="electric-infinity"><a class="anchor" href="#electric-infinity"></a>Electric Infinity</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Electrostatics (es)</strong> again and click <span class="menuseq"><b class="menu">Physics</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="submenu">Boundaries</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Electric Infinity BC</b></span>.</p>
+</li>
+<li>
+<p>In <strong>Electric Infinity BC 1</strong>, click the outer sphere, the boundary with the largest area.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The balls would need an infinite air region.
+The outer sphere of radius 5 m stands in for it, and the Electric Infinity condition replaces the zero-charge condition there, so the field is not forced to turn tangential at the sphere.</p>
+</div>
+<div class="paragraph">
+<p>The condition is not an infinite element.
+Elmer writes a Robin condition that uses the distance r from the <strong>origin</strong> of the coordinate system: \(-\varepsilon\,\partial V/\partial n = \varepsilon\,V\,(\mathbf{r}\cdot\mathbf{n})/r^2\).
+A field that falls off as 1/r from the origin satisfies it exactly.
+It is therefore right only on a sphere centred on the origin, with the sources near it.
+Here the outer sphere is centred on the origin and the balls sit at x = ±1 m, close to it.
+The field of the two balls is not purely 1/r (it has dipole and higher terms), which the condition does not match; the comparison below shows the effect on C<sub>12</sub>.
+If you move the model off the origin, or use a boundary that is not a sphere, the condition is only approximate.
+Elmer Studio warns when the selected boundary is clearly not a sphere centred on the origin.
+See <a href="../reference/physics-es.html" class="xref page">Electrostatics (es)</a> for the settings of both features.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="mesh"><a class="anchor" href="#mesh"></a>Mesh</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>On the <strong>Mesh</strong> ribbon, click <span class="menuseq"><b class="menu">Mesh</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Free Tetrahedral</b></span>. <strong>Mesh 1</strong> switches to a user-controlled sequence.</p>
+</li>
+<li>
+<p>Click <strong>Size 1</strong>. Set <em>Element size</em> to <code>Custom</code> and set <em>Maximum element size</em> <code>0.25</code>, <em>Minimum element size</em> <code>0.05</code> and <em>Curvature factor</em> <code>0.35</code>.</p>
+</li>
+<li>
+<p>Click <span class="menuseq"><b class="menu">Mesh</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Build Mesh</b></span>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>A mesh convergence study (maximum element size 1.0 m down to 0.125 m) gives C<sub>11</sub> from 5.0509 to 5.0423 and C<sub>12</sub> from 1.6787 to 1.6714.
+Below 0.25 m the matrix moves by less than 0.1 %, so 0.25 m is fine.</p>
+</div>
+<div class="paragraph">
+<p>See <a href="../user-guide/mesh.html" class="xref page">Mesh</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="study"><a class="anchor" href="#study"></a>Study</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Study 1</strong> and click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Compute</b></span> (<span class="keyseq"><kbd>Ctrl</kbd>+<kbd>=</kbd></span>).</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The solution takes a few seconds.
+When it ends, the <strong>Table</strong> window opens with the capacitance matrix, one row and one column for each capacitance body.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<caption class="title">Table 2. The capacitance matrix, in the Table window</caption>
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 33.3333%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Body</th>
+<th class="tableblock halign-left valign-top">Body 1</th>
+<th class="tableblock halign-left valign-top">Body 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Body 1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">C<sub>11</sub></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">C<sub>12</sub></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Body 2</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">C<sub>21</sub></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">C<sub>22</sub></p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>The table has a button to copy it to the clipboard and one to export it as CSV.
+Elmer Studio keeps the matrix in <code>cmatrix.dat</code> in the solution folder.
+In a script, <code>Solution.capacitance_matrix</code> returns it as an array; it is <code>None</code> when the model has no terminal.</p>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+The diagonal holds the capacitance of each body to the ground at infinity with both bodies at the same potential, and Elmer writes the mutual capacitance as a positive off-diagonal entry.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="results"><a class="anchor" href="#results"></a>Results</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The default plot is the electric potential on cut planes through the air.
+The capacitances themselves are the numbers in the Table window.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="check-against-the-exact-solution"><a class="anchor" href="#check-against-the-exact-solution"></a>Check against the exact solution</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Two conducting spheres of radius a with centres a distance d apart have an exact solution in bispherical coordinates (Smythe, <em>Static and Dynamic Electricity</em>, section 5.08).
+With cosh α = d / (2a):</p>
+</div>
+<div class="stemblock">
+<div class="content">
+\[\tilde C_{11} = 4\pi a \sinh\alpha \sum_{n\ge 1} \frac{(-1)^{n-1}}{\sinh n\alpha}, \qquad
+\tilde C_{12} = 4\pi a \sinh\alpha \sum_{n\ \mathrm{even}} \frac{1}{\sinh n\alpha}\]
+</div>
+</div>
+<div class="paragraph">
+<p>The first is the capacitance of one sphere to ground when both spheres are at the same potential; the second is the mutual capacitance.
+For a = 0.5 m and d = 2 m, α = arccosh 2 = 1.3170 and the series gives:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 16.6666%;">
+<col style="width: 16.6666%;">
+<col style="width: 33.3335%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Entry</th>
+<th class="tableblock halign-left valign-top">Exact</th>
+<th class="tableblock halign-left valign-top">Tolerance</th>
+<th class="tableblock halign-left valign-top">Model, maximum element size 0.25 m</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">C<sub>11</sub> = C<sub>22</sub></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">5.0428</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.5 %</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.02 %</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">C<sub>12</sub> = C<sub>21</sub></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1.6917</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1.5 %</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">−1.1 %</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>For comparison, an isolated sphere has C = 4πa = 6.283; the second sphere, 2 m away, lowers the self capacitance to 5.04 and couples the two bodies with C<sub>12</sub> = 1.69.</p>
+</div>
+<div class="paragraph">
+<p>The Elmer tutorials manual quotes C<sub>10</sub> ≈ 5.019 and C<sub>12</sub> ≈ 1.691 for this case. Its C<sub>10</sub>, the capacitance of a ball to ground at infinity, is the entry called C<sub>11</sub> on this page. The manual&#8217;s 5.019 lies 0.5 % below the exact series value 5.0428 used here; its 1.691 agrees with 1.6917.</p>
+</div>
+<div class="paragraph">
+<p>These are the checks in <code>tests/test_tutorial_capacitance.py</code>, which builds this model, solves it and computes the series itself, independent of the model:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>The matrix is read back as written</strong>: <code>Solution.capacitance_matrix</code> equals the <code>cmatrix.dat</code> that Elmer wrote, with shape 2 × 2.</p>
+</li>
+<li>
+<p><strong>The matrix is symmetric</strong>: C<sub>12</sub> = C<sub>21</sub> to 10<sup>-6</sup> and C<sub>11</sub> = C<sub>22</sub> to 10<sup>-3</sup> (the two balls are mirror images).</p>
+</li>
+<li>
+<p><strong>The self capacitance matches the series</strong> to 0.5 % and <strong>the mutual capacitance</strong> to 1.5 %.</p>
+</li>
+<li>
+<p><strong>A model without terminals requests no matrix</strong>: the solver keyword is absent from the input file.</p>
+</li>
+<li>
+<p><strong>Moving the balls apart lowers the mutual capacitance</strong>: with the centres 4 m apart the exact C<sub>12</sub> is 0.7983, and the model gives a smaller value than for 2 m, within 10 % of the exact one (the balls are closer to the outer sphere, so the infinity condition costs more).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The −1.1 % of the mutual capacitance is the outer sphere, not the mesh: the mesh convergence study above moves it by only 0.1 %.</p>
+</div>
+<div class="admonitionblock important">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-important" title="Important"></i>
+</td>
+<td class="content">
+An outer sphere of 5 m is a compromise. A larger sphere reduces the deviation of C<sub>12</sub>, at the cost of more elements; judge the result by comparing with the exact value, as above, whenever the model is changed.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="what-next"><a class="anchor" href="#what-next"></a>What next</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Change the distance between the balls, or the outer radius, and watch how C<sub>12</sub> and the deviation from the series change.</p>
+</li>
+<li>
+<p>Add a third ball as <strong>Capacitance Body (terminal) 3</strong>: the table grows to 3 × 3.</p>
+</li>
+<li>
+<p>Remove the <strong>Physical Constants</strong> node to get the matrix in farads; multiply the series by ε<sub>0</sub> to compare.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="deforming-electrodes.html">Electrochemistry: deforming electrodes</a></span>
+  <span class="next"><a href="nastran.html">NASTRAN-95: one model, two solvers</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Prestress, buckling and large deformation :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/gossamer-structures.html">
+    <link rel="prev" href="studies.html">
+    <link rel="next" href="results.html">
+    <meta name="description" content="Prestressed eigenfrequencies, linear buckling and geometrically nonlinear Solid Mechanics: the theory in brief, the settings, and exactly what has been verified.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Laminar Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="gossamer-structures.html">Prestress, buckling and large deformation</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/gossamer-structures.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Prestress, buckling and large deformation</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Light structures such as tensioned membranes, cables, columns and slender booms behave unlike the stiff continuum of a first stress analysis, in two ways. A stress already present changes how the structure vibrates and when it buckles (<em>prestress</em>). And the deformation can become so large that equilibrium has to be written on the deformed shape (<em>geometric nonlinearity</em>). Both are available for Solid Mechanics. This page explains the theory just far enough to use them, and states what is checked against closed-form results and what is not.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="prestress-eigenfrequencies-of-a-stressed-structure"><a class="anchor" href="#prestress-eigenfrequencies-of-a-stressed-structure"></a>Prestress: eigenfrequencies of a stressed structure</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A stress field \(\boldsymbol\sigma_0\) makes the structure stiffer where it pulls and softer where it pushes. In the weak form the stiffness gains the geometric (initial-stress) term</p>
+</div>
+<div class="stemblock">
+<div class="content">
+\[\mathbf{K} \;\to\; \mathbf{K} + \mathbf{K}_\sigma,\qquad
+(\mathbf{K}_\sigma)_{pq} = \int_\Omega \boldsymbol\sigma_0 : \left(\nabla\phi_p \otimes \nabla\phi_q\right)\,\mathrm{d}\Omega ,\]
+</div>
+</div>
+<div class="paragraph">
+<p>which acts only through the transverse slope of the displacement. For a pin-ended slender beam of length \(L\) carrying the axial stress \(s\) (tension positive), the n-th eigenfrequency follows from</p>
+</div>
+<div class="stemblock">
+<div class="content">
+\[\omega_n^2 \;=\; \left(\frac{n\pi}{L}\right)^{4}\frac{EI}{\rho A} \;+\; \left(\frac{n\pi}{L}\right)^{2}\frac{s}{\rho},\]
+</div>
+</div>
+<div class="paragraph">
+<p>the bending term plus the string term: tension raises the frequencies, compression lowers them, and the higher the mode the smaller the relative change.</p>
+</div>
+<div class="paragraph">
+<p>In Elmer Studio:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Build the Solid Mechanics model with the loads that create the stress (Boundary Load, Body Load, Gravity, Rotating Frame, or a nonzero Prescribed Displacement) and the constraints.</p>
+</li>
+<li>
+<p>Add an <strong>Eigenfrequency</strong> study step and set <strong>Analysis</strong> to <strong>Prestressed eigenfrequency</strong>.</p>
+</li>
+<li>
+<p>Compute. Elmer first solves the model statically with its loads, forms the geometric stiffness from that stress, and returns the eigenfrequencies of the stressed structure. The loads play no further part in the eigenproblem.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>With the plain <strong>Eigenfrequency</strong> analysis the same loads change nothing, as before. A prestressed analysis without any load warns, because the stress is then zero.</p>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+Prestressed eigenfrequencies and linear buckling need a 2D or 3D component: for an axisymmetric one Elmer&#8217;s geometric stiffness stops (it works in Cartesian coordinates only), so Elmer Studio refuses the study with a message. The setting <strong>Search for eigenfrequencies around</strong> is a frequency in Hz; it is not shown for a buckling analysis and does not enter it (the results are load factors).
+</td>
+</tr>
+</table>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+A constraint and a load on one boundary apply together (a pin and a pull, say). Two constraints or two loads on a boundary follow the usual rule: the later one replaces the earlier.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="linear-buckling"><a class="anchor" href="#linear-buckling"></a>Linear buckling</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Seen the other way round, compression lowers the frequencies until one of them reaches zero. That is the buckling load: the load factor \(\lambda\) by which the loads of the model must be multiplied so that</p>
+</div>
+<div class="stemblock">
+<div class="content">
+\[(\mathbf{K} + \lambda\,\mathbf{K}_\sigma)\,\mathbf{u} = \mathbf{0}.\]
+</div>
+</div>
+<div class="paragraph">
+<p>Set <strong>Analysis</strong> to <strong>Linear buckling (critical load factors)</strong>. The loads of the model are the reference load, the study lists the factors \(\lambda_1, \lambda_2, \dots\) in place of frequencies (the <strong>Frequency</strong> slot of the solution, in Results and in the evaluation tables), and the mode shapes are the buckling modes. A positive factor buckles under the loads as given; a negative one under the loads reversed. For a column pinned at both ends the first factor times the applied axial stress is the Euler stress</p>
+</div>
+<div class="stemblock">
+<div class="content">
+\[\sigma_{cr} = \frac{\pi^2 E I}{A L^2},\qquad P_{cr} = \frac{\pi^2 E I}{L^2},\]
+</div>
+</div>
+<div class="paragraph">
+<p>and the higher factors are \(n^2 \lambda_1\) for the modes with n half-waves.</p>
+</div>
+<div class="paragraph">
+<p>Linear buckling is the bifurcation load of the linearised problem. Imperfections, plasticity and post-buckling behaviour need the nonlinear study below.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="geometric-nonlinearity"><a class="anchor" href="#geometric-nonlinearity"></a>Geometric nonlinearity</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the Solid Mechanics interface tick <strong>Include geometric nonlinearity</strong> (section <em>Geometric Nonlinearity</em>) to solve Stationary studies with finite deformation. Elmer&#8217;s ElasticSolve then uses the Green-Lagrange strain \(\mathbf{E} = \tfrac12(\mathbf{F}^T\mathbf{F} - \mathbf{I})\) with the Saint Venant-Kirchhoff material, \(\mathbf{S} = \lambda\,\mathrm{tr}(\mathbf{E})\mathbf{I} + 2\mu\,\mathbf{E}\), and Newton iteration on the consistent tangent. This is the right model for large displacement and rotation with small strain, and a reasonable one for moderate strain (Saint Venant-Kirchhoff softens in strong compression; it is not for stretches below about 0.6).</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>A <strong>Boundary Load</strong> of type <em>Pressure</em> follows the deformed surface (it is a normal traction on the current configuration); a force per area keeps its direction.</p>
+</li>
+<li>
+<p><strong>Ramp the load</strong> with a parameter: write the load as <code>F0*lam</code>, define <code>lam</code> under Parameters and add a <strong>Parametric Sweep</strong> over <code>lam</code>, for example <code>0.2 0.4 0.6 0.8 1</code>. With <em>Reuse solution from previous step</em> on <strong>Automatic</strong> each step starts from the previous solution (continuation), so Newton converges at every step even when the final load is far out of reach of a single step.</p>
+</li>
+<li>
+<p>The option applies to Stationary steps. Other steps with the box ticked are solved with small strains and say so in the Log.</p>
+</li>
+<li>
+<p>A pressure that pulls outward (an inflation: a <strong>negative</strong> pressure in the Boundary Load, whose positive pressure pushes inward) converges at half the modulus; a compressive follower pressure beyond about 7 % of the modulus does not converge in Elmer&#8217;s iteration (damping and more iterations do not help), and the study stops with an error rather than showing a wrong field.</p>
+</li>
+<li>
+<p>Neo-Hookean and other hyperelastic laws, shells, membranes with wrinkling and contact are not part of this option; see <a href="../known-limitations.html" class="xref page">Known limitations</a>.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="what-has-been-verified"><a class="anchor" href="#what-has-been-verified"></a>What has been verified</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Every statement below is a test in <code>tests/test_gossamer_structures.py</code> that runs ElmerSolver (the CI installs the nightly build of the official CSC package), and each one was seen to fail when the feature is switched off.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 37.5%;">
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 12.5%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Case</th>
+<th class="tableblock halign-left valign-top">Closed form</th>
+<th class="tableblock halign-left valign-top">Elmer Studio</th>
+<th class="tableblock halign-left valign-top">Tolerance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Plain eigenfrequencies of the pin-ended beam (L = 1 m, depth L/50), \(\omega^2\) of modes 1, 3, 5</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Timoshenko beam: 8.263e4, 6.634e6, 5.030e7 s<sup>-2</sup></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">8.263e4, 6.634e6, 5.031e7 (45.75 Hz)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2e-3 (measured 2e-4)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Shift of \(\omega^2\) by an axial stress of +30 MPa and -30 MPa (0.46 of the Euler stress)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">String term \((n\pi/L)^2 s/\rho\): 3.7718e4, 3.3946e5, 9.4296e5</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The same to five digits, both signs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1e-3 (measured 1e-5)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">\(\omega^2\) under +30 MPa (modes 1, 3, 5)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Timoshenko beam: 1.2031e5, 6.9701e6, 5.1214e7</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1.2035e5, 6.9736e6, 5.1248e7 (55.2 Hz)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2e-3 (measured 4e-4 to 7e-4)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">\(\omega^2\) under -30 MPa (modes 1, 3, 5)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Timoshenko beam: 4.4957e4, 6.2979e6, 4.9380e7</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">4.4915e4, 6.2947e6, 4.9362e7 (33.7 Hz)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2e-3 (measured 4e-4 to 9e-4)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Plain eigenfrequency study with the same load</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Unchanged frequencies</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Equal to 1e-9</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1e-9</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Prestress of 30 MPa, 25 x 2, 50 x 2 and 100 x 4 quadratic elements</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mesh independent</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mode 1 differs by 3e-5 between the coarsest and the finest</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1e-3</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Buckling stress of the pin-ended column, modes 1, 3, 5 (load factor times the 1 MPa applied)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Euler stress with shear flexibility: 65.745, 588.0, 1613 MPa</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">65.724, 586.3, 1600 MPa; the factors change sign with the load</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1e-3, 5e-3, 1e-2 (measured 3e-4, 2.9e-3, 7.8e-3)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Bar of Saint Venant-Kirchhoff material (nu = 0) pulled to stretch 1.5, in five load steps</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">\(u/L = \lambda - 1\), with \(P = (E/2)\lambda(\lambda^2-1)\): 0.5 at the last step; small strains give 0.9375</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Equal at every step</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1e-6</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Block inflated by a follower pressure of E/2 (also E/4 and a push of 0.05 E)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">\(\lambda = \sqrt{1 - 2p/E}\): u/L = 0.414214 for E/2; a fixed-direction pressure would give 0.3247, small strains 0.5</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.414214</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1e-6</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cantilever, L/h = 40, dead tip load \(PL^2/EI = 2\) (large rotation)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Elastica: tip deflection 0.49346 L, shortening 0.16064 L; small strains 0.6667 L and none</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.49374 L and 0.16081 L (160 x 6 elements; 80 x 4 and 40 x 2 agree to 4e-5)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2e-3 and 5e-3 (measured 6e-4 and 1.1e-3)</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Two limits of this work are worth stating. First, the prestress comes from the loads of the model through a static pass; Elmer&#8217;s explicit material keywords <code>Pre Stress</code> and <code>Pre Strain</code> are not exposed, because the current Elmer solver (ElasticSolve, which StressSolve now delegates to) rejects them and the older assembly that accepts them treats them as a residual stress that relaxes through free ends. Second, nothing here is a membrane or a cable: those need the shell and plate interfaces (issue #2) and, for the prestressed plate, the Smitc <code>Tension</code> keyword. They are the next step.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="a-worked-example-the-tensioned-beam"><a class="anchor" href="#a-worked-example-the-tensioned-beam"></a>A worked example: the tensioned beam</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Geometry: a rectangle 0.5 m by 0.02 m (half of a 1 m beam; the cut at mid-span is a symmetry plane, which keeps the odd modes).</p>
+</li>
+<li>
+<p>Solid Mechanics, 2D approximation <em>Plane stress</em>, quadratic elements; steel with \(\nu = 0\).</p>
+</li>
+<li>
+<p><strong>Prescribed Displacement</strong> on the left edge with only the <em>y</em> direction on (the pin), <strong>Roller</strong> on the right edge (the symmetry plane) and a <strong>Boundary Load</strong> on the left edge with \(F_x = -30\ \mathrm{MPa}\) (a pull).</p>
+</li>
+<li>
+<p>Mesh: mapped, 100 elements along the length and 4 across.</p>
+</li>
+<li>
+<p><strong>Eigenfrequency</strong> step with <strong>Analysis</strong> <strong>Prestressed eigenfrequency</strong>, four eigenfrequencies.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The first frequency rises from the 45.75 Hz of the unloaded beam to 55.2 Hz (Timoshenko beam: 55.21 Hz); with the load reversed it drops to 33.7 Hz (33.74 Hz). The Euler-Bernoulli formula above gives 55.23 and 33.76 Hz: the 0.1 % between the two beam theories is the shear flexibility of a solid of depth L/50, which grows with the mode number.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="studies.html">Studies and solving</a></span>
+  <span class="next"><a href="results.html">Results</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

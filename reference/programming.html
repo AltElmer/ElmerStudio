@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Programming ElmerStudio :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/reference/programming.html">
+    <link rel="prev" href="expressions.html">
+    <link rel="next" href="headless.html">
+    <meta name="description" content="Build models, run studies and read results from Python scripts">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/openfoam.html">OpenFOAM backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/opencourant.html">OpenCourant backend</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-spf.html">Laminar Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="headless.html">Headless CLI and Python API</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>Reference</li>
+    <li><a href="programming.html">Programming</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/reference/pages/programming.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Programming ElmerStudio</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>ElmerStudio&#8217;s entire GUI is built on a public Python API. The same functions the
+GUI calls are available for scripts, batch runs, CI pipelines and other tools.
+This page documents the functions its examples use; the examples are executed by the test suite.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="core-modules"><a class="anchor" href="#core-modules"></a>Core modules</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><code>elmerstudio.core.builder</code> — high-level model construction (physics, materials, BCs)</p>
+</li>
+<li>
+<p><code>elmerstudio.core.geometry</code> — geometry creation and selection</p>
+</li>
+<li>
+<p><code>elmerstudio.core.meshing</code> — mesh generation</p>
+</li>
+<li>
+<p><code>elmerstudio.core.sif</code> — SIF (Elmer input) generation</p>
+</li>
+<li>
+<p><code>elmerstudio.core.study_runner</code> — running a study with ElmerSolver</p>
+</li>
+<li>
+<p><code>elmerstudio.core.results</code> — reading fields, integrals, extrema, point values</p>
+</li>
+<li>
+<p><code>elmerstudio.core.headless</code> — headless CLI entry point and Python API</p>
+</li>
+<li>
+<p><code>elmerstudio.core.elmer</code> — locating the Elmer installation</p>
+</li>
+<li>
+<p><code>elmerstudio.core.examples</code> — built-in example models</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="building-a-model-from-code"><a class="anchor" href="#building-a-model-from-code"></a>Building a model from code</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>builder</code> module mirrors the Model Builder ribbon. A minimal electrostatics
+model:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core import builder as B
+from elmerstudio.core.geometry import build_geometry
+
+m = B.new_model("2D", ["es"], "stationary")
+m.root.label = "my_capacitor"
+
+# Global parameters (name, expression, description)
+m.global_defs.child("params").props["table"] = [
+    {"name": "V0", "expr": "1[kV]", "descr": "Plate voltage"},
+    {"name": "gap", "expr": "2[mm]", "descr": "Plate gap"},
+    {"name": "tp", "expr": "0.5[mm]", "descr": "Plate thickness"},
+    {"name": "wp", "expr": "10[mm]", "descr": "Plate width"},
+]
+
+# Geometry
+g = m.component.child("geometry")
+g.props["unit"] = "mm"
+box = m.create("geom.rectangle", g, index=0, w="40", h="30", base="center")
+p1 = m.create("geom.rectangle", g, index=1, w="wp", h="tp", base="center", y="(gap+tp)/2")
+p2 = m.create("geom.rectangle", g, index=2, w="wp", h="tp", base="center", y="-(gap+tp)/2")
+m.create("geom.difference", g, index=3, input=[box.tag], tools=[p1.tag, p2.tag])
+
+# Material
+B.add_material(m, "Air", all_domains=True)
+
+# Physics
+geo = build_geometry(m, display=False)
+es = m.component.child("physics.es")
+B.add_feature(m, es, "es.pot",
+              geo.select("boundary", xmin=-5, xmax=5, ymin=1, ymax=1.5),
+              V0="V0")
+B.add_feature(m, es, "es.ground",
+              geo.select("boundary", xmin=-5, xmax=5, ymin=-1.5, ymax=-1))
+
+model = m
+study = m.studies()[0]
+# The model `m` can now be saved (.esm), exported to SIF+mesh, or run headless</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Key builder functions (see <code>builder.py</code> for the full list):</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 50%;">
+<col style="width: 50%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Function</th>
+<th class="tableblock halign-left valign-top">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>new_model(dim, physics, study)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Empty model with global definitions, one component and a study</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add_component(m, sdim)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Another component (geometry, mesh, materials)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add_physics(m, pid)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A physics interface (es, ht, spf, &#8230;&#8203;) on the component</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add_feature(m, ph, kind, selection, **props)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Physics feature / BC / source on an interface</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add_material(m, name, domains, all_domains)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Material from the library, on domains or everywhere</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add_study(m, step_kind, label)</code> / <code>add_step(m, st, step_kind)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A study and its enabled steps</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>study_steps(st)</code> / <code>ensure_solver_configs(m, st)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Study steps; solver configurations per physics</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>m.create("geom.rectangle", g, &#8230;&#8203;)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Geometry primitives and booleans (geom.rectangle, geom.difference, geom.union, geom.array &#8230;&#8203;)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>m.global_defs.child("params").props["table"]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Global parameters: rows of {name, expr, descr}</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect1">
+<h2 id="running-a-study"><a class="anchor" href="#running-a-study"></a>Running a study</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>StudyRunner</code> class handles mesh generation, SIF writing, and calling
+ElmerSolver. It returns a list of solution folder paths (one per study step).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core.study_runner import StudyRunner
+from elmerstudio.core.elmer import find_elmer
+from elmerstudio.core.project import new_workdir
+
+inst = find_elmer()          # None if no Elmer installation is found
+workdir = new_workdir()
+folders = StudyRunner(model, study, workdir, inst).run()
+# folders = [".../std1/sol_0_0", ...]</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p><code>StudyRunner</code> arguments:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>model</code> — a <code>Model</code> instance (from <code>builder.new_model</code> or loaded from <code>.esm</code>)</p>
+</li>
+<li>
+<p><code>study</code> — a <code>Study</code> node from <code>model.studies()</code></p>
+</li>
+<li>
+<p><code>workdir</code> — temporary directory from <code>new_workdir()</code></p>
+</li>
+<li>
+<p><code>inst</code> — <code>ElmerInstall</code> from <code>find_elmer()</code> (has <code>.solver</code>, <code>.grid</code>, etc.)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The returned folders each contain <code>meta.json</code>, <code>mesh.npz</code>, and <code>results/*.vtu</code>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="reading-results"><a class="anchor" href="#reading-results"></a>Reading results</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>Solution</code> class reads a solved case folder and provides:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Field evaluation at nodes: <code>sol.evaluate("V", frame)</code></p>
+</li>
+<li>
+<p>Derived values (integrals, averages, extrema): <code>sol.integrate()</code>, <code>sol.maxmin()</code></p>
+</li>
+<li>
+<p>Point/line probes: <code>sol.point_eval()</code>, <code>sol.line_eval()</code></p>
+</li>
+<li>
+<p>PyVista grids for plotting: <code>sol.bulk_grid()</code>, <code>sol.boundary_grid()</code></p>
+</li>
+<li>
+<p>Available variables: <code>sol.available(frame)</code></p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core.results import Solution
+
+sol = Solution(folders[0])
+
+# List available result variables for the last frame
+for alias, label, unit, kind in sol.available("last"):
+    print(f"{alias:20s} {label} [{unit}]")
+
+# Evaluate potential at all nodes of the last frame
+V = sol.evaluate("V", "last")          # numpy array, length = number of nodes
+
+# Integrate electric energy density over the domain
+energy = sol.integrate("es.We", "last", level="domain")
+
+# Max/min potential over the domain
+vmax, vmin = sol.maxmin("V", "last", level="domain")
+
+# Probe at specific coordinates (SI units)
+val = sol.point_eval("V", "last", [(0.0, 0.001, 0.0)])  # returns array
+
+# Line cut
+s, pts, vals = sol.line_eval("V", "last", (0, 0, 0), (0, 0.002, 0), n=100)</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Common result aliases (from <code>results.CATALOG</code> and <code>results.SHORT</code>):</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 25%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Alias</th>
+<th class="tableblock halign-left valign-top">Quantity</th>
+<th class="tableblock halign-left valign-top">Unit</th>
+<th class="tableblock halign-left valign-top">Physics</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>V</code> / <code>potential</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Electric potential</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">V</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">es, ec</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>T</code> / <code>temperature</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Temperature</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">K</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ht</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>solid.disp</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Displacement magnitude</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">m</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">solid</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>solid.mises</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">von Mises stress</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pa</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">solid</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>spf.U</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Velocity magnitude</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">m/s</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">spf</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>p</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pressure</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pa</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">spf, acpr</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>mf.normB</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Magnetic flux density</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">T</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">mf</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Use <code>sol.describe("V")</code> to get the label and SI unit for any alias.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="derived-value-tables"><a class="anchor" href="#derived-value-tables"></a>Derived-value tables</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The same integrals, averages and extrema the GUI shows in <strong>Results &gt; Evaluation</strong>
+are available via <code>Solution</code> methods and the headless CLI&#8217;s <code>--export table:</code>.</p>
+</div>
+<div class="paragraph">
+<p>The headless <code>_derived_table(sol)</code> function (used by the CLI) produces a
+COMSOL-style table for the last frame:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 16.6666%;">
+<col style="width: 16.6666%;">
+<col style="width: 16.6666%;">
+<col style="width: 16.6666%;">
+<col style="width: 16.6666%;">
+<col style="width: 16.667%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">frame</th>
+<th class="tableblock halign-left valign-top">time</th>
+<th class="tableblock halign-left valign-top">&lt;quantity&gt; mean</th>
+<th class="tableblock halign-left valign-top">&lt;quantity&gt; max</th>
+<th class="tableblock halign-left valign-top">&lt;quantity&gt; min</th>
+<th class="tableblock halign-left valign-top">&lt;quantity&gt; integral</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">500.0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1000.0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.595</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>The quantity is the first scalar field in <code>sol.available()</code> (for electrostatics,
+the electric potential). You can replicate or extend this in your own scripts:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core.results import Solution
+from elmerstudio.core.headless import _derived_table
+from elmerstudio.core.project import discard_workdir
+
+sol = Solution(folders[0])
+cols, rows = _derived_table(sol)
+# cols = ["frame", "time", "Electric potential mean", "Electric potential max", ...]
+# rows = [[1, 0.0, 500.0, 1000.0, 0.0, 0.595]]
+
+import csv
+with open("derived.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(cols)
+    w.writerows(rows)
+
+discard_workdir(workdir)</code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="headless-cli-and-python-api"><a class="anchor" href="#headless-cli-and-python-api"></a>Headless CLI and Python API</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The headless entry point runs a study without opening the Qt window.</p>
+</div>
+<div class="paragraph">
+<p>Command line:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">python -m elmerstudio run model.esm [--study TAG] [--param K=V] \
+    [--export table:out.csv] [--export plot:out.png] [--json summary.json] [--keep]</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Python API:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core.headless import run_headless
+
+rc = run_headless([
+    "--example", "capacitor",
+    "--study", "std1",
+    "--param", "V0=2[V]",
+    "--export", "table:results.csv",
+    "--export", "plot:results.png",
+    "--json", "summary.json",
+])
+assert rc == 0</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Exit codes:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 50%;">
+<col style="width: 50%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Code</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Solve converged</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Solver did not converge (or failed)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Usage error: bad arguments, unknown parameter, missing file, bad example</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">3</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Internal error (unexpected exception)</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>The <code>--json</code> output (stdout or file) has this structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-json hljs" data-lang="json">{
+  "ok": true,
+  "model": {
+    "label": "capacitor_fringe",
+    "file": null,
+    "example": "capacitor",
+    "studies": [{"tag": "std1", "label": "Study 1"}],
+    "params": {"V0": 1000.0, "gap": 0.002, "tp": 0.0005, "wp": 0.01}
+  },
+  "study": {"tag": "std1", "label": "Study 1"},
+  "solve": {
+    "status": "converged",
+    "folders": [".../std1/sol_0_0"],
+    "folders_kept": false,
+    "frames": 1,
+    "diagnostics": []
+  },
+  "derived": {
+    "columns": ["frame", "time", "Electric potential mean", "Electric potential max", ...],
+    "rows": [[1, 0.0, 500.0, 1000.0, 0.0, 0.595]]
+  },
+  "exports": {"table": ["results.csv"], "plot": ["results.png"]}
+}</code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="loading-and-saving-models"><a class="anchor" href="#loading-and-saving-models"></a>Loading and saving models</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core.project import discard_workdir, load, save
+
+# Save the model built above, then load it back
+save(model, "capacitor.esm", None)
+model, workdir = load("capacitor.esm")
+model.file_path = "capacitor.esm"
+
+# Modify parameters
+model.global_defs.child("params").props["table"][0]["expr"] = "2[kV]"
+
+# Save (writes .esm with embedded geometry/mesh)
+save(model, "capacitor_modified.esm", workdir)
+discard_workdir(workdir)</code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="known-limitations-programming-api"><a class="anchor" href="#known-limitations-programming-api"></a>Known limitations (Programming API)</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>The <code>builder</code> API covers the most common workflows; some advanced GUI features
+(e.g., custom mesh sequences, complex multiphysics couplings) may require
+manipulating the model tree directly.</p>
+</li>
+<li>
+<p><code>StudyRunner</code> runs the study on the number of MPI processes set in the study when
+the Elmer installation can run in parallel; otherwise it runs serially and emits a
+warning that says why.</p>
+</li>
+<li>
+<p>Result expressions use the same syntax as the GUI (see <a href="expressions.html" class="xref page">Expressions and units</a>).</p>
+</li>
+<li>
+<p>The API is not frozen: names and signatures can change between releases.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="complete-example-parameter-sweep"><a class="anchor" href="#complete-example-parameter-sweep"></a>Complete example: parameter sweep</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core import builder as B
+from elmerstudio.core.geometry import build_geometry
+from elmerstudio.core.study_runner import StudyRunner
+from elmerstudio.core.results import Solution
+from elmerstudio.core.elmer import find_elmer
+from elmerstudio.core.project import new_workdir, discard_workdir
+import csv
+
+def make_capacitor(V0):
+    m = B.new_model("2D", ["es"], "stationary")
+    m.global_defs.child("params").props["table"] = [
+        {"name": "V0", "expr": V0, "descr": "Plate voltage"},
+        {"name": "gap", "expr": "2[mm]", "descr": "Plate gap"},
+        {"name": "tp", "expr": "0.5[mm]", "descr": "Plate thickness"},
+        {"name": "wp", "expr": "10[mm]", "descr": "Plate width"},
+    ]
+    g = m.component.child("geometry")
+    g.props["unit"] = "mm"
+    box = m.create("geom.rectangle", g, index=0, w="40", h="30", base="center")
+    p1 = m.create("geom.rectangle", g, index=1, w="wp", h="tp", base="center", y="(gap+tp)/2")
+    p2 = m.create("geom.rectangle", g, index=2, w="wp", h="tp", base="center", y="-(gap+tp)/2")
+    m.create("geom.difference", g, index=3, input=[box.tag], tools=[p1.tag, p2.tag])
+    B.add_material(m, "Air", all_domains=True)
+    geo = build_geometry(m, display=False)
+    es = m.component.child("physics.es")
+    B.add_feature(m, es, "es.pot",
+                  geo.select("boundary", xmin=-5, xmax=5, ymin=1, ymax=1.5),
+                  V0="V0")
+    B.add_feature(m, es, "es.ground",
+                  geo.select("boundary", xmin=-5, xmax=5, ymin=-1.5, ymax=-1))
+    return m
+
+inst = find_elmer()
+with open("sweep.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["V0_V", "max_V", "energy_J"])
+    for V0 in ["500[V]", "1[kV]", "2[kV]", "5[kV]"]:
+        m = make_capacitor(V0)
+        workdir = new_workdir()
+        try:
+            folders = StudyRunner(m, m.studies()[0], workdir, inst).run()
+            sol = Solution(folders[0])
+            maxV = sol.maxmin("V", "last", "domain")[0]
+            energy = sol.integrate("es.We", "last", "domain")
+            w.writerow([V0, maxV, energy])
+        finally:
+            discard_workdir(workdir)
+
+print("sweep.csv written")</code></pre>
+</div>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="expressions.html">Expressions and units</a></span>
+  <span class="next"><a href="headless.html">Headless CLI and Python API</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>
