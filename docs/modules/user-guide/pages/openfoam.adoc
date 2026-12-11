@@ -33,7 +33,7 @@ With the OpenFOAM study selected, menu:Study[Show OpenFOAM Input Files] lists th
 |2D geometry |Rectangles and unions of axis-aligned rectangles; one cell thick in z with `empty` front and back
 |3D geometry |Blocks and unions of axis-aligned blocks
 |Parametric sweeps |One OpenFOAM case per parameter value
-|Number of MPI processes (study setting) |decomposePar, mpirun -np N <solver> -parallel, econstructPar; the same setting Elmer uses
+|Number of MPI processes (study setting) |`decomposePar`, `mpirun -np N <solver> -parallel`, `reconstructPar`; the same setting Elmer uses
 |===
 
 === Feature mapping
@@ -64,16 +64,14 @@ The Laminar Flow interface has a *Turbulence model* setting: laminar (default), 
 
 [cols="2,2,2,2",options="header"]
 |===
-|Boundary |k |psilon / omega |
-ut
-|Wall |kqRWallFunction |psilonWallFunction / omegaWallFunction |
-utkWallFunction
-|Inlet |ixedValue from I and U |ixedValue from k and L |calculated
-|Outlet, pressure inlet |inletOutlet |inletOutlet |calculated
+|Boundary |k |`epsilon` / `omega` |`nut`
+|Wall |`kqRWallFunction` |`epsilonWallFunction` / `omegaWallFunction` |`nutkWallFunction`
+|Inlet |`fixedValue` from I and U |`fixedValue` from k and L |`calculated`
+|Outlet, pressure inlet |`inletOutlet` |`inletOutlet` |`calculated`
 |Symmetry |`symmetryPlane` |`symmetryPlane` |`symmetryPlane`
 |===
 
-Wall functions need the first cell centre at 30 < y+ < 300; check it with OpenFOAM's yPlus function on the case in oam/. A 2D channel at Re_τ ≈ 1000 reproduces Dean's friction coefficient within 15 % (the test suite checks it).
+Wall functions need the first cell centre at 30 < y+ < 300; check it with OpenFOAM's yPlus function on the case in `foam/`. A 2D channel at Re_τ ≈ 1000 reproduces Dean's friction coefficient within 15 % (the test suite checks it).
 
 [cols="2,3",options="header"]
 |===
