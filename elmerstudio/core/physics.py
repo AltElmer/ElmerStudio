@@ -1045,11 +1045,19 @@ def _spf_solvers(ph, ctx):
     # Newton acceleration after 20/10 iterations, converging in ~200 steady-state iterations at 1e-5 tolerance.
     ke_nl = nonlin(maxit=1, tol=1e-6, newton_after=20, relax=relax)
     ns_nl = nonlin(maxit=1, tol=1e-6, newton_after=10, relax=relax)
+    # "Stabilization Method": Elmer 9.0's KESolver only tests for the string 'bubbles' (absent keyword = bubbles
+    # ON); any other value selects plain Galerkin. Elmer's reference Step_ke uses Bubbles, but with Bubbles this
+    # channel diverged on Elmer 9.0 (NaN in the solution norm), so "Stabilized" is emitted to get plain Galerkin,
+    # the setup the log-law test was verified with. On current Elmer devel the same value selects KESolver's
+    # SUPG option (GetStabilizeFlag); that is not verified here.
     ke = {"Equation": "K-Epsilon", "Procedure": ("KESolver", "KESolver"),
           "Variable": "K-eps[Kinetic Energy:1 Kinetic Dissipation:1]", "Stabilization Method": "Stabilized"}
     ke.update(ctx.solver_settings(ph, dict(ke_nl)))
     s.update(ctx.solver_settings(ph, dict(ns_nl)))
     s["__coupling_min__"] = iters
+    # measured on the channel (Elmer 9.0): 1e-5 converges in ~390 steady-state iterations, 1e-6 stalls near 1e-4
+    # and runs the whole 2500-iteration budget, so a study asking for less than 1e-5 gets 1e-5 (with a warning)
+    s["__coupling_tol_min__"] = 1e-5
     return [ke, s]
 
 

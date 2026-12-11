@@ -722,12 +722,14 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     # ---- solvers (species transport last: it reads the flow velocity and the electrolyte potential's gradient)
     solvers: list[SolverEntry] = []
     coupling_min = 0            # a solver may demand more coupling iterations than the study default
+    coupling_tol_min = 0.0      # ... and a looser coupling tolerance (a tighter one is unreachable for it)
     for ph in sorted(ctx.active, key=lambda p: physics_def(p.kind).id == "tds"):
         ctx._current_physics = ph
         pd = physics_def(ph.kind)
         for s in pd.solvers(ph, ctx):
             post = bool(s.pop("__post__", False))
             coupling_min = max(coupling_min, int(s.pop("__coupling_min__", 0)))
+            coupling_tol_min = max(coupling_tol_min, float(s.pop("__coupling_tol_min__", 0.0)))
             solvers.append(SolverEntry(ph, s, post))
     ctx._current_physics = None
     for s in solvers:
@@ -896,6 +898,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 ctol = float(units.evaluate(str(step.get("coupling_tol", "1e-6") or "1e-6")))
             except Exception:
                 ctol = 1e-6
+            if ctol < coupling_tol_min:
+                ctx.warnings.append(f"Coupling tolerance {ctol:g} raised to {coupling_tol_min:g}: the turbulence "
+                                    "solve does not settle below that (k-epsilon stalls near 1e-4 at 1e-6)")
+                ctol = coupling_tol_min
             try:
                 crel = float(units.evaluate(str(step.get("coupling_relax", "1") or "1")))
             except Exception:
