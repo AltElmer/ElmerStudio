@@ -79,6 +79,8 @@ _KEYWORD_PROBLEM = re.compile(
 _UNLISTED_IN_VALUES = re.compile(
     r"Unlisted keyword:\s*\[([^\]]*)\]\s*in section:\s*\[(?:initial|boundary) condition", re.IGNORECASE)
 _VARIABLE = re.compile(r"^\s+Variable\s*=\s*(.+?)\s*$", re.M)
+_UNLISTED_IN_BODY_FORCE = re.compile(r"Unlisted keyword:\s*\[([^\]]*)\]\s*in section:\s*\[body force", re.IGNORECASE)
+_CIRCUIT_SOURCE = re.compile(r'^\s*\$\s*C\.\d+\.source\.\d+\s*=\s*"([^"]+)"', re.M)
 
 
 def solver_variables(sif_text: str) -> set[str]:
@@ -92,16 +94,30 @@ def solver_variables(sif_text: str) -> set[str]:
     return out
 
 
-def keyword_problems(lines, variables=(), seen: set | None = None) -> list[str]:
+def circuit_sources(sif_text: str) -> set[str]:
+    """The body-force keywords (lower case) that carry the values of a SIF's circuit sources.  The circuit
+    definition names each source (``$ C.1.source.1 = "vsource1"``) and CircuitsAndDynamics reads the body-force
+    keyword of that name, ``<name> re`` and ``<name> im`` in a frequency study: names chosen by the model, which
+    SOLVER.KEYWORDS cannot list."""
+    out = set()
+    for name in _CIRCUIT_SOURCE.findall(sif_text):
+        name = name.strip().lower()
+        out |= {name, f"{name} re", f"{name} im"}
+    return out
+
+
+def keyword_problems(lines, variables=(), seen: set | None = None, sources=()) -> list[str]:
     """Return the solver.log lines that report a keyword as not found / not used / wrong type, each once.
     Used both live (in :meth:`_run_elmer`) and by tests.
 
     A value given in an Initial or Boundary Condition under the name of a variable the solvers solve for (`u` of a
     Coefficient Form PDE, `phil` of a Current Distribution) is not a keyword Elmer could list in SOLVER.KEYWORDS,
-    and Elmer reads it: those lines are left out; pass the names from :func:`solver_variables`.  A line that
-    repeats (a parallel run reports it once per partition) is returned once; *seen* carries that memory from one
-    call to the next."""
+    and Elmer reads it: those lines are left out; pass the names from :func:`solver_variables`.  The same holds for
+    the body-force keyword of a circuit source, which the circuit definition names: pass :func:`circuit_sources`.
+    A line that repeats (a parallel run reports it once per partition) is returned once; *seen* carries that memory
+    from one call to the next."""
     names = {v.lower() for v in variables}
+    source_names = {s.lower() for s in sources}
     seen = set() if seen is None else seen
     out = []
     for ln in lines:
@@ -109,6 +125,9 @@ def keyword_problems(lines, variables=(), seen: set | None = None) -> list[str]:
             continue
         m = _UNLISTED_IN_VALUES.search(ln)
         if m and m.group(1).strip().lower() in names:
+            continue
+        m = _UNLISTED_IN_BODY_FORCE.search(ln)
+        if m and m.group(1).strip().lower() in source_names:
             continue
         key = ln.strip()
         if key not in seen:
@@ -503,7 +522,7 @@ class StudyRunner:
                                 tfac = units.unit_info(live["tunit"])[0]
                                 live["times"] = [t / tfac for t in live.get("times", [])]
                                 self.emit("live", (folder, live))
-                            rs = self._run_elmer(folder, step, job, total, solver_variables(sif.text))
+                            rs = self._run_elmer(folder, step, job, total, solver_variables(sif.text), circuit_sources(sif.text))
                             meta = dict(sif.meta)
                             meta["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
                                                   if n.selection is not None and n.selection.named}
@@ -573,7 +592,7 @@ class StudyRunner:
             self._nproc = n
         return self._nproc
 
-    def _run_elmer(self, folder, step, job, total, variables=()) -> RunState:
+    def _run_elmer(self, folder, step, job, total, variables=(), sources=()) -> RunState:
         nproc = self.nproc
         seen_keywords: set = set()
         pc = partition_command(self.inst, nproc)
@@ -594,7 +613,7 @@ class StudyRunner:
             line = line.rstrip("\n")
             ev = rs.feed(line)
             self.emit("log", line)
-            for problem in keyword_problems([line], variables, seen_keywords):
+            for problem in keyword_problems([line], variables, seen_keywords, sources):
                 self.emit("warning", problem)
             if ev == "conv":
                 self.emit("conv", rs.conv[-1])

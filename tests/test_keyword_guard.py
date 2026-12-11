@@ -35,7 +35,7 @@ from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.model import REGISTRY
 from elmerstudio.core.physics import COUPLINGS, FEATURES, PHYSICS
 from elmerstudio.core.sif import build_sif
-from elmerstudio.core.study_runner import solver_variables
+from elmerstudio.core.study_runner import circuit_sources, solver_variables
 
 _KEYWORD = re.compile(r"^\s+([A-Za-z][A-Za-z0-9 ]*?)\s*=\s", re.M)
 _ARRAY_SUFFIX = re.compile(r"\s*\(\d+\)\s*$")
@@ -138,11 +138,13 @@ def _emit_keywords(sif_text: str) -> set[tuple[str, str]]:
 def _missing(sif_text: str, valid: set[tuple[str, str]], allowed: set[str]) -> set[str]:
     """'section: keyword' of what the SIF emits that its section does not list (and the allowlist does not name).
     The value of a variable the solvers solve for, given in an initial or boundary condition under the variable's
-    name (`u`, `phil`), is read by Elmer and cannot be listed: it is not counted."""
+    name (`u`, `phil`), is read by Elmer and cannot be listed: it is not counted; nor is the body-force keyword of
+    a circuit source, which the circuit definition names (`vsource1`)."""
     variables = solver_variables(sif_text)
+    sources = circuit_sources(sif_text)
     return {f"{sec}: {name}" for sec, name in _emit_keywords(sif_text)
             if not _is_listed(sec, name, valid) and name not in allowed and _numbered_alias(name) not in allowed
-            and not (sec in ("ic", "bc") and name in variables)}
+            and not (sec in ("ic", "bc") and name in variables) and not (sec == "bodyforce" and name in sources)}
 
 
 # ------------------------------------------------------------------ the SIFs the guard looks at
@@ -169,7 +171,18 @@ def _example_cases():
 # An interface that does not make a complete model alone (a circuit needs a coil to drive) is listed here:
 # {interface id: (ids of the interfaces to add before it, fn(model, interface node, geometry, feature kinds) that adds
 # the rest)}.  Empty for the interfaces that stand alone.
-COMPANIONS: dict = {}
+def _complete_circuit(m, ph, geo, kinds):
+    """A series loop: one source, one resistor, and a stranded coil of the Magnetic Fields interface to drive."""
+    domains = geo.numbers["domain"]
+    mf = m.component.child("physics.mf")
+    B.add_feature(m, mf, "mf.coil", domains, type="stranded", N="100", cross_section="1e-4")
+    if not any(k in ("cir.vsource", "cir.isource") for k in kinds):
+        B.add_feature(m, ph, "cir.vsource", domains, V0="1[V]", phase="0")
+    if "cir.resistor" not in kinds:
+        m.create("cir.resistor", ph, R="10[ohm]")
+
+
+COMPANIONS: dict = {"cir": (("mf",), _complete_circuit)}
 
 
 def _model(pid, sdim, study, kinds=()):
