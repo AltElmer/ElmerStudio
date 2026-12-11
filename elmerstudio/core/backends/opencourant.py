@@ -84,10 +84,6 @@ class OpenCourantInstall:
     def exec_dir(self) -> str:
         return os.path.dirname(self.starter)
 
-    @property
-    def available(self) -> bool:
-        return True
-
     def env(self) -> dict[str, str]:
         """The environment the release's INSTALL.md asks for (variables for both the OpenCourant and the
         OpenRadioss names; the starter reads RAD_CFG_PATH, the engine RAD_H3D_PATH)."""
@@ -310,14 +306,18 @@ def write_engine_deck(deck: Deck, path: str | None = None) -> str:
 
 def _run(argv: list[str], cwd: str, env: dict, log: list[str], stdout_to: str | None = None) -> subprocess.CompletedProcess:
     log.append(f"===== {' '.join(os.path.basename(a) if i == 0 else a for i, a in enumerate(argv))} =====")
-    if stdout_to:
-        with open(stdout_to, "w", newline="\n") as f:
-            r = subprocess.run(argv, cwd=cwd, env=env, stdout=f, stderr=subprocess.PIPE, text=True, errors="replace",
+    try:
+        if stdout_to:
+            with open(stdout_to, "w", newline="\n") as f:
+                r = subprocess.run(argv, cwd=cwd, env=env, stdout=f, stderr=subprocess.PIPE, text=True,
+                                   errors="replace", timeout=TIMEOUT)
+            log.append(r.stderr or "")
+        else:
+            r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, errors="replace",
                                timeout=TIMEOUT)
-        log.append(r.stderr or "")
-    else:
-        r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
-        log += [r.stdout, r.stderr]
+            log += [r.stdout, r.stderr]
+    except OSError as exc:               # not executable, not a program of this platform, a missing library ...
+        raise RuntimeError(f"{os.path.basename(argv[0])} could not be started: {exc}") from exc
     return r
 
 
@@ -411,9 +411,12 @@ def _table(lines: list[str]) -> dict[str, np.ndarray]:
 def energies(th: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     """``t``, ``Eint``, ``Ekin`` and ``Etot`` = Eint + Ekin from a parsed time history.  Hourglass energy is a
     separate item of the solver's balance and plastic work is already part of the internal energy, so neither is
-    added; both are returned for inspection."""
+    added; both are returned for inspection.  ``Etot_solver`` is the solver's own total, which th_to_csv writes in
+    the last column, the one with no name (``NO NAME``): None when the file has no such column.  It sums every energy
+    of the solver's balance (hourglass, contact, external work ...), so it differs from ``Etot`` where such a term is
+    not zero."""
     eint, ekin = th["INTERNAL ENERGY"], th["KINETIC ENERGY"]
-    return {"t": th["time"], "Eint": eint, "Ekin": ekin, "Etot": eint + ekin,
+    return {"t": th["time"], "Eint": eint, "Ekin": ekin, "Etot": eint + ekin, "Etot_solver": th.get("NO NAME"),
             "Ehg": th.get("HOURGLASS ENERGY", np.zeros_like(eint)), "Eplast": th.get("PLASTIC WORK", np.zeros_like(eint))}
 
 
@@ -526,6 +529,8 @@ def _orient_tets(nodes: np.ndarray, tets: np.ndarray) -> np.ndarray:
     flip = vol < 0
     tets[flip, 1], tets[flip, 2] = tets[flip, 2].copy(), tets[flip, 1].copy()
     return tets
+
+
 _GMSH_NAMES = {1: "2-node line", 8: "3-node line", 9: "6-node triangle", 10: "9-node quadrilateral",
                16: "8-node quadrilateral", 11: "10-node tetrahedron", 17: "20-node hexahedron",
                12: "27-node hexahedron", 6: "prism", 18: "quadratic prism", 7: "pyramid", 14: "pyramid"}
@@ -546,6 +551,7 @@ def _only_step(study):
     if str(steps[0].get("initsol", "") or ""):
         _fail(f"{steps[0].label} takes its initial values from another study's solution.")
     return steps[0]
+
 
 def check_model(model, study) -> str | None:
     """The reason the OpenCourant backend cannot solve this model and study, or None."""
@@ -624,6 +630,12 @@ def plan_deck(model, study, mesh) -> Deck:
     plane_strain = sdim == 2 and ph.get("plane", "strain") != "stress"
     yield_stress = _number(step.get("yield_stress", "") or "0", model, "Yield stress")
     hardening = _number(step.get("hardening", "") or "0", model, "Hardening modulus")
+    if plane_strain and yield_stress > 0:
+        raise OpenCourantRefusal(
+            "A Yield stress with the Plane strain 2D approximation is not mapped: plane strain is reproduced by "
+            "changing E and the Poisson's ratio of an elastic plane stress shell, which does not give the plastic "
+            "response of plane strain. Set the 2D approximation of Solid Mechanics to Plane stress, or use a 3D "
+            "model. Choose Elmer as the solver backend for this study.")
     if yield_stress < 0 or hardening < 0:
         raise OpenCourantRefusal("The yield stress and the hardening modulus cannot be negative.")
     if hardening > 0 and yield_stress == 0:
@@ -652,6 +664,8 @@ def plan_deck(model, study, mesh) -> Deck:
             raise OpenCourantRefusal(f"Domain {dom}: Young's modulus, density and Poisson's ratio must be positive, "
                                      f"positive and between -1 and 0.5 (got E={E:g}, rho={rho:g}, nu={nu:g}).")
         if plane_strain:                 # a plane-stress shell with these constants has the in-plane response of plane strain
+            # (the converted ratio nu/(1-nu) is 0.5 or more from nu = 1/3 up; that is fine for a plane stress law, which
+            # only needs it below 1, and test_plane_strain_wave_speed runs it at nu = 0.4)
             E, nu = E / (1 - nu * nu), nu / (1 - nu)
         material = Material(rho, E, nu, yield_stress, hardening)
         by_kind: dict[str, list] = {}

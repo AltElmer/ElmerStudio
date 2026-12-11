@@ -20,6 +20,7 @@ wave runs at sqrt(Et/rho), Et = E*H/(E+H), and the stress behind it is s0 + rho*
 from __future__ import annotations
 
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -120,11 +121,11 @@ def frame_near(frames, t):
     return min(frames, key=lambda f: abs(f["time"] - t))
 
 
-def fit_speed(deck, frames, v0, lo=0.1, hi=0.9, behind=0.0):
-    """Slope of front position against time between lo*L and hi*L, by least squares."""
+def fit_speed(deck, frames, v0, lo=0.1, hi=0.9, behind=0.0, c=C0):
+    """Slope of front position against time between lo*L and hi*L, by least squares (c: the speed that is expected)."""
     ts, xs = [], []
     for fr in frames:
-        if fr["time"] > 1.05 * hi * L0 / C0:       # after the arrival the bar rebounds and has no front to follow
+        if fr["time"] > 1.05 * hi * L0 / c:       # after the arrival the bar rebounds and has no front to follow
             continue
         xf = front_position(deck, fr, v0, behind)
         if xf is not None and lo * L0 < xf < hi * L0:
@@ -190,6 +191,13 @@ def test_elastic_bar_wave_against_theory(opencourant, tmp_path, name, mesh, tol_
     drift, en = energy_drift(res)
     print(f"[{name}] energy drift {drift:.3%}, E0 = {en['Etot'][0]:.6g} J, frames {len(frames)}")
     assert drift < 0.01, f"total energy drifted by {drift:.2%}"
+    # the solver's own total (the unnamed last column of the time history) is the same number to rounding: nothing
+    # but internal and kinetic energy is in this balance
+    sol_tot = en["Etot_solver"]
+    assert sol_tot is not None, "th_to_csv wrote no total-energy column"
+    gap = float(np.max(np.abs(sol_tot - en["Etot"])) / en["Etot"][0])
+    print(f"[{name}] solver total vs internal + kinetic: {gap:.2e} of E0")
+    assert gap < 1e-4, f"the solver's total energy differs from internal + kinetic by {gap:.2e} of E0"
     half = int(np.argmin(np.abs(en["t"] - 0.5 * t_arrival)))
     assert en["Eint"][half] > 0.3 * en["Etot"][0], "no energy was exchanged: the energy check could not fail"
     if name == "bricks":
@@ -225,10 +233,10 @@ def test_plastic_precursor_and_energy(opencourant, tmp_path):
     * the wall absorbs the speed |v0| - s0/(rho c) = |v0|/2 of the bar against the force s0*A, so plastic work is done
       at the rate s0*A*|v0|/2;
     * the stress of no cell exceeds s0, and the total energy is conserved.
-    The solver comes out above the continuum values (+5% for 50 elements along the bar, +3% for 100, +2.7% for 200,
-    +2.6% for 400 in the run that was checked, so slowly converging): the yielding zone is one element thick and
-    squeezed sideways there, so it carries s0 on a larger area.  The test asserts that the error is at most 6%, and
-    that it shrinks when the mesh is refined.  The mean stress behind the precursor is bounded, not matched: the
+    The solver comes out above the continuum values (momentum +4.0%, +3.0%, +2.8% and plastic work +5.0%, +3.5%,
+    +2.8% for 50, 100 and 200 elements along the bar, as measured with the release of the docs, so converging
+    slowly): the yielding zone is one element thick and squeezed sideways there, so it carries s0 on a larger area.
+    The test asserts that the error is at most 6%, and that it decreases strictly from 50 to 100 to 200 elements.  The mean stress behind the precursor is bounded, not matched: the
     numerical front rings, and yielding clips the overshoot but not the undershoot."""
     s0 = 250e6
     r50 = _plastic_impulse_ratios(opencourant, str(tmp_path / "n50"), 50)
@@ -236,9 +244,11 @@ def test_plastic_precursor_and_energy(opencourant, tmp_path):
     rP, rW, deck, res = _plastic_impulse_ratios(opencourant, str(tmp_path / "n100"), 100)
     print(f"[plastic] momentum / continuum: nx=50 {r50[0]:.4f}, nx=100 {rP:.4f}, nx=200 {r200[0]:.4f}; "
           f"plastic work / continuum: {r50[1]:.4f}, {rW:.4f}, {r200[1]:.4f}")
-    for k in (0, 1):
-        assert abs(r50[k] - 1) < 0.06 and abs(rP - 1 if k == 0 else rW - 1) < 0.06
-        assert abs(r200[k] - 1) < abs(r50[k] - 1), "the error does not shrink when the mesh is refined"
+    r100 = (rP, rW)
+    for k, what in ((0, "momentum"), (1, "plastic work")):
+        e50, e100, e200 = (abs(r[k] - 1) for r in (r50, r100, r200))
+        assert max(e50, e100, e200) < 0.06, f"{what}: errors {e50:.3f}, {e100:.3f}, {e200:.3f} exceed 6%"
+        assert e50 > e100 > e200, f"{what}: the error does not decrease with the mesh: {e50:.4f}, {e100:.4f}, {e200:.4f}"
     t_arrival = L0 / C0
     v0 = -2 * s0 / (RHO0 * C0)
     fr = frame_near(res["frames"], 0.5 * t_arrival)
@@ -325,8 +335,8 @@ def _studio_bar(dim):
 
 
 def test_deck_cross_references_are_consistent():
-    """Every id a card names exists, for a model with two parts: the audit found parts pointing at one material and
-    elements at one part."""
+    """Every id a card names exists, for a model of two parts with two materials: each part points at its own property
+    and material, and each element card lists the elements of its own part."""
     nodes, conn, kind = brick_bar(4, 1, 1)
     half = len(conn) // 2
     deck = oc.Deck(nodes, [oc.PartSpec("a", kind, conn[:half], oc.Material(7850., 210e9, 0.3)),
@@ -524,6 +534,9 @@ def test_th_csv_parser_and_energy_balance(tmp_path):
     en = oc.energies(th)
     assert en["Etot"].tolist() == pytest.approx([153.075, 19.82878 + 133.2777])
     assert en["Ehg"][1] == 1e-3
+    assert en["Etot_solver"].tolist() == [153.075, 153.1064]        # the unnamed last column: the solver's own total
+    del th["NO NAME"]
+    assert oc.energies(th)["Etot_solver"] is None
     p.write_text(TH.replace("1.332777e+02,-2.704798e+01,", "1.332777e+02,"))       # a row with a missing value
     with pytest.raises(ValueError, match="values for"):
         oc.parse_th_csv(str(p))
@@ -637,11 +650,156 @@ def test_studio_2d_model_runs_as_plane_stress_shells(opencourant, tmp_path):
     assert abs(sol.meta["opencourant"]["energy"]["Etot"][-1] / sol.meta["opencourant"]["energy"]["Etot"][0] - 1) < 0.01
 
 
-def test_studio_model_solver_failure_is_an_error_not_a_solution(opencourant, tmp_path):
+def _no_solution_written(work):
+    """No solution folder was written under *work*: a solution is a folder with a meta.json."""
+    found = [os.path.join(d, f) for d, _s, files in os.walk(work) for f in files if f == "meta.json"]
+    assert not found, found
+
+
+def test_study_with_a_material_the_deck_refuses_is_refused_before_any_program_runs(opencourant, tmp_path):
+    """plan_deck refuses a negative Young's modulus after the mesh is made and before the starter is run; the study
+    runner passes the refusal on and writes no solution.  (This is a refusal, not a solver failure: see the next tests
+    for those.)"""
     from elmerstudio.core.study_runner import StudyRunner
     m, st, step, geo = _studio_bar("3D")
     step.props.update({"end_time": "1e-4", "output_interval": "1e-5", "initial_velocity": "-10 0 0"})
     ph = m.component.child("physics.solid")
     next(f for f in ph.children if f.kind == "solid.lemm").props.update({"E_src": "user", "E": "-1[Pa]"})
-    with pytest.raises(RuntimeError, match="Young's modulus"):
+    with pytest.raises(oc.OpenCourantRefusal, match="Young's modulus"):
         StudyRunner(m, st, str(tmp_path / "w"), None).run()
+    _no_solution_written(tmp_path)
+
+
+def test_starter_failure_on_a_deck_that_passes_the_checks_is_an_error(opencourant, tmp_path):
+    """An element that names a node the deck does not have is not looked at by the deck writer; the real starter
+    stops with an error and run_case reports it, with no result."""
+    nodes, conn, kind = brick_bar(4, 1, 1)
+    conn = conn.copy()
+    conn[0, 0] = len(nodes) + 10
+    deck = make_deck((nodes, conn, kind), -10.0, 1e-5, 2)
+    with pytest.raises(RuntimeError, match="starter failed"):
+        oc.run_case(opencourant, str(tmp_path / "case"), deck)
+    assert not [f for f in os.listdir(tmp_path / "case") if f.startswith("model") and f.endswith(("T01", "A001"))]
+
+
+def _install_with_broken_engine(opencourant, root):
+    """A copy of the installation's programs in *root* in which the engine is not a program."""
+    os.makedirs(os.path.join(root, "exec"))
+    for src in (opencourant.starter, opencourant.th_to_csv, opencourant.anim_to_vtk):
+        shutil.copy(src, os.path.join(root, "exec", os.path.basename(src)))
+    with open(os.path.join(root, "exec", os.path.basename(opencourant.engine)), "w") as f:
+        f.write("this is not an executable\n")
+    for sub_ in ("hm_cfg_files", "extlib"):          # the starter reads them through RAD_CFG_PATH and the libraries
+        os.symlink(os.path.join(opencourant.root, sub_), os.path.join(root, sub_))
+    return root
+
+
+def test_study_whose_engine_cannot_run_is_an_error_and_stores_no_solution(opencourant, tmp_path, monkeypatch):
+    """Everything up to the engine is real: the Studio model passes the checks, the mesh and the deck are made, the
+    real starter runs.  The engine of this installation is not a program, so the study must raise and write no
+    solution."""
+    from elmerstudio.core.study_runner import StudyRunner
+    try:
+        root = _install_with_broken_engine(opencourant, str(tmp_path / "broken"))
+    except OSError as exc:
+        pytest.skip(f"cannot link the installation's folders here: {exc}")
+    monkeypatch.setenv("OPENCOURANT_PATH", root)
+    assert oc.find_opencourant().root == root
+    m, st, step, geo = _studio_bar("3D")
+    step.props.update({"end_time": "1e-4", "output_interval": "1e-5", "initial_velocity": "-10 0 0"})
+    assert oc.check_model(m, st) is None
+    with pytest.raises(RuntimeError, match="engine"):
+        StudyRunner(m, st, str(tmp_path / "w"), None).run()
+    assert os.path.isfile(os.path.join(root, "exec", os.path.basename(opencourant.starter)))
+    _no_solution_written(tmp_path / "w")
+    case = [d for d, _s, files in os.walk(tmp_path / "w") if "model_0000.rad" in files]
+    assert case and "model_0001.rad" in os.listdir(case[0]), "the decks were written before the failure"
+    assert not [f for f in os.listdir(case[0]) if f.endswith(("T01", "A001"))], "the engine produced nothing"
+
+
+# ----------------------------------------------------------------------------- 2D: plane strain and plane stress
+
+def _planned_2d(plane, nu="0.25", yield_stress=None):
+    from elmerstudio.core.meshing import build_mesh
+    m, st, step, geo = _studio_bar("2D")
+    ph = m.component.child("physics.solid")
+    ph.props["plane"] = plane
+    lemm = next(f for f in ph.children if f.kind == "solid.lemm")
+    lemm.props.update({"E_src": "user", "E": "200e9[Pa]", "nu_src": "user", "nu": nu, "rho_src": "user", "rho": "7800[kg/m^3]"})
+    step.props.update({"end_time": "1e-4", "output_interval": "1e-5", "initial_velocity": "-10 0"})
+    if yield_stress:
+        step.props["yield_stress"] = yield_stress
+    with m.scoped(m.component):
+        return m, st, oc.plan_deck(m, st, build_mesh(m, None))
+
+
+def test_2d_plane_strain_is_a_plane_stress_shell_with_converted_constants():
+    """Plane strain (the default of Solid Mechanics in 2D) is given to the plane stress shell as E/(1-nu^2) and
+    nu/(1-nu), which have the in-plane stiffness of plane strain; plane stress passes E and nu as they are."""
+    _m, _st, deck = _planned_2d("strain", nu="0.25")
+    mat = deck.parts[0].material
+    assert deck.membrane and deck.parts[0].kind == "shell"
+    assert mat.E == pytest.approx(200e9 / (1 - 0.25 ** 2)) and mat.nu == pytest.approx(0.25 / 0.75)
+    _m, _st, deck = _planned_2d("stress", nu="0.25")
+    mat = deck.parts[0].material
+    assert mat.E == pytest.approx(200e9) and mat.nu == pytest.approx(0.25)
+
+
+def test_2d_plane_strain_with_a_yield_stress_is_refused_plane_stress_is_not():
+    """The elastic conversion does not carry over to plasticity (the out-of-plane stress enters the von Mises stress),
+    so a Yield stress with Plane strain is refused with the way out; with Plane stress it is mapped as it is."""
+    with pytest.raises(oc.OpenCourantRefusal, match="Plane strain.*Plane stress"):
+        _planned_2d("strain", yield_stress="250e6[Pa]")
+    _m, _st, deck = _planned_2d("stress", yield_stress="250e6[Pa]")
+    assert deck.parts[0].material.yield_stress == 250e6 and deck.parts[0].material.nu == pytest.approx(0.25)
+
+
+def test_2d_plane_strain_wave_speed(opencourant, tmp_path):
+    """A strip of plane strain material with free sides carries a wave at sqrt(E/(rho (1-nu^2))), which is 9% above
+    the speed of plane stress (and of the 1D bar) for nu = 0.4; the converted Poisson's ratio of the shell is then
+    0.67, which the plane stress law has no problem with.  The wave front of the real run is fitted."""
+    nu = 0.4
+    m, st, deck = _planned_2d("strain", nu=str(nu))
+    c_strain = (200e9 / (7800 * (1 - nu ** 2))) ** 0.5
+    c_stress = (200e9 / 7800) ** 0.5
+    assert deck.parts[0].material.nu == pytest.approx(nu / (1 - nu)) and deck.parts[0].material.nu > 0.5
+    v0 = -10.0
+    deck.end_time, deck.output_interval = 1.3 * L0 / c_strain, 1.3 * L0 / c_strain / 130
+    res = oc.run_case(opencourant, str(tmp_path), deck)
+    c_fit = fit_speed(deck, res["frames"], v0, c=c_strain)
+    print(f"[2D plane strain, nu = {nu}] wave speed {c_fit:.1f} m/s; plane strain {c_strain:.1f}, plane stress {c_stress:.1f}")
+    assert abs(c_fit / c_strain - 1) < 0.03, f"wave speed {c_fit:.1f} m/s, expected {c_strain:.1f}"
+    assert abs(c_fit / c_strain - 1) < abs(c_fit / c_stress - 1), "closer to the plane stress speed than to plane strain"
+
+
+# ----------------------------------------------------------------------------- an Explicit Dynamics step and the other backends
+
+def test_explicit_step_is_numbered_like_the_other_steps():
+    from elmerstudio.core import builder as B
+    m, st, step, geo = _studio_bar("3D")
+    assert step.label == "Step 1: Explicit Dynamics"
+    second = B.add_step(m, st, "stationary")
+    assert second.label == "Step 2: Stationary"
+    third = B.add_step(m, st, "explicit")
+    assert third.label == "Step 3: Explicit Dynamics"
+
+
+@pytest.mark.parametrize("backend, solver", [("elmer", "Elmer"), ("nastran", "NASTRAN-95"), ("openfoam", "OpenFOAM")])
+def test_other_backends_refuse_an_explicit_step_instead_of_ignoring_it(tmp_path, backend, solver):
+    """study_steps lists the other four kinds only, so without a check an Explicit Dynamics step of an Elmer, NASTRAN-95
+    or OpenFOAM study would be left out silently."""
+    from elmerstudio.core.study_runner import StudyRunner
+    m, st, step, geo = _studio_bar("3D")
+    st.props["backend"] = backend
+    if backend == "nastran":
+        from elmerstudio.core.backends.nastran.deck import check_model
+    elif backend == "openfoam":
+        from elmerstudio.core.backends.openfoam.case import check_model
+    else:
+        check_model = None
+    if check_model:
+        why = check_model(m, st)
+        assert why and "Explicit Dynamics step" in why and solver in why and "OpenCourant" in why, why
+    with pytest.raises(RuntimeError, match="Explicit Dynamics step"):
+        StudyRunner(m, st, str(tmp_path / "w"), None).run()
+    _no_solution_written(tmp_path)
