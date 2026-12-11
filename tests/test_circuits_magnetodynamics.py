@@ -526,6 +526,15 @@ def _cir_last(tab, key):
     return float(tab[key][-1])
 
 
+def _stored_magnetic_energy(tab):
+    """The magnetic field energy of the last saved row.  MagnetoDynamicsCalcFields writes it as `res: Magnetic Field
+    Energy` when the SIF asks for Separate Magnetic Energy, and otherwise only the sum `res: ElectroMagnetic Field
+    Energy` (CalcFields.F90), whose electric part is zero in a 2D magnetostatic or quasi-static solve.  Either way
+    the value is the 0.5 L I^2 the tests compare with; a table that has neither fails."""
+    key = "magnetic field energy" if "magnetic field energy" in tab else "electromagnetic field energy"
+    return _cir_last(tab, key)
+
+
 _L_CACHE = {}
 
 
@@ -685,7 +694,7 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     # the circuit current reaches the field: the Joule loss is I^2 R_coil, and the magnetic energy the solve reports
     # is 1/2 L I^2 with L from the separate, circuit-free field solve
     assert _cir_last(tab, "p_dc_component(1)") == pytest.approx(I**2 * R_coil, rel=1e-4)
-    assert _cir_last(tab, "electromagnetic field energy") == pytest.approx(0.5 * _inductance_from_energy(elmer) * I**2,
+    assert _stored_magnetic_energy(tab) == pytest.approx(0.5 * _inductance_from_energy(elmer) * I**2,
                                                                           rel=1e-2)
 
 
@@ -724,7 +733,7 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
                    _cir_last(tab, "v_component(1) im") + _cir_last(tab, "v_component(2) im"))
     assert vsum == pytest.approx(complex(V, 0), rel=1e-6)
     # the field energy the solve reports for the current amplitude |I| is 1/2 L |I|^2
-    assert _cir_last(tab, "electromagnetic field energy") == pytest.approx(0.5 * L * abs(I)**2, rel=1e-2)
+    assert _stored_magnetic_energy(tab) == pytest.approx(0.5 * L * abs(I)**2, rel=1e-2)
 
 
 def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
