@@ -73,6 +73,10 @@ CATALOG = [
     ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side); the energy per volume in a linear material only: Elmer's own energy is the integral of H.dB", "J/m^3", "scalar"),
     # Global scalar from SaveScalars (res: magnetic field energy); src is dummy (not in VTK arrays)
     ("mf.W_mag", "", None, "Magnetic field energy (global scalar from Elmer, J/m in a planar 2D model): the integral of H.dB, which is the integral of 0.5 B.H in a linear material", "J", "scalar"),
+    ("mf.Az", "az", None, "Magnetic vector potential, z component", "Wb/m", "scalar"),
+    ("mf.J", "current density", "vec", "Current density", "A/m^2", "vector"),
+    ("mf.normJ", "current density", "mag", "Current density norm", "A/m^2", "scalar"),
+    ("mf.Q_loss", "joule heating", None, "Joule (eddy-current) loss density", "W/m^3", "scalar"),
     ("spf.u_vec", "velocity", "vec", "Velocity field", "m/s", "vector"),
     ("spf.U", "velocity", "mag", "Velocity magnitude", "m/s", "scalar"),
     ("spf.u", "velocity", 0, "Velocity field, x component", "m/s", "scalar"),

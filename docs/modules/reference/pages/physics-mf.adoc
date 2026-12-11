@@ -11,7 +11,7 @@ Magnetostatics with out-of-plane currents (2D, 2D axisymmetric). Elmer MagnetoDy
 |Category |AC/DC › Electromagnetic Fields
 |Name (tag) |`+mf+`
 |Space dimensions |2D, 2D axisymmetric
-|Studies |Stationary, Time Dependent
+|Studies |Stationary, Time Dependent, Frequency Domain
 |Dependent variables |`+Az+` Magnetic vector potential, z component (`+Wb/m+`)
 |Default features |<<mf-al,Ampere's Law>>, <<mf-init,Initial Values>>, <<mf-mi,Magnetic Insulation>>
 |===
@@ -63,6 +63,23 @@ latexmath:[\mathbf{J} = \mathbf{J}_e]
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|External Current Density
 |External current density, out-of-plane component |J_e,z |`+A/m^2+` |`+1e6+` |Expression
+|===
+
+[#mf-coil]
+=== Coil excitation
+
+Selection: Domains · Physics ribbon › Domains, or right-click the interface in the Model Builder
+
+latexmath:[\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Coil
+|Coil type | | |Stranded (current-driven, or in a circuit) |Stranded (current-driven, or in a circuit), Massive (voltage-driven; in a circuit)
+|Coil current |I |`+A+` |`+1+` |Expression
+|Number of turns |N |`+1+` |`+1+` |Expression
+|Coil cross section |A_c |`+m^2+` |`+1e-4+` |Expression
 |===
 
 [#mf-init]
@@ -122,5 +139,9 @@ No settings.
 |`+mf.Hy+` |Magnetic field, y component |`+A/m+`
 |`+mf.Wm+` |Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side); the energy per volume in a linear material only: Elmer's own energy is the integral of H.dB |`+J/m^3+`
 |`+mf.W_mag+` |Magnetic field energy (global scalar from Elmer, J/m in a planar 2D model): the integral of H.dB, which is the integral of 0.5 B.H in a linear material |`+J+`
+|`+mf.Az+` |Magnetic vector potential, z component |`+Wb/m+`
+|`+mf.J+` |Current density |`+A/m^2+`
+|`+mf.normJ+` |Current density norm |`+A/m^2+`
+|`+mf.Q_loss+` |Joule (eddy-current) loss density |`+W/m^3+`
 |===
 

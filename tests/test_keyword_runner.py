@@ -15,7 +15,7 @@ from elmerstudio.core.elmer import run_case_blocking, write_case
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.meshing import build_mesh
 from elmerstudio.core.sif import build_sif
-from elmerstudio.core.study_runner import keyword_problems, solver_variables
+from elmerstudio.core.study_runner import circuit_sources, keyword_problems, solver_variables
 
 BOGUS_KEY = "BogusDeckKeyZ9"
 
@@ -83,6 +83,21 @@ def test_values_under_a_solved_variables_name_are_not_keyword_problems():
     assert keyword_problems(lines) == lines
     sif = 'Solver 1\n  Variable = u\n  Variable = -dofs 2 Displacement\n  Variable = Flow Solution[Velocity:2 Pressure:1]\n'
     assert solver_variables(sif) == {"u", "displacement", "flow solution"}
+
+
+def test_a_circuit_sources_keyword_is_not_a_keyword_problem():
+    """The circuit definition names each source and CircuitsAndDynamics reads the body-force keyword of that name
+    ("<name> re" / "<name> im" in a frequency study); Elmer reports it as unlisted.  The same name in another
+    section, or a name the circuit does not declare, still counts."""
+    sif = ('$ Circuits = 1\n$ C.1.source.1 = "vsource2"\n'
+           'Body Force 1\n  vsource2 Re = Real 1\n  vsource2 Im = Real 0\nEnd\n')
+    assert circuit_sources(sif) == {"vsource2", "vsource2 re", "vsource2 im"}
+    lines = ["CheckKeyword:  Unlisted keyword: [vsource2 re] in section: [body force 1]",
+             "CheckKeyword:  Unlisted keyword: [vsource2 im] in section: [body force 1]",
+             "CheckKeyword:  Unlisted keyword: [vsource2 re] in section: [material 1]",
+             "CheckKeyword:  Unlisted keyword: [vsource1] in section: [body force 1]"]
+    assert keyword_problems(lines, sources=circuit_sources(sif)) == lines[2:]
+    assert keyword_problems(lines) == lines
 
 
 # ------------------------------------------------------------------ negative control: bogus deck is flagged
