@@ -134,19 +134,22 @@ def capacitance_matrix():
     g.props["unit"] = "m"
     import os
     step_path = os.path.join(os.path.dirname(__file__), "cad", "capacitance_two_balls.step")
-    imp = m.create("geom.import", g, index=0, tag="imp", file=step_path, heal=True)
+    if not os.path.isfile(step_path):
+        raise FileNotFoundError(f"the geometry of the capacitance example, {step_path}, is not part of this installation")
+    m.create("geom.import", g, index=0, tag="imp", file=step_path, heal=True)
     B.add_material(m, "Air", all_domains=True)
-    geo = build_geometry(m, display=False)
+    geo = build_geometry(m, display=False)         # built here only to find the boundary numbers; the study builds it again
     es = m.component.child("physics.es")
     # The import creates one domain (air with two cavities) and three boundaries:
     # outer sphere + two ball surfaces
     bdy = geo.numbers["boundary"]
-    assert len(bdy) == 3, f"Expected 3 boundaries, got {len(bdy)}"
+    if len(bdy) != 3:
+        raise ValueError(f"the capacitance example expects 3 boundaries (outer sphere and two balls) from {step_path}, "
+                         f"the import gave {len(bdy)}: {'; '.join(geo.messages) or 'no import messages'}")
     # Identify boundaries by their area: outer sphere (largest), two balls (equal, smaller)
     areas = {b: geo.measure["boundary"][b] for b in bdy}
     outer_b = max(areas, key=areas.get)
     ball_bs = [b for b in bdy if b != outer_b]
-    assert len(ball_bs) == 2
     # left ball (center x < 0) gets Capacitance Body 1, right ball gets Capacitance Body 2
     def cx_of_boundary(b):
         bb = np.asarray(geo.bbox_of["boundary"][b]).reshape(2, 3)

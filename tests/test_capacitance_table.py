@@ -42,6 +42,12 @@ def test_a_single_conductor_gives_a_one_by_one_table(tmp_path):
     assert cols == ["Body", "Body 1"] and rows == [["Body 1", 4.5e-12]]
 
 
+def test_a_single_conductor_matrix_is_two_dimensional(tmp_path):
+    """np.loadtxt of one number is 0-d: the matrix is 1 x 1 all the same, so C[0, 0] and C.shape work."""
+    C = make_solution(str(tmp_path / "s"), "4.5e-12\n").capacitance_matrix
+    assert C.shape == (1, 1) and C[0, 0] == 4.5e-12
+
+
 @pytest.mark.parametrize("text", [None, "not a matrix\n"])
 def test_no_table_without_a_readable_matrix(tmp_path, text):
     """Negative control: a run without terminals (no file), or a damaged file, gives no table."""

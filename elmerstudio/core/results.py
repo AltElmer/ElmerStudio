@@ -270,7 +270,7 @@ class Solution:
             path = os.path.join(self.folder, "cmatrix.dat")
             if os.path.isfile(path):
                 try:
-                    self._cmatrix = np.loadtxt(path)
+                    self._cmatrix = np.atleast_2d(np.loadtxt(path))     # a single body gives one number: still 1 x 1
                 except (ValueError, OSError):   # malformed or unreadable matrix file
                     pass                        # capacitance matrix unavailable for this run
         return self._cmatrix
