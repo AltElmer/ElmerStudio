@@ -28,7 +28,9 @@ Positional argument:
 * ``--export KIND:PATH`` — ``table:<csv>`` writes a derived-values table,
   ``plot:<png>`` renders the last frame to a PNG. Repeatable.
 * ``--json FILE`` — write the structured JSON summary (model, study, solver
-  status, derived values, exports). Defaults to stdout; ``-`` also means stdout.
+  status, derived values, exports). Without it the summary of a converged run goes to
+  stdout and every other report (see below) to stderr; ``-`` forces stdout.
+  Missing folders of ``--export`` paths are created before the solve starts.
 * ``--keep`` — keep the case folders that ``solve.folders`` lists. Without it they
   are deleted when the command ends (``solve.folders_kept`` says which), so the JSON
   summary and the exports are what remains.
@@ -39,12 +41,16 @@ Positional argument:
 |===
 | Code | Meaning
 | 0 | Solve converged
-| 1 | Solver did not converge (or failed)
+| 1 | Solver did not converge, or failed (the JSON ``solve.status`` says which)
 | 2 | Usage error: bad arguments, unknown parameter, missing file, bad example
 | 3 | Internal error (unexpected exception)
 |===
 
-Errors are reported as JSON on stderr (or to ``--json``) with this structure:
+Every report with ``"ok": false`` is JSON on stderr (or in the ``--json`` file; ``--json -`` writes
+stdout): usage and internal errors, a solver that failed, and a run that did not converge
+(also when the study keeps unconverged solutions). Only a converged run (``"ok": true``,
+exit 0) writes to stdout. A usage or internal error has this structure; ``model`` holds
+what was known when it happened (the file or example, then label, studies and parameters):
 
 [source,json]
 ----
@@ -93,8 +99,11 @@ process exit code. On success it prints/writes a JSON summary with these keys:
 * ``study`` — tag and label of the study that ran.
 * ``solve`` — status, case folders (deleted at exit unless ``--keep``), ``folders_kept``,
   frame count, diagnostics.
-* ``derived`` — columns and rows of the derived-value table.
-* ``exports`` — paths written for ``table`` and ``plot`` exports.
+* ``derived`` — columns and rows of the derived-value table, and ``errors``: the frames whose
+  values could not be evaluated. Such a value is ``null`` (a value that is NaN or infinite is
+  ``null`` too): the summary is strict JSON.
+* ``exports`` — the paths written, as a list for each of ``table`` and ``plot``
+  (two ``--export`` of one kind give two entries).
 
 == Negative controls
 

@@ -261,7 +261,7 @@ The `--json` output (stdout or file) has this structure:
     "columns": ["frame", "time", "Electric potential mean", "Electric potential max", ...],
     "rows": [[1, 0.0, 500.0, 1000.0, 0.0, 0.595]]
   },
-  "exports": {"table": "results.csv", "plot": "results.png"}
+  "exports": {"table": ["results.csv"], "plot": ["results.png"]}
 }
 ----
 

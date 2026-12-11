@@ -203,6 +203,15 @@ def test_headless_nonconverged_returns_exit1(tmp_path, elmer, nonconv):
     assert d["solve"]["folders"], "no output folders recorded"
 
 
+@pytest.mark.parametrize("nonconv", ["stop", "keep"])
+def test_headless_nonconverged_report_goes_to_stderr_without_json(tmp_path, elmer, nonconv):
+    """Every report with ok false is on stderr, also when the study keeps the unconverged solution."""
+    res = _run([_nonlinear_pde_esm(tmp_path, nonconv)])
+    assert res.returncode == 1, res.stderr
+    assert res.stdout == ""
+    d = _json(res.stderr)
+    assert d["ok"] is False and d["solve"]["status"] == "not converged"
+
 def test_headless_corrupt_file_returns_exit3(tmp_path):
     bad = tmp_path / "corrupt.esm"
     bad.write_bytes(b"this is not an ElmerStudio model file")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 from typing import Any
@@ -92,7 +93,7 @@ def _pick_study(model: Model, wanted: str | None):
     return studies[0]
 
 
-def _derived_table(sol: Solution) -> tuple[list[str], list[list]]:
+def _derived_table(sol: Solution, errors: list[str] | None = None) -> tuple[list[str], list[list]]:
     """A small derived-values table for the solution's last frame, in COMSOL
     style: frame value plus mean/max/min/domain integral of the default field (the integral is in field unit times m^3, m^2 or m by dimension)."""
     exprs = [r for r in (sol.available() or [])]
@@ -115,23 +116,39 @@ def _derived_table(sol: Solution) -> tuple[list[str], list[list]]:
             mean = float(finite.mean()) if finite.size else float("nan")
             mx, mn = sol.maxmin(scalar, fi, "domain")
             integ = sol.integrate(scalar, fi, "domain")
-        except Exception:
-            mean = mx = mn = integ = float("nan")
-        t = fr.value if fr.value is not None else float("nan")
+        except Exception as exc:
+            # no value rather than a made-up one: the row carries None (JSON null, an empty CSV cell) and the
+            # reason goes to *errors*, which the JSON summary reports under derived.errors
+            mean = mx = mn = integ = None
+            if errors is not None:
+                errors.append(f"frame {fi + 1}: {type(exc).__name__}: {exc}")
+        t = fr.value
         rows.append([fi + 1, t, mean, mx, mn, integ])
     return cols, rows
 
 
-def _write_json(obj: dict, dest: str | None, error: bool = False) -> None:
-    """The JSON document of a run: to the file *dest*, to stdout for ``-``, and without a destination to stdout (or to
-    stderr for an error report, so that stdout carries results only)."""
-    text = json.dumps(obj, indent=1, default=str)
+def _finite(obj):
+    """*obj* with every non-finite float replaced by None: JSON has no NaN or Infinity."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite(v) for v in obj]
+    return obj
+
+
+def _write_json(obj: dict, dest: str | None) -> None:
+    """The JSON document of a run: to the file *dest*, to stdout for ``-``. Without a destination a report with
+    ``"ok": true`` goes to stdout and any other (usage or internal error, solver failure, not converged) to stderr,
+    so that stdout carries results of converged runs only."""
+    text = json.dumps(_finite(obj), indent=1, default=str, allow_nan=False)
     if dest and dest != "-":
         os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
             f.write(text + "\n")
     else:
-        print(text, file=sys.stderr if error and not dest else sys.stdout)
+        print(text, file=sys.stdout if dest == "-" or obj.get("ok") else sys.stderr)
 
 
 def _export_table(cols, rows, path: str) -> None:
@@ -145,10 +162,7 @@ def _export_table(cols, rows, path: str) -> None:
 def _export_plot(sol: Solution, path: str) -> None:
     """Render the last frame's default scalar field to a PNG (off-screen).
 
-    The off-screen flag is passed to the Plotter constructor only; the pyvista
-    ``OFF_SCREEN`` global is deliberately left untouched so a headless plot
-    export cannot force every later plotter (e.g. the GUI's graphics widget)
-    to be created off-screen with no interactor.
+    The off-screen flag is passed to this Plotter only; the pyvista ``OFF_SCREEN`` global is not touched.
     """
     import pyvista as pv
 
@@ -199,6 +213,7 @@ def run_headless(argv: list[str] | None = None) -> int:
 
     summary: dict[str, Any] = {"ok": False, "model": {}, "study": {}, "solve": {},
                                "derived": {"columns": [], "rows": []}, "exports": {}}
+    summary["model"] = {"file": args.source, "example": args.example}   # what is known if loading fails
     workdir: str | None = None
     try:
         overrides: dict[str, str] = {}
@@ -217,12 +232,19 @@ def run_headless(argv: list[str] | None = None) -> int:
             kind = {"csv": "table", "png": "plot"}.get(kind.lower(), kind.lower())
             if kind not in ("table", "plot"):
                 raise HeadlessError(f"unknown --export kind '{kind}' (use table or plot)")
+            if not path:
+                raise HeadlessError(f"--export {kind}: no path given")
+            # a missing folder must fail now (exit 2), not as exit 3 after the full solve
+            parent = os.path.dirname(os.path.abspath(path))
+            try:
+                os.makedirs(parent, exist_ok=True)
+            except OSError as exc:
+                raise HeadlessError(f"--export {kind}: cannot create the folder {parent}: {exc}") from None
+            if os.path.isdir(path):
+                raise HeadlessError(f"--export {kind}: {path} is a folder, not a file")
             exports.append((kind, path))
 
         model, workdir, source_path = _load_source(args.source, args.example)
-        _apply_params(model, overrides)
-        study = _pick_study(model, args.study)
-
         summary["model"] = {
             "label": model.root.label,
             "file": source_path,
@@ -230,6 +252,9 @@ def run_headless(argv: list[str] | None = None) -> int:
             "studies": [{"tag": s.tag, "label": s.label} for s in model.studies()],
             "params": dict(model.parameters()),
         }
+        _apply_params(model, overrides)
+        summary["model"]["params"] = dict(model.parameters())
+        study = _pick_study(model, args.study)
         summary["study"] = {"tag": study.tag, "label": study.label}
 
         inst = find_elmer()
@@ -238,13 +263,13 @@ def run_headless(argv: list[str] | None = None) -> int:
         except StudyRunError as exc:
             summary["solve"] = {
                 "status": exc.status,
-                "folders": [exc.folder],
+                "folders": [exc.folder] if exc.folder else [],
                 "frames": 0,
                 "diagnostics": exc.diagnostics,
                 "folders_kept": args.keep,
             }
             summary["ok"] = False
-            _write_json(summary, args.json, error=True)
+            _write_json(summary, args.json)
             return SolverError("solver run did not converge").exit_code
 
         sols = [Solution(f) for f in folders]
@@ -257,15 +282,16 @@ def run_headless(argv: list[str] | None = None) -> int:
             "diagnostics": last.meta.get("diagnostics"),
             "folders_kept": args.keep,
         }
-        cols, rows = _derived_table(last)
-        summary["derived"] = {"columns": cols, "rows": rows}
+        derr: list[str] = []
+        cols, rows = _derived_table(last, derr)
+        summary["derived"] = {"columns": cols, "rows": rows, "errors": derr}
 
         for kind, path in exports:
             if kind == "table":
                 _export_table(cols, rows, path)
             else:
                 _export_plot(last, path)
-            summary["exports"][kind] = path
+            summary["exports"].setdefault(kind, []).append(path)
 
         summary["ok"] = status == "converged"
         _write_json(summary, args.json)
@@ -275,12 +301,12 @@ def run_headless(argv: list[str] | None = None) -> int:
     except HeadlessError as exc:
         err = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "model": summary.get("model", {}),
                "study": summary.get("study", {})}
-        _write_json(err, args.json, error=True)
+        _write_json(err, args.json)
         return exc.exit_code
     except Exception as exc:
         err = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "model": summary.get("model", {}),
                "study": summary.get("study", {})}
-        _write_json(err, args.json, error=True)
+        _write_json(err, args.json)
         return InternalError(str(exc)).exit_code
     finally:
         if workdir and not args.keep:
