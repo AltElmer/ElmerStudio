@@ -1,8 +1,7 @@
-"""Qualification tests for Two transport species (ladder row 3).
-
-CORRECT: test_model_integrity.py::test_two_species_have_their_own_variables_and_keywords
-WRONG: test_model_integrity.py (SifError on stab=False, lines 291-298; keyword collision)
-CHANGED: different dimensions, values, units, order from existing test
+"""Qualification tests for two transport species.
+Baseline: test_model_integrity.py::test_two_species_have_their_own_variables_and_keywords.
+Wrong control: test_model_integrity.py (a SifError on stab=False, and the keyword collision).
+Changed inputs: different dimensions, values, units and order from the existing test.
 """
 from __future__ import annotations
 
@@ -58,7 +57,7 @@ def _solve_two_species(m, geo, elmer):
 # Exact: c(x) = c_left + (c_right - c_left) * x/L
 #        dye(x) = dye_left + (dye_right - dye_left) * x/L
 def test_two_species_changed_variant(elmer):
-    """CHANGED: Different dims, D, BCs - analytic linear profiles must match."""
+    """Changed inputs: Different dims, D, BCs - analytic linear profiles must match."""
     L, H = 1.5, 0.3
     D1, D2 = 2e-9, 1e-8
     c1_left, c1_right = 1.0, 4.0
@@ -80,10 +79,10 @@ def test_two_species_changed_variant(elmer):
     assert err_dye < 1e-12, f"CHANGED variant species dye max error {err_dye}"
 
 
-# Additional CHANGED: swap species order (dye first, then c)
+# Further changed inputs: swap species order (dye first, then c)
 # The variable namespacing must still work (c2, c3 instead of c, c2)
 def test_two_species_changed_order(elmer):
-    """CHANGED: Species added in different order - namespacing must still work."""
+    """Changed inputs: Species added in different order - namespacing must still work."""
     m = B.new_model("2D", ["tds"], "stationary")
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w="1.0", h="0.2")
     geo = build_geometry(m, display=False)

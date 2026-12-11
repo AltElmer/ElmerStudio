@@ -1,4 +1,4 @@
-"""Assemblies and identity pairs (M2): Form an Assembly keeps touching objects separate (their meshes need not
+"""Assemblies and identity pairs: Form an Assembly keeps touching objects separate (their meshes need not
 match) and makes an identity pair where they touch; the temperature is continuous across it (Elmer mortar
 projection), so two blocks conduct like one. Controls: the pair disabled (the blocks are insulated from each
 other), the objects in the other order (the same answer), and a gap between the blocks (no pair at all)."""

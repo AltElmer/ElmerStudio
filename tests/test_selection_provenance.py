@@ -1,4 +1,4 @@
-"""Selections that survive geometry edits (M2): typed entity numbers follow their entities when a parameter change
+"""Selections that survive geometry edits: typed entity numbers follow their entities when a parameter change
 or a new object renumbers the geometry (associative selections), an entity that disappears is reported rather than
 silently replaced, a geometry object's own selection ("Resulting objects") follows it through the union, and old
 files without signatures pick them up on their first build."""

@@ -1,11 +1,8 @@
-"""Qualification tests for Assembly conduction (ladder row 5).
-
-CORRECT: test_assembly_pairs.py::test_temperature_is_continuous_across_the_pair
-WRONG: test_assembly_pairs.py (pair.enabled=False control, lines 61-66)
-CHANGED: test_assembly_pairs.py::test_the_pair_does_not_depend_on_the_objects_order
-
-Row 5 appears complete in D4-M1. This file adds an additional CHANGED variant
-with different geometry/material parameters.
+"""Qualification tests for assembly conduction across an identity pair.
+Baseline: test_assembly_pairs.py::test_temperature_is_continuous_across_the_pair.
+Wrong control (pair disabled): test_assembly_pairs.py.
+Order of the objects changed: test_assembly_pairs.py::test_the_pair_does_not_depend_on_the_objects_order.
+This file adds variants with different geometry and material parameters.
 """
 from __future__ import annotations
 
@@ -61,7 +58,7 @@ def _solve_assembly(m, geo, elmer):
 # ---------------------------------------------------------------------- ADDITIONAL CHANGED VARIANT
 # Different dimensions, conductivities, boundary temperatures
 def test_assembly_changed_variant(elmer):
-    """CHANGED: Different L1, L2, k1, k2, T_left, T_right - analytic profile must match."""
+    """Changed inputs: Different L1, L2, k1, k2, T_left, T_right - analytic profile must match."""
     L1, L2 = 0.5, 1.5
     k1, k2 = 50, 80
     T_left, T_right = 280, 400
@@ -78,9 +75,9 @@ def test_assembly_changed_variant(elmer):
     assert err < 1e-3, f"CHANGED variant max error {err} K"
 
 
-# CHANGED: 3D version with different geometry
+# Changed inputs: 3D version with different geometry
 def test_assembly_3d_changed_variant(elmer):
-    """CHANGED: 3D blocks with different dimensions - same physics."""
+    """Changed inputs: 3D blocks with different dimensions - same physics."""
     m = B.new_model("3D", ["ht"], "stationary")
     g = m.component.child("geometry")
     m.create("geom.block", g, index=0, w="0.5", d="0.3", h="0.3")

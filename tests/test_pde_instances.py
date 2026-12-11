@@ -1,4 +1,4 @@
-"""Tests for F08: PDE namespacing - two PDE instances must have unique equation names."""
+"""PDE namespacing: two PDE instances must have unique equation names."""
 import os
 import tempfile
 

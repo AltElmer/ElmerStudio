@@ -1,4 +1,4 @@
-"""M2 in the window: several components (the active one follows the selection, each keeps its own geometry), unit
+"""Components, units and selections in the window: several components (the active one follows the selection, each keeps its own geometry), unit
 warnings in fields and in the Model Builder, a selection that lost entities, identity pair nodes, "Used By", the
 warning when deleting something in use, and the study's initial-values choice."""
 import os

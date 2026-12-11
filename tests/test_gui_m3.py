@@ -1,4 +1,4 @@
-"""M3 in the window: probes fill a Probe Table and a Probe Plot Group when a study is computed, and an Animation
+"""Probes and animation in the window: probes fill a Probe Table and a Probe Plot Group when a study is computed, and an Animation
 export writes the frames of a plot group (GIF or PNG files); an animation of a single solution is refused."""
 import glob
 import math

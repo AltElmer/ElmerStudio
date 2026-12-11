@@ -1,4 +1,4 @@
-"""Tests for F07: Effective dependencies - disabled features must not create cycles."""
+"""Effective dependencies: disabled features must not create cycles."""
 import os
 import tempfile
 

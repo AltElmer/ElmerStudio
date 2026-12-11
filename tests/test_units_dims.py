@@ -1,4 +1,4 @@
-"""Units (M2): a unit binds to its operand as in COMSOL, the unit of every expression is deduced and compared with
+"""Units: a unit binds to its operand as in COMSOL, the unit of every expression is deduced and compared with
 the setting's (a mismatch is reported, never silently dropped), deduced units do not depend on the order of the
 parameter rows, and a model written in other units gives the same physical result."""
 import os

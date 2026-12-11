@@ -1,10 +1,8 @@
-"""Qualification tests for Transient decay (ladder row 7).
-
-CORRECT: test_probes.py::test_probe_table_follows_the_exact_decay
-WRONG: MISSING - wrong time origin, missing frame, wrong output-step interpretation
-CHANGED: MISSING - different decay parameters
-
-SIMPLIFIED: Uses the decaying sine model from test_probes.py / test_time_steps.py
+"""Qualification tests for transient decay with probes.
+Baseline: test_probes.py::test_probe_table_follows_the_exact_decay.
+Wrong controls: wrong time origin, missing frame, wrong output-step interpretation.
+Changed inputs: different decay parameters.
+Model: uses the decaying sine model from test_probes.py / test_time_steps.py
 c = exp(-t) sin(pi x/L) on [0, L] x [0, L/10], domain avg = (2/pi) exp(-t)
 """
 from __future__ import annotations
@@ -27,8 +25,8 @@ from test_time_steps import model as decay_model
 
 
 # Tolerance: probe table values match exact decay within 3e-3 relative (from test_probes.py)
-# WRONG: time origin offset, missing frame, wrong output step
-# CHANGED: different decay rate, domain size, output times
+# Wrong control: time origin offset, missing frame, wrong output step
+# Changed inputs: different decay rate, domain size, output times
 
 
 def _decay_model_with_probes(times="range(0,0.05,0.5)", L=1.0, decay_rate=1.0):
@@ -62,10 +60,10 @@ def _run_decay(m, st, L, decay_rate, elmer, geo):
 
 
 # ---------------------------------------------------------------------- WRONG CONTROLS
-# WRONG: Time origin offset (probe reports t+offset instead of t)
+# Wrong control: Time origin offset (probe reports t+offset instead of t)
 # This would be a bug in the probe table code. Test that probe table times match output times.
 def test_transient_decay_wrong_time_origin(elmer):
-    """WRONG: Probe table times must match output times exactly (no offset)."""
+    """Wrong control: Probe table times must match output times exactly (no offset)."""
     m, geo, st, L, avg, mx, pt, integ = _decay_model_with_probes()
     sol = _run_decay(m, st, L, 1.0, elmer, geo)
     cols, rows = probe_table(m, [(None, sol)])
@@ -79,7 +77,7 @@ def test_transient_decay_wrong_time_origin(elmer):
     assert np.allclose(t, expected), f"Probe times {t} != expected {expected}"
 
 
-# WRONG: Missing frame (probe table has fewer rows than output frames)
+# Wrong control: Missing frame (probe table has fewer rows than output frames)
 def test_transient_decay_missing_frame(elmer):
     """range(0,0.05,0.5) asks for 10 output times: the solution must hold 10 frames and the probe table 10 rows.
     The count comes from the request, not from sol.frames, so a solver that drops a frame fails here too."""
@@ -91,14 +89,14 @@ def test_transient_decay_missing_frame(elmer):
     assert len(rows) == requested, f"Probe rows {len(rows)} != {requested} requested output times"
 
 
-# WRONG: Wrong output-step interpretation (e.g., probe samples at wrong times)
+# Wrong control: Wrong output-step interpretation (e.g., probe samples at wrong times)
 # This is covered by the time origin test above.
 
 
 # ---------------------------------------------------------------------- CHANGED VARIANTS
-# CHANGED: Different decay rate, domain size, output times
+# Changed inputs: Different decay rate, domain size, output times
 def test_transient_decay_changed_variant(elmer):
-    """CHANGED: Different decay rate (2.0), larger domain (L=2.0), more output steps."""
+    """Changed inputs: Different decay rate (2.0), larger domain (L=2.0), more output steps."""
     m = B.new_model("2D", ["tds"], "time")
     L = 2.0
     m.global_defs.child("params").props["table"] = [{"name": "L", "expr": f"{L}[m]", "descr": ""}]
@@ -152,9 +150,9 @@ def test_transient_decay_changed_variant(elmer):
     assert i_ == pytest.approx(i_exact, rel=7e-2)
 
 
-# CHANGED: Parametric sweep over decay rate
+# Changed inputs: Parametric sweep over decay rate
 def test_transient_decay_parametric_sweep(elmer):
-    """CHANGED: a sweep of the reaction rate k gives one decaying field per k: avg(t=1) = 2/pi exp(-(D pi^2 + k))
+    """Changed inputs: a sweep of the reaction rate k gives one decaying field per k: avg(t=1) = 2/pi exp(-(D pi^2 + k))
     for the first sine mode with c = 0 at both ends.  (D is small so the field is still far from zero at t=1; with
     D = 1 the concentration was ~1e-5 and the old assertion only compared the sweep values with themselves.)"""
     D = 0.01

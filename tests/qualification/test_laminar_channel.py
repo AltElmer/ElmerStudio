@@ -1,12 +1,8 @@
-"""Qualification tests for Laminar channel (ladder row 6).
-
-CORRECT: test_pipeline.py::test_poiseuille_2d (Elmer)
-         test_openfoam.py::test_developed_channel_flow (OpenFOAM)
-WRONG: test_openfoam.py slip/no-slip exchange (lines 377-391)
-       test_openfoam.py wrong viscosity/density conversion (lines 231-236)
-CHANGED: MISSING for Elmer (this file adds it)
-
-SIMPLIFIED: 2D channel with parabolic inlet, check centerline velocity = 1.5 * avg.
+"""Qualification tests for laminar channel flow.
+Baseline: test_pipeline.py::test_poiseuille_2d (Elmer) and test_openfoam.py::test_developed_channel_flow (OpenFOAM).
+Wrong controls: test_openfoam.py exchanges slip and no-slip walls and gets the viscosity and density conversion wrong.
+Changed inputs for Elmer: this file.
+Model: 2D channel with parabolic inlet, check centerline velocity = 1.5 * avg.
 """
 from __future__ import annotations
 
@@ -24,7 +20,7 @@ from elmerstudio.core.study_runner import StudyRunner
 
 # Tolerance: Poiseuille flow centerline = 1.5 * U_avg. Relative error < 1%.
 # WRONG controls: slip/no-slip exchange, wrong viscosity/density.
-# CHANGED: different channel dimensions, Re, inlet profile.
+# Changed inputs: different channel dimensions, Re, inlet profile.
 
 
 def _channel_model(H=0.01, L=0.2, N=16, rho=1000, mu=1e-3, U=0.001, inlet="parabolic"):
@@ -71,7 +67,7 @@ def _solve_channel(m, geo, elmer):
 # ---------------------------------------------------------------------- CHANGED VARIANT (Elmer)
 # Different channel dimensions, Re, inlet profile
 def test_laminar_channel_changed_variant(elmer):
-    """CHANGED: Different H, L, rho, mu, U, parabolic inlet - centerline = 1.5 * U_avg."""
+    """Changed inputs: Different H, L, rho, mu, U, parabolic inlet - centerline = 1.5 * U_avg."""
     # Use parabolic inlet to ensure developed flow immediately
     H, L = 0.01, 0.2  # same as baseline, just different params
     rho, mu = 1.2, 1.8e-5  # air-like
@@ -104,7 +100,7 @@ def test_laminar_channel_changed_variant(elmer):
 # ---------------------------------------------------------------------- WRONG CONTROL (Elmer)
 # Slip walls instead of no-slip: the shear that shapes the parabola is gone, the flow becomes a plug
 def test_laminar_channel_wrong_slip(elmer):
-    """WRONG: slip walls instead of no-slip -> plug flow at the outlet (u_max = U), not Poiseuille (u_max = 1.5 U)."""
+    """Wrong control: slip walls instead of no-slip -> plug flow at the outlet (u_max = U), not Poiseuille (u_max = 1.5 U)."""
     m, geo = _channel_model()                                    # U = 1e-3 m/s, parabolic inlet with u_avg = U
     m.component.child("physics.spf").child("spf.wall").props["cond"] = "slip"
     sol = _solve_channel(m, geo, elmer)

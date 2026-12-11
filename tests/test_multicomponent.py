@@ -1,4 +1,4 @@
-"""Several components (M2): two components of different dimensions with independent physics, solved by one study,
+"""Several components: two components of different dimensions with independent physics, solved by one study,
 each with its own geometry, mesh, solution and namespace (comp1.T); a one-way coupling through a coupling operator
 (comp2 uses comp1.aveop1(T)); save and reopen; and the controls: a circular coupling, a field of another component
 in an equation, another component's name in a result expression."""

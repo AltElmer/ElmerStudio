@@ -1,4 +1,4 @@
-"""Tests for F06: Asset integrity - saved model reopens only as what it really is."""
+"""Asset integrity: a saved model reopens only as what it really is."""
 import json
 import os
 import shutil

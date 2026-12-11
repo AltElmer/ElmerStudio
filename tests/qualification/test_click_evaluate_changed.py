@@ -1,13 +1,12 @@
-"""CHANGED variant tests for result click evaluation (ladder row 11): other physics, geometry and
-sizes than tests/test_click_evaluate.py, each with a closed-form value that the clicked row must also match.
-
-Reference tests: test_click_evaluate.py::test_click_on_2d_electrostatics_reports_point_evaluation_values
+"""Click evaluation with other physics, geometry and sizes than tests/test_click_evaluate.py, each with a
+closed-form value that the clicked row must also match.
+Baseline tests: test_click_evaluate.py::test_click_on_2d_electrostatics_reports_point_evaluation_values
          test_click_evaluate.py::test_click_on_2d_magnetic_flux_density
          test_click_evaluate.py::test_click_on_3d_electrostatics
          test_click_evaluate.py::test_click_on_a_deformed_plot_reports_the_material_point
          test_click_evaluate.py::test_a_plot_with_its_own_dataset_reports_from_that_dataset
-WRONG:  test_click_evaluate.py::test_click_unit_follows_the_plot_unit_and_off_geometry_adds_nothing
-CHANGED: Different geometry/physics/units/order from all tutorials
+Wrong control: test_click_evaluate.py::test_click_unit_follows_the_plot_unit_and_off_geometry_adds_nothing
+Changed inputs: different geometry, physics, units and order from all tutorials
 """
 from __future__ import annotations
 

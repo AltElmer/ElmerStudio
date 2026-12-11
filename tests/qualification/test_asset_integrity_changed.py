@@ -1,11 +1,7 @@
-"""CHANGED variant test for Imported CAD edit (ladder row 8): a different model (3D structural, other file name)
-
-CORRECT: test_asset_integrity.py::test_asset_digest_verified_on_load
-         test_asset_integrity.py::test_clean_asset_loads_without_problems
-WRONG: test_asset_integrity.py::test_changed_live_original_is_reported
-       test_asset_integrity.py::test_corrupt_asset_produces_load_problem
-CHANGED: Different geometry, physics, units - same integrity guarantees
-
+"""Imported CAD asset integrity on a different model (3D structural, other file name), with the same guarantees.
+Baseline: test_asset_integrity.py::test_asset_digest_verified_on_load and test_clean_asset_loads_without_problems.
+Wrong controls: test_asset_integrity.py::test_changed_live_original_is_reported and
+test_corrupt_asset_produces_load_problem.
 Note: These tests don't build the imported geometry (fake STEP content),
 so they don't add boundary features that require geometry selection.
 """
@@ -24,7 +20,7 @@ from elmerstudio.core import project
 
 
 def test_asset_integrity_changed_geometry():
-    """CHANGED: Different STEP geometry file, different physics (structural)."""
+    """Changed inputs: Different STEP geometry file, different physics (structural)."""
     src_dir = tempfile.mkdtemp(prefix="es_asset_changed_")
     try:
         src = os.path.join(src_dir, "bracket.step")

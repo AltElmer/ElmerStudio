@@ -1,9 +1,8 @@
-"""Qualification tests for Structural rod/beam (ladder row 4).
-
-CORRECT: test_solid_dynamics.py::test_frequency_response_matches_the_exact_phasor
-         test_solid_dynamics.py::test_eigenfrequency_agrees_and_ignores_damping
-WRONG: test_solid_dynamics.py::test_damping_is_what_bounds_the_resonance
-CHANGED: different dimensions, material, load, frequency - exact phasor must match
+"""Qualification tests for the structural rod or beam.
+Baseline: test_solid_dynamics.py::test_frequency_response_matches_the_exact_phasor and
+test_eigenfrequency_agrees_and_ignores_damping.
+Wrong control: test_solid_dynamics.py::test_damping_is_what_bounds_the_resonance.
+Changed inputs: different dimensions, material, load and frequency; the exact phasor must still match.
 """
 from __future__ import annotations
 
@@ -72,7 +71,7 @@ def exact_tip(f, E, rho, alpha, beta, L=1.0, F=1e6):
 # Different L, H, E, rho, F, alpha, beta, frequencies
 # Exact phasor must still match
 def test_rod_beam_changed_variant(elmer):
-    """CHANGED: Different geometry, material, load, damping - exact phasor match."""
+    """Changed inputs: Different geometry, material, load, damping - exact phasor match."""
     L, H = 0.5, 0.02
     E, rho = 70e9, 2700.0  # Aluminum-like
     F = 5e5
@@ -111,9 +110,9 @@ def test_rod_beam_changed_variant(elmer):
     assert u0 == pytest.approx(quasi, rel=5e-4)
 
 
-# CHANGED: eigenfrequency with different geometry/material
+# Changed inputs: eigenfrequency with different geometry/material
 def test_rod_beam_eigen_changed_variant(elmer):
-    """CHANGED: Different geometry/material - eigenfrequency must match analytic."""
+    """Changed inputs: Different geometry/material - eigenfrequency must match analytic."""
     L, H = 0.8, 0.03
     E, rho = 210e9, 7850.0  # Steel-like
     c = math.sqrt(E / rho)
@@ -130,9 +129,9 @@ def test_rod_beam_eigen_changed_variant(elmer):
     assert sol.frames[1].value == pytest.approx(f2, rel=1e-3)
 
 
-# CHANGED: transient forced vibration with different frequency and damping
+# Changed inputs: transient forced vibration with different frequency and damping
 def test_rod_beam_transient_changed_variant(elmer):
-    """CHANGED: Different transient params - must settle on harmonic response."""
+    """Changed inputs: Different transient params - must settle on harmonic response."""
     L, H = 0.6, 0.025
     E, rho = 150e9, 7000.0
     F = 2e5

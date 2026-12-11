@@ -1,10 +1,8 @@
-"""Qualification tests for Joule-heated busbar (ladder row 2).
-
-CORRECT: test_tutorial_busbar.py::test_busbar_tutorial (existing)
-WRONG: wrong terminal/insulation assignment; omitted thermal coupling
-CHANGED: different dimensions, values, units, order from tutorial
-
-SIMPLIFIED: Use a 2D planar strip model (like test_result_qualification.py _linear_model)
+"""Qualification tests for the Joule-heated busbar.
+Baseline: test_tutorial_busbar.py::test_busbar_tutorial.
+Wrong controls: wrong terminal or insulation assignment; omitted thermal coupling.
+Changed inputs: different dimensions, values, units and order from the tutorial.
+Model: a 2D planar strip model (like test_result_qualification.py _linear_model)
 with Joule heating + convection. Runs in <10s.
 """
 from __future__ import annotations
@@ -112,7 +110,7 @@ def test_busbar_correct_baseline(elmer):
 # ---------------------------------------------------------------------- WRONG CONTROL 1
 # Short circuit: both ends grounded -> no voltage -> no heating
 def test_busbar_short_circuit(elmer):
-    """WRONG: Both ends grounded -> no voltage difference -> no Joule heating."""
+    """Wrong control: Both ends grounded -> no voltage difference -> no Joule heating."""
     m = _strip_busbar_model()
     Tmax, Tmin, Tavg = _setup_and_solve_strip(m, elmer,
         ground_left=True, ground_right=True, add_convection=True)
@@ -122,7 +120,7 @@ def test_busbar_short_circuit(elmer):
 
 # WRONG CONTROL 2: Omitted thermal coupling (very poor convection - small htc)
 def test_busbar_omitted_thermal_coupling(elmer):
-    """WRONG: Very small htc (poor cooling) -> much higher temperature."""
+    """Wrong control: Very small htc (poor cooling) -> much higher temperature."""
     m = _strip_busbar_model(htc=0.01)  # 1000x smaller htc
     Tmax, Tmin, Tavg = _setup_and_solve_strip(m, elmer,
         ground_left=True, ground_right=False, add_convection=True)
@@ -145,7 +143,7 @@ def test_busbar_reversed_polarity_gives_the_same_heating(elmer):
 # ---------------------------------------------------------------------- CHANGED VARIANT
 # Different dimensions, values, units (mm, different params)
 def test_busbar_changed_variant(elmer):
-    """CHANGED: Different params (mm, different values) but same qualitative bounds."""
+    """Changed inputs: Different params (mm, different values) but same qualitative bounds."""
     m = _strip_busbar_model(
         L=0.05, W=0.01,  # 50mm x 10mm
         sigma=3.5e7, k=200, htc=10, Vtot=0.01,  # different material/voltage
