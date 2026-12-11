@@ -337,6 +337,23 @@ class Solution:
         """CATALOG plus this solution's own entries (species named per interface, from the SIF build)."""
         return CATALOG + [tuple(e) for e in (self.meta.get("catalog") or [])]
 
+    @property
+    def validity_label(self) -> str:
+        """Short status label for display: "converged" for normal solutions, or "not converged: <diagnostics>"
+        for solutions that were kept despite not converging. Used in plots, tree, tables, and exports."""
+        status = self.meta.get("status", "converged")
+        if status == "not converged":
+            diags = self.meta.get("diagnostics", [])
+            label = f"not converged: {diags[0]}" if diags else "not converged"
+        elif status == "failed":
+            label = "failed"
+        else:
+            label = "converged"
+        stale = self.meta.get("stale")           # set by the window when the model file's stored assets no longer match
+        if stale:
+            label = f"STALE ({stale})" if label == "converged" else f"{label}; STALE ({stale})"
+        return label
+
     def _bflux(self, expr) -> bool:
         """True if *expr* reads a flux density reconstructed from nodal reaction loads."""
         extra = [a for a, _s, c, *_r in (self.meta.get("catalog") or []) if c in ("bflux", "-bflux")]

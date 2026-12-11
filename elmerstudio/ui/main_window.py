@@ -739,6 +739,12 @@ class MainWindow(QMainWindow):
         self._slots = {}
         model.set_active(None)
         self.sol_cache.clear()
+        # solutions stored in a file whose assets changed or are damaged: flagged wherever they are shown until the
+        # study is computed again
+        self._stale_studies = {}
+        if getattr(model, "solutions_current", True) is False:
+            why = getattr(model, "solutions_stale_reason", "") or "the model file's stored assets do not match"
+            self._stale_studies = {st.tag: why for st in model.studies()}
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.rev = self._new_rev()
@@ -892,8 +898,22 @@ class MainWindow(QMainWindow):
             self.update_status()
             self._update_tabs()
             self.tree.update_marks()
+            self._update_solution_dataset_validity()
         except RuntimeError:            # the window is being destroyed
             pass
+
+    def _update_solution_dataset_validity(self):
+        """Set validity labels on solution dataset nodes in the tree."""
+        try:
+            for dset in self.datasets():
+                if dset.kind != "dset.solution":
+                    continue
+                sol = self.solution_of(dset)
+                if sol is not None and hasattr(sol, "validity_label"):
+                    label = sol.validity_label
+                    self.tree.set_validity_label(dset, label)
+        except Exception:
+            pass  # never break the UI for this
 
     def _units(self) -> dict:
         """Unit messages of the whole model (COMSOL's orange), recomputed once per model revision."""
@@ -1160,6 +1180,10 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError):
             meta = {}
         status = meta.get("status", "converged")
+        stale = self._stale_studies.get(st.tag)
+        if stale and status != "failed":
+            return (f"{st.label}: STALE", "stale",
+                    f"These stored results may not belong to this model: {stale}. Compute the study again.")
         if status == "failed":
             return (f"{st.label}: failed", "error", "The last computation failed: see Messages and Log")
         if status == "not converged":
@@ -1425,6 +1449,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, f"Some stored solution files are missing or damaged:\n\n{text}")
         elif getattr(m, "solutions_saved", "included") == "excluded":
             self.messages.add("This file was saved without solutions; compute the studies to see results.")
+        for note in getattr(m, "load_notes", []):      # not damage: say what happened, without the damage wording
+            self.messages.add(f"{os.path.basename(fn)}: {note}", "warning")
         if m.component is not None:
             self.build_geometry()
 
@@ -2105,6 +2131,11 @@ class MainWindow(QMainWindow):
                                   node=os.path.basename(os.path.dirname(folder)))
             self.sol_cache[folder] = sol
         sol = self.sol_cache[folder]
+        why = self._stale_studies.get(os.path.relpath(folder, self.workdir).replace("\\", "/").split("/")[0])
+        if why:
+            sol.meta["stale"] = why
+        else:
+            sol.meta.pop("stale", None)
         from ..core.nodes import bind_results
         sol = bind_results(self.model, sol, self.geo if not self.geo_stale else None)
         changed = getattr(sol, "params_changed", [])
@@ -3009,6 +3040,7 @@ class MainWindow(QMainWindow):
             self._live = None
             self._flush_log()
             self.sol_cache = {k: v for k, v in self.sol_cache.items() if not k.startswith(os.path.join(self.workdir, study.tag))}
+            self._stale_studies.pop(study.tag, None)          # computed again from this model: current
             ds = B.solution_dataset(self.model, study)
             steps = B.study_steps(study)
             step_kind = steps[-1].kind.split(".", 1)[1] if steps else "stationary"
@@ -3287,15 +3319,27 @@ class MainWindow(QMainWindow):
                 sol = self.solution_of(self._dataset_for(node))
                 exprs = [e.strip() for e in str(node.get("expr", "")).split(",") if e.strip()] or [default_expr(sol)]
                 fi = sol.frame_index("last")
-                import numpy as np
                 P = sol.topo.nodes * sol.scale
                 cols = [P[:, 0], P[:, 1]] + ([P[:, 2]] if sol.sdim == 3 else []) + [sol.evaluate(e, fi) for e in exprs]
                 hdr = "x,y," + ("z," if sol.sdim == 3 else "") + ",".join(exprs)
+                # Add solution validity marker to header
+                validity = getattr(sol, "validity_label", None)
+                if validity and validity != "converged":
+                    hdr = f"Solution Status: {validity}\n" + hdr          # savetxt prefixes every header line with "% "
                 np.savetxt(fn, np.column_stack(cols), delimiter=",", header=hdr, comments="% ")
             elif node.kind == "export.vtu":
-                import shutil
                 sol = self.solution_of(self._dataset_for(node))
-                shutil.copy(sol.frames[sol.frame_index("last")].file, fn)
+                src_file = sol.frames[sol.frame_index("last")].file
+                # Add solution validity marker to VTU field data
+                validity = getattr(sol, "validity_label", None)
+                if validity and validity != "converged":
+                    import pyvista as pv
+                    grid = pv.read(src_file)
+                    grid.field_data["SolutionStatus"] = np.array([validity])
+                    grid.save(fn)
+                else:
+                    import shutil
+                    shutil.copy(src_file, fn)
             elif node.kind == "export.report":
                 self.write_report(fn, node.get("images", True))
             self.messages.add(f"Exported: {fn}")

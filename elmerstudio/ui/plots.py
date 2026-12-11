@@ -670,6 +670,10 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
         sc.title = pg.get("title", "")
     elif tt == "auto":
         head = fr_label + "    " if fr_label else ""
+        # Add validity label for unconverged solutions
+        validity = getattr(group_sol, "validity_label", None)
+        if validity and validity != "converged":
+            head = f"[{validity}] " + head
         sc.title = head + "   ".join(titles)
     return sc
 
@@ -1167,6 +1171,9 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
     # rows: (leading cells, solution, frame index)
     head = {"study.time": f"Time ({sol.meta.get('tunit', 's')})", "study.freq": "freq (Hz)",
             "study.eigen": "load factor" if sol.meta.get("analysis") == "buckling" else "eigfreq (Hz)"}.get(sol.kind)
+    # Check if solution has a validity label (not converged)
+    validity = getattr(sol, "validity_label", None)
+    has_validity_marker = validity and validity != "converged"
     entries = []
     if sweep and node.get("solnum", "last") == "all":
         fac = units.unit_info(sweep_unit)[0] if sweep_unit else 1.0
@@ -1197,6 +1204,8 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
             cols.append(f"{name}{suffix} ({pretty_unit(u)})" if u else f"{name}{suffix}")
         if kind in ("eval.max", "eval.min"):
             cols.append("Location (x, y, z) (m)")
+    if has_validity_marker:                  # last column, like the value appended to every row below
+        cols.append("Solution Status")
     rows = []
     for lead, s, fi in entries:
         row = list(lead)
@@ -1232,6 +1241,9 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
             row.extend(vals + [float("nan")] * (npt - len(vals)))
             if kind in ("eval.max", "eval.min"):
                 row.append("(" + ", ".join(f"{c:.4g}" for c in (loc or [])[:s.sdim]) + ")" if loc else "")
+        # Add validity marker for this solution
+        if has_validity_marker:
+            row.append(validity)
         rows.append(row)
     return cols, rows
 

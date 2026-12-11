@@ -1,4 +1,4 @@
-"""Desktop familiarity (M1): real keyboard and mouse events through Qt (QTest), not handler calls.
+"""Desktop familiarity: real keyboard and mouse events through Qt (QTest), not handler calls.
 
 Ribbon collapse and minimize, the two layouts, disabled commands that say why, no enabled command that does nothing,
 transactional Settings fields (Enter applies, Escape restores, a paste is one undo step), completion, Paste

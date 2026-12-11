@@ -177,6 +177,7 @@ class SifContext:
         self.n_nodes = n_nodes
         self.equation_extra: dict = {}
         self.nonlinear: set[str] = set()
+        self.phys_nonlinear: dict[str, set[str]] = {}  # physics tag -> set of nonlinear variables
         self.warnings: list[str] = []
         # asked for by the physics: elemental fields to write per body (they jump at material interfaces), and
         # Elmer's global results ("res: ...") to write with SaveScalars
@@ -377,9 +378,13 @@ class SifContext:
 
     def _mark_dep(self, variables):
         if self._current_physics is not None:
+            tag = self._current_physics.tag
+            if tag not in self.phys_nonlinear:
+                self.phys_nonlinear[tag] = set()
             for v in variables:
                 if not v.startswith("Coordinate") and v != "Time":
                     self.nonlinear.add(v)
+                    self.phys_nonlinear[tag].add(v.lower())
 
     def material_for(self, domain: int) -> Node | None:
         mats = self.comp.child("materials")
@@ -445,6 +450,18 @@ class SifContext:
         if pd.id == "spf":
             return default
         return 1
+
+    def is_nonlinear_physics(self, ph: Node) -> bool:
+        """Return True if the physics is inherently nonlinear (own variables in nonlinear set,
+        or physics is inherently nonlinear like Navier-Stokes)."""
+        pd = physics_def(ph.kind)
+        inst = instance_variable(ph)
+        own = {inst[1]} if inst else {v for (v, _l, _u) in pd.depvars.values()}
+        if self.nonlinear & own:
+            return True
+        if pd.id == "spf":
+            return True
+        return False
 
     def solver_settings(self, ph: Node, nl: dict) -> dict:
         sols = ensure_solver_configs(self.model, self.study)
@@ -678,6 +695,19 @@ def _parallel_solvers(solvers, ctx, nproc):
                             f"iteration does not converge")
 
 
+def lanczos_vectors(neig: int, ndof: int) -> int | None:
+    """Size of the Krylov space to ask ARPACK for, or None to leave Elmer's default.
+
+    ARPACK's space cannot be larger than the system it works on, and Elmer's system leaves out the constrained
+    degrees of freedom: asking for more vectors than there are free ones stops the solve ("Error with DNAUPD, info =
+    -9999", seen on a 6 node mesh with one face fixed, 9 of 18 dofs free, from 10 vectors up).  The constrained
+    count is not known here, so the space is limited to half of all dofs; a coarse mesh with more than half of its dofs
+    constrained can still exceed it (Elmer then stops with the DNAUPD error)."""
+    wide = max(4 * neig, neig + 12)
+    ncv = min(wide, max(ndof // 2, neig + 2))
+    return ncv if ncv > neig + 1 else None
+
+
 def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, overrides=None,
               output_name="case", continuation: str | None = None, quasi_static_time: float | None = None,
               skip_post: bool = False, save_restart: bool = False, initial_restart: bool = False,
@@ -847,6 +877,12 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 s.keywords["Eigen Analysis"] = True
                 s.keywords["Eigen System Values"] = neig
                 s.keywords["Eigen System Select"] = "Smallest Magnitude"
+                # Elmer 26.2's ARPACK default (a Krylov space of about 2*neig) skips modes when few are asked for:
+                # a fixed-free rod with neig = 2 returned 1 and 5 times the first frequency, missing the 3rd.
+                # A larger space makes the lowest neig modes the ones returned.
+                ncv = lanczos_vectors(neig, ctx.sdim * max(ctx.n_nodes, 1))
+                if ncv:
+                    s.keywords["Eigen System Lanczos Vectors"] = ncv
                 s.keywords["Eigen System Convergence Tolerance"] = 1e-9
                 # the shift is a frequency (Hz); a buckling analysis has load factors, for which it means nothing
                 shift = 0.0 if analysis == "buckling" else float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
@@ -1020,12 +1056,37 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             return float(v)
         except (TypeError, ValueError):
             return default
+    # Dependent variables per physics (for cross-dependency detection)
+    phys_depvars = {}
+    for ph in ctx.active:
+        pd = physics_def(ph.kind)
+        inst = instance_variable(ph)
+        own = {inst[1]} if inst else {v for (v, _l, _u) in pd.depvars.values()}
+        phys_depvars[ph.tag] = {v.lower() for v in own}
+    # Cross-dependencies: physics A depends on physics B's variables
+    # Build dependency graph using per-physics nonlinear variables tracked in _mark_dep
+    phys_deps = {tag: set() for tag in phys_depvars}
+    for tag, depvars in phys_depvars.items():
+        # Variables this physics depends on from its own nonlinear set
+        own_nonlinear = ctx.phys_nonlinear.get(tag, set())
+        for other_tag, other_depvars in phys_depvars.items():
+            if other_tag != tag and (own_nonlinear & other_depvars):
+                phys_deps[tag].add(other_tag)
+    # Detect cyclic dependencies (two-way coupling): A depends on B and B depends on A
+    phys_cross = {tag: False for tag in phys_depvars}
+    for tag, deps in phys_deps.items():
+        for other_tag in deps:
+            if tag in phys_deps.get(other_tag, set()):
+                phys_cross[tag] = True
+                phys_cross[other_tag] = True
     meta["convergence"] = {
         "ss_maxit": int(sim.get("Steady State Max Iterations", 1) or 1),
         "solvers": [{"equation": str(s.keywords.get("Equation", "")).lower(), "post": bool(s.post),
                      "nl_maxit": int(_num(s.keywords.get("Nonlinear System Max Iterations"), 1)),
                      "nl_tol": _num(s.keywords.get("Nonlinear System Convergence Tolerance"), 1e-7),
-                     "ss_tol": _num(s.keywords.get("Steady State Convergence Tolerance"), 1e-6)}
+                     "ss_tol": _num(s.keywords.get("Steady State Convergence Tolerance"), 1e-6),
+                     "is_nonlinear": ctx.is_nonlinear_physics(s.physics) if s.physics else False,
+                     "cross_depends": phys_cross.get(s.physics.tag, False) if s.physics else False}
                     for s in solvers if s.keywords.get("Equation")]}
 
     g = [0, 0, -1] if sd == 3 else [0, -1, 0]

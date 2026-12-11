@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import subprocess
 import sys
 
 
@@ -20,6 +22,35 @@ def _fix_stdio():
             sys.stderr = log
 
 
+def _get_commit():
+    """The commit this build was made from.  A frozen build reads the ``.commit`` file that packaging/build.py writes
+    next to the executable (or into PyInstaller's data folder); it never asks git, because a bundle in dist/ sits
+    inside the source checkout and git would then report the checkout's HEAD whatever the bundle contains.  A
+    development checkout asks git."""
+    frozen = getattr(sys, "frozen", False)
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [here]
+    if frozen:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        candidates += [exe_dir, getattr(sys, "_MEIPASS", None) or exe_dir,
+                       os.path.dirname(os.path.dirname(exe_dir))]            # macOS: ElmerStudio.app/Contents/MacOS
+    for d in candidates:
+        try:
+            with open(os.path.join(d, ".commit"), encoding="utf-8") as f:
+                text = f.read().strip()
+            if text:
+                return text
+        except OSError:
+            pass
+    if frozen:
+        return "unknown"
+    try:
+        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=here,
+                                       stderr=subprocess.DEVNULL, text=True).strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
 def main(argv=None):
     _fix_stdio()
     if argv is None:
@@ -27,7 +58,7 @@ def main(argv=None):
     if argv and argv[0] == "run":
         from .core.headless import run_headless
         return run_headless(argv[1:])
-    ap =argparse.ArgumentParser(prog="elmerstudio", description="Elmer Studio - model builder for Elmer FEM")
+    ap = argparse.ArgumentParser(prog="elmerstudio", description="Elmer Studio - model builder for Elmer FEM")
     ap.add_argument("file", nargs="?", help="model file (.esm) to open")
     ap.add_argument("--example", help="open an example model (busbar, heat_sink, cantilever, flow_cylinder, ...)")
     ap.add_argument("--elmer-home", help="Elmer installation folder (overrides the saved preference)")
@@ -37,6 +68,8 @@ def main(argv=None):
     ap.add_argument("--selftest-compute", action="store_true", help=argparse.SUPPRESS)  # also solve + plot
     ap.add_argument("--selftest-ui", action="store_true", help=argparse.SUPPRESS)   # desktop acceptance checks
     args = ap.parse_args(argv)
+    # asked now: the window setup puts Elmer's folders on PATH and git is no longer found afterwards
+    commit = _get_commit() if args.quit_after else None
     if args.elmer_home:
         os.environ["ELMER_HOME"] = args.elmer_home
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
@@ -60,7 +93,7 @@ def main(argv=None):
     if args.quit_after:
         from PySide6.QtCore import QTimer
         w.no_modal = True
-        state = {"computed": None, "ui": None}
+        state = {"computed": None, "ui": None, "validity": None}
 
         def _after_idle(fn):
             if w.busy():
@@ -86,24 +119,81 @@ def main(argv=None):
             pgs = w.plot_groups()
             sol = w.solution_of(w._dataset_for(pgs[0])) if pgs else None
             state["computed"] = f"plots={len(pgs)} frames={len(sol.frames) if sol else 0}"
+            state["validity"] = sol.validity_label if sol else None     # "converged", "not converged: ...", "STALE ..."
             if pgs:
                 w.plot(pgs[0])
             QTimer.singleShot(1500, _quit)
 
         def _quit():
-            line = (f"OK title={w.windowTitle()!r} nodes={sum(1 for _ in w.model.root.walk())} "
-                    f"geometry={'built' if w.geo is not None else 'none'} elmer={w.inst.solver if w.inst else None}"
-                    + (f" compute={state['computed']}" if state["computed"] else "")
-                    + (f" ui={state['ui']}" if state["ui"] else ""))
-            print(line, flush=True)
+            # Parse computed state
+            frames = 0
+            plots = 0
+            compute_stage = "not-run"
+            if state["computed"]:
+                if state["computed"] == "running":
+                    compute_stage = "running"
+                else:
+                    # state["computed"] is like "plots=1 frames=1"
+                    for part in state["computed"].split():
+                        if part.startswith("plots="):
+                            plots = int(part.split("=")[1])
+                        elif part.startswith("frames="):
+                            frames = int(part.split("=")[1])
+                    if frames == 0:
+                        compute_stage = "not-run"
+                    elif state["validity"] == "converged":
+                        compute_stage = "converged"
+                    else:                      # a kept-unconverged, failed or stale solution is not a converged one
+                        compute_stage = "not-converged"
+
+            # Parse UI state
+            ui_stage = "not-run"
+            if state["ui"]:
+                ui_stage = "ok" if state["ui"] == "ok" else "failed"
+
+            # Determine overall pass/fail for required stages
+            # Required stages: geometry, mesh, compute, plot, ui
+            required_ok = True
+            if w.geo is None and (args.example or args.file):
+                required_ok = False         # a requested model must build; a bare launch has no model and is not a failure
+            if args.selftest_compute and w.inst and w.model.studies():
+                # compute was requested: it must have run and produced frames (a compute that never started
+                # leaves state["computed"] empty and used to pass)
+                if compute_stage != "converged":
+                    required_ok = False
+            if args.selftest_ui:
+                if ui_stage != "ok":
+                    required_ok = False
+
+            report = {
+                "schema": 1,
+                "commit": commit,
+                "elmer": w.inst is not None,
+                "stages": {
+                    "geometry": "built" if w.geo is not None else "not-run",
+                    "mesh": "built" if w.geo is not None else "not-run",
+                    "compute": compute_stage,
+                    "plot": "rendered" if plots > 0 else "not-run",
+                    "ui": ui_stage
+                },
+                "counts": {
+                    "nodes": sum(1 for _ in w.model.root.walk()),
+                    "frames": frames,
+                    "plots": plots
+                }
+            }
+            report_json = json.dumps(report)
+            print(report_json, flush=True)
             if args.selftest_out:
                 with open(args.selftest_out, "w") as f:
-                    f.write(line + "\n")
+                    f.write(report_json + "\n")
             w.dirty = False
-            app.quit()
+            exit_code = 0 if required_ok else 1
+            app.exit(exit_code)
+            return exit_code
         QTimer.singleShot(3000, lambda: _after_idle(_compute))
     return app.exec()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main() or 0)

@@ -128,10 +128,12 @@ def _safe_target(root: str, rel: str) -> str:
 
 def load(path: str) -> tuple[Model, str]:
     """Open a model file; returns (model, working folder holding its solutions).  model.load_problems lists
-    stored files that are missing or damaged (their solutions cannot be shown); raises ProjectError for unsafe
-    archives."""
+    stored files that are missing or damaged (their solutions cannot be shown); model.load_notes lists what is worth
+    telling the user but is not damage (an imported file that changed since the save, an asset without a stored
+    checksum); raises ProjectError for unsafe archives."""
     workdir = new_workdir()
     problems: list[str] = []
+    notes: list[str] = []                  # not damage: an imported file changed on disk, or the archive has no checksum
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         data = json.loads(z.read("model.json").decode("utf-8"))
@@ -151,24 +153,54 @@ def load(path: str) -> tuple[Model, str]:
                 if os.path.getsize(target) != info.get("size") or _sha256(target) != info.get("sha256"):
                     problems.append(f"damaged {name}")
         m = Model.from_dict(data)
+        solutions_current = True
+        stale_reasons: list[str] = []          # why the stored solutions may not belong to the stored geometry
         if manifest is not None:
             for key, info in manifest.get("assets", {}).items():
                 tag, prop = key.split(":", 1)
                 node = m.by_tag(tag)
                 if node is None:
                     continue
-                if os.path.isfile(str(node.props.get(prop, ""))):
-                    continue                              # the original is still there: keep using it
+                expected_size = info.get("size")
+                expected_sha = info.get("sha256")
+                original_path = str(node.props.get(prop, ""))
                 entry = info.get("entry", "")
+                # If manifest has no digest, we cannot verify; say so (solutions_current is left unchanged: no
+                # evidence of tampering)
+                if expected_sha is None:
+                    notes.append(f"digest not available for asset {key}")
+                    has_digest = False
+                else:
+                    has_digest = True
+                if os.path.isfile(original_path):
+                    # Verify live original matches manifest (only if we have a digest)
+                    if has_digest and (os.path.getsize(original_path) != expected_size or _sha256(original_path) != expected_sha):
+                        notes.append(f"{os.path.basename(original_path)}: the original changed on disk since the model "
+                                     f"was saved (asset {key}); the copy stored in the model file is used")
+                        solutions_current = False
+                        stale_reasons.append(f"{os.path.basename(original_path)} changed on disk since the model was saved")
+                        # Fall through to extract from archive
+                    else:
+                        continue          # unchanged, or nothing to compare with: keep using the original
                 if entry not in names:
                     problems.append(f"missing asset {entry}")
+                    solutions_current = False
+                    stale_reasons.append(f"the stored copy of {os.path.basename(original_path) or key} is missing")
                     continue
                 target = _safe_target(os.path.join(workdir, "_assets"), entry.split("/", 1)[1])
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with z.open(entry) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+                # Verify extracted asset matches manifest (only if we have a digest)
+                if has_digest and (os.path.getsize(target) != expected_size or _sha256(target) != expected_sha):
+                    problems.append(f"damaged asset {entry}")
+                    solutions_current = False
+                    stale_reasons.append(f"the stored copy of {os.path.basename(original_path) or key} is damaged")
                 node.props[prop] = target                 # relinked to the packaged copy
+        m.solutions_current = solutions_current
+        m.solutions_stale_reason = "; ".join(stale_reasons)
     m.file_path = path
     m.load_problems = problems
+    m.load_notes = notes
     m.solutions_saved = (manifest or {}).get("solutions", "included")
     return m, workdir

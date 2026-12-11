@@ -1,4 +1,4 @@
-"""Study and result graphs (M2): what each node uses and is used by; a study that starts from another study's
+"""Study and result graphs: what each node uses and is used by; a study that starts from another study's
 solution (Values of Dependent Variables > Solution), computed in order; and its controls: no initial solution, a
 different mesh, a circle of studies."""
 import os
