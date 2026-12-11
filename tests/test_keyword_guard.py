@@ -34,7 +34,7 @@ from elmerstudio.core.examples import EXAMPLES
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.model import REGISTRY
 from elmerstudio.core.physics import COUPLINGS, FEATURES, PHYSICS
-from elmerstudio.core.sif import build_sif
+from elmerstudio.core.sif import SifError, build_sif
 from elmerstudio.core.study_runner import circuit_sources, solver_variables
 
 _KEYWORD = re.compile(r"^\s+([A-Za-z][A-Za-z0-9 ]*?)\s*=\s", re.M)
@@ -261,7 +261,11 @@ def _interface_cases():
                 for node in (ph, step):
                     for label, alt in _alternatives(node.kind):
                         with _set(node, alt):
-                            yield Case(f"{tag} {label}", _sif(m, geo), frozenset(), ps)
+                            try:
+                                sif = _sif(m, geo)
+                            except SifError:        # a combination the SIF builder refuses (e.g. buckling in 2D-axi) writes no
+                                continue            # SIF, so it has no keyword to check
+                            yield Case(f"{tag} {label}", sif, frozenset(), ps)
                 for lin, key, values in (("direct", "direct", ("UMFPack", "MUMPS", "Banded")),
                                          ("iterative", "iter", iters)):
                     for v in values:

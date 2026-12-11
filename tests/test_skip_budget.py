@@ -22,6 +22,7 @@ def _session(files: dict[str, str], budget) -> subprocess.CompletedProcess:
             Path(d, name).write_text(text, encoding="utf-8")
         env = dict(os.environ, PYTHONPATH="")
         env.pop("ELMERSTUDIO_SKIP_BUDGET", None)
+        env.pop("ELMERSTUDIO_TEST_REQUIRE", None)   # the throw-away session checks the budget, not the solvers CI installed
         if budget is not None:
             env["ELMERSTUDIO_SKIP_BUDGET"] = str(budget)
         return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--strict-markers", d],

@@ -40,7 +40,7 @@ def test_ci_requires_solvers_per_os():
     nonlinux_step = None
     for step in steps:
         name = step.get("name", "")
-        if "Engine and solver tests (Linux" in name:
+        if name.startswith("Engine and solver tests (Linux, with Elmer)"):
             linux_step = step
         elif "Engine tests (no Elmer on this runner" in name:
             nonlinux_step = step
@@ -81,7 +81,7 @@ def test_ci_installs_nastran_with_checksums():
         steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
 
     linux = _step(steps, "Install NASTRAN-95 (Linux)")
-    assert linux["if"] == "runner.os == 'Linux'"
+    assert linux["if"] == "runner.os == 'Linux' && matrix.backend == 'elmer'"   # not on the OpenFOAM job
     run = _code(linux)
     assert "nastran95-v1.0.0-linux-x86_64.tar.gz" in run
     # the checksum is fed to sha256sum -c, which exits non-zero on a mismatch (set -e is on)
@@ -111,7 +111,7 @@ def test_ci_checks_that_studio_finds_the_installed_nastran():
     names = [s.get("name", "") for s in steps]
     check = _step(steps, "Check that Elmer Studio finds the installed NASTRAN-95")
     assert "find_nastran" in _code(check) and "sys.exit(0 if i and i.rf_dir else" in _code(check)
-    assert check["if"] == "runner.os != 'macOS'"
+    assert check["if"] == "runner.os == 'Windows' || matrix.backend == 'elmer'"   # where NASTRAN-95 is installed
     # it runs after the install and the Python dependencies, before the tests
     assert names.index("Install NASTRAN-95 (Windows)") < names.index("Install Python dependencies") < names.index(check["name"])
     assert names.index(check["name"]) < names.index("Engine and solver tests (Linux, with Elmer)")

@@ -27,22 +27,23 @@ jobs:
           - os: ubuntu-24.04
             backend: elmer
             elmer_version: "9.0"
-            skip_budget: "41"       # 29 OpenFOAM tests + 11 NASTRAN-95 tests (neither solver is installed here) + 1 test that
-                                    # only applies to a serial Elmer (the PPA's is an MPI build); counted from -rs on Kaggle's
-                                    # Linux/Elmer 26.2 and this job's own log. Raise it only with a new test of a missing solver.
+            skip_budget: "46"       # 44 OpenFOAM tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
+                                    # (the PPA's is an MPI build), test_stop_kills_the_nastran_process (its process check is written
+                                    # for WSL). Counted from this job's -rs list. Raise it only with a new test of a missing solver.
           - os: ubuntu-24.04
             backend: openfoam
             openfoam_version: "v2606"
             skip_budget: "3"        # two tests that also need Elmer + test_stop_kills_the_openfoam_process (its process check
                                     # is written for WSL); all three seen in this job's -rs list
-          - os: windows-latest      # no solver and no OpenGL driver here: every solver test skips by design
+          - os: windows-latest      # no Elmer, OpenFOAM or OpenCourant and no OpenGL driver here; NASTRAN-95 is installed
             backend: engine
-            skip_budget: "198"      # = what the -rs list of the CI run shows: Elmer/ElmerGrid tests, 29 OpenFOAM, 11 NASTRAN-95,
-                                    # the GUI tests that need a rendered window, the MPI test, the snapshot test (no OpenGL); 7 of the Elmer ones are the solves of test_eigen_small_mesh (3), test_selftest_exit (2) and the changed-original test of test_unconverged_display (2)
+            skip_budget: "296"      # = the -rs list: 224 Elmer, 9 ElmerGrid, 44 OpenFOAM, 12 OpenCourant, 2 without a rendered
+                                    # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
           - os: macos-latest
             backend: engine
-            skip_budget: "204"      # the Windows list minus the snapshot test (that runs on macOS) plus the 7 reference-corpus contract
-                                    # tests, which skip here because VTK cannot render on the macOS runner (the tool is killed)
+            skip_budget: "311"      # = the -rs list: 219 Elmer, 9 ElmerGrid, 44 OpenFOAM, 17 NASTRAN-95 (not installed: the arm64
+                                    # build crashes here), 12 OpenCourant, 7 reference-corpus tests (VTK crashes on this runner),
+                                    # 2 without a rendered Graphics window, 1 MPI
     env:
       PYTHONUNBUFFERED: "1"
       ELMERSTUDIO_SKIP_BUDGET: ${{ matrix.skip_budget }}
