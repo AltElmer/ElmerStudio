@@ -107,6 +107,12 @@ class _View:
     # base solution and integrate the view's values over the base mesh -- wrong shape, wrong result
     _integral = Solution._integral
 
+    def sides(self, i):
+        """A view has no per-body fields: integrate() takes the view's own (nodal) values.  Without this, the call
+        would go to the base solution's sides() through __getattr__, and integrate() would then look for the base's
+        domains in the view (a parametric extrusion has none)."""
+        return {}
+
     def maxmin_locations(self, expr, i, level="domain", entities=None):
         vals = self.evaluate(expr, i)
         ok = np.where(np.isfinite(vals))[0]
