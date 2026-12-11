@@ -109,7 +109,7 @@ class NastranStudy:
         return r.folders
 
     def _solve(self, comp, step, si, vi, combo, pname, mesh, overrides, folder, total, t_start):
-        from ...study_runner import StudyCancelled
+        from ...study_runner import StudyCancelled, StudyRunError
         r, job = self.r, self.job
         val = combo.get(pname) if pname else None
         case = os.path.join(folder, "nastran")
@@ -235,7 +235,8 @@ class NastranStudy:
             f.write("\n".join(logs))
 
         if status == "failed":
-            raise RuntimeError(diagnostics[0] if diagnostics else f"{step.label}: NASTRAN run failed")
+            raise StudyRunError(diagnostics[0] if diagnostics else f"{step.label}: NASTRAN run failed",
+                                "failed", folder, diagnostics)
 
         r.folders.append(folder)
         self.job += 1

@@ -339,9 +339,27 @@ class CurrentControl:
         return False
 
 
-class StudyNotConverged(RuntimeError):
+class StudyRunError(RuntimeError):
+    """A solver run ended without a usable result. Carries the status ("failed" or "not converged"), the case folder
+    (kept: its meta.json holds status and diagnostics; None when there is none) and the diagnostics, so the
+    headless CLI can report them as JSON with exit code 1 instead of an internal error (3)."""
+
+    def __init__(self, message: str, status: str = "failed", folder: str | None = None,
+                 diagnostics: list[str] | None = None):
+        super().__init__(message)
+        self.status = status
+        self.folder = folder
+        self.diagnostics = list(diagnostics or [])
+
+
+class StudyNotConverged(StudyRunError):
     """Iterations reached their maximum without meeting the tolerance (the solution folder is kept, its meta.json
-    says status 'not converged' with the diagnostics)."""
+    says status 'not converged' with the diagnostics). A run that failed is a StudyRunError, not a
+    StudyNotConverged."""
+
+    def __init__(self, message: str, status: str = "not converged", folder: str | None = None,
+                 diagnostics: list[str] | None = None):
+        super().__init__(message, status, folder, diagnostics)
 
 
 def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
@@ -562,14 +580,16 @@ class StudyRunner:
                             with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                                 f.write("\n".join(rs.lines))
                             if status == "failed":
-                                raise RuntimeError(diagnostics[0])
+                                raise StudyRunError(diagnostics[0] or f"{label}: solver run failed",
+                                                    "failed", folder, diagnostics)
                             for d in shapes:
                                 self.emit("warning", f"NO MODE SHAPE: {d}")
                             if status == "not converged":
                                 if self.study.get("nonconv", "stop") != "keep":
                                     raise StudyNotConverged("; ".join(diagnostics) + ". Raise the maximum number of iterations "
-                                                            "or the damping in the study's Solver Configurations, or choose to "
-                                                            "keep unconverged solutions in the study settings.")
+                                                        "or the damping in the study's Solver Configurations, or choose to "
+                                                        "keep unconverged solutions in the study settings.",
+                                                        "not converged", folder, diagnostics)
                                 for d in diagnostics:
                                     self.emit("warning", f"NOT CONVERGED: {d}")
                             if ctrl.node is None:

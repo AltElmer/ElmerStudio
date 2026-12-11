@@ -124,16 +124,16 @@ class DeformingRun:
         meta.update({"kind": "study.stationary", "selections": self._selections(), "sweep_param": self.sweep[0],
                      "sweep_value": self.sweep[1], "sweep_params": dict(self.combo)})
         write_solution_meta(self.work, meta)
-        from .study_runner import StudyNotConverged, judge_run
+        from .study_runner import StudyNotConverged, StudyRunError, judge_run
         status, diagnostics = judge_run(rs, sif.meta, self.work, f"{self.step.label} ({label})")
         if status != "converged":
             with open(os.path.join(self.folder, "solver.log"), "w", errors="replace") as f:
                 f.write("\n".join(rs.lines))
         if status == "failed":
-            raise RuntimeError(diagnostics[0])
+            raise StudyRunError(diagnostics[0], "failed", self.work, diagnostics)
         if status == "not converged":
             if self.study.get("nonconv", "stop") != "keep":
-                raise StudyNotConverged("; ".join(diagnostics))
+                raise StudyNotConverged("; ".join(diagnostics), "not converged", self.work, diagnostics)
             self.diagnostics.extend(diagnostics)
             for d in diagnostics:
                 r.emit("warning", f"NOT CONVERGED: {d}")

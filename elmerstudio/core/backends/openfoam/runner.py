@@ -270,7 +270,7 @@ class FoamStudy:
 
     def _solve(self, comp, step, si, vi, combo, pname, layout, overrides, folder, total, t_start):
         """One component and study step: blockMesh, fields, solver, judge, solution folder."""
-        from ...study_runner import StudyNotConverged
+        from ...study_runner import StudyNotConverged, StudyRunError
         r, job = self.r, self.job
         val = combo.get(pname) if pname else None
         case = os.path.join(folder, "foam")
@@ -282,11 +282,13 @@ class FoamStudy:
         if rs_mesh.returncode != 0 or rs_mesh.fatal:
             with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                 f.write("\n".join(logs))
-            raise RuntimeError(f"{step.label}: blockMesh: {fatal_message(rs_mesh) or 'failed'}")
+            msg = f"{step.label}: blockMesh: {fatal_message(rs_mesh) or 'failed'}"
+            raise StudyRunError(msg, "failed", folder, [msg])
         pm = PolyMesh(case)
         un = pm.patch("unassigned")
         if un is not None and un["nFaces"]:
-            raise RuntimeError(f"{step.label}: blockMesh left {un['nFaces']} boundary faces without a patch")
+            msg = f"{step.label}: blockMesh left {un['nFaces']} boundary faces without a patch"
+            raise StudyRunError(msg, "failed", folder, [msg])
         specs = write_fields(P, pm, case, time_name(P.t0) if P.transient else "0")
         if P.nproc > 1:
             rs_dp = self._run("decomposePar -force", case, logs, job, total, step)
@@ -333,12 +335,12 @@ class FoamStudy:
         with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
             f.write("\n".join(logs))
         if status == "failed":
-            raise RuntimeError(diagnostics[0])
+            raise StudyRunError(diagnostics[0], "failed", folder, diagnostics)
         if status == "not converged":
             if r.study.get("nonconv", "stop") != "keep":
                 raise StudyNotConverged("; ".join(diagnostics) + ". Raise the maximum number of iterations "
                                         "in the study's Solver Configurations, or choose to keep unconverged "
-                                        "solutions in the study settings.")
+                                        "solutions in the study settings.", "not converged", folder, diagnostics)
             for d in diagnostics:
                 r.emit("warning", f"NOT CONVERGED: {d}")
         r.folders.append(folder)

@@ -1,0 +1,113 @@
+:page-toclevels: 2
+:description: Run ElmerStudio headlessly from the command line or a Python script
+
+= Headless CLI and Python API
+
+ElmerStudio can run a study without opening the Qt main window, either from the
+shell (``python -m elmerstudio run ...``) or directly from Python
+(``elmerstudio.core.headless.run_headless``). This is useful for batch sweeps,
+CI, and remote execution.
+
+== Run a model from the shell
+
+[source,bash]
+----
+python -m elmerstudio run my_model.esm --study std1 --json summary.json \
+    --export table:results.csv --export plot:results.png
+----
+
+Positional argument:
+
+* ``<model.esm>`` — an ElmerStudio model file (`.esm`).
+* ``--example KEY`` — run a built-in example instead (e.g. ``capacitor``,
+  ``busbar``, ``coil``). Use ``--example`` without a value to list them.
+* ``--study TAG`` — study tag/label to run (default: first study).
+* ``--param K=V`` — global parameter override, repeatable (e.g. ``--param V0=2[V]``).
+  The parameter *must* exist in the model's parameter table; unknown parameters
+  cause exit code 2.
+* ``--export KIND:PATH`` — ``table:<csv>`` writes a derived-values table,
+  ``plot:<png>`` renders the last frame to a PNG. Repeatable.
+* ``--json FILE`` — write the structured JSON summary (model, study, solver
+  status, derived values, exports). Without it the summary of a converged run goes to
+  stdout and every other report (see below) to stderr; ``-`` forces stdout.
+  Missing folders of ``--export`` paths are created before the solve starts.
+* ``--keep`` — keep the case folders that ``solve.folders`` lists. Without it they
+  are deleted when the command ends (``solve.folders_kept`` says which), so the JSON
+  summary and the exports are what remains.
+
+== Exit codes
+
+[%header]
+|===
+| Code | Meaning
+| 0 | Solve converged
+| 1 | Solver did not converge, or failed (the JSON ``solve.status`` says which)
+| 2 | Usage error: bad arguments, unknown parameter, missing file, bad example
+| 3 | Internal error (unexpected exception)
+|===
+
+Every report with ``"ok": false`` is JSON on stderr (or in the ``--json`` file; ``--json -`` writes
+stdout): usage and internal errors, a solver that failed, and a run that did not converge
+(also when the study keeps unconverged solutions). Only a converged run (``"ok": true``,
+exit 0) writes to stdout. A usage or internal error has this structure; ``model`` holds
+what was known when it happened (the file or example, then label, studies and parameters):
+
+[source,json]
+----
+{
+  "ok": false,
+  "error": "HeadlessError: unknown parameter 'FOO' (available: ['V0', 'gap', ...])",
+  "model": {...},
+  "study": {...}
+}
+----
+
+== Derived-value table
+
+The `table` export writes one row per output frame:
+
+``frame, time, <quantity> mean, <quantity> max, <quantity> min,
+<quantity> integral``
+
+using the solution's default scalar field (for electrostatics that is the
+electric potential). The same table is embedded in the JSON summary under
+``derived``. Values are computed from the actual Elmer result files (VTU),
+not invented — see <<_negative_controls,Negative controls>>.
+
+== Python API
+
+[source,python]
+----
+from elmerstudio.core.headless import run_headless
+
+rc = run_headless([
+    "--example", "capacitor",
+    "--study", "std1",
+    "--param", "V0=2[V]",
+    "--export", "table:results.csv",
+    "--export", "plot:results.png",
+    "--json", "summary.json",
+])
+assert rc == 0
+----
+
+``run_headless`` accepts an argv list (like `sys.argv[1:]`) and returns the
+process exit code. On success it prints/writes a JSON summary with these keys:
+
+* ``ok`` — whether the solve converged.
+* ``model`` — label, file/example, studies, global parameters.
+* ``study`` — tag and label of the study that ran.
+* ``solve`` — status, case folders (deleted at exit unless ``--keep``), ``folders_kept``,
+  frame count, diagnostics.
+* ``derived`` — columns and rows of the derived-value table, and ``errors``: the frames whose
+  values could not be evaluated. Such a value is ``null`` (a value that is NaN or infinite is
+  ``null`` too): the summary is strict JSON.
+* ``exports`` — the paths written, as a list for each of ``table`` and ``plot``
+  (two ``--export`` of one kind give two entries).
+
+== Negative controls
+
+Invalid ``--param`` (not ``K=V``), a missing model file, an unknown
+``--example``, or an unknown parameter name all exit with code 2 and a JSON
+error on stderr. Solver non-convergence exits with code 1. Unexpected
+exceptions exit with code 3.
