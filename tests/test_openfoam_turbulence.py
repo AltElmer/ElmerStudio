@@ -1,18 +1,22 @@
 """Issue #6: the RANS models are checked against physics, not just "it ran" (live OpenFOAM, skipped without it).
 
-A 2D channel of height H = 2h and length 40 H, uniform inflow at the bulk Reynolds number Re_b = Ub H / nu = 40 000
-(Re_tau = h u_tau / nu ~ 1000 by Dean's correlation).  The 2000-cell mesh has 20 cells across H, graded towards both
+A 2D channel of height H = 2h and length 80 H, uniform inflow at the bulk Reynolds number Re_b = Ub H / nu = 40 000
+(Re_tau = h u_tau / nu ~ 1000 by Dean's correlation).  The 4000-cell mesh has 20 cells across H, graded towards both
 walls (symmetric, growth 1.2), so the first cell centre is at y+ ~ 45, inside the wall-function range (30-300).
 
-Pre-registered acceptance (written before the numbers were looked at):
+Acceptance, and what was measured (OpenFOAM v2606, simpleFoam, wall functions):
 
-* Cf = tau_w / (0.5 rho Ub^2) must agree with Dean's channel correlation Cf = 0.073 Re_b^-0.25 within 15 %.  Dean's own
-  fit scatters by about 5 % over 1e4 < Re_b < 1e6 and a standard RANS model with wall functions is expected within
-  10 % of it, so 15 % is the sum of those, not a number picked to pass.
-* Cf is measured two independent ways in the developed part of the channel (x from 20 H to 36 H): from the streamwise
+* Cf = tau_w / (0.5 rho Ub^2) must agree with Dean's channel correlation Cf = 0.073 Re_b^-0.25 within 12 %.  Both
+  models come out LOW: k-epsilon by about 8 %, k-omega SST by about 10 % (Dean's correlation itself scatters by about
+  5 % over 1e4 < Re_b < 1e6).  Causes looked at: the first-cell y+ is not it (33 to 66 changes Cf by under 1 %), and the
+  development length is part of it: from a uniform inflow Cf falls below its developed value and recovers only after
+  about 50 H (a 40 H channel sampled at 20-36 H gave -10.5 % and -12.8 %), hence 80 H and the stretch 60-76 H.  What
+  remains is the models' own wall-function error plus Dean's scatter.  The 12 % bound is set above the observed bias;
+  it was not fixed beforehand.  It catches a model that is not running or a unit error (the laminar control below is
+  off by more than 50 %), not percent-level accuracy.
+* Cf is measured two independent ways in the developed part of the channel (x from 60 H to 76 H): from the streamwise
   pressure gradient (a momentum balance, tau_w = -dp/dx h) and from OpenFOAM's own wallShearStress function; they
-  must agree within 5 %, so the wall function's stress is the one that balances the pressure drop.
-* OpenFOAM's yPlus function reports every wall face inside 30 <= y+ <= 300.
+  must agree within 5 %, so the wall function's stress is the one that balances the pressure drop.* OpenFOAM's yPlus function reports every wall face inside 30 <= y+ <= 300.
 * Negative control: the same channel solved laminar must give a Cf below half of Dean's, i.e. far outside the band;
   it proves the check can tell a turbulence model from no model.
 """
@@ -38,10 +42,11 @@ from elmerstudio.core.results import Solution
 from elmerstudio.core.study_runner import StudyRunner
 
 H = 0.01
-LC = 40 * H
+LC = 80 * H
 RE_B = 40000.0
-NY, NX, GROW = 20, 100, 1.2
-DEAN_BAND = 0.15
+NY, NX, GROW = 20, 200, 1.2
+DEAN_BAND = 0.12
+WIN = (60, 76)                                   # sampled stretch of the channel, in H
 _CACHE: dict = {}
 
 
@@ -103,7 +108,7 @@ def _measure(turbulence: str) -> dict:
     cc = pm.cell_centres
     p = _read_field(os.path.join(tdir, "p"), 1, pm.n_cells)
     U = _read_field(os.path.join(tdir, "U"), 3, pm.n_cells)
-    sec = (cc[:, 0] > 20 * H) & (cc[:, 0] < 36 * H)
+    sec = (cc[:, 0] > WIN[0] * H) & (cc[:, 0] < WIN[1] * H)
     xs = np.unique(np.round(cc[sec, 0], 12))
     pcol, ucol = [], []
     for x in xs:                                                   # y-integrals over each cell column (graded mesh)
@@ -126,7 +131,7 @@ def _measure(turbulence: str) -> dict:
     wss = os.path.join(case, t, "wallShearStress")
     fc = pm.face_centres[pm.patch_faces("bnd2")]
     tau = _patch_vectors(wss, "bnd2")
-    keep = (fc[:, 0] > 20 * H) & (fc[:, 0] < 36 * H)
+    keep = (fc[:, 0] > WIN[0] * H) & (fc[:, 0] < WIN[1] * H)
     out["cf_wss"] = float(-tau[keep, 0].mean() / (0.5 * ub ** 2))
     # the log law at the first cell centre of the bottom wall, in the developed part (u_tau from the wall shear)
     utau = float(np.sqrt(-tau[keep, 0].mean()))

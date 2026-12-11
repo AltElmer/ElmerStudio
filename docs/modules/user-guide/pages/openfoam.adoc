@@ -71,7 +71,7 @@ The Laminar Flow interface has a *Turbulence model* setting: laminar (default), 
 |Symmetry |`symmetryPlane` |`symmetryPlane` |`symmetryPlane`
 |===
 
-Wall functions need the first cell centre at 30 < y+ < 300; check it with OpenFOAM's yPlus function on the case in `foam/`. A 2D channel at Re_τ ≈ 1000 reproduces Dean's friction coefficient within 15 % (the test suite checks it).
+Wall functions need the first cell centre at 30 < y+ < 300; check it with OpenFOAM's yPlus function on the case in `foam/`. A 2D channel at Re_τ ≈ 1000 gives a friction coefficient below Dean's correlation: about 8 % low for k-epsilon and 10 % low for k-omega SST in a developed channel at Re_b = 40 000 (the test suite checks it within 12 %).
 
 [cols="2,3",options="header"]
 |===
