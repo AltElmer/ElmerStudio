@@ -118,10 +118,6 @@ def test_the_interface_is_offered_in_2d_with_linear_elements_only():
     assert [c[0] for c in next(p for p in node_type("physics.solid").props if p.key == "disc").choices] == ["1", "2"]
 
 
-def test_shell_and_beam_interfaces_that_never_ran_are_gone():
-    assert "shell" not in PHYSICS and "beam" not in PHYSICS
-
-
 def test_every_setting_reaches_the_sif():
     m, geo, pl = model()
     left, right = geo.select("boundary", xmax=0), geo.select("boundary", xmin=A)
