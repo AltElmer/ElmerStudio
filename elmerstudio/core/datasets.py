@@ -102,6 +102,16 @@ class _View:
     line_eval = Solution.line_eval
     integrate = Solution.integrate
     _integrate_values = Solution._integrate_values
+    # bound to the VIEW: it uses self.bulk_grid() / self.topo.nodes / self.sdim, which a derived view
+    # (cut plane, mirror, extrusion, grid) redefines; via __getattr__ it would otherwise bind to the
+    # base solution and integrate the view's values over the base mesh -- wrong shape, wrong result
+    _integral = Solution._integral
+
+    def sides(self, i):
+        """A view has no per-body fields: integrate() takes the view's own (nodal) values.  Without this, the call
+        would go to the base solution's sides() through __getattr__, and integrate() would then look for the base's
+        domains in the view (a parametric extrusion has none)."""
+        return {}
 
     def maxmin_locations(self, expr, i, level="domain", entities=None):
         vals = self.evaluate(expr, i)
