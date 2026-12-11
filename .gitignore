@@ -9,6 +9,7 @@ examples/**/*.esm
 tools/icon_sheet_*.png
 .venv-build/
 packaging/icons/
+packaging/.commit
 node_modules/
 .cache/
 

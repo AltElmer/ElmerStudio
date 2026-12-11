@@ -1,4 +1,5 @@
-# PyInstaller spec: one-folder bundle (portable), plus a .app bundle on macOS.
+# PyInstaller spec.  Windows and macOS: one self-contained executable (onefile) that runs where it is downloaded.
+# Linux: a one-folder build that packaging/build.py turns into a single AppImage.
 # Build with:  python packaging/build.py
 import os
 import sys
@@ -11,11 +12,17 @@ ICONS = os.path.join(SPECPATH, "icons")
 sys.path.insert(0, ROOT)
 from elmerstudio import __version__  # noqa: E402
 
+ONEFILE = not sys.platform.startswith("linux")
+
 # gmsh.py looks for its shared library next to itself; in the bundle that is the bundle root
 binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
 # the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
 datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
+# the commit the build was made from (written by packaging/build.py); the app reads it from its data folder
+commit = os.path.join(SPECPATH, ".commit")
+if os.path.exists(commit):
+    datas += [(commit, ".")]
 for pkg in ("pyvista", "pyvistaqt", "vtk", "gmsh", "matplotlib", "numpy", "PySide6"):
     try:
         datas += copy_metadata(pkg)
@@ -34,13 +41,11 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 icon = os.path.join(ICONS, "elmerstudio.ico" if sys.platform == "win32" else "elmerstudio.icns")
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ElmerStudio", console=False,
-          icon=icon if os.path.exists(icon) else None, upx=False)
-coll = COLLECT(exe, a.binaries, a.datas, name="ElmerStudio", upx=False)
-if sys.platform == "darwin":
-    app = BUNDLE(coll, name="ElmerStudio.app", icon=icon if os.path.exists(icon) else None,
-                 bundle_identifier="org.altelmer.elmerstudio", version=__version__,
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": __version__,
-                             "CFBundleDocumentTypes": [{"CFBundleTypeName": "Elmer Studio model",
-                                                        "CFBundleTypeExtensions": ["esm"],
-                                                        "CFBundleTypeRole": "Editor"}]})
+icon = icon if os.path.exists(icon) else None
+if ONEFILE:
+    # macOS keeps a console executable: PyInstaller's windowed onefile mode needs an .app bundle (a folder)
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="ElmerStudio", console=sys.platform == "darwin",
+              icon=icon, upx=False)
+else:
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ElmerStudio", console=False, icon=icon, upx=False)
+    coll = COLLECT(exe, a.binaries, a.datas, name="ElmerStudio", upx=False)
