@@ -165,7 +165,7 @@ def smoke(exe):
         raise SystemExit("frozen application timed out")
 
     if proc.returncode != 0:
-        print(proc.stdout[-4000:], proc.stderr[-4000:], flush=True)
+        print((proc.stdout or "")[-4000:], (proc.stderr or "")[-4000:], flush=True)
         raise SystemExit(f"frozen application exited with code {proc.returncode}")
 
     txt = open(res).read() if os.path.exists(res) else ""
