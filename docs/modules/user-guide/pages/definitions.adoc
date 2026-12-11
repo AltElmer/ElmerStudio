@@ -48,6 +48,7 @@ The value is still used, as its SI number (as in COMSOL). The field shows the me
 * The value is a number (`+1+`, `+2.5e-3+`), with or without Elmer's `+Real+` in front. It is not an expression: parameters and units are not evaluated here.
 * Changing a constant changes every quantity that is built on it. With `+Permittivity of Vacuum+` = 1, electric fields, fluxes, energies and the capacitance matrix of an electrostatics model come out divided by ε~0~, which is how the xref:tutorials:capacitance.adoc[capacitance tutorial] compares with a dimensionless closed form. Leave the node out, or the table empty, for SI results.
 * Disable the node to go back to the default constants without deleting the table.
+
 == Variables
 
 *Component 1 › Definitions › Variables* (menu:Home[Variables]) defines named expressions that may depend on space, time and the solution. For example:

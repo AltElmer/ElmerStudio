@@ -84,6 +84,7 @@ A capacitance matrix: STEP import, Capacitance Body terminals, an Electric Infin
 
 xref:capacitance.adoc[Open →]
 ****
+
 .NASTRAN-95
 ****
 image::ROOT:screenshots/tutorial_nastran_4_mode_shape.png[Cantilever mode shape from NASTRAN-95]
