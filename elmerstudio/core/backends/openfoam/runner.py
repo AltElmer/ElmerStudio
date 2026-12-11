@@ -143,6 +143,17 @@ def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str) -> tupl
     return ("not converged", [f"{label}: {p}" for p in problems]) if problems else ("converged", [])
 
 
+def mpi_command(app: str, nproc: int) -> str:
+    """The shell command that runs *app* on *nproc* ranks. Open MPI refuses more ranks than the machine has slots
+    ("not enough slots available") unless told to oversubscribe, and counts physical cores (a CI runner or a laptop
+    has fewer than a study may ask for); the flag is added when this machine's mpirun is Open MPI, which is the one
+    that knows it (MPICH and Microsoft MPI would reject it)."""
+    if nproc <= 1:
+        return app
+    probe = '$(mpirun --version 2>&1 | grep -qi "open mpi" && echo --oversubscribe)'
+    return f"mpirun {probe} -np {nproc} {app} -parallel"
+
+
 def preview_files(model, study) -> list[tuple[str, str]]:
     """The dictionaries a Compute would write for the study's first step, without running anything:
     [(relative path, text)].  The fields in 0/ need the blockMesh mesh, so they are summarized per patch."""
@@ -286,7 +297,7 @@ class FoamStudy:
         topo, pmap = topology(pm, layout)
         topo.comp_tag = comp.tag
         topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
-        solver_cmd = f"mpirun -np {P.nproc} {P.app} -parallel" if P.nproc > 1 else P.app
+        solver_cmd = mpi_command(P.app, P.nproc)
         r.emit("message", f"blockMesh: {pm.n_cells} cells, {len(pm.points)} points; "
                           f"{step.label}: solving {solver_cmd} (case folder {case})")
         rs = self._run(solver_cmd, case, logs, job, total, step, P)

@@ -369,8 +369,12 @@ def _schemes(P: FoamPlan) -> str:
                "    div((nuEff*dev2(T(grad(U))))) Gauss linear;\n")
         if P.turbulence:
             tkey = "epsilon" if P.turbulence == "k_epsilon" else "omega"
-            div += (f"    div(phi,k)      bounded Gauss linearUpwind grad(k);\n"
-                    f"    div(phi,{tkey})   bounded Gauss linearUpwind grad({tkey});\n")
+            # steady SIMPLE: the bounded form; transient pimpleFoam: no "bounded" (it removes div(phi) from a steady
+            # equation, which a transient one does not need) and limitedLinear, as ESI's pimpleFoam RAS tutorials
+            # (TJunction) use for the turbulence quantities
+            for q in ("k", tkey):
+                s = "Gauss limitedLinear 1" if P.transient else f"bounded Gauss linearUpwind grad({q})"
+                div += f"    {f'div(phi,{q})':<15} {s};\n"
     else:
         div = "    default         none;\n"
     # kOmegaSST (and any wall-distance model) reads fvSchemes/wallDist at start-up

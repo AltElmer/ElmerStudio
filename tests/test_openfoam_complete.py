@@ -6,9 +6,11 @@ fixture, which skips when OpenFOAM is not installed.
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 
 import numpy as np
+import pytest
 
 from elmerstudio.core import builder as B
 from elmerstudio.core.builder import study_steps
@@ -239,12 +241,60 @@ def test_ras_channel_converges(openfoam):
 
 
 def test_parallel_decompose_and_reconstruct(openfoam):
-    m, _g, st = _channel_model(turbulence="laminar", nproc=2)
-    (sol,) = _run_foam(m, st)
-    assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
-    i = sol.frame_index("last")
-    p = np.asarray(sol.names(i)["p"])
-    assert np.abs(p).max() > 1e-3, "parallel channel produced no pressure drop"
+    """A steady parallel run gives the serial run's fields (same mesh, same SIMPLE iteration count: the partition
+    changes only the linear solver's round-off), so decomposePar, mpirun and reconstructPar are checked against the
+    solution, not against "something non-zero"."""
+    fields = []
+    for nproc in (1, 2):
+        m, _g, st = _channel_model(turbulence="laminar", nproc=nproc)
+        (sol,) = _run_foam(m, st)
+        assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
+        i = sol.frame_index("last")
+        fields.append((np.asarray(sol.names(i)["p"]), np.asarray(sol.names(i)["u"])))
+    (ps, us), (pp, up) = fields
+    assert np.abs(ps).max() > 1e-3, "the serial channel has no pressure drop"
+    assert ps.shape == pp.shape
+    assert np.allclose(pp, ps, rtol=1e-3, atol=1e-6 * np.abs(ps).max()), np.abs(pp - ps).max()
+    assert np.allclose(up, us, rtol=1e-3, atol=1e-6 * np.abs(us).max()), np.abs(up - us).max()
+
+
+def test_mpi_command_construction():
+    from elmerstudio.core.backends.openfoam.runner import mpi_command
+    assert mpi_command("simpleFoam", 1) == "simpleFoam"                     # serial: no mpirun
+    cmd = mpi_command("pimpleFoam", 4)
+    assert cmd.startswith("mpirun ") and cmd.endswith(" -np 4 pimpleFoam -parallel")
+    assert "--oversubscribe" in cmd and "open mpi" in cmd                   # only where mpirun is Open MPI
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="needs a POSIX bash")
+@pytest.mark.parametrize("version_text, flagged", [("mpirun (Open MPI) 4.1.6", True), ("HYDRA build details:", False)])
+def test_mpi_command_adds_oversubscribe_only_for_open_mpi(tmp_path, version_text, flagged):
+    """Run the command line with a stand-in mpirun that prints its arguments."""
+    import subprocess
+    from elmerstudio.core.backends.openfoam.runner import mpi_command
+    fake = tmp_path / "mpirun"
+    fake.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "{version_text}"; else echo "$@"; fi\n')
+    fake.chmod(0o755)
+    out = subprocess.run(["bash", "-c", mpi_command("simpleFoam", 8)], capture_output=True, text=True,
+                         env=dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}"))
+    assert out.stdout.split() == (["--oversubscribe"] if flagged else []) + ["-np", "8", "simpleFoam", "-parallel"]
+
+
+def test_parallel_run_with_more_ranks_than_cores(openfoam):
+    """Open MPI stops with "not enough slots available" when asked for more ranks than the machine has."""
+    nproc = max(os.cpu_count() or 1, 4) + 2
+    m, _g, st = _channel_model(turbulence="laminar", nproc=nproc)
+    # ten SIMPLE iterations are enough to prove the ranks started and were reconstructed (oversubscribed ranks
+    # busy-wait: a converged run takes a quarter of an hour); the study keeps the unconverged result
+    B.ensure_solver_configs(m, st).children[0].props["nl_maxit"] = 10
+    st.props["nonconv"] = "keep"
+    (folder,) = _run_folders(m, st)
+    log = _solver_log(folder)
+    assert "Starting time loop" in log, log[-600:]
+    assert "not enough slots" not in log
+    sol = Solution(folder)
+    assert len(sol.frames) == 1 and np.isfinite(np.asarray(sol.names(0)["p"])).all()
+
 
 
 # --------------------------------------------------------------------- audit regressions (found by running real OpenFOAM v2606)
@@ -265,6 +315,19 @@ def test_k_omega_sst_schemes_have_wall_dist():
     assert "wallDist\n{\n    method          meshWave;" in _schemes(P)
     assert "wallDist" not in _schemes(FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=None))
 
+
+def test_turbulence_convection_schemes_steady_bounded_transient_not():
+    """simpleFoam: bounded Gauss; pimpleFoam: the unbounded limitedLinear that ESI's pimpleFoam RAS tutorials use
+    for k, epsilon and omega ("bounded" removes div(phi) from a steady equation and has no place in a transient one)."""
+    from elmerstudio.core.backends.openfoam.case import _schemes
+    for tm, q in (("k_epsilon", "epsilon"), ("k_omega_sst", "omega")):
+        steady = _schemes(FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=tm))
+        assert f"div(phi,k)      bounded Gauss linearUpwind grad(k);" in steady
+        assert f"div(phi,{q})" in steady and f"bounded Gauss linearUpwind grad({q});" in steady
+        trans = _schemes(FoamPlan("spf", "pimpleFoam", True, {}, sdim=2, turbulence=tm))
+        assert "div(phi,k)      Gauss limitedLinear 1;" in trans, trans
+        assert f"div(phi,{q})" in trans and f"Gauss limitedLinear 1;" in trans
+        assert "bounded" not in trans
 
 def test_k_omega_sst_channel_runs_the_sst_model(openfoam):
     m, _g, st = _channel_model(turbulence="k_omega_sst")
