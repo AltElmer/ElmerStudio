@@ -641,7 +641,17 @@ class Solution:
             return []
         arr = self.arrays(i)
         out = []
+        # Two interfaces can name one Elmer array ("joule heating" is ec.Qrh and mf.Q_loss): where the array has an
+        # alias of a physics this solution solved, the other physics' alias is left out, so an mf solution does not
+        # offer an electric-currents quantity
+        solved = set(self.meta.get("physics") or ())
+        owners = {}
+        for c in self.catalog:
+            if "." in c[0]:
+                owners.setdefault(c[1], set()).add(c[0].split(".", 1)[0])
         for alias, src, comp, label, unit, kind in self.catalog:
+            if solved and "." in alias and alias.split(".", 1)[0] not in solved and owners.get(src, set()) & solved:
+                continue
             if src in arr:
                 a = arr[src]
                 if isinstance(comp, int) and (a.ndim < 2 or comp >= a.shape[1]):

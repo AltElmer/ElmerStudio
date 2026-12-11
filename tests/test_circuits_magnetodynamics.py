@@ -332,7 +332,10 @@ def test_mf_result_variables_resolve(elmer):
     assert np.asarray(sol.evaluate("mf.J", 0), dtype=float).shape[1] == 3
     assert float(np.nanmax(np.abs(np.asarray(sol.evaluate("mf.Az", 0), dtype=float)))) > 0.0
     # Joule heating is computed by the field-calculation solver only when asked for
-    assert "mf.Q_loss" in [a[0] for a in sol.available(0)]
+    avail = [a[0] for a in sol.available(0)]
+    assert "mf.Q_loss" in avail
+    # the same Elmer array is Electric Currents' ec.Qrh; a Magnetic Fields solution does not offer that name
+    assert "ec.Qrh" not in avail
 
 
 def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
@@ -580,17 +583,20 @@ def _series_sif(step_kind, source="cir.vsource", resistors=1, **kw):
 
 
 def test_circuit_matrix_layout_is_elmers_series_loop():
-    """The circuit matrix of source + coil + resistor, entry by entry, as Elmer's own circuits2D_harmonic_resistor
-    case writes it: the source equation in row 0 (v_src = source), KVL in row 1, the KCL rows on the even rows
-    only (the odd rows 3 and 5 belong to the component laws that Elmer writes itself).  The earlier layout put a
-    KCL row on row 3 and a +1 on the source voltage in the KVL, and the solution was zero."""
-    want = {(0, 1): 1, (1, 1): -1, (1, 3): 1, (1, 5): 1, (2, 0): 1, (2, 2): -1, (4, 0): 1, (4, 4): -1}
+    """The circuit matrix of source + coil + resistor, entry by entry: the source equation in row 0
+    (v_src = source), KVL in row 1, the KCL rows on the even rows, the coil's law in row 3 left to Elmer (it writes
+    it into the row of the component's voltage) and the resistor's law v - R i = 0 in row 5.  The earlier layout
+    put a KCL row on row 3 and a +1 on the source voltage in the KVL, and the solution was zero; a Resistor
+    Component in place of row 5 is ignored by Elmer 9.0's harmonic circuit solver."""
+    want = {(0, 1): 1, (1, 1): -1, (1, 3): 1, (1, 5): 1, (2, 0): 1, (2, 2): -1, (4, 0): 1, (4, 4): -1,
+            (5, 5): 1, (5, 4): -10}
     for kind in ("stationary", "study.freq", "time"):
         text = _series_sif(kind, V0="1[V]")
         assert _layout(text) == want, kind
         assert "$ C.1.variables = 6" in text and "$ C.1.perm = zeros(6)" in text
         assert '$ C.1.source.1 = "vsource1"' in text
-        assert '$ C.1.name.2 = "v_vsource1"' in text and '$ C.1.name.6 = "v_component(2)"' in text
+        assert '$ C.1.name.2 = "v_vsource1"' in text and '$ C.1.name.6 = "v_resistor1"' in text
+        assert 'Component Type = String "Resistor"' not in text
     # a current source fixes the current variable instead of the voltage
     text = _series_sif("stationary", source="cir.isource", I0="2[A]")
     assert _layout(text)[(0, 0)] == 1 and (0, 1) not in _layout(text)
@@ -645,9 +651,11 @@ def _series_sif_no_source():
 def test_two_equal_resistors_are_two_components():
     """Regression: resistors were de-duplicated by value, so two 10 ohm resistors in series became one."""
     text = _series_sif("stationary", resistors=2, V0="1[V]")
-    assert text.count('Component Type = String "Resistor"') == 2
+    assert '$ C.1.name.6 = "v_resistor1"' in text and '$ C.1.name.8 = "v_resistor2"' in text
     assert "$ C.1.variables = 8" in text and (3, 0) not in _layout(text)
-    assert _layout(text)[(1, 7)] == 1 and _layout(text)[(6, 6)] == -1
+    lay = _layout(text)
+    assert lay[(1, 7)] == 1 and lay[(6, 6)] == -1
+    assert lay[(5, 5)] == lay[(7, 7)] == 1 and lay[(5, 4)] == lay[(7, 6)] == -10
 
 
 def test_unsupported_coil_types_are_refused():
@@ -686,10 +694,10 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     tab = _circuit_table(tmp)
     assert I == pytest.approx(V / (R_ext + 0.416805601), rel=1e-6)
     assert _cir_last(tab, "i_component(1)") == pytest.approx(I, rel=1e-4)
-    assert _cir_last(tab, "i_component(2)") == pytest.approx(I, rel=1e-4)
+    assert _cir_last(tab, "i_resistor1") == pytest.approx(I, rel=1e-4)
     assert _cir_last(tab, "i_vsource1") == pytest.approx(I, rel=1e-4)
     assert _cir_last(tab, "v_vsource1") == pytest.approx(V, rel=1e-9)
-    assert _cir_last(tab, "v_component(2)") == pytest.approx(I * R_ext, rel=1e-4)
+    assert _cir_last(tab, "v_resistor1") == pytest.approx(I * R_ext, rel=1e-4)
     assert _cir_last(tab, "v_component(1)") == pytest.approx(I * R_coil, rel=1e-4)
     # the circuit current reaches the field: the Joule loss is I^2 R_coil, and the magnetic energy the solve reports
     # is 1/2 L I^2 with L from the separate, circuit-free field solve
@@ -708,7 +716,7 @@ def test_massive_coil_dc_current_is_v_sigma_a(elmer):
     tab = _circuit_table(tmp)
     I = 1.0 / (R_ext + R_coil)
     assert _cir_last(tab, "i_component(1)") == pytest.approx(I, rel=1e-4)
-    assert _cir_last(tab, "v_component(2)") == pytest.approx(I * R_ext, rel=1e-4)
+    assert _cir_last(tab, "v_resistor1") == pytest.approx(I * R_ext, rel=1e-4)
 
 
 def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy(elmer):
@@ -729,8 +737,8 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
     assert Zc.imag == pytest.approx(Z.imag, rel=1e-2)
     assert abs(I) == pytest.approx(V / abs(Z), rel=1e-3)
     # KVL: the source voltage is the sum of the component voltages, complex
-    vsum = complex(_cir_last(tab, "v_component(1) re") + _cir_last(tab, "v_component(2) re"),
-                   _cir_last(tab, "v_component(1) im") + _cir_last(tab, "v_component(2) im"))
+    vsum = complex(_cir_last(tab, "v_component(1) re") + _cir_last(tab, "v_resistor1 re"),
+                   _cir_last(tab, "v_component(1) im") + _cir_last(tab, "v_resistor1 im"))
     assert vsum == pytest.approx(complex(V, 0), rel=1e-6)
     # the field energy the solve reports for the current amplitude |I| is 1/2 L |I|^2
     assert _stored_magnetic_energy(tab) == pytest.approx(0.5 * L * abs(I)**2, rel=1e-2)
