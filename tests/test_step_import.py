@@ -94,9 +94,10 @@ def test_solid_with_cavities_keeps_its_domain(cad):
     # the sewing repair lost the solid, the repair without sewing left a sphere that cannot be meshed (the solve
     # below is what found that): the file is taken as it is, and the messages say why
     assert len(geo.messages) == 3, geo.messages
-    assert "became 6 of dimension 2" in geo.messages[0] and "discarded" in geo.messages[0]
-    assert "cannot be meshed" in geo.messages[1] and "discarded" in geo.messages[1]
+    assert "became 6 of dimension 2" in geo.messages[0] and "was not applied" in geo.messages[0]
+    assert "cannot be meshed" in geo.messages[1] and "the file is used as read" in geo.messages[1]
     assert "imported without repair" in geo.messages[2]
+    assert not any("damaged" in m or "discarded" in m for m in geo.messages)       # nothing was damaged: the repair was skipped
 
 
 def test_cavities_without_repair(cad):
@@ -205,6 +206,54 @@ def test_repair_that_changes_the_volume_is_refused(cad, monkeypatch):
     geo = build_geometry(_model(cad("cube")), display=False)
     assert _volumes(geo) == pytest.approx([1e-6], rel=1e-9)
     assert any("without repair" in s for s in geo.messages), geo.messages
+
+
+def test_surface_file_failures_are_reported(cad, monkeypatch):
+    """When OpenCASCADE raises while the solids of a surface file are being made, the message says what it raised."""
+    import gmsh
+
+    real = gmsh.model.occ.fragment
+
+    def boom(objects, tools, *a, **k):
+        if tools:                       # the faces of the file cut a box; the final union has no tools
+            raise RuntimeError("fragment failed")
+        return real(objects, tools, *a, **k)
+
+    def bang(*a, **k):
+        raise RuntimeError("loop failed")
+    monkeypatch.setattr(gmsh.model.occ, "fragment", boom)
+    monkeypatch.setattr(gmsh.model.occ, "addSurfaceLoop", bang)
+    geo = build_geometry(_model(cad("cube", "iges")), display=False)
+    assert geo.count("domain") == 0
+    assert "cells: fragment failed" in geo.messages[-1] and "shell: loop failed" in geo.messages[-1], geo.messages
+
+
+def test_the_meshability_check_keeps_what_was_hidden(cad, monkeypatch):
+    """The check that tries a repair shows only the import; afterwards the entities that were hidden still are."""
+    import gmsh
+    original = GeometryBuilder._import
+    seen = {}
+
+    def hide_then_import(self, occ, f, path):
+        occ.synchronize()
+        earlier = gmsh.model.getEntities()
+        gmsh.model.setVisibility(earlier, 0)
+        result = original(self, occ, f, path)
+        seen["visible"] = [e for e in earlier if gmsh.model.getVisibility(*e)]
+        seen["n"] = len(earlier)
+        return result
+    monkeypatch.setattr(GeometryBuilder, "_import", hide_then_import)
+
+    def repair_by_copy(ents, **k):      # a repair that gives new tags and leaves the other entities alone
+        copy = gmsh.model.occ.copy(ents)
+        gmsh.model.occ.remove(ents, recursive=True)
+        return copy
+    monkeypatch.setattr(gmsh.model.occ, "healShapes", repair_by_copy)
+
+    def block(m, g):
+        m.create("geom.block", g, index=0, tag="blk", w="0.1", d="0.02", h="0.01")
+    build_geometry(_model(cad("cube"), before=block), display=False)     # the repair changes the tags: it is tried and meshed
+    assert seen["n"] > 0 and seen["visible"] == []
 
 
 def test_missing_and_empty_files(tmp_path):
