@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ... import units
-from ...builder import physics_nodes, study_steps
+from ...builder import explicit_step_refusal, physics_nodes, study_steps
 from ...model import Model, Node, is_axisymmetric
 from ...physics import COUPLINGS, FEATURES, physics_def
 
@@ -83,6 +83,9 @@ def _check(model: Model, study: Node):
     comps = model.components()
     if not comps:
         _fail("The model has no component.")
+    why = explicit_step_refusal(study, "NASTRAN-95")
+    if why:
+        raise NastranRefusal(why)
     steps = study_steps(study)
     if not steps:
         _fail(f"{study.label} has no study steps.")

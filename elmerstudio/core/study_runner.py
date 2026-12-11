@@ -17,7 +17,7 @@ import numpy as np
 
 from . import units
 from .backends import study_backend
-from .builder import step_components, study_steps, study_sweep
+from .builder import explicit_step_refusal, step_components, study_steps, study_sweep
 from .elmer import (ElmerInstall, RunState, parallel_problem, partition_command, result_files, solver_command,
                     write_case)
 from .meshing import build_mesh
@@ -353,6 +353,12 @@ class StudyRunner:
         if study_backend(self.study) == "nastran":
             from .backends.nastran.runner import NastranStudy
             return NastranStudy(self).run()
+        if study_backend(self.study) == "opencourant":
+            from .backends.opencourant import OpCourantStudy
+            return OpCourantStudy(self).run()
+        why = explicit_step_refusal(self.study, "Elmer")
+        if why:
+            raise RuntimeError(why)
         if self.inst is None:
             raise RuntimeError("Elmer was not found. Set the Elmer installation folder in Preferences.")
         steps = study_steps(self.study)

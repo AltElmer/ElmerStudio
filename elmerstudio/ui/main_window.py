@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from .. import APP_NAME, DOCS_URL, FILE_EXT, __version__
 from ..core import builder as B
+from ..core.nodes import STEP_KINDS
 from ..core import project, recovery, units
 from ..core.helpmap import help_url
 from ..core.elmer import elmer_version, find_elmer, write_case
@@ -856,6 +857,17 @@ class MainWindow(QMainWindow):
             why = "NASTRAN-95 was not found: set NASTRAN_ROOT or configure its folder in Preferences"
         return why
 
+    def opencourant_unavailable(self, study: Node) -> str | None:
+        """Why *study* cannot be computed with OpenCourant, from what is known without building the geometry."""
+        from ..core.backends.opencourant import check_model, find_opencourant
+        if self.model.component is None:
+            return None
+        why = check_model(self.model, study)
+        if why is None and find_opencourant() is None:
+            why = ("OpenCourant was not found: set OPENCOURANT_PATH to the folder of a release (the one that holds "
+                   "exec/starter_*)")
+        return why
+
     @staticmethod
     def _set_avail(a: QAction, reason: str | None):
         """Enable *a*, or disable it and say why in its tooltip and status tip."""
@@ -936,6 +948,10 @@ class MainWindow(QMainWindow):
             why = self.nastran_unavailable(node)
             if why:
                 out.append(("error", f"NASTRAN-95 backend: {why}"))
+        if k == "study" and study_backend(node) == "opencourant":
+            why = self.opencourant_unavailable(node)
+            if why:
+                out.append(("error", f"OpenCourant backend: {why}"))
         if k == "study" and self.model.component is not None:
             text, state, tip = self._solution_state(node)
             if state == "stale":
@@ -1039,6 +1055,8 @@ class MainWindow(QMainWindow):
             noelmer = self.foam_unavailable(st)
         elif st is not None and study_backend(st) == "nastran":
             noelmer = self.nastran_unavailable(st)
+        elif st is not None and study_backend(st) == "opencourant":
+            noelmer = self.opencourant_unavailable(st)
         for name in ("compute", "compute2"):
             sa(a[name], nostudy or noelmer)
         foam_st = st is not None and study_backend(st) == "openfoam"
@@ -1790,8 +1808,8 @@ class MainWindow(QMainWindow):
                             "x1": f"{b[3]:.6g}", "y1": f"{(b[1] + b[4]) / 2:.6g}", "z1": f"{(b[2] + b[5]) / 2:.6g}"})
         if kind.startswith("study.") and "physics" in n.props:
             n.props["physics"] = {ph.tag: True for ph in B.all_physics(self.model)}
-        if kind in ("study.stationary", "study.time", "study.eigen", "study.freq"):
-            steps = [c for c in parent.children if c.kind.startswith("study.") and c.kind not in ("study.sweep", "study.solvers")]
+        if kind in STEP_KINDS:
+            steps = [c for c in parent.children if c.kind in STEP_KINDS]
             n.label = f"Step {len(steps)}: {nt.title}"
         self._mark(n)
         self.tree.refresh(select=n if select else None)
@@ -2922,6 +2940,12 @@ class MainWindow(QMainWindow):
             if why:
                 self.messages.add(f"{study.label}: NASTRAN-95 backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with NASTRAN-95:\n\n{why}")
+                return
+        elif study_backend(study) == "opencourant":
+            why = self.opencourant_unavailable(study)
+            if why:
+                self.messages.add(f"{study.label}: OpenCourant backend: {why}", "error")
+                QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenCourant:\n\n{why}")
                 return
         elif self.inst is None:
             QMessageBox.warning(self, APP_NAME, "Elmer was not found. Set its installation folder in File > Preferences.")

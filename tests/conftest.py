@@ -45,11 +45,17 @@ def _find_nastran():
     return find_nastran()
 
 
+def _find_opencourant():
+    from elmerstudio.core.backends.opencourant import find_opencourant
+    return find_opencourant()
+
+
 # solver -> (how to find its installation, what to say when it is not there)
 SOLVERS = {
     "elmer": (_find_elmer, "Elmer (ElmerSolver) not installed"),
     "openfoam": (_find_openfoam, "OpenFOAM not installed (set OPENFOAM_ROOT)"),
     "nastran": (_find_nastran, "NASTRAN-95 not installed (set NASTRAN_HOME or place nastran on PATH)"),
+    "opencourant": (_find_opencourant, "OpenCourant not installed (set OPENCOURANT_PATH to a release folder)"),
 }
 
 
@@ -97,3 +103,8 @@ def elmer():
 @pytest.fixture(scope="session")
 def nastran():
     return _solver("nastran")
+
+
+@pytest.fixture(scope="session")
+def opencourant():
+    return _solver("opencourant")

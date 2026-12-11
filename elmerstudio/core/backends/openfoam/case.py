@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ... import units
-from ...builder import physics_nodes, step_components, study_steps
+from ...builder import explicit_step_refusal, physics_nodes, step_components, study_steps
 from ...model import Model, Node, is_axisymmetric
 from ...physics import COUPLINGS, FEATURES, physics_def
 from ...sif import SifContext, SifError, _entities, _features, parse_list, time_groups
@@ -59,6 +59,9 @@ def _check(model: Model, study: Node):
     comps = model.components()
     if not comps:
         _fail("The model has no component.")
+    why = explicit_step_refusal(study, "OpenFOAM")
+    if why:
+        raise FoamRefusal(why)
     for step in study_steps(study):
         if step.kind in STEP_WHY:
             _fail(f"{step.label} is {STEP_WHY[step.kind]}.")
