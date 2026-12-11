@@ -44,7 +44,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest setuptools   # setuptools: tests/test_packaging.py builds a wheel
 
       - name: Engine and solver tests (Linux, with Elmer)
         if: runner.os == 'Linux'
