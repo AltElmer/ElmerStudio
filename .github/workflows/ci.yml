@@ -33,11 +33,11 @@ jobs:
                                     # is written for WSL); all three seen in this job's -rs list
           - os: windows-latest      # no solver and no OpenGL driver here: every solver test skips by design
             backend: engine
-            skip_budget: "191"      # = what the -rs list of the CI run shows: Elmer/ElmerGrid tests, 29 OpenFOAM, 11 NASTRAN-95,
-                                    # the GUI tests that need a rendered window, the MPI test, the snapshot test (no OpenGL)
+            skip_budget: "198"      # = what the -rs list of the CI run shows: Elmer/ElmerGrid tests, 29 OpenFOAM, 11 NASTRAN-95,
+                                    # the GUI tests that need a rendered window, the MPI test, the snapshot test (no OpenGL); 7 of the Elmer ones are the solves of test_eigen_small_mesh (3), test_selftest_exit (2) and the changed-original test of test_unconverged_display (2)
           - os: macos-latest
             backend: engine
-            skip_budget: "197"      # the Windows list minus the snapshot test (that runs on macOS) plus the 7 reference-corpus contract
+            skip_budget: "204"      # the Windows list minus the snapshot test (that runs on macOS) plus the 7 reference-corpus contract
                                     # tests, which skip here because VTK cannot render on the macOS runner (the tool is killed)
     env:
       PYTHONUNBUFFERED: "1"
