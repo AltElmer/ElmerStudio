@@ -166,10 +166,17 @@ def _example_cases():
                            feats, None)
 
 
+# An interface that does not make a complete model alone (a circuit needs a coil to drive) is listed here:
+# {interface id: (ids of the interfaces to add before it, fn(model, interface node, geometry, feature kinds) that adds
+# the rest)}.  Empty for the interfaces that stand alone.
+COMPANIONS: dict = {}
+
+
 def _model(pid, sdim, study, kinds=()):
     """A one-interface model of the unit square or cube, with the given [(feature kind, props)] on all domains or
     boundaries."""
-    m = B.new_model(sdim, [pid], study)
+    companions, complete = COMPANIONS.get(pid, ((), None))
+    m = B.new_model(sdim, [*companions, pid], study)
     g = m.component.child("geometry")
     if sdim == "3D":
         m.create("geom.block", g, index=0, w="1", d="1", h="1")
@@ -184,6 +191,8 @@ def _model(pid, sdim, study, kinds=()):
             es = B.add_feature(m, cd, "cd.es", geo.numbers["boundary"][:1])
             props = {**props, "es": es.tag}
         B.add_feature(m, ph, kind, geo.numbers[FEATURES[kind].level], **props)
+    if complete:
+        complete(m, ph, geo, [k for k, _ in kinds])
     return m, ph, geo
 
 
