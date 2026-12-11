@@ -376,7 +376,23 @@ def _solid_solvers(ph, ctx):
          "Variable": f"-dofs {ctx.sdim} Displacement", "Calculate Stresses": True, "Displace Mesh": False}
     if ctx.sdim == 2 and not ctx.axi and ph.get("plane", "strain") == "stress":
         ctx.equation_extra["Plane Stress"] = True
-    s.update(ctx.solver_settings(ph, nonlin(maxit=1)))
+    if ph.get("nlgeom", False):
+        if ctx.step.kind == "study.stationary":
+            # finite deformation: Elmer's ElasticSolve with Large Deflection (Green-Lagrange strain, Saint
+            # Venant-Kirchhoff material), Newton iterations on the consistent tangent.  Only pressure loads
+            # follow the deforming surface (Elmer's Normal Force); force loads keep their direction. Ramp the loads
+            # with a Parametric Sweep (continuation).
+            s["Procedure"] = ("ElasticSolve", "ElasticSolver")
+            s["Large Deflection"] = True
+            s.update(ctx.solver_settings(ph, nonlin(maxit=30, tol=1e-9, newton_after=0)))
+        else:
+            msg = (f"{ph.label}: geometric nonlinearity applies to Stationary steps only; "
+                   f"this {ctx.step.type.title} step is solved with small strains")
+            if msg not in ctx.warnings:
+                ctx.warnings.append(msg)
+            s.update(ctx.solver_settings(ph, nonlin(maxit=1)))
+    else:
+        s.update(ctx.solver_settings(ph, nonlin(maxit=1)))
     if ctx.step.kind == "study.time":
         # second order in time: Elmer's Bossak scheme (its default for such systems, alpha = -0.05)
         s["Timestepping Method"] = "Bossak"
@@ -421,7 +437,11 @@ define_physics(PhysicsDef(
     equation=r"$-\nabla\cdot\mathbf{S} = \mathbf{F}_V,\quad \mathbf{S}=\mathbf{C}:\boldsymbol{\epsilon}(\mathbf{u})$"),
     extra_props=[Prop("plane", "2D approximation:", "choice", "strain",
                       choices=[("strain", "Plane strain"), ("stress", "Plane stress")], section="2D Approximation",
-                      visible=lambda p: p.get("__sdim", 3) == 2 and not p.get("__axi", False))])
+                      visible=lambda p: p.get("__sdim", 3) == 2 and not p.get("__axi", False)),
+                 Prop("nlgeom", "Include geometric nonlinearity", "bool", False, section="Geometric Nonlinearity",
+                      tip="Finite deformation (Green-Lagrange strain, Saint Venant-Kirchhoff material) in Stationary "
+                          "steps, solved by Newton iteration. Pressure loads follow the deformed surface. Ramp the "
+                          "loads with a parameter and a Parametric Sweep for large deformations")])
 
 
 # =========================================================================== Plate (Reissner-Mindlin, Elmer Smitc)

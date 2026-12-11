@@ -114,7 +114,7 @@ def value(node, sol, fi: int, model, geo=None) -> float:
 
 def lead(sol) -> str:
     return {"study.time": f"Time ({sol.meta.get('tunit', 's')})", "study.freq": "freq (Hz)",
-            "study.eigen": "eigfreq (Hz)"}.get(sol.kind, "Solution")
+            "study.eigen": "load factor" if sol.meta.get("analysis") == "buckling" else "eigfreq (Hz)"}.get(sol.kind, "Solution")
 
 
 def table(model, solutions, frames=None) -> tuple[list[str], list[list]]:

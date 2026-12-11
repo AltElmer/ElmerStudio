@@ -420,7 +420,11 @@ class Solution:
         out = []
         if self.kind == "study.eigen":
             eig = self.meta.get("eigen", [])
+            buckling = self.meta.get("analysis") == "buckling"
             for i, lam in enumerate(eig, 1):
+                if buckling:        # the eigenvalue is the load factor itself (it can be negative: loads reversed)
+                    out.append(Frame(files[-1] if files else "", f"load factor={lam:.6g}", float(lam), mode=i))
+                    continue
                 f = math.sqrt(abs(lam)) / (2 * math.pi)
                 out.append(Frame(files[-1] if files else "", f"eigfreq={f:.6g} Hz", f, mode=i))
             if not eig and files:

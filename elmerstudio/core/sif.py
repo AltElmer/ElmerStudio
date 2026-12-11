@@ -536,6 +536,26 @@ def _cartesian_roller(ctx: SifContext, b: int, kws: dict) -> dict:
     return out
 
 
+def _bc_kind(key: str) -> str | None:
+    if key.startswith(("Displacement", "Normal-Tangential Displacement")):
+        return "constraint"
+    if key.startswith(("Force", "Normal Force", "Spring")):
+        return "load"
+    return None
+
+
+def _stack_solid_bc(old: dict, new: dict) -> dict:
+    """A later Solid Mechanics boundary feature replaces the earlier one, except that a constraint (displacement,
+    roller) and a load (force, pressure, spring) on one boundary act together, as in COMSOL: a later load replaces
+    the earlier loads and keeps the constraints, and the other way round."""
+    kinds = {_bc_kind(k) for k in new}
+    if len(kinds) != 1 or None in kinds:
+        return dict(new)
+    kind = kinds.pop()
+    keep = {k: v for k, v in old.items() if _bc_kind(k) not in (None, kind)}
+    return {**keep, **new}
+
+
 def _entities(ctx: SifContext, node: Node, level: str, within=None) -> list[int]:
     avail = ctx.geo.numbers[level]
     if node.selection is None:
@@ -600,6 +620,33 @@ def _check_solvers(solvers, phys_domains):
                                   "each species' keywords apart)" if tds else
                                   "; solve them on different domains or in separate study steps") + ".")
         by_proc.setdefault(proc, []).append(s.physics)
+
+
+PRESTRESS_LOADS = ("solid.bload", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.prestress")
+
+
+def _prestress_keywords(s, analysis: str, ctx):
+    """Solid Mechanics, prestressed eigenfrequency or linear buckling.  Elmer's StressSolve does two passes: a static
+    solve with the loads of the model, then an eigenvalue solve in which the geometric stiffness of the stress found
+    by the first pass is added to the stiffness (Geometric Stiffness: frequencies of the stressed structure) or
+    stands in place of the mass (Stability Analysis: eigenvalues are the load factors that buckle it)."""
+    if ctx.axi:
+        # StressSolve stops with "Only cartesian coordinate system is allowed" for either option
+        raise SifError(f"{s.physics.label}: prestressed eigenfrequencies and linear buckling are not available for an "
+                       "axisymmetric model (Elmer's geometric stiffness works in Cartesian coordinates only); use a "
+                       "2D or 3D component, or the plain Eigenfrequency analysis")
+    kw = s.keywords
+    kw["Geometric Stiffness" if analysis == "prestress" else "Stability Analysis"] = True
+    kw["Eigen System Select"] = "Smallest Magnitude"
+    def drives_stress(f):
+        if f.kind != "solid.disp":      # a prescribed displacement stresses the structure only when it is not zero
+            return f.kind in PRESTRESS_LOADS
+        return any(f.get(f"on{c}", False) and str(f.get(f"u{c}", "0")).strip() not in ("", "0", "0.0") for c in "xyz")
+
+    loaded = [f for f in s.physics.children if f.enabled and drives_stress(f)]
+    if not loaded:
+        ctx.warnings.append(f"{s.physics.label}: no load or prescribed displacement, so the static pass leaves no stress "
+                            "and the geometric stiffness is zero (the result equals the plain eigenfrequencies)")
 
 
 def _parallel_solvers(solvers, ctx, nproc):
@@ -700,7 +747,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 kws.update(fn(f, ctx, None))
             # default features (insulation, wall, ...) act on the exterior boundaries only, as in COMSOL
             for b in _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb):
-                per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
+                if b in per and physics_def(ph.kind).id == "solid":
+                    per[b] = _stack_solid_bc(per[b], kws)       # a constraint and a load act together
+                else:
+                    per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
         for b, kws in per.items():
             if b in bc:
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:
@@ -786,6 +836,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             var_domains[nm] = sorted(int(d) for d in phys_domains[s.physics.tag])
     meta["var_domains"] = var_domains
     meta["pairs"] = meta_pairs
+    analysis = str(step.get("analysis", "modal") or "modal") if eigen else "modal"
+    meta["analysis"] = analysis
     if eigen:
         neig = int(step.get("neig", 6))
         meta["neig"] = neig
@@ -796,7 +848,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 s.keywords["Eigen System Values"] = neig
                 s.keywords["Eigen System Select"] = "Smallest Magnitude"
                 s.keywords["Eigen System Convergence Tolerance"] = 1e-9
-                shift = float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
+                # the shift is a frequency (Hz); a buckling analysis has load factors, for which it means nothing
+                shift = 0.0 if analysis == "buckling" else float(np.real(units.evaluate(step.get("shift", "0") or "0", ctx.params)))
                 if shift:
                     s.keywords["Eigen System Shift"] = float((2 * math.pi * shift) ** 2)
                 s.keywords["Linear System Solver"] = "Direct"
@@ -805,6 +858,11 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                     del s.keywords[k]
                 if pid == "solid":
                     s.keywords["Calculate Stresses"] = False
+                    if analysis != "modal":
+                        _prestress_keywords(s, analysis, ctx)
+                elif analysis != "modal":
+                    raise SifError(f"{s.physics.label}: prestressed and buckling analyses are available for Solid "
+                                   "Mechanics only")
     if nproc > 1:
         _parallel_solvers(solvers, ctx, nproc)
 
