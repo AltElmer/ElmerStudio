@@ -878,6 +878,8 @@ class GeometryBuilder:
             saved = {k: gmsh.option.getNumber(k) for k in keys}
             occ.synchronize()
             everything = gmsh.model.getEntities()
+            shown = [e for e in everything if gmsh.model.getVisibility(*e)]     # restored as they were, not all to 1
+            hidden = [e for e in everything if e not in shown]
             try:
                 for k, v in zip(keys, (0.0, 1e22, 0, 1, 1)):
                     gmsh.option.setNumber(k, v)
@@ -889,7 +891,8 @@ class GeometryBuilder:
                 return False
             finally:
                 gmsh.model.mesh.clear()
-                gmsh.model.setVisibility(everything, 1)
+                gmsh.model.setVisibility(shown, 1)
+                gmsh.model.setVisibility(hidden, 0)
                 for k, v in saved.items():
                     gmsh.option.setNumber(k, v)
 
@@ -914,9 +917,10 @@ class GeometryBuilder:
                     dim, ents, kept = hdim, only(healed), options
                     break
                 else:
-                    why = "its surfaces cannot be meshed"
+                    why = "the repaired surfaces cannot be meshed"
             dim, ents, measure = load()
-            self.messages.append(f"{f.label}: the {name} damaged the imported geometry ({why}); it was discarded")
+            self.messages.append(f"{f.label}: the {name} was not applied ({why}); " +
+                                 ("trying a repair without sewing" if not options else "the file is used as read"))
         else:
             self.messages.append(f"{f.label}: imported without repair")
         if not (self.sdim == 3 and dim == 2):
@@ -971,14 +975,11 @@ class GeometryBuilder:
                 front = [s for pair in between.values() if set(pair) & set(front) for s in pair if s not in reached]
                 reached.update(front)
             total = sum(occ.getMass(d, t) for d, t in sides)
-            if len(reached) != len(sides):
-                return []
-            if occ.getMass(*solid) <= 0:
-                return []
-            if abs(total - area) > self.HEAL_RTOL * area:
+            if len(reached) != len(sides) or occ.getMass(*solid) <= 0 or abs(total - area) > self.HEAL_RTOL * area:
                 return []
             return [solid]
 
+        errors = []
         for make in (cells, shell):
             try:
                 solids = make(ents)
@@ -986,11 +987,11 @@ class GeometryBuilder:
                     self.messages.append(f"{f.label}: the file holds surfaces only; the {len(solids)} region(s) they "
                                          "enclose became solids")
                     return solids
-            except Exception:
-                pass
+            except Exception as e:      # OpenCASCADE gave up on this way of making solids: try the next, say so at the end
+                errors.append(f"{make.__name__}: {e}")
             ents = faces()
         self.messages.append(f"{f.label}: the file holds {len(ents)} surface(s) that enclose no volume: "
-                             "there is no solid, so no domain")
+                             "there is no solid, so no domain" + (f" ({'; '.join(errors)})" if errors else ""))
         return ents
 
     def _box_entities(self, res: GeometryResult, f: Node) -> list[int]:
