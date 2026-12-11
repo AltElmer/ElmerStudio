@@ -11,6 +11,7 @@
 ** xref:studies.adoc[Studies and solving]
 ** xref:gossamer-structures.adoc[Prestress, buckling and large deformation]
 ** xref:results.adoc[Results]
+** xref:magnetic-energy.adoc[Magnetic energy and inductance]
 ** xref:elmer.adoc[Elmer under the hood]
 ** xref:openfoam.adoc[OpenFOAM backend]
 ** xref:nastran.adoc[NASTRAN-95 backend]

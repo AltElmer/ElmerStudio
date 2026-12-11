@@ -1,0 +1,42 @@
+= Magnetic energy and inductance
+:description: The stored magnetic energy of a Magnetic Fields model, three ways that agree, and the inductance from it (L = 2W/I²).
+:page-math: true
+
+A Magnetic Fields model stores the energy latexmath:[W = \int \tfrac12 \mathbf B \cdot \mathbf H \, dV] in a linear material. Elmer Studio gives it in two ways that should agree, and the inductance follows from it. This page uses the *Coil with iron core* example of the Application Library (2D axisymmetric, coil current density J~0~ = 2 A/mm² over a 10 mm × 40 mm cross section, an iron core with μ~r~ = 4000).
+
+== Elmer's field energy: `mf.W_mag`
+
+Elmer's field solver (MagnetoDynamicsCalcFields) integrates the energy itself and writes it to the study's scalars file. Studio reads it as the global result `mf.W_mag`. After a solve, *Results > Derived Values* holds a *Global Evaluation* named *Magnetic Energy (mf)* that shows it. In a 2D axisymmetric model it is the energy of the revolved body, in J. In a planar 2D model it is the energy per metre of depth, in J/m.
+
+For the example: W = 0.02300 J.
+
+== The energy density: `mf.Wm`
+
+`mf.Wm` is the density ½ **B**·**H**, in J/m³, computed from each body's own fields. B and H are discontinuous at a material interface: H jumps by the factor μ~r~ at the surface of the iron. A nodal field averaged across that surface would put too much energy into both materials, so `mf.Wm` comes from Elmer's elemental fields, written per body.
+
+To integrate it, add a *Surface Integration* (2D models integrate over domains with this node) under *Derived Values*, select all domains and enter `mf.Wm`. In a 2D axisymmetric model keep _Compute integral in revolved geometry_ on, the default.
+
+For the example: ∫ `mf.Wm` dV = 0.02336 J, 1.6 % above Elmer's value. Most of it is in the air: 0.0207 J in the air, 0.0026 J in the coil and 4.5 × 10^-5^ J in the iron, whose high permeability keeps H small. Integrating each domain on its own gives these shares.
+
+The coil's own field work, ½ ∫ A~φ~ J dV over the coil (`0.5*mf.Az*J0`), is a third check: 0.0228 J for the example. The test suite checks the three against each other on this coil and on a planar C-core (`tests/test_magnetic_energy.py`).
+
+An integral of the expression `0.5*mf.normB*mf.normH` over domains gives the same 0.02336 J: domain integrals evaluate B and H on each body separately. Plots use one value per node: at a node on the iron surface `mf.normB` and `mf.normH` are averages of the two sides, and `mf.Wm` takes the larger side.
+
+== Inductance
+
+With the energy W of a coil that carries a current I,
+
+[latexmath]
+++++
+L = \frac{2W}{I^2}.
+++++
+
+The example drives the coil with a current density, so I is its total current: J~0~ times the cross section, 2 × 10^6^ A/m² × 4 × 10^-4^ m² = 800 A. That is the current of a single turn carrying the whole coil current, and L = 2 × 0.02300 / 800² = 7.19 × 10^-8^ H. A winding of N turns that carries the same ampere-turns with a current I/N has N² times that: 0.72 mH for N = 100.
+
+The relation holds for linear materials (a constant relative permeability).
+
+A coil fed from a circuit (*Coil excitation* in Magnetic Fields, with a number of turns, in series with an *Electrical Circuit* source) gives the impedance directly: in a Frequency Domain study Z = V/I = R + jωL. The circuit's currents and voltages are written to `circuit.dat` in the study folder; they are not Studio result variables yet (see xref:ROOT:known-limitations.adoc[Known limitations]).
+
+== Force
+
+The magnetic force on a body (Maxwell stress or virtual work) is not available as a result yet.
