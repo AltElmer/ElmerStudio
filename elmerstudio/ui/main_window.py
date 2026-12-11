@@ -3029,12 +3029,23 @@ class MainWindow(QMainWindow):
                 cols, rows = evaluate_derived(Node("eval.global"), self.model, sol, [], None)
                 self.table.show_table(f"{study.label}: Eigenfrequencies", cols, rows)
                 self.dock_table.raise_()
+            self.show_capacitance_matrix(sol, study.label)
             self.update_probes(study)
             if self.central.indexOf(self.conv) >= 0:
                 self.conv.redraw()
             self.central.setCurrentIndex(0)
 
         self._start_job(work, f"Computing {study.label}", done, on_event, node=study)
+
+    def show_capacitance_matrix(self, sol, label: str = "") -> bool:
+        """Show the capacitance matrix of a solution with Capacitance Body terminals in the Table window (as the
+        eigenfrequencies are after a Compute).  False, and the table untouched, when the run wrote none."""
+        t = sol.capacitance_table() if sol is not None else None
+        if t is None:
+            return False
+        self.table.show_table(f"{label + ': ' if label else ''}Capacitance Matrix", *t)
+        self.dock_table.raise_()
+        return True
 
     def _flush_log(self):
         self.logpane.flush()

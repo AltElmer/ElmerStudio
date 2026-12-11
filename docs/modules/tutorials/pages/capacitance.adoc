@@ -1,0 +1,178 @@
+= Capacitance of Two Balls
+:description: Compute the capacitance matrix of two conducting balls in free space with Capacitance Body terminals and an Electric Infinity condition, and compare it with the exact bispherical series.
+:page-math: true
+:page-pagination:
+
+Two conducting balls of radius 0.5 m hang in free space, their centres 2 m apart.
+You import the geometry from a STEP file, mark each ball as a terminal, let the field extend to infinity with an *Electric Infinity* condition, and read the 2 × 2 capacitance matrix from the Table window.
+The matrix is then compared with the exact solution for two spheres, a series in bispherical coordinates.
+
+.What you will learn
+* Import a solid with cavities from a STEP file.
+* Mark conductors as terminals with *Capacitance Body (terminal)* and number them.
+* Stand in for free space with an *Electric Infinity* boundary on an outer sphere.
+* Set the *Permittivity of Vacuum* to 1 under *Physical Constants*, to get capacitances divided by ε~0~.
+* Read the capacitance matrix and check it against a closed-form solution.
+
+.Model at a glance
+[cols="1,2"]
+|===
+|Space dimension |3D
+|Physics |Electrostatics (es)
+|Study |Stationary
+|Geometry |Imported from `+capacitance_two_balls.step+`: air between an outer sphere of radius 5 m and two balls of radius 0.5 m at x = ±1 m
+|Mesh |Free tetrahedral, maximum element size 0.25 m
+|Result |Capacitance matrix C~11~, C~12~, C~21~, C~22~ (normalised by ε~0~)
+|===
+
+TIP: The model is also in the Application Library as *Capacitance matrix - two conductors with Electric Infinity BC*; see xref:application-library.adoc[]. It follows the capacitance example of the Elmer tutorials (Tutorial 12). This page builds it from the start.
+
+== Start a new model
+
+. Click menu:File[New] (kbd:[Ctrl+N]) and choose *Model Wizard*.
+. On *Select Space Dimension*, choose *3D*.
+. On *Select Physics*, expand *AC/DC › Electric Fields and Currents*, select *Electrostatics (es)* and click *Add*.
+. Click *Study*, select *General Studies › Stationary* and click *Done*.
+
+*Electrostatics (es)* comes with *Charge Conservation 1*, *Initial Values 1* and *Zero Charge 1*: every boundary has zero charge until you add a terminal or a potential.
+
+== Physical constants
+
+The capacitances come out as pure geometry numbers when ε~0~ is 1.
+
+. Right-click *Global Definitions* and choose *Physical Constants*.
+. In the Settings of *Physical Constants 1*, enter one row in the table: _Name_ `+Permittivity of Vacuum+`, _Value_ `+1+`, _Description_ `+Normalised capacitance C/ε0+`.
+
+The value is a plain number, with or without Elmer's `+Real+` in front.
+See xref:user-guide:definitions.adoc#constants[Physical Constants].
+
+NOTE: With the constant left out, Elmer Studio writes the SI value 8.854 × 10^-12^ F/m and the matrix is in farads. The exact series below is then multiplied by ε~0~.
+
+== Geometry
+
+. Click *Geometry 1* and set _Length unit_ to `+m+`.
+. Click menu:Geometry[Import]. In *Import 1* browse to `+capacitance_two_balls.step+` (in the `+elmerstudio/core/cad+` folder of the installation; the file is part of the package) and keep _Repair imported geometry_ checked.
+. Press kbd:[F8] (*Build All Objects*).
+
+The file holds one solid, the air between the outer sphere and the two balls, with two spherical cavities.
+The Geometry Statistics report 1 domain and 3 boundaries: the outer sphere (the boundary with the largest area) and the two ball surfaces.
+A STEP file carries its length unit and is scaled to the unit of the geometry; see xref:user-guide:geometry.adoc#_importing_cad[Importing CAD].
+
+TIP: The balls are not domains, because the field is only computed in the air. A conductor is modelled by its surface and a terminal.
+
+== Materials
+
+. Click menu:Home[Add Material].
+. Select *Built-in › Air* and click *Add to Component*. It covers the one domain.
+
+Its relative permittivity is 1, so together with ε~0~ = 1 the permittivity is 1 everywhere.
+
+== Physics
+
+=== Terminals
+
+. Click *Electrostatics (es)* and click menu:Physics[Boundaries > Capacitance Body (terminal)].
+. In *Capacitance Body (terminal) 1*, click the surface of the ball at negative x in the Graphics window. Keep _Electric potential_ at `+1[V]+` and set _Capacitance body number_ to `+1+`.
+. Add a second *Capacitance Body (terminal)* the same way, click the ball at positive x and set _Capacitance body number_ to `+2+`.
+
+A terminal sets the potential of its surface to V~0~ and, when at least one terminal exists, Elmer Studio asks the solver for the capacitance matrix.
+For each body in turn Elmer sets that body to 1 V and the others to 0 V, and integrates the charge on every body: the entry C~ij~ is the charge on body i when body j is at one volt.
+The number identifies the row and column of a body in the matrix, so the numbers must be 1, 2, ... without gaps.
+
+IMPORTANT: Each terminal needs a different _Capacitance body number_. Two surfaces with the same number are one conductor; an unused number leaves an empty row.
+
+=== Electric Infinity
+
+. Click *Electrostatics (es)* again and click menu:Physics[Boundaries > Electric Infinity BC].
+. In *Electric Infinity BC 1*, click the outer sphere, the boundary with the largest area.
+
+The balls would need an infinite air region.
+The outer sphere of radius 5 m stands in for it, and the Electric Infinity condition replaces the zero-charge condition there, so the field is not forced to turn tangential at the sphere.
+
+The condition is not an infinite element.
+Elmer writes a Robin condition that uses the distance r from the *origin* of the coordinate system: latexmath:[-\varepsilon\,\partial V/\partial n = \varepsilon\,V\,(\mathbf{r}\cdot\mathbf{n})/r^2].
+A field that falls off as 1/r from the origin satisfies it exactly.
+It is therefore right only on a sphere centred on the origin, with the sources near it.
+Here the outer sphere is centred on the origin and the balls sit at x = ±1 m, close to it.
+The field of the two balls is not purely 1/r (it has dipole and higher terms), which the condition does not match; the comparison below shows the effect on C~12~.
+If you move the model off the origin, or use a boundary that is not a sphere, the condition is only approximate.
+Elmer Studio warns when the selected boundary is clearly not a sphere centred on the origin.
+See xref:reference:physics-es.adoc[] for the settings of both features.
+
+== Mesh
+
+. On the *Mesh* ribbon, click menu:Mesh[Free Tetrahedral]. *Mesh 1* switches to a user-controlled sequence.
+. Click *Size 1*. Set _Element size_ to `+Custom+` and set _Maximum element size_ `+0.25+`, _Minimum element size_ `+0.05+` and _Curvature factor_ `+0.35+`.
+. Click menu:Mesh[Build Mesh].
+
+A mesh convergence study (maximum element size 1.0 m down to 0.125 m) gives C~11~ from 5.0509 to 5.0423 and C~12~ from 1.6787 to 1.6714.
+Below 0.25 m the matrix moves by less than 0.1 %, so 0.25 m is fine.
+
+See xref:user-guide:mesh.adoc[].
+
+== Study
+
+. Click *Study 1* and click menu:Home[Compute] (kbd:[Ctrl+=]).
+
+The solution takes a few seconds.
+When it ends, the *Table* window opens with the capacitance matrix, one row and one column for each capacitance body.
+
+.The capacitance matrix, in the Table window
+[cols="1,1,1",options="header"]
+|===
+|Body |Body 1 |Body 2
+|Body 1 |C~11~ |C~12~
+|Body 2 |C~21~ |C~22~
+|===
+
+The table has a button to copy it to the clipboard and one to export it as CSV.
+Elmer Studio keeps the matrix in `+cmatrix.dat+` in the solution folder.
+In a script, `+Solution.capacitance_matrix+` returns it as an array; it is `+None+` when the model has no terminal.
+
+NOTE: The diagonal holds the capacitance of each body to the ground at infinity with both bodies at the same potential, and Elmer writes the mutual capacitance as a positive off-diagonal entry.
+
+== Results
+
+The default plot is the electric potential on cut planes through the air.
+The capacitances themselves are the numbers in the Table window.
+
+== Check against the exact solution
+
+Two conducting spheres of radius a with centres a distance d apart have an exact solution in bispherical coordinates (Smythe, _Static and Dynamic Electricity_, section 5.08).
+With cosh α = d / (2a):
+
+[latexmath]
+++++
+\tilde C_{11} = 4\pi a \sinh\alpha \sum_{n\ge 1} \frac{(-1)^{n-1}}{\sinh n\alpha}, \qquad
+\tilde C_{12} = 4\pi a \sinh\alpha \sum_{n\ \mathrm{even}} \frac{1}{\sinh n\alpha}
+++++
+
+The first is the capacitance of one sphere to ground when both spheres are at the same potential; the second is the mutual capacitance.
+For a = 0.5 m and d = 2 m, α = arccosh 2 = 1.3170 and the series gives:
+
+[cols="2,1,1,2",options="header"]
+|===
+|Entry |Exact |Tolerance |Model, maximum element size 0.25 m
+|C~11~ = C~22~ |5.0428 |0.5 % |+0.02 %
+|C~12~ = C~21~ |1.6917 |1.5 % |−1.1 %
+|===
+
+For comparison, an isolated sphere has C = 4πa = 6.283; the second sphere, 2 m away, lowers the self capacitance to 5.04 and couples the two bodies with C~12~ = 1.69.
+
+These are the checks in `+tests/test_tutorial_capacitance.py+`, which builds this model, solves it and computes the series itself, independent of the model:
+
+* *The matrix is read back as written*: `+Solution.capacitance_matrix+` equals the `+cmatrix.dat+` that Elmer wrote, with shape 2 × 2.
+* *The matrix is symmetric*: C~12~ = C~21~ to 10^-6^ and C~11~ = C~22~ to 10^-3^ (the two balls are mirror images).
+* *The self capacitance matches the series* to 0.5 % and *the mutual capacitance* to 1.5 %.
+* *A model without terminals requests no matrix*: the solver keyword is absent from the input file.
+* *Moving the balls apart lowers the mutual capacitance*: with the centres 4 m apart the exact C~12~ is 0.7983, and the model gives a smaller value than for 2 m, within 10 % of the exact one (the balls are closer to the outer sphere, so the infinity condition costs more).
+
+The −1.1 % of the mutual capacitance is the outer sphere, not the mesh: the mesh convergence study above moves it by only 0.1 %.
+
+IMPORTANT: An outer sphere of 5 m is a compromise. A larger sphere reduces the deviation of C~12~, at the cost of more elements; judge the result by comparing with the exact value, as above, whenever the model is changed.
+
+== What next
+
+* Change the distance between the balls, or the outer radius, and watch how C~12~ and the deviation from the series change.
+* Add a third ball as *Capacitance Body (terminal) 3*: the table grows to 3 × 3.
+* Remove the *Physical Constants* node to get the matrix in farads; multiply the series by ε~0~ to compare.

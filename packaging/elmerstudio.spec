@@ -14,6 +14,8 @@ from elmerstudio import __version__  # noqa: E402
 # gmsh.py looks for its shared library next to itself; in the bundle that is the bundle root
 binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
+# the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
+datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
 for pkg in ("pyvista", "pyvistaqt", "vtk", "gmsh", "matplotlib", "numpy", "PySide6"):
     try:
         datas += copy_metadata(pkg)

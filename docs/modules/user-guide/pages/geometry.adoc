@@ -72,7 +72,7 @@ menu:Geometry[Import] reads STEP (`.step`, `.stp`), IGES (`.iges`, `.igs`) and B
 
 A STEP file carries its length unit and is scaled to the unit of the geometry. A BREP file has no unit: its numbers are taken in the unit of the geometry.
 
-_Repair imported geometry_ is kept only when it leaves the solids of the file, their volume and surfaces that can still be meshed. Otherwise the file is used as it is, and the *Messages* pane says what the repair did. This happens with a solid that has internal cavities, which the repair would turn into loose faces.
+_Repair imported geometry_ is kept only when it leaves the solids of the file, their volume and surfaces that can still be meshed. Otherwise the file is used as it is, and the *Messages* pane says what the repair did. This happens with a solid that has internal cavities, which the repair would turn into loose faces, and with a sphere face, which gmsh cannot mesh once it has been repaired. The message then says that the repair was not applied; the file is not damaged.
 
 An IGES file usually holds faces only. With the repair on, the regions that these faces enclose become solids, one for each body. Such a file does not say which side of a face is material, so a void inside a body becomes a solid of its own: leave it without physics, or import the void and the body as two files and subtract one from the other with *Difference*. Faces that enclose nothing give no domain, and a message says so. With the repair off, the faces are imported as they are.
 

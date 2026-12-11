@@ -10,6 +10,16 @@ Parameters, functions, variables, component couplings and probes (Home or Defini
 
 No settings.
 
+[#constants]
+== Physical Constants
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Physical Constants
+|Physical Constants | | | |Table (columns: Name, Value, Description)
+|===
+
 [#params]
 == Parameters
 

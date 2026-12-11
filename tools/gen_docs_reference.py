@@ -278,7 +278,7 @@ def main():
     multiphysics_page(out, nav)
     simple_page(out, nav, "definitions.adoc", "Definitions", "Parameters, functions, variables, component "
                 "couplings and probes (Home or Definitions ribbon).",
-                ["global", "params", "func", "definitions", "variables", "cpl", "probe"])
+                ["global", "params", "constants", "func", "definitions", "variables", "cpl", "probe"])
     simple_page(out, nav, "geometry.adoc", "Geometry features", "Every geometry feature of the Geometry ribbon. "
                 "Lengths are in the geometry's length unit unless a unit is written.", ["geometry", "geom"],
                 "Geometry ribbon")
