@@ -1,8 +1,10 @@
 # Keyword allowlist for the Elmer Studio keyword guard.
 #
-# Part (a) of the guard (tests/test_keyword_guard.py) generates the SIF for every
-# node/study type the package emits and asserts that every `Keyword = ...` name is
-# listed in the installed SOLVER.KEYWORDS (found via the `elmer` fixture at
+# Part (a) of the guard (tests/test_keyword_guard.py) generates the SIF of the bundled
+# examples and of every physics interface (each feature kind, each study kind it
+# supports, each space dimension; see that file's docstring for the full coverage)
+# and asserts that every `Keyword = ...` name is listed, in the section it is used in,
+# in the installed SOLVER.KEYWORDS (found via the `elmer` fixture at
 # <elmer home>/share/elmersolver/lib/SOLVER.KEYWORDS) OR appears in this file.
 #
 # Format: one keyword name per line (case-insensitive), optionally followed by an
@@ -16,7 +18,7 @@
 # allow-listing.
 #
 # ---------------------------------------------------------------------------
-# Currently EMPTY: every keyword Elmer Studio emits is listed in SOLVER.KEYWORDS
-# (verified name- and section-aware against the installed copy). No allowlist
+# Currently EMPTY: every keyword the guard's cases emit is listed in SOLVER.KEYWORDS
+# (checked name- and section-aware against the installed copy). No allowlist
 # entries are required. Add entries here only when an emitter intentionally
 # emits a keyword absent from SOLVER.KEYWORDS, with a source citation.
