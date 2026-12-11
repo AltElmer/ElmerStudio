@@ -89,8 +89,6 @@ jobs:
             exit 1
           fi
           echo "NASTRAN_HOME=$NAS_HOME" >> "$GITHUB_ENV"
-          # Verify the binary runs
-          "$NAS_HOME/nastran" --version 2>&1 | head -5 || "$NAS_HOME/nastran" -v 2>&1 | head -5 || true
 
       - name: Install NASTRAN-95 (Windows)
         if: runner.os == 'Windows'
@@ -124,9 +122,6 @@ jobs:
             $nasHome = $parent
           }
           "NASTRAN_HOME=$nasHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # Verify the binary runs
-          & "$nasHome\nastran.exe" --version 2>&1 | Select-Object -First 5
-          if ($LASTEXITCODE -ne 0) { & "$nasHome\nastran.exe" -v 2>&1 | Select-Object -First 5 }
 
       # No NASTRAN-95 on macOS: the arm64 build of v1.0.0 stops with a signal on this runner (SIGBUS and SIGTRAP,
       # "NASTRAN exited with code -10" in run 41137877598), so its solver tests skip there as "not installed".
@@ -134,6 +129,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
+
+      - name: Check that Elmer Studio finds the installed NASTRAN-95
+        if: runner.os != 'macOS'
+        run: |
+          python -c "import sys; from elmerstudio.core.backends.nastran.install import find_nastran; i = find_nastran(); print(i); sys.exit(0 if i and i.rf_dir else 'NASTRAN-95 not found by Elmer Studio, or its rf directory is missing')"
 
       - name: Engine and solver tests (Linux, with Elmer)
         if: runner.os == 'Linux'

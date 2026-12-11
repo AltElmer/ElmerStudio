@@ -63,24 +63,58 @@ def test_ci_requires_solvers_per_os():
         f"Non-Linux step missing conditional nastran for Windows: {nonlinux_require}"
 
 
+def _step(steps, name_start):
+    found = [s for s in steps if s.get("name", "").startswith(name_start)]
+    assert len(found) == 1, f"expected one step named '{name_start}...', found {len(found)}"
+    return found[0]
+
+
+def _code(step):
+    """The commands of a step's run script, without its comment lines (a comment must not satisfy a check)."""
+    return "\n".join(l for l in step["run"].splitlines() if not l.lstrip().startswith("#"))
+
+
 def test_ci_installs_nastran_with_checksums():
-    """The workflow must install NASTRAN-95 with verified checksums on Linux and Windows."""
+    """The install steps must check the archive's SHA-256 in the script they run (not just mention it in a comment)."""
     path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
     with open(path, "r") as f:
-        content = f.read()
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
 
-    # Linux install step
-    assert "nastran95-v1.0.0-linux-x86_64.tar.gz" in content
-    assert "6a97cd11975041367c0ababa560dddbd556a50b0bff1b9f6eb2ecaedf1c0d73b" in content
-    assert "sha256sum -c" in content
-    assert "NASTRAN_HOME=" in content
+    linux = _step(steps, "Install NASTRAN-95 (Linux)")
+    assert linux["if"] == "runner.os == 'Linux'"
+    run = _code(linux)
+    assert "nastran95-v1.0.0-linux-x86_64.tar.gz" in run
+    # the checksum is fed to sha256sum -c, which exits non-zero on a mismatch (set -e is on)
+    assert "set -euo pipefail" in run
+    assert 'echo "$EXPECTED  $DEST/$ASSET" | sha256sum -c -' in run
+    assert 'EXPECTED="6a97cd11975041367c0ababa560dddbd556a50b0bff1b9f6eb2ecaedf1c0d73b"' in run
+    assert 'echo "NASTRAN_HOME=$NAS_HOME" >> "$GITHUB_ENV"' in run
+    # extraction comes after the check
+    assert run.index("sha256sum -c") < run.index("tar -xzf")
 
-    # Windows install step
-    assert "nastran95-v1.0.0-windows-x86_64.zip" in content
-    assert "35399cefb508db4745725f3c61bf3df134b302ff94b251bfa663b7f2ef60f726" in content
-    assert "Get-FileHash" in content
-    assert "NASTRAN_HOME=" in content
+    windows = _step(steps, "Install NASTRAN-95 (Windows)")
+    assert windows["if"] == "runner.os == 'Windows'"
+    run = _code(windows)
+    assert "nastran95-v1.0.0-windows-x86_64.zip" in run
+    assert '$expected = "35399cefb508db4745725f3c61bf3df134b302ff94b251bfa663b7f2ef60f726"' in run
+    assert "Get-FileHash" in run and "-ne $expected" in run     # a mismatch is compared and turned into a failure
+    assert "exit 1" in run
+    assert "NASTRAN_HOME=$nasHome" in run
+    assert run.index("Get-FileHash") < run.index("Expand-Archive")
 
+
+def test_ci_checks_that_studio_finds_the_installed_nastran():
+    """After the install, a step must fail unless Elmer Studio's own discovery finds NASTRAN-95 with its rf directory."""
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    check = _step(steps, "Check that Elmer Studio finds the installed NASTRAN-95")
+    assert "find_nastran" in _code(check) and "sys.exit(0 if i and i.rf_dir else" in _code(check)
+    assert check["if"] == "runner.os != 'macOS'"
+    # it runs after the install and the Python dependencies, before the tests
+    assert names.index("Install NASTRAN-95 (Windows)") < names.index("Install Python dependencies") < names.index(check["name"])
+    assert names.index(check["name"]) < names.index("Engine and solver tests (Linux, with Elmer)")
 
 def test_every_required_solver_is_one_the_tests_know():
     """The names CI puts in ELMERSTUDIO_TEST_REQUIRE must be the solvers of tests/conftest.py (SOLVERS): a renamed
