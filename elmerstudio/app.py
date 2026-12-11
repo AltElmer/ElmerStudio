@@ -88,7 +88,7 @@ def main(argv=None):
     if args.quit_after:
         from PySide6.QtCore import QTimer
         w.no_modal = True
-        state = {"computed": None, "ui": None}
+        state = {"computed": None, "ui": None, "validity": None}
 
         def _after_idle(fn):
             if w.busy():
@@ -114,6 +114,7 @@ def main(argv=None):
             pgs = w.plot_groups()
             sol = w.solution_of(w._dataset_for(pgs[0])) if pgs else None
             state["computed"] = f"plots={len(pgs)} frames={len(sol.frames) if sol else 0}"
+            state["validity"] = sol.validity_label if sol else None     # "converged", "not converged: ...", "STALE ..."
             if pgs:
                 w.plot(pgs[0])
             QTimer.singleShot(1500, _quit)
@@ -133,7 +134,12 @@ def main(argv=None):
                             plots = int(part.split("=")[1])
                         elif part.startswith("frames="):
                             frames = int(part.split("=")[1])
-                    compute_stage = "converged" if frames > 0 else "not-run"
+                    if frames == 0:
+                        compute_stage = "not-run"
+                    elif state["validity"] == "converged":
+                        compute_stage = "converged"
+                    else:                      # a kept-unconverged, failed or stale solution is not a converged one
+                        compute_stage = "not-converged"
 
             # Parse UI state
             ui_stage = "not-run"
@@ -143,8 +149,8 @@ def main(argv=None):
             # Determine overall pass/fail for required stages
             # Required stages: geometry, mesh, compute, plot, ui
             required_ok = True
-            if w.geo is None:
-                required_ok = False
+            if w.geo is None and (args.example or args.file):
+                required_ok = False         # a requested model must build; a bare launch has no model and is not a failure
             if args.selftest_compute and w.inst and w.model.studies():
                 # compute was requested: it must have run and produced frames (a compute that never started
                 # leaves state["computed"] empty and used to pass)
