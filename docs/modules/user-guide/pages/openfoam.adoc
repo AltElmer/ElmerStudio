@@ -60,7 +60,7 @@ The Outlet and the pressure Inlet set the pressure on the boundary and a zero no
 [#Turbulence]
 === Turbulence
 
-The Laminar Flow interface has a *Turbulence model* setting: laminar (default), RANS k-epsilon or RANS k-omega SST. Only OpenFOAM solves it; Elmer solves the flow as laminar and says so. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
+The Laminar Flow interface has a *Turbulence model* setting: laminar (default), RANS k-epsilon or RANS k-omega SST. OpenFOAM solves both models. Elmer solves k-epsilon with its KESolver (see xref:ROOT:known-limitations.adoc[Known limitations]) and refuses k-omega SST with an error, so a model is never solved as laminar without notice. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
 
 [cols="2,2,2,2",options="header"]
 |===

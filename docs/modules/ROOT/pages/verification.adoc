@@ -1,7 +1,7 @@
 = Verification
 :description: The analytical solutions and benchmarks Elmer Studio is checked against on every change.
 
-Every change to Elmer Studio runs a test suite that builds models through the same code the GUI uses, solves them with real Elmer, and compares the results with closed-form solutions or published benchmarks. The tests run on Linux (with the official Elmer PPA), Windows and macOS on every push (the solver tests need Elmer, so they run on Linux).
+Every change to Elmer Studio runs a test suite that builds models through the same code the GUI uses, solves them with real Elmer, and compares the results with closed-form solutions or published benchmarks. The tests run on every push: on Linux with Elmer from the official Elmer PPA (with NASTRAN-95 and OpenCourant installed too), in a second Linux job with OpenFOAM v2606, and on Windows and macOS, which have no Elmer, so their Elmer solver tests skip (Windows runs the NASTRAN-95 tests).
 
 == Closed-form solutions
 

@@ -4,5 +4,3 @@
 *.adoc text eol=lf
 *.md text eol=lf
 *.png binary
-*.adoc text eol=lf
-*.md text eol=lf

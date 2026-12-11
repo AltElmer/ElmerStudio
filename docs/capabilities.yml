@@ -42,7 +42,7 @@ capabilities:
       - "linear_elastic": {equation: "div(S) = F, S = C:epsilon(u)", material: ["E", "nu", "rho"]}
       - "plane_stress": {dimension: "2D", note: "Plane stress approximation for thin structures"}
       - "plane_strain": {dimension: "2D", note: "Plane strain approximation (default)"}
-    studies: ["stationary", "time", "eigen", "freq"]
+    studies: ["stationary", "time", "eigen", "freq", "explicit"]
     material_laws: ["constant", "user-defined", "library (20 C)"]
     mesh: ["gmsh (tetra/prism)", "ElmerGrid (blocks)"]
     couplings:
@@ -52,7 +52,17 @@ capabilities:
       - name: "Elmer StressSolver"
         version: "9.0+"
         status: "qualified"
-        evidence: ["test_tutorial_wrench.py::test_wrench_tutorial", "test_pipeline.py::test_cantilever_tip", "test_pipeline.py::test_eigen_beam", "test_solid_dynamics.py::test_frequency_response_matches_the_exact_phasor"]
+        evidence: ["test_tutorial_wrench.py::test_wrench_tutorial", "test_pipeline.py::test_cantilever_tip", "test_pipeline.py::test_eigen_beam", "test_solid_dynamics.py::test_frequency_response_matches_the_exact_phasor", "test_gossamer_structures.py::test_tension_raises_and_compression_lowers_the_frequencies", "test_gossamer_structures.py::test_buckling_load_factors_are_the_euler_loads"]
+      - name: "Elmer ElasticSolve (geometric nonlinearity)"
+        version: "9.0+"
+        status: "qualified"
+        evidence: ["test_gossamer_structures.py::test_uniaxial_stretch_follows_the_saint_venant_kirchhoff_law", "test_gossamer_structures.py::test_follower_pressure_on_a_block", "test_gossamer_structures.py::test_cantilever_large_rotation_follows_the_elastica"]
+        limitations: ["Saint Venant-Kirchhoff material only; a compressive follower pressure beyond about 7 % of the modulus does not converge"]
+      - name: "OpenCourant (explicit dynamics)"
+        version: "OpenCourant release with the Radioss starter/engine"
+        status: "partly qualified"
+        evidence: ["test_explicit_dynamics.py::test_elastic_bar_wave_against_theory", "test_explicit_dynamics.py::test_plastic_wave_with_hardening", "test_explicit_dynamics.py::test_2d_plane_strain_wave_speed"]
+        limitations: ["elastic and linear-hardening plastic materials only; no contact, rigid walls, failure or element deletion; tetrahedra, bricks and plane-stress shells"]
       - name: "OpenFOAM (solidDisplacementFoam)"
         version: "N/A"
         status: "not qualified"
@@ -61,7 +71,29 @@ capabilities:
       domain: ["solid.lemm", "solid.damp", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.init"]
       boundary: ["solid.fixed", "solid.disp", "solid.roller", "solid.symmetry", "solid.bload", "solid.spring", "solid.free"]
     result_variables: ["solid.disp", "solid.mises", "solid.stress", "solid.strain"]
-    notes: "Frequency domain stresses not computed (Elmer gives real part only). Roller/Symmetry must be on axis-aligned boundaries. No contact, nonlinear materials, or prestressed harmonic."
+    notes: "Frequency domain stresses not computed (Elmer gives real part only). Roller/Symmetry must be on axis-aligned boundaries. Prestressed eigenfrequency and linear buckling analyses use the model's loads as prestress (not in 2D axisymmetric). No contact, nonlinear materials other than Saint Venant-Kirchhoff, or prestressed harmonic."
+
+  - id: plate
+    name: "Plate"
+    category: "Structural Mechanics"
+    dimensions: ["2D"]
+    formulations:
+      - "reissner_mindlin_bending": {equation: "Reissner-Mindlin plate bending (Smitc), deflection w and rotations", material: ["E", "nu", "rho"]}
+    studies: ["stationary", "eigen"]
+    material_laws: ["constant", "library (20 C)"]
+    mesh: ["gmsh (linear triangles/quads)"]
+    couplings: []
+    backends:
+      - name: "Elmer Smitc"
+        version: "9.0+"
+        status: "qualified"
+        evidence: ["test_plate.py::test_clamped_square_plate_and_thickness_cubed", "test_plate.py::test_simply_supported_square_plate", "test_plate.py::test_cantilever_strip_under_uniform_load", "test_plate.py::test_eigenfrequencies", "test_plate.py::test_load_that_depends_on_the_deflection"]
+        limitations: ["bending only (no membrane forces), linear elements, no edge or point loads, no stresses or moments as results, no coupling to solids"]
+    features:
+      domain: ["plate.lemm", "plate.load"]
+      boundary: ["plate.clamped", "plate.simple", "plate.disp", "plate.free"]
+    result_variables: ["plate.w", "plate.thx", "plate.thy"]
+    notes: "Flat plates in a 2D model. Curved shells and beams are not available."
 
   - id: es
     name: "Electrostatics"
@@ -79,12 +111,12 @@ capabilities:
       - name: "Elmer StatElecSolver"
         version: "9.0+"
         status: "qualified"
-        evidence: ["test_pipeline.py::test_capacitor_2d", "test_core.py::test_examples_build_and_generate_sif[capacitor]"]
+        evidence: ["test_pipeline.py::test_capacitor_2d", "test_core.py::test_examples_build_and_generate_sif[capacitor]", "test_tutorial_capacitance.py::test_capacitance_matrix_matches_reference"]
     features:
       domain: ["es.ccm", "es.scharge", "es.init"]
-      boundary: ["es.ground", "es.pot", "es.scd", "es.zc"]
+      boundary: ["es.ground", "es.pot", "es.scd", "es.zc", "es.terminal", "es.infinity"]
     result_variables: ["V", "es.normE", "es.normD"]
-    notes: "Conflicts with ec (Electric Currents) on same component."
+    notes: "Conflicts with ec (Electric Currents) on same component. Terminals give the capacitance matrix (Results > Table); Electric Infinity BC on an outer sphere centred on the origin."
 
   - id: ec
     name: "Electric Currents"
@@ -152,21 +184,47 @@ capabilities:
     dimensions: ["2D", "2Daxi"]
     formulations:
       - "magnetostatics": {equation: "curl(H) = J, B = curl(A), B = mu0*mur*H", material: ["mur", "sigma"]}
-    studies: ["stationary", "time"]
+      - "eddy_currents_harmonic": {equation: "curl(H) + j*omega*sigma*A = J", material: ["mur", "sigma"]}
+    studies: ["stationary", "time", "freq"]
     material_laws: ["constant", "user-defined", "library (20 C)"]
     mesh: ["gmsh (tetra/prism)", "ElmerGrid (blocks)"]
-    couplings: []
+    couplings:
+      - "Electrical Circuit (cir)"
     backends:
-      - name: "Elmer MagnetoDynamics2D"
+      - name: "Elmer MagnetoDynamics2D / MagnetoDynamics2DHarmonic"
         version: "9.0+"
-        status: "not qualified"
-        evidence: ["test_core.py::test_examples_build_and_generate_sif[coil]", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
-        limitations: ["no test compares a magnetic solution with a closed form: the evidence is input-file generation and a solved-and-clicked field that is only checked to be finite and positive"]
+        status: "partly qualified"
+        evidence: ["test_circuits_magnetodynamics.py::test_mf_stationary_solve_matches_the_field_of_a_round_wire", "test_circuits_magnetodynamics.py::test_skin_depth_harmonic_eddy_currents", "test_circuits_magnetodynamics.py::test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2", "test_magnetic_energy.py::test_side_resolved_integral_matches_elmer", "test_magnetic_energy.py::test_energy_of_each_body_is_b_squared_over_two_mu", "test_magnetic_energy.py::test_energy_scalar_is_the_work_of_the_coil", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
+        limitations: ["Time Dependent eddy currents (field diffusion) are not compared with a closed form; the frequency-domain checks are 2D Cartesian"]
     features:
-      domain: ["mf.al", "mf.ecd", "mf.init"]
+      domain: ["mf.al", "mf.ecd", "mf.coil", "mf.init"]
       boundary: ["mf.mi", "mf.pot", "mf.pmc"]
-    result_variables: ["Az", "mf.normB", "mf.normH"]
-    notes: "2D and 2D axisymmetric only (no 3D A-V formulation). Out-of-plane current density only."
+    result_variables: ["Az", "mf.normB", "mf.normH", "mf.Wm", "mf.W_mag", "mf.Q_loss"]
+    notes: "2D and 2D axisymmetric only (no 3D A-V formulation). Out-of-plane current density and coils (stranded, massive)."
+
+  - id: cir
+    name: "Electrical Circuit"
+    category: "AC/DC"
+    subcategory: "Electromagnetic Fields"
+    dimensions: ["2D"]
+    formulations:
+      - "series_loop": {equation: "one source, resistors and Magnetic Fields coils in one series loop", backend: "CircuitsAndDynamics / CircuitsAndDynamicsHarmonic"}
+    studies: ["stationary", "time", "freq"]
+    material_laws: ["constant"]
+    mesh: ["gmsh (tetra/prism)", "ElmerGrid (blocks)"]
+    couplings:
+      - "Magnetic Fields (mf) coils"
+    backends:
+      - name: "Elmer CircuitsAndDynamics / CircuitsAndDynamicsHarmonic"
+        version: "9.0+"
+        status: "qualified"
+        evidence: ["test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area", "test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a", "test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau", "test_circuits_magnetodynamics.py::test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy"]
+        limitations: ["one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only; coil current, voltage and impedance are written to circuit.dat but are not Studio result variables"]
+    features:
+      domain: ["cir.resistor", "cir.vsource", "cir.isource"]
+      boundary: []
+    result_variables: []
+    notes: "Circuit quantities are in circuit.dat (SaveScalars) in the study folder."
 
   - id: spf
     name: "Laminar Flow"
@@ -185,16 +243,21 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_pipeline.py::test_poiseuille_2d", "test_core.py::test_examples_build_and_generate_sif[flow_cylinder]"]
+      - name: "Elmer KESolver (k-epsilon)"
+        version: "9.0, 26.2; not Elmer devel built 2026-09-09 to 2026-12-04"
+        status: "partly qualified"
+        evidence: ["test_turbulent_flow.py::test_turbulent_channel_log_law", "test_turbulent_flow.py::test_turbulent_channel_solve"]
+        limitations: ["stationary, 2D and 2D axisymmetric; checked against the log law within 15 %; k-omega SST is refused on Elmer; the end-to-end tests skip on the Elmer devel builds with the KESolver regression"]
       - name: "OpenFOAM v2606 (simpleFoam/pimpleFoam)"
         version: "v2606"
         status: "partly qualified"
-        evidence: ["test_gui_openfoam.py::test_choose_openfoam_compute_plot", "test_openfoam.py::test_poiseuille_profile_and_pressure_drop"]
-        limitations: ["laminar only, blockMesh only, no turbulence, no conjugate heat transfer between regions"]
+        evidence: ["test_gui_openfoam.py::test_choose_openfoam_compute_plot", "test_openfoam.py::test_poiseuille_profile_and_pressure_drop", "test_openfoam_turbulence.py::test_ras_channel_friction_follows_dean", "test_openfoam_turbulence.py::test_ras_channel_first_cell_follows_the_log_law", "test_openfoam_complete.py::test_parallel_decompose_and_reconstruct"]
+        limitations: ["blockMesh only, no conjugate heat transfer between regions; RANS k-epsilon and k-omega SST checked in stationary channel flow only; verified under WSL only"]
     features:
-      domain: ["spf.fp", "spf.init"]
-      boundary: ["spf.wall", "spf.inlet", "spf.outlet"]
+      domain: ["spf.fp", "spf.vf", "spf.gravity", "spf.init"]
+      boundary: ["spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry", "spf.open"]
     result_variables: ["spf.U", "spf.p", "spf.normU"]
-    notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). No turbulence models."
+    notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon on Elmer and OpenFOAM, k-omega SST on OpenFOAM."
 
   - id: acpr
     name: "Pressure Acoustics, Frequency Domain"

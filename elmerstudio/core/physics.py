@@ -1058,7 +1058,9 @@ define_physics(PhysicsDef(
         {"label": "Magnetic Flux Density Norm (mf)", "type": "surface", "expr": "normB", "cmap": "RainbowLight", "dims": sd,
          "contour": "Az"}],
     derived=lambda ph, sd, st: [{"label": "Magnetic Energy (mf)", "kind": "eval.global", "exprs": ["mf.W_mag"]}],
-    description="Magnetostatics with out-of-plane currents (2D, 2D axisymmetric). Elmer MagnetoDynamics2D.",
+    description="Magnetic fields of out-of-plane currents and coils (2D, 2D axisymmetric): magnetostatics, and eddy "
+                "currents in the Frequency Domain. Elmer MagnetoDynamics2D and MagnetoDynamics2DHarmonic. A Time "
+                "Dependent study runs, but its eddy currents are not yet checked against a closed form.",
     equation=r"$\nabla\times(\mu_0^{-1}\mu_r^{-1}\nabla\times\mathbf{A}) = \mathbf{J}_e$"))
 
 
@@ -1097,16 +1099,8 @@ def _cir_solvers(ph, ctx):
                     "Exec Solver": "After Timestep" if ctx.step.kind == "study.time" else "After Simulation",
                     "Filename": "circuit.dat",
                     "__post__": True, "__circuit__": "output"}
-    # Lumped resistors become Elmer Component sections (Component Type = Resistor). Coils are Component
-    # sections written by mf.coil; sources are body-force keywords (see _cir_source_value).
-    for child in ph.children:
-        if child.kind == "cir.resistor":
-            number = _real_const(ctx, child.get("R", "10"), "Resistance")
-            key = ("Resistor", child.tag)
-            if key in ctx._seen_components:
-                continue
-            ctx._seen_components.add(key)
-            ctx.components.append({"Name": child.label or "Resistor", "Component Type": "Resistor", "Resistance": number})
+    # Coils are Component sections written by mf.coil; resistors are equations of the circuit matrix and sources
+    # body-force keywords (see _generate_circuit_matc_definitions and _cir_source_value).
     _generate_circuit_matc_definitions(ctx, ph)
     return [cad, out, save_scalars]
 
@@ -1122,46 +1116,57 @@ def _cir_isource(n, ctx, d=None):
 
 
 def _generate_circuit_matc_definitions(ctx, ph):
-    """MATC circuit definition for Elmer's CircuitsAndDynamics, one series loop: source, then every coil and
-    resistor of the model (``cir.resistor`` and ``mf.coil``).
+    """MATC circuit definition for Elmer's CircuitsAndDynamics, one series loop: the source, then every coil
+    (``mf.coil``, an Elmer Component) and every resistor (``cir.resistor``) of the model.
 
-    Layout, as in Elmer's own circuits2D_harmonic_stranded / _resistor cases (fem/tests):
-      variables  i_src, v_src, i_component(1), v_component(1), ...   (name.N, N from 1; row/column index N-1)
+    Layout:
+      variables  i_src, v_src, then a current and a voltage per element (name.N, N from 1; row/column index N-1):
+                 i_component(c), v_component(c) for coil Component c; i_<resistor>, v_<resistor> for a resistor
       row 0      the source equation:  B(0,1) = 1 with ``source.1``  ->  v_src = source   (voltage source)
                                        B(0,0) = 1                     ->  i_src = source   (current source)
-      row 1      Kirchhoff voltage law:  -v_src + sum(v_component) = 0
-      row 2j     Kirchhoff current law:  i_src - i_component(j) = 0     (j = 1..k)
-      row 2j+1   left empty: Elmer writes the component law (V = R I, or the coil's induction law) into the
-                 row of the component's voltage variable itself.
-    Putting the KCL rows on the odd rows too (the earlier layout) overwrote those component rows, so the
-    solution was identically zero."""
-    comps = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") in ("Resistor", "Coil")]
+      row 1      Kirchhoff voltage law:  -v_src + sum(v_element) = 0
+      row 2j     Kirchhoff current law:  i_src - i_element(j) = 0      (j = 1..k)
+      row 2j+1   the element's own law. For a coil it is left empty: Elmer writes the coil's induction law into
+                 the row of the component's voltage variable itself (putting KCL rows there, an earlier layout,
+                 overwrote it and the solution was identically zero). For a resistor it is v - R i = 0, written
+                 here: Elmer 9.0's harmonic circuit solver ignores a Resistor Component (it gave NaN with a direct
+                 solver and the coil's impedance alone with an iterative one), Elmer 26.2 honours both forms."""
+    coils = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") == "Coil"]
+    resistors = [r for r in ph.children if r.kind == "cir.resistor" and r.enabled]
     sources = [c for c in ph.children if c.kind in ("cir.vsource", "cir.isource") and c.enabled]
-    if not comps and not sources:
+    if not coils and not resistors and not sources:
         return
     if len(sources) != 1:
         raise ValueError("Electrical Circuit: a series circuit needs exactly one Voltage Source or Current Source "
                          f"(found {len(sources)})")
-    if not comps:
+    if not coils and not resistors:
         raise ValueError("Electrical Circuit: add at least one Resistor or a Coil (Magnetic Fields) to the source")
     src = sources[0]
-    nv = 2 * (1 + len(comps))
+    nv = 2 * (1 + len(coils) + len(resistors))
     L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
          f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
          f"$ C.1.Mre = zeros({nv},{nv})", f"$ C.1.Mim = zeros({nv},{nv})"]
     sname = _cir_source_name(src)
     names = [f"i_{sname}", f"v_{sname}"]
-    for cid, _c in comps:
+    for cid, _c in coils:
         names += [f"i_component({cid})", f"v_component({cid})"]
+    for r in resistors:
+        rname = _cir_source_name(r)
+        names += [f"i_{rname}", f"v_{rname}"]
     L += [f'$ C.1.name.{k} = "{nm}"' for k, nm in enumerate(names, 1)]
     L.append(f"$ C.1.B(0,{1 if src.kind == 'cir.vsource' else 0}) = 1")
     L.append(f'$ C.1.source.1 = "{sname}"')
     L.append("$ C.1.B(1,1) = -1")
-    for j in range(1, len(comps) + 1):
+    k = len(coils) + len(resistors)
+    for j in range(1, k + 1):
         L.append(f"$ C.1.B(1,{2 * j + 1}) = 1")
-    for j in range(1, len(comps) + 1):
+    for j in range(1, k + 1):
         L.append(f"$ C.1.B({2 * j},0) = 1")
         L.append(f"$ C.1.B({2 * j},{2 * j}) = -1")
+    for j, r in enumerate(resistors, len(coils) + 1):
+        R = _real_const(ctx, r.get("R", "10"), "Resistance")
+        L.append(f"$ C.1.B({2 * j + 1},{2 * j + 1}) = 1")
+        L.append(f"$ C.1.B({2 * j + 1},{2 * j}) = {-R!r}")
     ctx.circuit_matc_defs = L
 
 feature("cir.resistor", "Resistor", "resistor", "feature_domain", "domain", "bodyforce",
