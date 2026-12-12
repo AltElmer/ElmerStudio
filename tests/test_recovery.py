@@ -29,7 +29,11 @@ CRASH = textwrap.dedent("""
     w.checkpoint()
     w.recovery.note_job("Computing Study 1")
     print("CHECKPOINT", w.recovery.dir, flush=True)
-    os._exit({code})                                 # no close, no clean-up: as a crash
+    # no close, no clean-up: as a crash.  On Windows that is TerminateProcess, not os._exit, whose ExitProcess runs
+    # Qt's thread-local clean-up and with it the pending deleteLater of a Settings form: a PySide abort, 0xC0000409
+    # (see tests/qualification/test_recovery_changed.py)
+    import ctypes; sys.platform == "win32" and ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(-1), {code})
+    os._exit({code})
 """)
 
 
@@ -62,7 +66,7 @@ def test_a_crashed_session_is_recovered(rec_root):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", ELMERSTUDIO_RECOVERY_DIR=rec_root)
     path = os.path.join(tempfile.mkdtemp(prefix="es_rec_"), "model.esm")
     r = _run(CRASH.format(root=ROOT, path=path, code=3), env)
-    assert r.returncode == 3 and "CHECKPOINT" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 3 and "CHECKPOINT" in r.stdout, f"exit {r.returncode:#x}\n{r.stdout}{r.stderr}"
     found = recovery.orphans()
     assert len(found) == 1 and found[0]["file_path"] == path and found[0]["job"]["title"] == "Computing Study 1"
 
@@ -94,8 +98,10 @@ def test_a_normal_close_leaves_nothing(rec_root):
     """Control: the same edits, then a normal close (Discard), leave no recovery file."""
     pytest.importorskip("PySide6")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", ELMERSTUDIO_RECOVERY_DIR=rec_root)
-    code = CRASH.format(root=ROOT, path="", code=0).replace(
-        "os._exit(0)", "w.dirty = False; w.close(); app.processEvents(); print('CLOSED', flush=True)")
+    code = CRASH.format(root=ROOT, path="", code=0)
+    crash = code[code.index("# no close, no clean-up"):]           # the hard kill, replaced by a normal close
+    assert "os._exit(0)" in crash
+    code = code.replace(crash, "w.dirty = False; w.close(); app.processEvents(); print('CLOSED', flush=True)\n")
     r = _run(code, env)
     assert "CLOSED" in r.stdout, r.stdout + r.stderr
     assert recovery.orphans() == []
