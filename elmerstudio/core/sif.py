@@ -159,6 +159,119 @@ class SolverEntry:
     sid: int = 0
 
 
+def _smooth_step_expr(arg: str, loc: str, width: str) -> str:
+    """C2 quintic smooth Heaviside transitioning from 0 to 1 across [loc - width/2, loc + width/2]."""
+    s = f"min(max((({arg})-({loc}))/({width})+0.5, 0), 1)"
+    return f"(({s})^3*(10-15*({s})+6*({s})^2))"
+
+
+def func_to_expr(node: Node, params: dict) -> tuple[list[str], str] | None:
+    """Compile a Global Definitions function node (analytic, step, ramp, rect, piecewise) to (args, expr_str)."""
+    k = node.kind
+    if k == "func.analytic":
+        args = [a.strip() for a in str(node.get("args", "x")).split(",") if a.strip()]
+        return args, str(node.get("expr", "0"))
+    if k == "func.step":
+        loc = f"({node.get('loc', '0')})"
+        fv = f"({node.get('from_v', '0')})"
+        tv = f"({node.get('to_v', '1')})"
+        sm_on = bool(node.get("smooth_on", True))
+        w_str = str(node.get("smooth", "0.1") or "0").strip()
+        try:
+            if float(complex(units.evaluate(w_str, params)).real) <= 0:
+                sm_on = False
+        except Exception:
+            pass
+        h = _smooth_step_expr("x", loc, f"({w_str})") if sm_on else f"(x>={loc})"
+        return ["x"], f"({fv}+({tv}-{fv})*({h}))"
+    if k == "func.ramp":
+        loc = f"({node.get('loc', '0')})"
+        sl = f"({node.get('slope', '1')})"
+        base = f"(max(x-{loc}, 0)*{sl})"
+        if node.get("cutoff_on"):
+            cut = f"({node.get('cutoff', '1')})"
+            try:
+                neg = float(complex(units.evaluate(sl, params)).real) < 0
+            except Exception:
+                neg = False
+            base = f"({'max' if neg else 'min'}({base}, {cut}))"
+        return ["x"], base
+    if k == "func.rect":
+        lo = f"({node.get('lower', '0')})"
+        hi = f"({node.get('upper', '0.5')})"
+        vi = f"({node.get('val_in', '1')})"
+        vo = f"({node.get('val_out', '0')})"
+        arg = "x"
+        if node.get("periodic"):
+            per = f"({node.get('period', '1')})"
+            arg = f"(x-{per}*floor(x/{per}))"
+        sm_on = bool(node.get("smooth_on", False))
+        w_str = str(node.get("smooth", "0.05") or "0").strip()
+        try:
+            if float(complex(units.evaluate(w_str, params)).real) <= 0:
+                sm_on = False
+        except Exception:
+            pass
+        if sm_on:
+            h = f"({_smooth_step_expr(arg, lo, f'({w_str})')}-{_smooth_step_expr(arg, hi, f'({w_str})')})"
+        else:
+            h = f"(({arg}>={lo})*({arg}<={hi}))"
+        return ["x"], f"({vo}+({vi}-{vo})*({h}))"
+    if k == "func.pw":
+        arg = str(node.get("arg", "x") or "x").strip() or "x"
+        rows = [r for r in (node.get("table") or []) if str(r.get("expr", "")).strip()]
+        if not rows:
+            return [arg], "0"
+        terms = []
+        for idx, r in enumerate(rows):
+            a = f"({r.get('start', '0')})"
+            b = f"({r.get('end', '1')})"
+            ex = f"({r.get('expr', '0')})"
+            op_hi = "<=" if idx == len(rows) - 1 else "<"
+            terms.append(f"({ex}*(({arg}>={a})*({arg}{op_hi}{b})))")
+        return [arg], "(" + "+".join(terms) + ")"
+    return None
+
+
+def global_eval_funcs(global_defs, params: dict) -> dict:
+    """Python callables for enabled Global Definitions functions (used in Python-side expression evaluation such as
+    time-dependent CurrentControl targets and results)."""
+    out = {}
+    if global_defs is None:
+        return out
+    for n in global_defs.children:
+        if not n.enabled:
+            continue
+        fname = str(n.get("fname", n.tag) or n.tag).strip()
+        if not fname:
+            continue
+        compiled = func_to_expr(n, params)
+        if compiled is not None:
+            args, body = compiled
+
+            def _make_fn(a_names, expr_str):
+                def _fn(*vals):
+                    env = {**params, **dict(zip(a_names, vals))}
+                    return units.evaluate(expr_str, env, out)
+                return _fn
+
+            out[fname] = _make_fn(args, body)
+        elif n.kind == "func.interp":
+            pts = []
+            for r in n.get("table", []):
+                try:
+                    pts.append((float(units.evaluate(r.get("x", "0"), params)),
+                                float(units.evaluate(r.get("y", "0"), params))))
+                except Exception:
+                    continue
+            pts.sort()
+            if len(pts) >= 2:
+                xs = np.array([p[0] for p in pts], float)
+                ys = np.array([p[1] for p in pts], float)
+                out[fname] = lambda x, _xs=xs, _ys=ys: np.interp(x, _xs, _ys)
+    return out
+
+
 class SifContext:
     def __init__(self, model: Model, study: Node, step: Node, geo, n_nodes: int = 0, overrides=None):
         self.model = model
@@ -183,14 +296,32 @@ class SifContext:
         # Elmer's global results ("res: ...") to write with SaveScalars
         self.side_fields: list[str] = []
         self.save_scalars = False
+        self.matc_defs: dict[str, str] = {}
+        self.extra_matc_funcs: set[str] = set()
         self.components: list[dict] = []          # Elmer Circuit components (cir)
         self._seen_components: set[tuple] = set()
         self._current_physics: Node | None = None
         self.active = self._active_physics()
+        # Seed initial guess for current-controlled electrodes when build_sif is called outside CurrentControl
+        # (e.g. Study > Show Elmer Input File) so phis_<tag> is always defined.
+        for ph in self.active:
+            if physics_def(ph.kind).id == "cd":
+                for f in ph.children:
+                    if f.kind == "cd.es" and f.enabled and f.get("control", "potential") in ("current", "avg_current"):
+                        pk = f"phis_{f.tag}"
+                        if pk not in self.params:
+                            try:
+                                self.params[pk] = float(np.real(units.evaluate(str(f.get("phis", "0[V]")), self.params)))
+                            except Exception:
+                                self.params[pk] = 0.0
         self.fields = self._fields()
         self.funcs, self.interp = self._functions()
         self.variables = self._variables()
         self.freq_expr = self._freq_expr()
+
+    def add_matc_def(self, name: str, line: str):
+        self.matc_defs[name] = line
+        self.extra_matc_funcs.add(name)
 
     def _freq_expr(self) -> str | None:
         """COMSOL's `freq` in physics expressions: the study frequency; in a frequency sweep (Elmer Scanning,
@@ -232,6 +363,7 @@ class SifContext:
         f = {"x": "Coordinate 1", "y": "Coordinate 2", "z": "Coordinate 3", "t": "Time",
              # derived fields other solvers provide (only written into the .sif where an expression uses them)
              "dphildx": "phil Grad 1", "dphildy": "phil Grad 2", "dphildz": "phil Grad 3",
+             "phil_flux_x": "phil Flux 1", "phil_flux_y": "phil Flux 2", "phil_flux_z": "phil Flux 3",
              "u_spf_x": "Velocity 1", "u_spf_y": "Velocity 2", "u_spf_z": "Velocity 3"}
         if self.axi:
             f.update({"r": "Coordinate 1", "z": "Coordinate 2"})
@@ -250,9 +382,9 @@ class SifContext:
         for n in (g.children if g else []):
             if not n.enabled:
                 continue
-            if n.kind == "func.analytic":
-                args = [a.strip() for a in str(n.get("args", "x")).split(",") if a.strip()]
-                funcs[n.get("fname", n.tag)] = (args, str(n.get("expr", "0")))
+            compiled = func_to_expr(n, self.params)
+            if compiled is not None:
+                funcs[n.get("fname", n.tag)] = compiled
             elif n.kind == "func.interp":
                 pts = []
                 for r in n.get("table", []):
@@ -314,7 +446,7 @@ class SifContext:
         # inline analytic functions
         s = self._inline_funcs(s)
         try:
-            r = units.to_matc(s, self.params, self.fields)
+            r = units.to_matc(s, self.params, self.fields, extra_funcs=self.extra_matc_funcs or None)
         except units.ExprError as exc:
             raise SifError(f"{exc}") from exc
         if isinstance(r, float):
@@ -748,6 +880,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     # multiphysics couplings
     mp = ctx.comp.child("multiphysics")
     active_ids = {physics_def(p.kind).id for p in ctx.active}
+    active_by_id = {physics_def(p.kind).id: p for p in ctx.active}
+    active_ech = []
     for c in (mp.children if mp and mp.enabled else []):
         if not c.enabled or c.kind not in COUPLINGS:
             continue
@@ -755,10 +889,14 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         if not set(cp["requires"]) <= active_ids:
             ctx.warnings.append(f"{c.label} skipped: requires {', '.join(cp['requires'])} in this study step")
             continue
+        if c.kind == "mp.ech":
+            active_ech.append(c)
+            ctx._current_physics = active_by_id.get("ht")
         for d in _entities(ctx, c, "domain"):
             for sec, fn in cp["sections"].items():
                 target = {"material": mat, "bodyforce": bf, "ic": ic, "equation": eqx}[sec]
                 target[d].update(fn(c, ctx, d))
+        ctx._current_physics = None
 
     # ---- boundaries (merged across physics)
     bc = {b: {} for b in boundaries}
@@ -786,6 +924,24 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:
                     kws = _cartesian_roller(ctx, b, kws)
                 _merge(bc[b], kws, owners.setdefault(("bc", b), {}), ph, f"boundary {b}")
+    # Electrochemical Heating: optional boundary overpotential heat flux q_s = i_loc * eta on active electrodes
+    if active_ech and any(c.get("bnd_heat", True) for c in active_ech) and "ht" in active_by_id:
+        from .physics import cd_es_heat
+        ht_ph = active_by_id["ht"]
+        ht_bnds = phys_bnds[ht_ph.tag]
+        ctx._current_physics = ht_ph
+        for ph in ctx.active:
+            if physics_def(ph.kind).id != "cd":
+                continue
+            for f in _features(ph, "boundary"):
+                if f.kind != "cd.es":
+                    continue
+                qexpr = cd_es_heat(f)
+                if not qexpr:
+                    continue
+                for b in _entities(ctx, f, "boundary", phys_bnds[ph.tag]):
+                    if b in ht_bnds and b in bc and "Temperature" not in bc[b] and "Heat Flux" not in bc[b]:
+                        bc[b]["Heat Flux"] = ctx.value(qexpr)
     ctx._current_physics = None
 
     # ---- identity pairs of an assembly: the field is continuous across the two sides (Elmer: the source side's
@@ -809,11 +965,14 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         pair_names.append((tag, src, dst))
     meta_pairs = [{"pair": t, "source": s_, "destination": d_} for t, s_, d_ in pair_names]
 
-    # ---- solvers (species transport last: it reads the flow velocity and the electrolyte potential's gradient)
+    # ---- solvers (current distribution first when driving heat/species; species transport last)
     solvers: list[SolverEntry] = []
     coupling_min = 0            # a solver may demand more coupling iterations than the study default
     coupling_tol_min = 0.0      # ... and a looser coupling tolerance (a tighter one is unreachable for it)
-    for ph in sorted(ctx.active, key=lambda p: physics_def(p.kind).id == "tds"):
+    def _phys_order(p):
+        pid = physics_def(p.kind).id
+        return 0 if pid == "cd" else (2 if pid == "tds" else 1)
+    for ph in sorted(ctx.active, key=_phys_order):
         ctx._current_physics = ph
         pd = physics_def(ph.kind)
         for s in pd.solvers(ph, ctx):
@@ -833,7 +992,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     _check_solvers(solvers, phys_domains)
     if skip_post:                  # an intermediate solve (e.g. a deforming-electrode predictor): no derived fields
         for s in solvers:
-            if s.post and s.keywords.get("Procedure") == ("FluxSolver", "FluxSolver"):
+            if (s.post and s.keywords.get("Procedure") == ("FluxSolver", "FluxSolver")
+                    and s.keywords.get("Exec Solver") != "Always"):
                 s.keywords["Exec Solver"] = "Never"
     skind = step.kind
     transient = skind == "study.time" and quasi_static_time is None
@@ -1062,6 +1222,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         pd = physics_def(ph.kind)
         inst = instance_variable(ph)
         own = {inst[1]} if inst else {v for (v, _l, _u) in pd.depvars.values()}
+        if pd.id == "cd":
+            own |= {"phil grad 1", "phil grad 2", "phil grad 3", "phil flux 1", "phil flux 2", "phil flux 3"}
         phys_depvars[ph.tag] = {v.lower() for v in own}
     # Cross-dependencies: physics A depends on physics B's variables
     # Build dependency graph using per-physics nonlinear variables tracked in _mark_dep
@@ -1112,10 +1274,12 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     from .. import __version__
     w(f"! Generated by Elmer Studio {__version__}  (model: {model.root.label}, {study.label} / {step.label})")
     w("Check Keywords \"Warn\"\n")
-    # MATC circuit definitions for CircuitsAndDynamics solver
+    # MATC circuit definitions for CircuitsAndDynamics solver & custom MATC helpers (e.g. film resistance)
     if hasattr(ctx, "circuit_matc_defs") and ctx.circuit_matc_defs:
         for line in ctx.circuit_matc_defs:
             w(line)
+    for line in ctx.matc_defs.values():
+        w(line)
     w("Header\n  Mesh DB \".\" \"mesh\"\n  Include Path \"\"\n  Results Directory \"results\"\nEnd\n")
     w("Simulation")
     for k, v in sim.items():

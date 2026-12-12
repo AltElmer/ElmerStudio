@@ -313,7 +313,11 @@ class MainWindow(QMainWindow):
         g.add_small([self._a("vars", "Variables", "variables", lambda: self.add_child_kind("definitions", "variables")),
                      self._a("funcs", "Functions", "functions", menu=self._menu([
                          ("Analytic", "functions", lambda: self.add_child_kind("global", "func.analytic")),
-                         ("Interpolation", "functions", lambda: self.add_child_kind("global", "func.interp"))]))])
+                         ("Interpolation", "functions", lambda: self.add_child_kind("global", "func.interp")),
+                         ("Step", "functions", lambda: self.add_child_kind("global", "func.step")),
+                         ("Ramp", "functions", lambda: self.add_child_kind("global", "func.ramp")),
+                         ("Rectangle (Pulse)", "functions", lambda: self.add_child_kind("global", "func.rect")),
+                         ("Piecewise", "functions", lambda: self.add_child_kind("global", "func.pw"))]))])
         g = t.add_group("Geometry")
         g.add_large(self.act["geom_build"])
         g.add_large(self._a("import", "Import", "import", lambda: self.add_geom("geom.import")))
@@ -359,6 +363,10 @@ class MainWindow(QMainWindow):
         g = t.add_group("Functions")
         g.add_large(self._a("an", "Analytic", "functions", lambda: self.add_child_kind("global", "func.analytic")))
         g.add_large(self._a("interp", "Interpolation", "functions", lambda: self.add_child_kind("global", "func.interp")))
+        g.add_small([self._a("f_step", "Step", "functions", lambda: self.add_child_kind("global", "func.step")),
+                     self._a("f_ramp", "Ramp", "functions", lambda: self.add_child_kind("global", "func.ramp")),
+                     self._a("f_rect", "Rectangle", "functions", lambda: self.add_child_kind("global", "func.rect"))])
+        g.add_small([self._a("f_pw", "Piecewise", "functions", lambda: self.add_child_kind("global", "func.pw"))])
         g = t.add_group("Component Couplings")
         g.add_small([self._a(f"cpl_{k}", REGISTRY[f"cpl.{k}"].title, REGISTRY[f"cpl.{k}"].icon,
                              (lambda kk=k: self.add_child_kind("definitions", f"cpl.{kk}")))
@@ -420,6 +428,18 @@ class MainWindow(QMainWindow):
         g = t.add_group("Selections")
         g.add_large(self._a("geom.boxsel", "Box\nSelection", REGISTRY["geom.boxsel"].icon,
                             lambda: self.add_geom("geom.boxsel")))
+        g.add_small([self._a("geom.expsel", "Explicit", REGISTRY["geom.expsel"].icon,
+                             lambda: self.add_geom("geom.expsel")),
+                     self._a("geom.cylsel", "Cylinder", REGISTRY["geom.cylsel"].icon,
+                             lambda: self.add_geom("geom.cylsel")),
+                     self._a("geom.ballsel", "Ball", REGISTRY["geom.ballsel"].icon,
+                             lambda: self.add_geom("geom.ballsel"))])
+        g.add_small([self._a("geom.unionsel", "Union", REGISTRY["geom.unionsel"].icon,
+                             lambda: self.add_geom("geom.unionsel")),
+                     self._a("geom.diffsel", "Difference", REGISTRY["geom.diffsel"].icon,
+                             lambda: self.add_geom("geom.diffsel")),
+                     self._a("geom.compsel", "Complement", REGISTRY["geom.compsel"].icon,
+                             lambda: self.add_geom("geom.compsel"))])
         g = t.add_group("Views")
         g.add_large(self.act["zoom_extents"])
 
@@ -1046,7 +1066,8 @@ class MainWindow(QMainWindow):
                      "mesh_size2", "mesh_ftet", "mesh_ftri", "mesh_fquad", "mesh_mapped", "mesh_sizen", "mesh_dist",
                      "mesh_stats", "mesh_qual", "add_mat", "add_mat2", "blank_mat", "add_phys", "add_phys2", "vars",
                      "vars2", "cpl_average", "cpl_integration", "cpl_maximum", "cpl_minimum", "dg_ddom", "dg_pnmv",
-                     "geom.boxsel", "add_study", "add_study2", "steps", "geom.union", "geom.intersection",
+                     "geom.boxsel", "geom.expsel", "geom.cylsel", "geom.ballsel", "geom.unionsel", "geom.diffsel",
+                     "geom.compsel", "add_study", "add_study2", "steps", "geom.union", "geom.intersection",
                      "geom.difference", "geom.array", "geom.copy", "geom.mirror", "geom.move", "geom.rotate",
                      "geom.scale", "geom_build2"):
             sa(a[name], nocomp)
@@ -2300,7 +2321,8 @@ class MainWindow(QMainWindow):
                     for d in m.selection.resolve(self.geo.numbers["domain"]):
                         colors[d] = m.props.get("color", [190, 190, 190])
         self.gstack.setCurrentIndex(0)
-        if node.kind == "geom.boxsel" and node.tag in self.geo.named:      # what the Box Selection picks
+        if node.kind in ("geom.boxsel", "geom.expsel", "geom.cylsel", "geom.ballsel",
+                         "geom.unionsel", "geom.diffsel", "geom.compsel") and node.tag in self.geo.named:
             level, ents = self.geo.named[node.tag]
             self.graphics.show_geometry(self.geo, None, [], colors)
             self.graphics.set_selection_state(level, ents)

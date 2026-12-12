@@ -36,7 +36,7 @@ This list is deliberately explicit.
 * The physics-controlled mesh refines automatically only for laminar flow and acoustics.
 * With an incident plane wave the acoustic solution is the total field. The exterior field is then most accurate when integrated over the scatterer's surface.
 * Coupling operators work in results, not inside the equations.
-* In the electrochemistry interfaces, there is no electrode (solid-phase) domain, total-power electrode condition, or double-layer capacitance. A total current on an Electrode Surface works in Stationary studies, for one electrode per component: the study repeats the solve, adjusting the electrode potential, until the current matches (a few solves).
+* In the electrochemistry interfaces, there is no electrode (solid-phase) domain, total-power electrode condition, or double-layer capacitance. Total current and average current density control on an Electrode Surface work in Stationary and Deforming Domain Time Dependent studies, for one electrode per component: the study repeats the solve, adjusting the electrode potential (warm-started between time steps), until the current matches.
 
 == ElmerGrid mesher
 
