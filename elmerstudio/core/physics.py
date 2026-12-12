@@ -743,15 +743,39 @@ def cd_eta(n):
     return f"(({cd_phis(n)})-({n.get('Eeq', '0[V]')})-phil)"
 
 
+def _cd_has_electrode(ph) -> bool:
+    """True when the Current Distribution interface has an enabled solid-phase Electrode domain."""
+    return ph is not None and any(f.enabled and f.kind == "cd.electrode" for f in ph.children)
+
+
+def _cd_elec_backend(ph) -> str:
+    """Elmer solver backend for the solid-phase Electrode potential `phis`: ModelPDE (Newton-Robin on internal
+    interfaces) when `phil` uses HeatSolve, else StatCurrentSolve (Neumann flux) when `phil` uses ModelPDE."""
+    return "statcurrent" if _cd_backend(ph) == "modelpde" else "modelpde"
+
+
+def _cd_electrode_domains(ph, ctx) -> set[int]:
+    """Domain numbers claimed by enabled solid-phase Electrode features of *ph*."""
+    from .sif import _entities
+    pdoms = set(_entities(ctx, ph, "domain"))
+    out: set[int] = set()
+    for f in ph.children:
+        if f.enabled and f.kind == "cd.electrode":
+            out.update(_entities(ctx, f, "domain", pdoms))
+    return out
+
+
 def _cd_backend(ph, ctx=None):
     b = ph.get("backend", "auto")
     if b != "auto":
         return b
-    robin = any(f.enabled and f.kind == "cd.es" and (
+    robin = any(f.enabled and f.kind in ("cd.es", "cd.ies") and (
         f.get("kin", "bv") != "primary" or bool(f.get("film_on")) or bool(cd_er_children(f))
     ) for f in ph.children)
     if ph.get("dist", "secondary") == "primary":
-        robin = any(f.enabled and f.kind == "cd.es" and bool(f.get("film_on")) for f in ph.children)
+        robin = any(f.enabled and f.kind in ("cd.es", "cd.ies") and bool(f.get("film_on")) for f in ph.children)
+    if _cd_has_electrode(ph):
+        robin = True
     if not robin:
         return "statcurrent"
     comp = ph.ancestor("component")
@@ -766,10 +790,25 @@ def _cd_cond_key(ph):
 
 def _cd_elyte(n, ctx, d):
     ph = n.parent
+    if d in _cd_electrode_domains(ph, ctx):
+        return {}
     out = {_cd_cond_key(ph): ctx.matval(n, "sigma", d)}
     if _cd_backend(ph) == "heat":
         out.update({"Density": 1.0, "Heat Capacity": 1.0})
     return out
+
+
+def _cd_electrode(n, ctx, d):
+    ph = n.parent
+    key = "Electric Conductivity" if _cd_elec_backend(ph) == "statcurrent" else "Diffusion Coefficient"
+    return {key: ctx.matval(n, "sigma", d)}
+
+
+def _cd_init(n, ctx, d):
+    ph = n.parent
+    if d in _cd_electrode_domains(ph, ctx):
+        return {"phis": ctx.value(n.get("phis0", "0"))}
+    return {"phil": ctx.value(n.get("phil0", "0"))}
 
 
 def _cd_eq(n, ctx, d):
@@ -784,9 +823,16 @@ feature("cd.elyte", "Electrolyte", "ice", "feature_domain", "domain", "material"
         props=matprop_props(["sigma"], "Electrolyte Charge Conservation"),
         equation=r"$\nabla\cdot\mathbf{i}_l = Q_l,\quad \mathbf{i}_l = -\sigma_l\nabla\phi_l$")
 FEATURES["cd.elyte.eq"] = Feature("cd.elyte", "equation", _cd_eq)
+feature("cd.electrode", "Electrode", "el", "feature_domain", "domain", "material", _cd_electrode,
+        props=matprop_props(["sigma"], "Electrode Charge Conservation"),
+        description="Solid-phase conducting electrode domain (workpiece or counter electrode): solves for the "
+                    "electrode potential phi_s with ohmic drop inside the metal.",
+        equation=r"$\nabla\cdot\mathbf{i}_s = 0,\quad \mathbf{i}_s = -\sigma_s\nabla\phi_s$")
 feature("cd.init", "Initial Values", "init", "initial_values", "domain", "ic",
-        lambda n, ctx, d: {"phil": ctx.value(n.get("phil0", "0"))}, default=True,
-        props=[Prop("phil0", "Electrolyte potential:", default="0", unit="V", section="Initial Values", symbol="φ_l")])
+        _cd_init, default=True,
+        props=[Prop("phil0", "Electrolyte potential:", default="0", unit="V", section="Initial Values", symbol="φ_l"),
+               Prop("phis0", "Electric potential (electrode domain):", default="0", unit="V", section="Initial Values",
+                    symbol="φ_s")])
 
 
 def _cd_source(n, ctx, d):
@@ -1033,11 +1079,158 @@ def cd_es_heat(n) -> str | None:
     return "(" + "+".join(terms) + ")"
 
 
+def _cd_encd(n, ctx, d=None):
+    back = _cd_elec_backend(n.parent)
+    if back == "statcurrent":
+        return {"Current Density": ctx.value(n.get("in_s", "0")), "Current Density BC": True}
+    return {"Field Flux": ctx.value(n.get("in_s", "0"))}
+
+
+feature("cd.epot", "Electric Potential", "epot", "feature_boundary", "boundary", "bc",
+        lambda n, ctx, d=None: {"phis": ctx.value(n.get("phis0", "0"))},
+        props=[Prop("phis0", "Electric potential:", default="0[V]", unit="V", section="Electric Potential",
+                    symbol="φ_s,bnd")],
+        description="Prescribes the electric potential phi_s on an external boundary of a solid Electrode domain.",
+        equation=r"$\phi_s = \phi_{s,bnd}$")
+feature("cd.egnd", "Electric Ground", "egnd", "feature_boundary", "boundary", "bc",
+        lambda n, ctx, d=None: {"phis": 0.0},
+        description="Grounds an external boundary of a solid Electrode domain (phi_s = 0).",
+        equation=r"$\phi_s = 0$")
+feature("cd.encd", "Electrode Current Density", "encd", "feature_boundary", "boundary", "bc", _cd_encd,
+        props=[Prop("in_s", "Inward electrode current density:", default="0[A/m^2]", unit="A/m^2",
+                    section="Electrode Current Density", symbol="i_s,n")],
+        description="Prescribes the inward normal current density on an external boundary of a solid Electrode domain.",
+        equation=r"$-\mathbf{n}\cdot\mathbf{i}_s = i_{s,n}$")
+
+
+def _cd_ies(n, ctx, d=None):
+    """Internal Electrode Surface between a solid Electrode domain (phis) and Electrolyte domain (phil)."""
+    from . import units
+    from .sif import SifError
+    ph = n.parent
+    if not _cd_has_electrode(ph):
+        raise SifError(f"{n.label}: Internal Electrode Surface requires an Electrode domain feature")
+    back_l = _cd_backend(ph)
+    back_s = _cd_elec_backend(ph)
+    kin = n.get("kin", "bv")
+    subs = cd_er_children(n)
+    film_on = bool(n.get("film_on"))
+    rfilm = str(n.get("Rfilm", "0[ohm*m^2]") or "0").strip()
+    if film_on:
+        try:
+            if float(complex(units.evaluate(rfilm, ctx.params)).real) <= 0:
+                film_on = False
+        except Exception:
+            pass
+    keys_l = ("Heat Transfer Coefficient", "External Temperature") if back_l == "heat" else ("Robin Coefficient", "External Field")
+    eta = f"(phis-({n.get('Eeq', '0[V]')})-phil)"
+    i, di = cd_es_total_kinetics(n)
+    if kin == "linear" and not subs:
+        h0 = sub_eta(di, eta)
+        h = f"(({h0})/(1+({rfilm})*({h0})))" if film_on else h0
+        ext_l = f"(phis-({n.get('Eeq', '0[V]')}))"
+        ext_s = f"(phil+({n.get('Eeq', '0[V]')}))"
+        out = {keys_l[0]: ctx.value(h), keys_l[1]: ctx.value(ext_l)}
+        if back_s == "modelpde":
+            out.update({"Robin Coefficient": ctx.value(h), "External Field": ctx.value(ext_s)})
+        else:
+            out.update({"Current Density": ctx.value(f"-({h})*({eta})"), "Current Density BC": True})
+        return out
+    if film_on:
+        fn_name = f"_rfilm_{n.tag}"
+        g_expr = ctx._inline_funcs(ctx._expand(i))
+        extra_syms = [s for s in sorted(units.free_symbols(sub_eta(g_expr, "__u__")))
+                      if s not in ctx.params and s not in units.CONSTANTS and s != "__u__" and s in ctx.fields]
+        fmap = {"__u__": "__u__"}
+        arg_names = ["_eta", "_Rf"]
+        for idx, sym in enumerate(extra_syms):
+            aname = f"_a{idx}"
+            fmap[sym] = aname
+            arg_names.append(aname)
+        _vars_g, matc_g = units.to_matc(sub_eta(g_expr, "__u__"), ctx.params, fmap)
+        if len(_vars_g) == 1:
+            matc_g_sub = re.sub(r"\btx\b", _vars_g[0], matc_g)
+        else:
+            matc_g_sub = re.sub(r"\btx\((\d+)\)", lambda m: _vars_g[int(m.group(1))], matc_g)
+        matc_g_sub = matc_g_sub.replace("__u__", "_u")
+        args_sig = ", ".join(arg_names)
+        matc_fn = (
+            f"$ function {fn_name}({args_sig}) {{ "
+            f"_lo = _eta - 0.1; _hi = _eta + 0.1; _st = 0.2; _j = 0; "
+            f"_u = _lo; _flo = _lo + _Rf*({matc_g_sub}) - _eta; "
+            f"while ((_flo > 0) * (_j < 12)) {{ _lo = _lo - _st; _st = _st * 2; _u = _lo; _flo = _lo + _Rf*({matc_g_sub}) - _eta; _j = _j + 1; }}; "
+            f"_st = 0.2; _j = 0; _u = _hi; _fhi = _hi + _Rf*({matc_g_sub}) - _eta; "
+            f"while ((_fhi < 0) * (_j < 12)) {{ _hi = _hi + _st; _st = _st * 2; _u = _hi; _fhi = _hi + _Rf*({matc_g_sub}) - _eta; _j = _j + 1; }}; "
+            f"_k = 0; while (_k < 50) {{ _u = 0.5*(_lo + _hi); _fm = _u + _Rf*({matc_g_sub}) - _eta; "
+            f"if (_fm > 0) {{ _hi = _u; }} else {{ _lo = _u; }}; _k = _k + 1; }}; "
+            f"_{fn_name} = 0.5*(_lo + _hi); }}"
+        )
+        ctx.add_matc_def(fn_name, matc_fn)
+        call_args = ", ".join([eta, f"({rfilm})"] + extra_syms)
+        u_eff = f"{fn_name}({call_args})"
+        gp = sub_eta(di, u_eff)
+        h = f"(({gp})/(1+({rfilm})*({gp})))"
+        i_tot = f"((({eta})-({u_eff}))/({rfilm}))"
+    else:
+        h = sub_eta(di, eta)
+        i_tot = sub_eta(i, eta)
+    out = {keys_l[0]: ctx.value(h), keys_l[1]: ctx.value(f"phil+({i_tot})/({h})")}
+    if back_s == "modelpde":
+        out.update({"Robin Coefficient": ctx.value(h), "External Field": ctx.value(f"phis-({i_tot})/({h})")})
+    else:
+        out.update({"Current Density": ctx.value(f"-({i_tot})"), "Current Density BC": True})
+    return out
+
+
+feature("cd.ies", "Internal Electrode Surface", "ies", "feature_boundary", "boundary", "bc", _cd_ies,
+        props=[Prop("kin", "Kinetics expression type:", "choice", "bv", choices=CD_ER_KINETICS,
+                    section="Electrode Kinetics"),
+               Prop("Eeq", "Equilibrium potential:", default="0[V]", unit="V", section="Equilibrium Potential",
+                    symbol="E_eq"),
+               Prop("i0", "Exchange current density:", default="1[A/m^2]", unit="A/m^2", section="Electrode Kinetics",
+                    symbol="i₀", visible=lambda p: p.get("kin", "bv") != "expr"),
+               Prop("aa", "Anodic transfer coefficient:", default="0.5", unit="1", section="Electrode Kinetics",
+                    symbol="α_a", visible=lambda p: p.get("kin", "bv") in ("bv", "bv_conc", "linear", "lim")),
+               Prop("ac", "Cathodic transfer coefficient:", default="0.5", unit="1", section="Electrode Kinetics",
+                    symbol="α_c", visible=lambda p: p.get("kin", "bv") in ("bv", "bv_conc", "linear", "lim")),
+               Prop("CO", "Dimensionless anodic concentration (C_O):", default="1", unit="1",
+                    section="Electrode Kinetics", symbol="C_O", visible=lambda p: p.get("kin") == "bv_conc"),
+               Prop("CR", "Dimensionless cathodic concentration (C_R):", default="1", unit="1",
+                    section="Electrode Kinetics", symbol="C_R", visible=lambda p: p.get("kin") == "bv_conc"),
+               Prop("Aa", "Anodic Tafel slope:", default="0.118[V]", unit="V", section="Electrode Kinetics",
+                    symbol="A_a", visible=lambda p: p.get("kin") == "tafel_a"),
+               Prop("Ac", "Cathodic Tafel slope:", default="0.118[V]", unit="V", section="Electrode Kinetics",
+                    symbol="A_c", visible=lambda p: p.get("kin") == "tafel_c"),
+               Prop("ilim", "Limiting current density:", default="100[A/m^2]", unit="A/m^2",
+                    section="Electrode Kinetics", symbol="i_lim", visible=lambda p: p.get("kin") == "lim"),
+               Prop("iexpr", "Local current density i(eta):", "string", "1[A/m^2]*sinh(eta/0.05[V])",
+                    section="Electrode Kinetics", visible=lambda p: p.get("kin") == "expr"),
+               Prop("T", "Temperature:", default="298.15[K]", unit="K", section="Electrode Kinetics", symbol="T",
+                    visible=lambda p: p.get("kin", "bv") in ("bv", "bv_conc", "linear", "lim")),
+               Prop("film_on", "Include film resistance", "bool", False, section="Film Resistance"),
+               Prop("Rfilm", "Film resistance:", default="1e-4[ohm*m^2]", unit="ohm*m^2", section="Film Resistance",
+                    symbol="R_film", visible=lambda p: bool(p.get("film_on"))),
+               Prop("M", "Molar mass (dissolving metal):", default="55.845[g/mol]", unit="kg/mol", section="Dissolution",
+                    symbol="M"),
+               Prop("nel", "Number of participating electrons:", default="2", unit="1", section="Dissolution",
+                    symbol="n"),
+               Prop("rhom", "Metal density:", default="7870[kg/m^3]", unit="kg/m^3", section="Dissolution",
+                    symbol="ρ_m")],
+        description="Internal interface between a solid Electrode domain (phi_s) and an Electrolyte domain (phi_l): "
+                    "couples both potentials through electrode kinetics eta = phi_s - E_eq - phi_l.",
+        equation=r"$-\mathbf{n}_l\cdot\mathbf{i}_l = i_{loc}(\phi_s - E_{eq} - \phi_l) = \mathbf{n}_s\cdot\mathbf{i}_s$",
+        children=["cd.er"])
+
+
 def _cd_solvers(ph, ctx):
     back = _cd_backend(ph)
+    has_el = _cd_has_electrode(ph)
+    elec_doms = _cd_electrode_domains(ph, ctx) if has_el else set()
+    from .sif import _entities
+    elyte_doms = (set(_entities(ctx, ph, "domain")) - elec_doms) if has_el else None
     maxit = 1
     if back != "statcurrent" and any(
-        f.enabled and f.kind == "cd.es" and (
+        f.enabled and f.kind in ("cd.es", "cd.ies") and (
             f.get("kin", "bv") not in ("primary", "linear")
             or any(r.get("kin", "tafel_a") != "linear" for r in cd_er_children(f))
         )
@@ -1045,12 +1238,12 @@ def _cd_solvers(ph, ctx):
     ):
         maxit = int(ph.get("nl_maxit", 200) or 200)
     nl = nonlin(maxit=maxit, tol=1e-10, relax=float(ph.get("nl_relax", "1") or 1) if maxit > 1 else 1.0)
-    if maxit > 1 and ph.get("nl_ls", True) and back == "heat":     # HeatSolve's residual-based line search
+    if maxit > 1 and ph.get("nl_ls", True) and back == "heat" and not has_el:  # HeatSolve's residual-based line search
         nl["Nonlinear System Linesearch"] = True
-        # CheckStepSize accepts a step smaller than (Linear System Convergence Tolerance) x |x| without searching;
-        # a direct solver leaves that tolerance at 0, and a converged step (residual at round-off) then exhausts
-        # the backtracking and stops the run.  An iterative solver overrides this with its own tolerance.
         nl["Linear System Convergence Tolerance"] = 1e-10
+    if has_el and maxit > 1:
+        nl["Nonlinear System Newton After Iterations"] = 1
+        nl["Nonlinear System Relaxation Factor"] = min(float(nl.get("Nonlinear System Relaxation Factor", 1.0)), 0.7)
     if back == "statcurrent":
         s = {"Equation": "Current Distribution", "Procedure": ("StatCurrentSolve", "StatCurrentSolver"), "Variable": "phil",
              "Variable DOFs": 1, "Calculate Volume Current": True, "Calculate Joule Heating": True, "Calculate Loads": True}
@@ -1064,21 +1257,57 @@ def _cd_solvers(ph, ctx):
              "Calculate Loads": True}
         cond = "Diffusion Coefficient"
     s.update(ctx.solver_settings(ph, nl))
+    if elyte_doms is not None:
+        s["__domains__"] = elyte_doms
+        s["__coupling_min__"] = 60
     flux = {"Equation": "Electrolyte Current", "Procedure": ("FluxSolver", "FluxSolver"), "Calculate Flux": True,
             "Flux Variable": "phil", "Flux Coefficient": cond,
             **projection_linsys(ctx),
             "Exec Solver": "After Timestep",        # once, on the converged (coupled) solution
             "__post__": True}
+    if elyte_doms is not None:
+        flux["__domains__"] = elyte_doms
     if tds_migration(ctx.model) or cd_ech_active(ctx.model):  # migrating species / electrochemical heating need grad(phil)
         flux.update({"Calculate Grad": True, "Exec Solver": "Always"})
-    return [s, flux]
+    out = [s, flux]
+    if has_el and elec_doms:
+        back_s = _cd_elec_backend(ph)
+        if back_s == "statcurrent":
+            # Neumann flux on the solid electrode: run 1 linear solve per outer steady-state coupling pass so it
+            # never iterates nonlinearly against a stale phil = 0 before Current Distribution has run.
+            nl_s = nonlin(maxit=1, tol=1e-10, relax=1.0)
+            es_s = {"Equation": "Electrode Potential", "Procedure": ("StatCurrentSolve", "StatCurrentSolver"),
+                    "Variable": "phis", "Variable DOFs": 1, "Calculate Loads": True}
+            cond_s = "Electric Conductivity"
+        else:
+            nl_s = nonlin(maxit=maxit, tol=1e-10, newton_after=1,
+                          relax=min(float(ph.get("nl_relax", "1") or 1), 0.7) if maxit > 1 else 1.0)
+            es_s = {"Equation": "Electrode Potential", "Procedure": ("ModelPDE", "AdvDiffSolver"),
+                    "Variable": "phis", "Calculate Loads": True}
+            cond_s = "Diffusion Coefficient"
+        es_s.update(ctx.solver_settings(ph, nl_s))
+        es_s["__domains__"] = elec_doms
+        flux_s = {"Equation": "Electrode Current", "Procedure": ("FluxSolver", "FluxSolver"), "Calculate Flux": True,
+                  "Flux Variable": "phis", "Flux Coefficient": cond_s,
+                  **projection_linsys(ctx), "Exec Solver": "After Timestep", "__post__": True,
+                  "__domains__": elec_doms}
+        # Solve phis first so Current Distribution sees the applied electrode potential on SS iteration 1
+        out = [es_s, flux_s, s, flux]
+    return out
 
 
 def _cd_plots(ph, sd, st):
-    return [{"label": "Electrolyte Potential (cd)", "type": "surface" if sd == 2 else "multislice", "expr": "cd.phil",
-             "cmap": "RainbowLight", "dims": sd},
-            {"label": "Electrolyte Current Density (cd)", "type": "surface" if sd == 2 else "multislice",
-             "expr": "cd.IlMag", "cmap": "RainbowLight", "dims": sd}]
+    plots = [{"label": "Electrolyte Potential (cd)", "type": "surface" if sd == 2 else "multislice", "expr": "cd.phil",
+              "cmap": "RainbowLight", "dims": sd},
+             {"label": "Electrolyte Current Density (cd)", "type": "surface" if sd == 2 else "multislice",
+              "expr": "cd.IlMag", "cmap": "RainbowLight", "dims": sd}]
+    if _cd_has_electrode(ph):
+        plots.append({"label": "Electrode Potential (cd)", "type": "surface" if sd == 2 else "multislice",
+                      "expr": "cd.phis", "cmap": "RainbowLight", "dims": sd})
+    if st == "time" and any(f.enabled and f.kind == "cd.es" and f.get("moving") for f in ph.children):
+        plots.append({"label": "Removed Depth (cd)", "type": "surface" if sd == 2 else "multislice",
+                      "expr": "cd.dispMag", "cmap": "RainbowLight", "dims": sd})
+    return plots
 
 
 define_physics(PhysicsDef(
@@ -1086,8 +1315,8 @@ define_physics(PhysicsDef(
     studies=("stationary", "time"),
     depvars={"phil": ("phil", "Electrolyte potential", "V")},
     defaults=[("cd.elyte", "domain"), ("cd.init", "domain"), ("cd.ins", "boundary")],
-    domain=["cd.elyte", "cd.source", "cd.init"],
-    boundary=["cd.es", "cd.pot", "cd.ncd", "cd.ins", "cd.sym"],
+    domain=["cd.elyte", "cd.electrode", "cd.source", "cd.init"],
+    boundary=["cd.es", "cd.ies", "cd.pot", "cd.ncd", "cd.epot", "cd.egnd", "cd.encd", "cd.ins", "cd.sym"],
     mat_props=["sigma"], solvers=_cd_solvers, plots=_cd_plots,
     description="Current distribution in an electrolyte with electrode kinetics (primary: equilibrium electrodes; "
                 "secondary: Butler-Volmer, Tafel, linearized or user-defined kinetics).",

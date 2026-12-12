@@ -166,9 +166,10 @@ It uses the conservative local current density `+cd.iloc+` (see <<current>>).
 
 [NOTE]
 ====
-The interface models the electrolyte only.
-There is no electrode (solid-phase) domain, no total-power electrode condition and no double-layer capacitance.
+For solid metal workpieces or resistive thin electrodes where ohmic voltage drop inside the metal matters, add an *Electrode* domain feature (`+cd.electrode+`, solving `+cd.phis+`), apply *Electric Potential* / *Electric Ground* / *Electrode Current Density* on its external feed boundaries, and couple it to the electrolyte with an *Internal Electrode Surface* (`+cd.ies+`).
 For electrolyte Joule heating and electrode overpotential heat coupled to Heat Transfer, add the *Electrochemical Heating* multiphysics coupling (`+mp.ech+`).
+Surface-finish and uniformity KPIs are available directly as global result expressions: `+cd.es1.iavg+`, `+cd.es1.unif+`, `+cd.es1.Ra+`, `+cd.es1.Rq+`, and `+cd.es1.Rz+` (2D/2Daxi).
+There is no total-power electrode condition or double-layer capacitance.
 ====
 
 == Results

@@ -157,6 +157,7 @@ class SolverEntry:
     keywords: dict
     post: bool = False
     sid: int = 0
+    domains: set | None = None
 
 
 def _smooth_step_expr(arg: str, loc: str, width: str) -> str:
@@ -374,6 +375,8 @@ class SifContext:
                 continue
             for sym, (var, _lbl, _u) in physics_def(ph.kind).depvars.items():
                 f.setdefault(sym, var)
+            if physics_def(ph.kind).id == "cd" and any(c.enabled and c.kind == "cd.electrode" for c in ph.children):
+                f.setdefault("phis", "phis")
         return f
 
     def _functions(self):
@@ -978,9 +981,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         for s in pd.solvers(ph, ctx):
             post = bool(s.pop("__post__", False))
             circ = s.pop("__circuit__", None)
+            sdoms = s.pop("__domains__", None)
             coupling_min = max(coupling_min, int(s.pop("__coupling_min__", 0)))
             coupling_tol_min = max(coupling_tol_min, float(s.pop("__coupling_tol_min__", 0.0)))
-            solvers.append(SolverEntry(ph, s, post))
+            solvers.append(SolverEntry(ph, s, post, domains=set(sdoms) if sdoms is not None else None))
             solvers[-1].circuit = circ
     ctx._current_physics = None
     # CircuitsAndDynamics adds the circuit unknowns to the field solver's matrix, so it must run before the field
@@ -1018,12 +1022,13 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     # variables of a physics active on some domains only: results leave them undefined elsewhere (Elmer writes 0)
     var_domains = {}
     for s in solvers:
-        if s.physics is None or set(phys_domains.get(s.physics.tag, domains)) >= set(domains):
+        sdoms = s.domains if s.domains is not None else (phys_domains.get(s.physics.tag, domains) if s.physics else domains)
+        if s.physics is None or set(sdoms) >= set(domains):
             continue
         var = str(s.keywords.get("Variable", "") or s.keywords.get("Flux Variable", ""))
         names = [var.split("[")[0]] + re.findall(r"([A-Za-z][\w ]*?):\d+", var)
         for nm in (n.strip().lower() for n in names if n.strip()):
-            var_domains[nm] = sorted(int(d) for d in phys_domains[s.physics.tag])
+            var_domains[nm] = sorted(int(d) for d in sdoms)
     meta["var_domains"] = var_domains
     meta["pairs"] = meta_pairs
     analysis = str(step.get("analysis", "modal") or "modal") if eigen else "modal"
@@ -1096,7 +1101,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     eq_index: dict = {}
     body_eq = {}
     for d in domains:
-        active_ids = [s.sid for s in solvers if s.physics is not None and d in phys_domains.get(s.physics.tag, [])]
+        active_ids = [s.sid for s in solvers if s.physics is not None
+                      and d in (s.domains if s.domains is not None else phys_domains.get(s.physics.tag, []))]
         if not active_ids:
             body_eq[d] = None
             continue
@@ -1235,7 +1241,11 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             if other_tag != tag and (own_nonlinear & other_depvars):
                 phys_deps[tag].add(other_tag)
     # Detect cyclic dependencies (two-way coupling): A depends on B and B depends on A
+    # (or a single physics with two coupled domains such as cd.elyte <-> cd.electrode)
     phys_cross = {tag: False for tag in phys_depvars}
+    for ph in ctx.active:
+        if physics_def(ph.kind).id == "cd" and any(c.enabled and c.kind == "cd.electrode" for c in ph.children):
+            phys_cross[ph.tag] = True
     for tag, deps in phys_deps.items():
         for other_tag in deps:
             if tag in phys_deps.get(other_tag, set()):

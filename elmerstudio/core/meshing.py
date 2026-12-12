@@ -248,6 +248,18 @@ class Mesher:
                     if hw < hmax:
                         hmax, hmin = hw, min(hmin, hw / 4)
             local = []
+            if mn.get("sequence") != "user":
+                # Electrochemistry / species transport calibration: automatically refine near active electrode
+                # and fixed-concentration boundaries so current crowding and diffusion layers are resolved.
+                has_tds = any(c.kind == "physics.tds" and c.enabled for c in self.comp.children)
+                frac = 0.25 if has_tds else 0.35
+                h_elec = max(hmin, hmax * frac)
+                for ph in self.comp.children:
+                    if not ph.enabled or ph.kind not in ("physics.cd", "physics.tds"):
+                        continue
+                    for f in ph.children:
+                        if f.enabled and f.kind in ("cd.es", "cd.ies", "cd.pot", "tds.esc", "tds.conc") and f.selection is not None:
+                            local.append(("boundary", f.selection, h_elec))
             recombine = False
             dists = []
             mapped = []

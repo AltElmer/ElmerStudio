@@ -173,7 +173,10 @@ capabilities:
           - "test_electrode_features.py::test_film_resistance_adds_exact_series_ohmic_drop"
           - "test_electrode_features.py::test_competing_electrode_reaction_splits_current_and_dissolution"
           - "test_current_control.py::test_galvanostatic_deforming_anode_recedes_linearly_and_potential_rises"
-        limitations: ["Butler-Volmer, conc-dep BV, Tafel, linearized, film resistance, competing reactions, user-defined kinetics; no double-layer capacitance, no total-power electrode condition"]
+          - "test_solid_electrode.py::test_1d_solid_electrode_series_stack_matches_closed_form"
+          - "test_solid_electrode.py::test_2d_thin_resistive_workpiece_terminal_effect_matches_cosh"
+          - "test_phase2_meshing_and_kpis.py::test_electropolishing_kpis_and_default_plots_track_levelling"
+        limitations: ["Butler-Volmer, conc-dep BV, Tafel, linearized, film resistance, competing reactions, solid-phase Electrode domain, user-defined kinetics; no double-layer capacitance, no total-power electrode condition"]
       - name: "Elmer ModelPDE (AdvDiffSolver, Robin form)"
         version: "9.0+"
         status: "qualified"
@@ -182,12 +185,13 @@ capabilities:
           - "test_electrochemical_heating.py::test_electrochemical_heating_matches_parabolic_temperature"
           - "test_electrochemical_heating.py::test_electrochemical_heating_boundary_overpotential_heat"
           - "test_electrochemical_heating.py::test_electrochemical_heating_two_way_temperature_dependent_conductivity"
-        limitations: ["used when ht already uses HeatSolve (e.g. Electrochemical Heating)"]
+          - "test_solid_electrode.py::test_solid_electrode_with_electrochemical_heating_has_no_keyword_conflict"
+        limitations: ["used when ht already uses HeatSolve (e.g. Electrochemical Heating) or for the solid-phase Electrode potential"]
     features:
-      domain: ["cd.elyte", "cd.source", "cd.init"]
-      boundary: ["cd.es", "cd.er", "cd.pot", "cd.ncd", "cd.ins", "cd.sym"]
-    result_variables: ["cd.phil", "cd.IlMag", "cd.Qjh", "cd.es1.Itot", "cd.es1.phis", "cd.es1.vdis", "cd.es1.ceff", "cd.es1.dphi_film"]
-    notes: "No electrode (solid-phase) domain, no total-power electrode condition, no double-layer capacitance. Total current and average current density control work in Stationary and Deforming Domain Time Dependent studies for one electrode per component."
+      domain: ["cd.elyte", "cd.electrode", "cd.source", "cd.init"]
+      boundary: ["cd.es", "cd.ies", "cd.er", "cd.pot", "cd.ncd", "cd.epot", "cd.egnd", "cd.encd", "cd.ins", "cd.sym"]
+    result_variables: ["cd.phil", "cd.phis", "cd.IlMag", "cd.IsMag", "cd.Qjh", "cd.es1.Itot", "cd.es1.phis", "cd.es1.iavg", "cd.es1.unif", "cd.es1.Ra", "cd.es1.Rq", "cd.es1.Rz", "cd.es1.vdis", "cd.es1.ceff", "cd.es1.dphi_film"]
+    notes: "Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across Internal Electrode Surface boundaries. No total-power electrode condition or double-layer capacitance. Total current and average current density control work in Stationary and Deforming Domain Time Dependent studies for one electrode per component."
 
   - id: mf
     name: "Magnetic Fields"

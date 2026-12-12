@@ -91,6 +91,12 @@ CATALOG = [
     ("acpr.Lp", "pressure wave", "spl", "Sound pressure level", "dB", "scalar"),
     ("c", "concentration", None, "Concentration", "mol/m^3", "scalar"),
     ("cd.phil", "phil", None, "Electrolyte potential", "V", "scalar"),
+    ("cd.phis", "phis", None, "Electrode potential (solid phase)", "V", "scalar"),
+    ("cd.Is", "phis flux", "vec", "Electrode current density vector", "A/m^2", "vector"),
+    ("cd.IsMag", "phis flux", "mag", "Electrode current density magnitude", "A/m^2", "scalar"),
+    ("cd.Isx", "phis flux", 0, "Electrode current density, x component", "A/m^2", "scalar"),
+    ("cd.Isy", "phis flux", 1, "Electrode current density, y component", "A/m^2", "scalar"),
+    ("cd.Isz", "phis flux", 2, "Electrode current density, z component", "A/m^2", "scalar"),
     ("cd.Il", "phil flux", "vec", "Electrolyte current density vector", "A/m^2", "vector"),
     ("cd.IlMag", "phil flux", "mag", "Electrolyte current density magnitude", "A/m^2", "scalar"),
     ("cd.Ilx", "phil flux", 0, "Electrolyte current density, x component", "A/m^2", "scalar"),
@@ -122,7 +128,7 @@ SCALARS = [
 # short aliases accepted in expressions (and used by default plots)
 SHORT = {"mises": "solid.mises", "disp": "solid.disp", "normE": "es.normE", "normJ": "ec.normJ",
          "normB": "mf.normB", "U": "spf.U", "p_re": "acpr.p_t", "Lp": "acpr.Lp", "abs_p": "acpr.absp",
-         "Qrh": "ec.Qrh", "tflux": "ht.tfluxMag", "phil": "cd.phil",
+         "Qrh": "ec.Qrh", "tflux": "ht.tfluxMag", "phil": "cd.phil", "phis": "cd.phis",
          "mf_wm": "mf.Wm", "magnetic_field_energy": "mf.W_mag", "mf_w_mag": "mf.W_mag"}
 UNIT_FAMILIES = [
     ["K", "degC", "degF"], ["Pa", "kPa", "MPa", "GPa", "bar", "psi"], ["m", "cm", "mm", "um", "nm"],
@@ -772,7 +778,23 @@ class Solution:
             val = self.scalar(gname, i)
             if val is not None:
                 names[gname.replace(".", "_")] = val
-        for gname, (src, ents, factor) in self.globals.items():     # e.g. cd.es1.Itot = sum of reaction loads
+        kpi_cache: dict[tuple, dict] = {}
+        for gname, (src, ents, factor) in self.globals.items():     # e.g. cd.es1.Itot, cd.es1.Ra, cd.es1.iavg
+            if isinstance(src, str) and src.startswith("kpi:"):
+                metric = src.split(":", 1)[1]
+                key = tuple(ents)
+                if key not in kpi_cache:
+                    from .electrochem import electrode_kpis
+                    iloc_arr = names.get("cd_iloc")
+                    if iloc_arr is None:
+                        continue
+                    prefix = gname.rsplit(".", 1)[0].replace(".", "_")
+                    itot_arr = names.get(f"{prefix}_Itot")
+                    itot_v = float(itot_arr[0]) if itot_arr is not None else None
+                    kpi_cache[key] = electrode_kpis(self, ents, i, iloc=iloc_arr, itot=itot_v)
+                val = kpi_cache[key].get(metric, float("nan"))
+                names[gname.replace(".", "_")] = np.full(n, float(val))
+                continue
             a = arr.get(src)
             if a is None:
                 continue
