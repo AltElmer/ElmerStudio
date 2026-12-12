@@ -36,8 +36,16 @@ CRASH = textwrap.dedent("""
     w.checkpoint()
     w.recovery.note_job({job!r})
     print("CHECKPOINT", flush=True)
-    os._exit(3)                                       # no close, no clean-up: as a crash
+    {hard_exit}
 """)
+
+# A crash ends the process with no close and no clean-up.  On Windows os._exit is not that: ExitProcess still runs
+# every DLL's detach and thread-local destructors, and Qt's delivers the deleteLater still pending (the Settings form
+# the edits replaced, whose fields have Python-connected signals) in a process that is half gone; PySide throws from
+# that destructor and the child aborts with 0xC0000409 now and then (Windows CI, 2026-11-27 and 2026-12-11).
+# TerminateProcess is the hard kill; elsewhere os._exit is.
+HARD_EXIT = ('import ctypes; sys.platform == "win32" and '
+             'ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(-1), {code}); os._exit({code})')
 
 RECOVER = textwrap.dedent("""
     import json, os, sys, tempfile
@@ -67,7 +75,7 @@ RECOVER = textwrap.dedent("""
         out["saved"] = bool(w.file_save_as({path!r}))
         out["checkpoint_after_save"] = bool(w.recovery.has_checkpoint())
     print("RESULT " + json.dumps(out), flush=True)
-    os._exit(0)
+    {hard_exit}
 """)
 
 CASES = {
@@ -117,10 +125,10 @@ def test_a_crashed_session_of_another_model_is_recovered(name, monkeypatch):
                               timeout=240)
 
     r = run(CRASH.format(root=ROOT, path=path, build=c["build"].replace("\n    ", "\n"), physics=c["physics"], label=c["label"],
-                         edit=c["edit"], job=c["job"]))
-    assert r.returncode == 3 and "CHECKPOINT" in r.stdout, r.stdout + r.stderr
+                         edit=c["edit"], job=c["job"], hard_exit=HARD_EXIT.format(code=3)))
+    assert r.returncode == 3 and "CHECKPOINT" in r.stdout, f"exit {r.returncode:#x}\n{r.stdout}{r.stderr}"
 
-    r = run(RECOVER.format(root=ROOT, physics=c["physics"], path=path))
+    r = run(RECOVER.format(root=ROOT, physics=c["physics"], path=path, hard_exit=HARD_EXIT.format(code=0)))
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")), None)
     assert line, r.stdout + r.stderr
     out = json.loads(line[len("RESULT "):])
