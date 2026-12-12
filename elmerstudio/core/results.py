@@ -91,6 +91,12 @@ CATALOG = [
     ("acpr.Lp", "pressure wave", "spl", "Sound pressure level", "dB", "scalar"),
     ("c", "concentration", None, "Concentration", "mol/m^3", "scalar"),
     ("cd.phil", "phil", None, "Electrolyte potential", "V", "scalar"),
+    ("cd.phis", "phis", None, "Electrode potential (solid phase)", "V", "scalar"),
+    ("cd.Is", "phis flux", "vec", "Electrode current density vector", "A/m^2", "vector"),
+    ("cd.IsMag", "phis flux", "mag", "Electrode current density magnitude", "A/m^2", "scalar"),
+    ("cd.Isx", "phis flux", 0, "Electrode current density, x component", "A/m^2", "scalar"),
+    ("cd.Isy", "phis flux", 1, "Electrode current density, y component", "A/m^2", "scalar"),
+    ("cd.Isz", "phis flux", 2, "Electrode current density, z component", "A/m^2", "scalar"),
     ("cd.Il", "phil flux", "vec", "Electrolyte current density vector", "A/m^2", "vector"),
     ("cd.IlMag", "phil flux", "mag", "Electrolyte current density magnitude", "A/m^2", "scalar"),
     ("cd.Ilx", "phil flux", 0, "Electrolyte current density, x component", "A/m^2", "scalar"),
@@ -98,6 +104,7 @@ CATALOG = [
     ("cd.Ilz", "phil flux", 2, "Electrolyte current density, z component", "A/m^2", "scalar"),
     ("cd.iloc", "phil loads", "bflux", "Local current density into the electrolyte (from the reaction)", "A/m^2", "scalar"),
     ("cd.nIl", "phil loads", "-bflux", "Normal electrolyte current density (outward)", "A/m^2", "scalar"),
+    ("cd.Qjh", "phil flux", "qjh", "Electrolyte Joule heating", "W/m^3", "scalar"),
     ("tds.tflux", "concentration flux", "vec", "Diffusive flux", "mol/(m^2*s)", "vector"),
     ("tds.tfluxMag", "concentration flux", "mag", "Diffusive flux magnitude", "mol/(m^2*s)", "scalar"),
     # at fixed-concentration boundaries, from the reaction loads
@@ -121,12 +128,13 @@ SCALARS = [
 # short aliases accepted in expressions (and used by default plots)
 SHORT = {"mises": "solid.mises", "disp": "solid.disp", "normE": "es.normE", "normJ": "ec.normJ",
          "normB": "mf.normB", "U": "spf.U", "p_re": "acpr.p_t", "Lp": "acpr.Lp", "abs_p": "acpr.absp",
-         "Qrh": "ec.Qrh", "tflux": "ht.tfluxMag", "phil": "cd.phil",
+         "Qrh": "ec.Qrh", "tflux": "ht.tfluxMag", "phil": "cd.phil", "phis": "cd.phis",
          "mf_wm": "mf.Wm", "magnetic_field_energy": "mf.W_mag", "mf_w_mag": "mf.W_mag"}
 UNIT_FAMILIES = [
     ["K", "degC", "degF"], ["Pa", "kPa", "MPa", "GPa", "bar", "psi"], ["m", "cm", "mm", "um", "nm"],
-    ["V", "mV", "kV"], ["V/m", "kV/m", "V/mm", "kV/mm"], ["m/s", "mm/s", "cm/s", "km/h"],
-    ["W/m^2", "kW/m^2", "W/cm^2", "mW/m^2"], ["A/m^2", "A/mm^2", "kA/m^2", "MA/m^2"], ["T", "mT", "uT", "G"],
+    ["V", "mV", "kV"], ["V/m", "kV/m", "V/mm", "kV/mm"], ["m/s", "mm/s", "cm/s", "um/s", "um/min", "mm/min", "km/h"],
+    ["W/m^2", "kW/m^2", "W/cm^2", "mW/m^2"], ["A/m^2", "A/cm^2", "mA/cm^2", "A/dm^2", "A/mm^2", "kA/m^2", "MA/m^2"],
+    ["A", "mA", "uA", "kA"], ["S/m", "S/cm", "mS/cm"], ["ohm*m^2", "ohm*cm^2"], ["T", "mT", "uT", "G"],
     ["W/m^3", "kW/m^3", "MW/m^3", "W/cm^3", "W/mm^3"], ["mol/m^3", "mmol/m^3", "mol/L", "mmol/L"],
     ["J/m^3", "kJ/m^3", "mJ/m^3"], ["C/m^2", "uC/m^2", "nC/m^2"], ["A/m", "kA/m"], ["Wb/m", "mWb/m"],
 ]
@@ -662,6 +670,8 @@ class Solution:
                     continue
                 if comp == "cmag" and src + " im" not in arr:      # an amplitude needs the imaginary part
                     continue
+                if comp == "qjh" and "phil grad" not in arr and "joule heating" not in arr:
+                    continue
                 out.append((alias, label, unit, kind))
         for name, _src, label, unit2d, unit_axi, _turn in SCALARS:       # Elmer's global results: one number
             if self.scalar(name, i) is not None:
@@ -737,6 +747,14 @@ class Solution:
                 v = 0.5 * np.sum(np.atleast_2d(a.T).T * np.atleast_2d(b.T).T, axis=1)
                 if side is None and self.sides(i):
                     v = self._wm_per_body(i, v)
+            elif comp == "qjh":                        # electrolyte Joule heating -(phil flux . phil grad)
+                g = arr.get("phil grad")
+                if g is not None and np.shape(g) == np.shape(a):
+                    v = -np.sum(np.atleast_2d(a.T).T * np.atleast_2d(g.T).T, axis=1)
+                elif "joule heating" in arr:
+                    v = np.asarray(arr["joule heating"], float)
+                else:
+                    continue
             else:
                 if a.ndim < 2 or comp >= a.shape[1]:
                     continue
@@ -760,7 +778,23 @@ class Solution:
             val = self.scalar(gname, i)
             if val is not None:
                 names[gname.replace(".", "_")] = val
-        for gname, (src, ents, factor) in self.globals.items():     # e.g. cd.es1.Itot = sum of reaction loads
+        kpi_cache: dict[tuple, dict] = {}
+        for gname, (src, ents, factor) in self.globals.items():     # e.g. cd.es1.Itot, cd.es1.Ra, cd.es1.iavg
+            if isinstance(src, str) and src.startswith("kpi:"):
+                metric = src.split(":", 1)[1]
+                key = tuple(ents)
+                if key not in kpi_cache:
+                    from .electrochem import electrode_kpis
+                    iloc_arr = names.get("cd_iloc")
+                    if iloc_arr is None:
+                        continue
+                    prefix = gname.rsplit(".", 1)[0].replace(".", "_")
+                    itot_arr = names.get(f"{prefix}_Itot")
+                    itot_v = float(itot_arr[0]) if itot_arr is not None else None
+                    kpi_cache[key] = electrode_kpis(self, ents, i, iloc=iloc_arr, itot=itot_v)
+                val = kpi_cache[key].get(metric, float("nan"))
+                names[gname.replace(".", "_")] = np.full(n, float(val))
+                continue
             a = arr.get(src)
             if a is None:
                 continue
@@ -777,6 +811,7 @@ class Solution:
     # component coupling operators (aveop1(T), intop1(...), maxop1, minop1), global parameters and
     # Definitions variables, all set by the model so result expressions read like COMSOL's
     operators: dict = {}
+    user_funcs: dict = {}      # Global Definitions functions (analytic, interp, step, ramp, rect, pw)
     efc: dict = {}             # exterior field calculations {efc1: acoustics.ExteriorField}
     globals: dict = {}         # {name: (array, boundary numbers, factor)}: sums of nodal reactions (electrode currents)
     flux_boundaries: set = set()   # boundaries where a reaction flux exists (others are insulating)
@@ -1044,12 +1079,14 @@ class Solution:
         """*expr* on the nodes.  *side*: a domain number; fields that jump at material interfaces then hold that
         domain's values at its nodes (see sides()), which is what an integral over the domain needs."""
         i = self.frame_index(i)
-        names = {**self.params, **self.names(i, side)}
+        fp = self.meta.get("frame_params") or []
+        fparams = fp[i] if 0 <= i < len(fp) else {}
+        names = {**self.params, **fparams, **self.names(i, side)}
         e = _dotted(self._expand(self._own(expr)))
         if self.sides(i):
             e, vals = self._domain_operators(e, i)
             names.update(vals)
-        v = units.evaluate(e, names, self._operator_funcs())
+        v = units.evaluate(e, names, {**self.user_funcs, **self._operator_funcs()})
         v = np.asarray(np.real(v), dtype=float)
         if v.ndim == 0:
             v = np.full(len(self.topo.nodes), float(v))

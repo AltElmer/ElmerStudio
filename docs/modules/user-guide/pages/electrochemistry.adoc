@@ -79,7 +79,7 @@ That name appears in the result variables, for example `+cd.es1.Itot+`.
 
 _Electrode phase potential condition_::
 *Electric potential* (default) gives the electrode's potential.
-*Total current* gives the current entering the electrolyte through the electrode instead (anodic positive; per metre of depth in 2D, the full revolution in 2D axisymmetry, like `+cd.es1.Itot+`). The study then solves several times, adjusting the potential by secant steps, until `+cd.es1.Itot+` is the set current to a relative 1e-6. The potential found is the parameter `+phis_es1+` of the solution, and the overpotential and kinetics results use it. Messages lists each try. This works in Stationary studies, for one electrode per component.
+*Total current* or *Average current density* gives the current (or area-averaged current density) entering the electrolyte through the electrode instead (anodic positive; per metre of depth in 2D, the full revolution in 2D axisymmetry, like `+cd.es1.Itot+`). The study solves by warm-started secant steps until the electrode current matches to a relative 1e-6. The potential found is stored as `+cd.es1.phis+` (`+phis_es1+`), and the overpotential and kinetics results use it. Works in Stationary and Deforming Domain Time Dependent studies (including time-varying / pulsed `I(t)` or `i_avg(t)` expressions), for one electrode per component.
 _Electric potential (of the electrode)_ (latexmath:[\phi_{s,ext}])::
 The potential of the metal (the first guess under current control).
 Use a parameter here, for example `+Vapp+`, and sweep it to get a polarization curve.
@@ -113,10 +113,18 @@ In the formulas below latexmath:[f = F/(RT)], with the _Temperature_ setting lat
 |Butler-Volmer with limiting current
 |latexmath:[\dfrac{i_a}{1+i_a/i_{lim}} - \dfrac{i_c}{1+i_c/i_{lim}}], with latexmath:[i_a = i_0 e^{\alpha_a f\eta}], latexmath:[i_c = i_0 e^{-\alpha_c f\eta}]
 |as Butler-Volmer, plus _Limiting current density_
+|Concentration dependent kinetics
+|latexmath:[i_0\left(C_O e^{\alpha_a f\eta} - C_R e^{-\alpha_c f\eta}\right)]
+|as Butler-Volmer, plus _Dimensionless anodic/cathodic concentration_ (`C_O`, `C_R`)
 |User defined i(eta)
 |Any expression in `+eta+`
 |_Local current density i(eta)_
 |===
+
+==== Film resistance and competing reactions
+
+* *Film resistance*: check _Include film resistance_ and set _Film resistance_ latexmath:[R_{film}] (`+ohm*m^2+`) to add an ohmic drop latexmath:[\Delta\phi_{film} = R_{film}\,i_{tot}] across a passive, salt or viscous surface film (`+cd.es1.dphi_film+`, `+cd.es1.eta_eff+`).
+* *Electrode Reaction* subnodes: right-click an *Electrode Surface* to add competing reactions (for example oxygen evolution alongside anodic metal dissolution). Each subnode adds its current density to the total boundary current; non-dissolving side reactions reduce the physical current efficiency `+cd.es1.ceff+` and are excluded from `+cd.es1.vdis+`.
 
 IMPORTANT: The sign convention is anodic positive.
 The cathodic Tafel law returns a negative current density, which leaves the electrolyte.
@@ -158,9 +166,10 @@ It uses the conservative local current density `+cd.iloc+` (see <<current>>).
 
 [NOTE]
 ====
-The interface models the electrolyte only.
-There is no electrode (solid-phase) domain, no total-current condition and no double-layer capacitance.
-Set the electrode potential directly with _Electric potential (of the electrode)_; to reach a target current, sweep it.
+For solid metal workpieces or resistive thin electrodes where ohmic voltage drop inside the metal matters, add an *Electrode* domain feature (`+cd.electrode+`, solving `+cd.phis+`), apply *Electric Potential* / *Electric Ground* / *Electrode Current Density* on its external feed boundaries, and couple it to the electrolyte with an *Internal Electrode Surface* (`+cd.ies+`).
+For electrolyte Joule heating and electrode overpotential heat coupled to Heat Transfer, add the *Electrochemical Heating* multiphysics coupling (`+mp.ech+`).
+Surface-finish and uniformity KPIs are available directly as global result expressions: `+cd.es1.iavg+`, `+cd.es1.unif+`, `+cd.es1.Ra+`, `+cd.es1.Rq+`, and `+cd.es1.Rz+` (2D/2Daxi).
+There is no total-power electrode condition or double-layer capacitance.
 ====
 
 == Results

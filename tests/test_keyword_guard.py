@@ -203,6 +203,8 @@ def _model(pid, sdim, study, kinds=()):
             cd = B.add_physics(m, "cd")
             es = B.add_feature(m, cd, "cd.es", geo.numbers["boundary"][:1])
             props = {**props, "es": es.tag}
+        if kind in ("cd.ies", "cd.epot", "cd.egnd", "cd.encd"):
+            B.add_feature(m, ph, "cd.electrode", geo.numbers["domain"][:1])
         B.add_feature(m, ph, kind, geo.numbers[FEATURES[kind].level], **props)
     if complete:
         complete(m, ph, geo, [k for k, _ in kinds])
