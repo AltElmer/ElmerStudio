@@ -1,0 +1,141 @@
+// Steady unpolarised power-packet transport. SI throughout; no fast-math.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+
+struct Config {
+    int64_t cells, faces, packets, batches, max_events, histories, threads;
+    double outside_index, tolerance;
+    const double *planes, *properties, *surfaces, *launch;
+    const int64_t *neighbours, *face_ids, *initial_cells;
+    const uint64_t *seeds;
+};
+
+namespace {
+constexpr double pi = 3.14159265358979323846;
+double dot(const double *a, const double *b) {
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+}
+double uniform(std::mt19937_64 &rng) {
+    return ((rng() >> 11) + 0.5) * 0x1.0p-53;
+}
+void turn(double *d, double mu, double phi) {
+    double a[3] = {0, 0, 1};
+    if (std::abs(d[2]) > 0.9) { a[0] = 1; a[2] = 0; }
+    double u[3] = {a[1]*d[2]-a[2]*d[1], a[2]*d[0]-a[0]*d[2], a[0]*d[1]-a[1]*d[0]};
+    double norm = std::sqrt(dot(u, u));
+    for (int k=0;k<3;k++) u[k] /= norm;
+    double v[3] = {d[1]*u[2]-d[2]*u[1], d[2]*u[0]-d[0]*u[2], d[0]*u[1]-d[1]*u[0]};
+    double s = std::sqrt(std::max(0.0, 1-mu*mu));
+    for (int k=0;k<3;k++) d[k] = mu*d[k] + s*(std::cos(phi)*u[k]+std::sin(phi)*v[k]);
+}
+double fresnel(double ci, double n1, double n2, double &ct) {
+    double s2 = (n1/n2)*(n1/n2)*std::max(0.0, 1-ci*ci);
+    if (s2 >= 1) { ct=0; return 1; }
+    ct = std::sqrt(1-s2);
+    double rs = (n1*ci-n2*ct)/(n1*ci+n2*ct);
+    double rp = (n2*ci-n1*ct)/(n2*ci+n1*ct);
+    return 0.5*(rs*rs+rp*rp);
+}
+}
+
+// score: batch, cell, [integral P ds, absorbed W, vector integral P direction ds].
+// surface: batch, face, [incident W, absorbed W, escaped W].
+// balance: batch, [emitted, escaped, volume absorption, surface absorption, limited, lost].
+extern "C" void optical_run(const Config *cfg, double *score, double *surface,
+                            double *balance, int64_t *events, double *history) {
+    const Config &c = *cfg;
+    #pragma omp parallel for num_threads(c.threads) schedule(static)
+    for (int64_t batch=0; batch<c.batches; batch++) {
+        std::mt19937_64 rng(c.seeds[batch]);
+        double *sc = score + batch*c.cells*5;
+        double *sf = surface + batch*c.faces*3;
+        double *eb = balance + batch*6;
+        int64_t *ev = events + batch*3;
+        for (int64_t j=0; j<c.packets; j++) {
+            int64_t packet = batch*c.packets+j;
+            const double *src = c.launch + packet*7;
+            double p[3] = {src[0],src[1],src[2]}, d[3] = {src[3],src[4],src[5]}, power=src[6];
+            int64_t cell = c.initial_cells[packet];
+            double tau = -std::log(uniform(rng));
+            eb[0] += power;
+            for (int64_t step=0; step<c.max_events; step++) {
+                if (packet < c.histories) {
+                    double *h = history + (packet*(c.max_events+1)+step)*4;
+                    for(int k=0;k<3;k++) h[k]=p[k];
+                    h[3]=power;
+                }
+                ev[0]++;
+                const double *prop = c.properties + cell*5;
+                const double *plane = c.planes + cell*16;
+                double distance = INFINITY;
+                int f=-1;
+                for(int k=0;k<4;k++) {
+                    double den = dot(plane+k*4, d);
+                    if (den <= 1e-14) continue;
+                    double s = (plane[k*4+3] - dot(plane+k*4, p))/den;
+                    if(s >= -c.tolerance && s < distance) { distance=std::max(0.0,s); f=k; }
+                }
+                if (f<0 || !std::isfinite(distance)) { eb[5]+=power; power=0; break; }
+                double scatter = prop[2]>0 ? tau/prop[2] : INFINITY;
+                bool scattering = scatter < distance;
+                double length = std::min(scatter,distance);
+                double attenuation = std::exp(-prop[1]*length);
+                double integral = prop[1]>0 ? power*(-std::expm1(-prop[1]*length))/prop[1] : power*length;
+                sc[cell*5] += integral;
+                double absorbed = power*(-std::expm1(-prop[1]*length));
+                sc[cell*5+1] += absorbed;
+                eb[2] += absorbed;
+                for(int k=0;k<3;k++) { sc[cell*5+2+k]+=integral*d[k]; p[k]+=length*d[k]; }
+                power *= attenuation;
+                if (power==0) break;
+                if (scattering) {
+                    ev[1]++;
+                    double mu=2*uniform(rng)-1, g=prop[3];
+                    if (int(prop[4])==1 && std::abs(g)>1e-10) {
+                        double t=(1-g*g)/(1-g+2*g*uniform(rng));
+                        mu=std::clamp((1+g*g-t*t)/(2*g), -1.0, 1.0);
+                    } else if (int(prop[4])==2) {
+                        do { mu=2*uniform(rng)-1; } while(2*uniform(rng)>1+mu*mu);
+                    }
+                    turn(d, mu, 2*pi*uniform(rng));
+                    tau=-std::log(uniform(rng));
+                } else {
+                    tau=std::max(0.0,tau-prop[2]*length);
+                    int64_t face=c.face_ids[cell*4+f], next=c.neighbours[cell*4+f];
+                    const double *normal=plane+f*4, *coating=c.surfaces+face*3;
+                    double ci=std::clamp(dot(normal,d),0.0,1.0);
+                    sf[face*3]+=power;
+                    double a=power*coating[2];
+                    eb[3]+=a; sf[face*3+1]+=a; power-=a;
+                    if(power==0) break;
+                    double pick=uniform(rng)*(1-coating[2]), ct=0;
+                    double n2=next<0 ? c.outside_index : c.properties[next*5];
+                    double reflection=fresnel(ci,prop[0],n2,ct);
+                    bool diffuse=pick<coating[1];
+                    bool reflect=diffuse || pick<coating[0]+coating[1] ||
+                        uniform(rng)<reflection;
+                    if(reflect) {
+                        ev[2]++;
+                        if(diffuse) {
+                            for(int k=0;k<3;k++) d[k]=-normal[k];
+                            turn(d,std::sqrt(uniform(rng)),2*pi*uniform(rng));
+                        } else for(int k=0;k<3;k++) d[k]-=2*ci*normal[k];
+                    } else {
+                        double ratio=prop[0]/n2;
+                        for(int k=0;k<3;k++) d[k]=ratio*d[k]+(ct-ratio*ci)*normal[k];
+                        if(next<0) { eb[1]+=power; sf[face*3+2]+=power; power=0; break; }
+                        cell=next;
+                    }
+                }
+                if (packet<c.histories) {
+                    double *h=history+(packet*(c.max_events+1)+step+1)*4;
+                    for(int k=0;k<3;k++) h[k]=p[k];
+                    h[3]=power;
+                }
+            }
+            if(power>0) eb[4]+=power;
+        }
+    }
+}

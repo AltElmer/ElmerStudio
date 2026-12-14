@@ -1,0 +1,114 @@
+= Optical and radiative transport (development)
+
+This is a quantitative, steady, incoherent, unpolarised, three-dimensional RTE backend,
+not a rendering engine or a claim of equivalence to TracePro/COMSOL.
+The optical mesh is a conforming linear tetrahedral discretization in metres.
+Include air spaces and cavities explicitly: leaving the outer mesh means escape, not
+subsequent propagation through an implicit ambient scene.
+
+== Installation and headless API
+
+The optional native kernel uses C++17 and OpenMP. On Linux, install a GCC C++ compiler,
+then run from the existing Studio environment:
+
+[source,shell]
+----
+.venv/bin/python -m elmerstudio.optical build
+.venv/bin/python -m elmerstudio.optical capabilities
+.venv/bin/python -m pytest tests/test_optics.py -q -s
+----
+
+Importing or starting Studio does not compile anything. Builds go to the user's
+cache directory, keyed by source digest; no native binary is committed.
+Set `CXX` to a compiler executable if necessary. MinGW/OpenMP is intended for Windows
+but has not been verified there. GPU execution is unsupported.
+
+`elmerstudio.core.optics` exposes `OpticalMesh`, `Material`, `Source`, `Surface`,
+`Settings`, `Case`, `solve` and `OpticalResult`, without importing Qt.
+`Case.save/load` records a versioned reproducible case. The CLI supports `validate`
+and `run CASE.npz NEW_OUTPUT_DIRECTORY`. Results include CSV, VTU, NPZ and JSON metadata.
+
+== Estimator and physical definitions
+
+Packets carry steady radiant power in W. Each independent batch launches the full
+specified power and produces one field estimate. Published values are batch means;
+standard errors are `sample_std/sqrt(number_of_batches)`, not independent segment errors.
+Repeated visits and multiple scattering/reflections remain in the same batch.
+
+For a segment of length l in one material:
+
+* `integral P ds = P0 * (-expm1(-mu_a*l))/mu_a`, or `P0*l` when `mu_a=0`.
+* Scalar fluence rate is the summed integral divided by tetrahedron volume, in W/m^2.
+* Absorbed power density is the independently accumulated absorbed power divided by volume,
+  in W/m^3.
+* Radiation flux is the direction-weighted track-length estimator, in W/m^2.
+
+These are *cell averages*, not pointwise values or surface irradiance. Evaluation
+returns the containing cell average without cross-interface smoothing or extrapolation.
+The implementation does not derive fluence by division of absorption tallies.
+See https://doi.org/10.1364/BOE.477339[Sassaroli (2023)].
+
+Wavelengths are in nm with no visible-only restriction. Source powers are integrated
+over user-defined discrete bands/lines, in W, *not* W/nm. Their sum is the spectral integral.
+For continuous spectra, the caller must perform explicit spectral quadrature.
+Properties accept constants or increasing wavelength/value tables; extrapolation is rejected.
+Absorption can be supplied directly or derived from kappa, never both.
+No measured liquid/gas/solid property values are invented or bundled.
+
+Volume scattering uses exponential *scattering* optical depth with continuous absorption.
+Isotropic, Henyey-Greenstein and Rayleigh angular laws are supported; arbitrary tabulated
+phase functions, Mie preprocessing and inelastic processes are not yet implemented.
+Elastic optical depth is carried across material interfaces.
+
+Interfaces use Snell and unpolarised Fresnel power probabilities including total internal
+reflection. An optional surface coating first absorbs its specified fraction and routes
+specified specular/diffuse fractions; the remaining branch sees the dielectric interface.
+Do not supply measured total reflection as this coating and count Fresnel a second time.
+Lambertian directions follow a cosine-weighted hemisphere distribution.
+
+== Validity and limitations
+
+Energy records distinguish escape, volume/surface absorption, event-limited packets and
+numerically lost packets. No roulette or arbitrary weight cutoff is used. Event-limited
+power is *not absorption*. Closed non-absorbing fully reflective cases are rejected;
+other trapped configurations are detected by unresolved-power diagnostics.
+Field evaluation rejects cancelled or insufficient-batch results and unresolved power
+above 1e-8 of emitted power. This threshold is a diagnostic, not a proof of convergence.
+
+Statistical error does not include geometric error, spatial averaging error, material-data
+uncertainty or spectral quadrature error. Zero-tally cells have undefined relative error:
+zero samples do not establish zero radiation. Perform independent resolution/packet studies.
+Faceted refractive normals are those of the mesh, not exact CAD normals.
+Thin layers must be explicitly resolved by a conforming mesh.
+GRIN, coherent effects, polarization, coatings with interference, photon time-of-flight,
+fluorescence and moving geometry are unsupported.
+
+== Backend decision and licenses
+
+Reviewed sources:
+
+* https://github.com/fangq/mmc[MMC]: tetrahedral scientific photon transport, CPU SSE/OpenMP
+  and optional GPU backends, mesh/dual-grid fluence output and Python integration.
+  GPL-3.0-or-later per its actual LICENSE.txt. A strong independent comparison/future backend;
+  not integrated or benchmarked in this milestone.
+* https://github.com/fangq/mcx[MCX]: established voxel fluence solver, primarily GPU-oriented;
+  not selected as the essential CPU path for this workstation.
+* https://www.raysect.org/[Raysect]: spectral scientific tracing with compiled Cython loops,
+  extensible materials and observers. Its published license is BSD-3-Clause. A suitable
+  candidate for detector-oriented optics; a forward volume estimator would require evaluation.
+* https://geant4.web.cern.ch/[Geant4]: general optical-photon physics; substantial installation
+  and application-specific scoring integration. Its own Geant4 license requires separate
+  redistribution review; no dependency is added.
+* https://www.embree.org/[Embree]: geometric intersection acceleration, not a complete
+  radiative-transfer solver. It does not supply the required physical estimator by itself.
+
+Selected initial implementation: a small, original C++/OpenMP tetrahedral power-packet kernel,
+with explicit track-length scoring, independent-batch accounting and the existing NumPy/VTK
+integration. This avoids adapting renderer pixel estimators and makes the zero-absorption limit
+directly verifiable. It also creates a verification obligation: this is a new reference backend,
+not automatically as validated as mature MC software.
+
+No candidate solver source is copied, linked or redistributed. New code uses Studio's
+GPL-2.0-or-later license. Existing NumPy (BSD-3-Clause) and VTK (BSD-3-Clause) are reused.
+The GCC OpenMP runtime has its own GPL/runtime-exception licensing; distributors must retain
+the relevant runtime notices. Process separation is not treated as a license exemption.

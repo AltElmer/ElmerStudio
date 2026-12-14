@@ -28,4 +28,4 @@ include = ["elmerstudio*"]
 
 [tool.setuptools.package-data]
 # the STEP file of the capacitance example and tutorial
-"elmerstudio.core" = ["cad/*.step"]
+"elmerstudio.core" = ["cad/*.step", "optical_kernel.cpp"]
