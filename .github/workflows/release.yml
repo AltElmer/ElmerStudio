@@ -18,6 +18,9 @@ jobs:
   bundle:
     name: Executable (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    # macOS is best effort (nobody we build for uses it): a failing macOS job never holds back Windows and Linux,
+    # and its file is published only when its build and self-tests passed (the upload is the last step)
+    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,8 +29,7 @@ jobs:
             os: windows-latest
           - name: macos-arm64
             os: macos-latest
-          - name: macos-x64
-            os: macos-15-intel
+            best-effort: true
           - name: linux-x86_64
             os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
             appimagetool: appimagetool-x86_64.AppImage
@@ -90,9 +92,9 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # The AppImage is built on Ubuntu 22.04 for its older glibc, where the pinned Elmer (glibc 2.38+) cannot run, so
-  # the build job checks everything but the solve there.  Here the released file solves the busbar example on a
-  # clean Ubuntu 24.04 with its own Elmer: no ELMER_HOME, no Elmer on PATH, an empty data folder.
+  # The AppImage is built and first checked on Ubuntu 22.04 (its glibc floor).  Here the released file solves the
+  # busbar example once more on a newer distribution, a clean Ubuntu 24.04 with its own Elmer: no ELMER_HOME, no
+  # Elmer on PATH, an empty data folder.
   verify-linux:
     name: Solves on a clean Linux (${{ matrix.name }})
     needs: [bundle]
@@ -145,4 +147,4 @@ jobs:
           ls -l artifacts
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
             --title "Elmer Studio ${GITHUB_REF_NAME}" \
-            --notes "One executable per platform: download it and run it. Elmer FEM 26.1 comes with it (pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start); nothing else has to be installed. Linux: the solver needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39 or later)."
+            --notes "One executable per platform: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start): nothing else has to be installed. Each file solved an example from a clean environment before this release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."

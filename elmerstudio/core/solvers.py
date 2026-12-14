@@ -33,30 +33,31 @@ import zipfile
 from dataclasses import dataclass
 
 # --------------------------------------------------------------------------- the pins
-# Elmer 26.1 (tag release-26.1 of ElmerCSC/elmerfem), built by AltElmer/elmerfem's release-portable workflow into
-# archives that carry their own shared libraries; each archive is unpacked and run on a clean runner before it is
-# published.  Digests: the GitHub release's own asset digests, checked again on download 14-12-2026.
-# Windows on ARM runs the x64 build under the operating system's x64 emulation.
-_ELMER_URL = "https://github.com/AltElmer/elmerfem/releases/download/v26.1-portable.2/"
+# Elmer FEM 26.2.1: the unmodified upstream release (ElmerCSC/elmerfem tag release-26.2.1, commit a19504ac), built
+# by AltElmer/elmer-portable into archives that carry every shared library beyond the operating system.  Before the
+# release was published each archive solved Elmer's ComponentResistance test on clean runners (Ubuntu 22.04/24.04
+# x64 and arm64, Windows x64 and Windows on ARM, macOS arm64 with Homebrew hidden) and on QEMU's baseline x86-64
+# CPU.  Linux and Windows builds are serial.  Digests: the release's asset digests and SHA256SUMS, re-hashed on
+# download 14-12-2026.  Windows on ARM runs the x64 build under the operating system's x64 emulation; there is no
+# Intel macOS build.
+_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-1/"
 PACKAGES: dict = {
     "elmer": {
         "title": "Elmer FEM",
-        "version": "26.1",
-        "build": "portable.2",
-        "license": "GPL-2.0-or-later (sources: https://github.com/ElmerCSC/elmerfem/tree/release-26.1)",
+        "version": "26.2.1",
+        "build": "1",
+        "license": "GPL-2.0-or-later (sources: https://github.com/ElmerCSC/elmerfem/tree/release-26.2.1)",
         "platforms": {
-            "windows-x64": {"file": "elmerfem-windows-x86_64.tar.gz", "size": 49300498,
-                            "sha256": "68f75e984cba641d697214017be41a8db0565f5ec1fbe22f27448f652fca2e23"},
-            "windows-arm64": {"file": "elmerfem-windows-x86_64.tar.gz", "size": 49300498,
-                              "sha256": "68f75e984cba641d697214017be41a8db0565f5ec1fbe22f27448f652fca2e23"},
-            "linux-x86_64": {"file": "elmerfem-linux-x86_64.tar.gz", "size": 40992469, "min_glibc": "2.38",
-                             "sha256": "5079ee2f3c029dc41239485f9929f6929d183a690c261b408fc36ce874cc4ab5"},
-            "linux-aarch64": {"file": "elmerfem-linux-arm64.tar.gz", "size": 37839498, "min_glibc": "2.38",
-                              "sha256": "658d5873438ab63adc145ed5a0f8fbe92bbfcb1e91dd6125bfd6cabca30df756"},
-            "macos-arm64": {"file": "elmerfem-macos-arm64.tar.gz", "size": 31610665,
-                            "sha256": "8d4b506876cc98ea14c7f972be1f8ba417dc4e4785d98444fd1b1f455f0ed2dd"},
-            "macos-x64": {"file": "elmerfem-macos-x86_64.tar.gz", "size": 34000625,
-                          "sha256": "abc2009fb2b31af0107266bdd228f261e1f3a6b60eb13381bd1580596230f1f8"},
+            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45492588,
+                            "sha256": "fc28206ea4c131fcf753e754a1838796d1e29f7fca26467df64731ec837472d8"},
+            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45492588,
+                              "sha256": "fc28206ea4c131fcf753e754a1838796d1e29f7fca26467df64731ec837472d8"},
+            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39266919, "min_glibc": "2.35",
+                             "sha256": "be9065744447d4e44aac6cab653ad221f071cb37569181bd4fd910ed72973776"},
+            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33443779, "min_glibc": "2.35",
+                              "sha256": "5e0130d4f47717dcf1d421a41c0b9b26a312c43471b59f85d488eb8a106c2c1d"},
+            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 31809789,
+                            "sha256": "334ee334479f677776348cad43836706bbd6b369f2dd457ae27f788160d95f61"},
         },
         "url": _ELMER_URL,
         "check": ["bin/ElmerSolver.exe", "bin/ElmerSolver"],     # one of these must exist after unpacking
@@ -176,8 +177,7 @@ def unsupported(p: Pin) -> str | None:
     if p.min_glibc and sys.platform.startswith("linux"):
         have = glibc_version()
         if have and _ver(have) < _ver(p.min_glibc):
-            return (f"{p.label} for Linux needs glibc {p.min_glibc} or newer (Ubuntu 24.04, Debian 13, Fedora 39 "
-                    f"or later); this system has glibc {have}")
+            return f"{p.label} for Linux needs glibc {p.min_glibc} or newer; this system has glibc {have}"
     return None
 
 

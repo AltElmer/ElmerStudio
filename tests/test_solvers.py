@@ -50,7 +50,7 @@ def test_every_pin_is_complete():
             assert len(p["sha256"]) == 64 and int(p["sha256"], 16) >= 0, (name, plat)
             assert p["size"] > 0 and p["file"]
     # the release platforms of Elmer Studio, each with a pinned Elmer
-    for plat in ("windows-x64", "windows-arm64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x64"):
+    for plat in ("windows-x64", "windows-arm64", "linux-x86_64", "linux-aarch64", "macos-arm64"):
         assert plat in S.PACKAGES["elmer"]["platforms"]
 
 
@@ -124,9 +124,9 @@ def test_download_is_checked(fake, monkeypatch):
 def test_old_glibc_is_reported(monkeypatch):
     p = S.pin("elmer", "linux-x86_64")
     monkeypatch.setattr(S.sys, "platform", "linux")
+    monkeypatch.setattr(S, "glibc_version", lambda: "2.31")
+    assert "glibc 2.35" in S.unsupported(p)
     monkeypatch.setattr(S, "glibc_version", lambda: "2.35")
-    assert "glibc 2.38" in S.unsupported(p)
-    monkeypatch.setattr(S, "glibc_version", lambda: "2.39")
     assert S.unsupported(p) is None
 
 
