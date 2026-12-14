@@ -16,6 +16,7 @@ REFERENCE_PAGES = [
     ("derived-values", ["eval", "table"]),
     ("plots", ["pg3d", "pg2d", "pg1d", "pgpolar", "plot"]),
     ("particle-tracing", ["results.particles", "particle"]),
+    ("optical-transport", ["results.optical", "optical"]),
     ("export", ["export"]),
     ("multiphysics", ["multiphysics", "mp"]),
 ]

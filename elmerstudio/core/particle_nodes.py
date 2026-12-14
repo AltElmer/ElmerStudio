@@ -48,6 +48,8 @@ register(NodeType(
         Prop("scalars", "Integrated scalar expressions:", "table", [], section="Exposure",
              columns=[("name", "Export name"), ("expr", "Scalar expression"),
                       ("unit", "SI field unit (optional)")]),
+        Prop("optical_result", "Optical Transport node tag (optional):", "string", "", section="Exposure",
+             tip="Integrates its independent cell-average fluence field along every trajectory segment; J/m^2."),
         Prop("color", "Colour by:", "string", "speed", section="Trajectories",
              tip="particle_id, speed, time, elapsed_time, residence_time, path_length, integral_<export name>"),
         Prop("show_count", "Maximum displayed trajectories (0 = all):", "int", 1000, section="Trajectories"),
@@ -117,6 +119,13 @@ def input_signature(model, node, dataset):
     """Reproducible numerical inputs; exclude presentation and absolute imported-asset paths."""
     display = {"color", "show_count", "show_ids", "markers", "bins", "animation_frames", "fps"}
     props = {k: v for k, v in node.props.items() if k not in display}
+    optical_tag = props.pop("optical_result", "")
+    if optical_tag:
+        from .optical_nodes import input_signature as optical_signature
+        optical = model.by_tag(optical_tag)
+        if optical is None or optical.kind != "results.optical":
+            raise ValueError("Optical exposure needs a valid Optical Transport node tag.")
+        props["optical_result"] = (optical_tag, optical_signature(model, optical))
     if props.get("release") != "file":
         props["coordinates"] = ""
     elif props.get("coordinates"):

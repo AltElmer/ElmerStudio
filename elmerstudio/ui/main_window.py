@@ -46,6 +46,7 @@ from .ribbon import Ribbon
 from .settings import SettingsWindow, pretty_unit
 from .wizard import ModelWizard, NewDialog
 from .particle_tracing import ParticleTracing
+from .optical_transport import OpticalTransport
 
 GEOM_LABELS = {k: REGISTRY[k].title for k in REGISTRY if k.startswith("geom.")}
 
@@ -62,6 +63,7 @@ class Job(QThread):
         self.cancelled = False          # Stop: the result of a job that cannot be killed is discarded
         self.keep_cancelled_result = False
         self.particle_job = False
+        self.postprocessing_job = False
 
     def run(self):
         try:
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         self._build_panes()
         self._build_statusbar()
         self.particles = ParticleTracing(self)
+        self.optical = OpticalTransport(self)
         geom = self.qs.value("window_geometry")
         if isinstance(geom, QByteArray):
             self.restoreGeometry(geom)
@@ -512,6 +515,8 @@ class MainWindow(QMainWindow):
         g = t.add_group("Datasets")
         g.add_large(self._a("particle_tracing", "Particle\nTracing", "streamline",
                             lambda: self.create_node("results.particles", self.model.results)))
+        g.add_large(self._a("optical_transport", "Optical\nTransport", "radiation",
+                            lambda: self.create_node("results.optical", self.model.results)))
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
                              (lambda kk=k: self.add_results_child("results.datasets", kk)))
                      for k in ("dset.cutline", "dset.cutpoint", "dset.cutplane")])
@@ -1388,8 +1393,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _can_replace_model(self) -> bool:
-        if self.job is not None and self.job.particle_job:
-            self.messages.add("Finish or stop particle postprocessing before replacing the current model.",
+        if self.job is not None and (self.job.particle_job or self.job.postprocessing_job):
+            self.messages.add("Finish or stop postprocessing before replacing the current model.",
                               "warning")
             return False
         return True
@@ -1535,9 +1540,9 @@ class MainWindow(QMainWindow):
             self.schedule_update()
 
     def closeEvent(self, ev):
-        if self.job is not None and self.job.particle_job:
+        if self.job is not None and (self.job.particle_job or self.job.postprocessing_job):
             self.stop_job()
-            self.messages.add("Particle postprocessing is stopping; close again after results have been saved.",
+            self.messages.add("Postprocessing is stopping; close again after results have been saved.",
                               "warning")
             ev.ignore()
             return
@@ -2041,6 +2046,8 @@ class MainWindow(QMainWindow):
 
     def header_actions(self, node: Node):
         k = node.kind
+        if k == "results.optical":
+            return self.optical.actions(node)
         if k == "results.particles":
             return self.particles.actions(node)
         if k == "geometry" or k == "geom.finalize":
@@ -2063,7 +2070,9 @@ class MainWindow(QMainWindow):
         return []
 
     def on_settings_action(self, name, node):
-        if node.kind == "results.particles":
+        if node.kind == "results.optical":
+            self.optical.action(name, node)
+        elif node.kind == "results.particles":
             self.particles.action(name, node)
         elif name in ("Build Selected",):
             self.build_selected()
@@ -2268,6 +2277,8 @@ class MainWindow(QMainWindow):
         out = []
         if node.kind == "results.particles":
             out.extend(self.particles.extra(node))
+        if node.kind == "results.optical":
+            out.extend(self.optical.extra(node))
         if node.kind == "mesh" and self.mesh is not None and not self.mesh_stale:
             st = self.mesh.stats
             txt = (f"Number of elements: {st['elements']}\nBoundary elements: {st['boundary_elements']}\n"
@@ -2297,6 +2308,9 @@ class MainWindow(QMainWindow):
     def on_node_selected(self, node: Node):
         self.particles.stop_animation()
         comp = self.model.component_of(node)            # the active component: the selected node's (COMSOL)
+        if node.kind == "results.optical" or node.kind.startswith("optical."):
+            optical = node if node.kind == "results.optical" else node.ancestor("results.optical")
+            comp = self.model.by_tag(optical.get("component"))
         if node.kind == "results.particles" or node.kind.startswith("particle."):
             dataset = self._dataset_for(node)
             comp = B.dataset_component(self.model, dataset) if dataset is not None else self.model.component
@@ -2466,6 +2480,12 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("compute"), "Evaluate", lambda: self.evaluate_node(node))
         if k == "results":
             m.addSeparator()
+        if k == "results.optical":
+            m.addSeparator()
+            for name, icon_name, tip in self.optical.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.optical.action(action_name, node))
         if k == "results.particles":
             m.addSeparator()
             for name, icon_name, tip in self.particles.actions(node):
@@ -2934,6 +2954,8 @@ class MainWindow(QMainWindow):
             self.compute(self._study_of(cur))
         elif cur.kind == "results.particles" or cur.kind.startswith("particle."):
             self.particles.action("Compute", cur)
+        elif cur.kind == "results.optical" or cur.kind.startswith("optical."):
+            self.optical.action("Compute", cur if cur.kind == "results.optical" else cur.ancestor("results.optical"))
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         else:
@@ -2949,6 +2971,8 @@ class MainWindow(QMainWindow):
             self.compute(self._study_of(cur))
         elif cur.kind == "results.particles" or cur.kind.startswith("particle."):
             self.particles.action("Compute", cur)
+        elif cur.kind == "results.optical" or cur.kind.startswith("optical."):
+            self.optical.action("Compute", cur if cur.kind == "results.optical" else cur.ancestor("results.optical"))
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         elif cur.kind.startswith("eval."):

@@ -28,6 +28,55 @@ but has not been verified there. GPU execution is unsupported.
 `Case.save/load` records a versioned reproducible case. The CLI supports `validate`
 and `run CASE.npz NEW_OUTPUT_DIRECTORY`. Results include CSV, VTU, NPZ and JSON metadata.
 
+== Studio workflow
+
+. Create a Cartesian 3D component and build its geometry, including optical ambient spaces.
+. In Results, add *Optical Transport* using the ribbon or the Results context menu.
+. Enter the geometry component tag and independent optical mesh preset.
+. Add *Optical Material* children and select their domains. Every domain must have exactly
+  one material. Parameters may be constants/Studio expressions or JSON spectral tables.
+. Add *Radiation Source* children. Power is per wavelength band. Position and emitting
+  extent vectors are in metres, even when the CAD uses mm. Source samples must lie inside
+  the optical domain; place surface sources just inside the appropriate medium.
+. Optionally add selected *Optical Surface* coatings and non-perturbing *Optical Detector* nodes.
+. Compute in the normal cancellable worker. *Plot* displays a volume-field slice;
+  *Statistics* opens energy and detector values in the Table window. *Export* writes cell
+  averages, band values and uncertainties. Save the `.esm` to retain results and settings.
+
+The CFD mesh and solutions are not modified. The optical mesher uses a model snapshot,
+Gmsh and linear tetrahedra. Changes to geometry, imported CAD content, optical properties,
+sources or numerical settings invalidate stored optical results. Display choices do not.
+Cancellation is checked between batch waves; a long single batch can delay cancellation.
+
+== Particle exposure
+
+In the existing Particle Tracing settings, enter the optical node tag (for example `opt1`)
+in *Exposure -> Optical Transport node tag*, then compute particle trajectories as usual.
+The additional integral is `optical_fluence` in J/m^2. Set trajectory colour to
+`integral_optical_fluence` to view accumulation. Existing CSV/VTP exports and weighted,
+censored residence-time statistics retain particle IDs, weights and termination statuses.
+
+For scripting or already-computed trajectories:
+
+[source,python]
+----
+from elmerstudio.core.optical_fields import OpticalExposure, add_exposure
+coupled = add_exposure(trajectories, {"fluence": OpticalExposure(optical_result)})
+# Optional one-band exposure: OpticalExposure(optical_result, band=0)
+# Optional dimensionless action spectrum: OpticalExposure(optical_result, action_weights=[1, 0.2])
+coupled.export_csv("trajectories.csv")
+----
+
+Every saved trajectory chord is split at every crossed optical face; piecewise-constant
+cell exposure is integrated exactly in segment time, without projection onto CFD nodes.
+A thin illuminated cell cannot be skipped because the CFD trajectory lacks a point in it.
+This does not remove trajectory curvature error: refine particle `max_step` and compare doses.
+Stationary optics can be used with stationary or transient flow. Time-dependent optics
+are not supported. Leaving the optical domain raises an explicit coupling error.
+Optical-batch standard errors of final particle exposure are retained in tracking metadata;
+they account for spatial correlation of the optical field, not uncertain hydrodynamics.
+Mean-RANS pathlines still omit turbulent particle dispersion.
+
 == Estimator and physical definitions
 
 Packets carry steady radiant power in W. Each independent batch launches the full

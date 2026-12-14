@@ -19,6 +19,7 @@ import elmerstudio.core.meshing  # noqa: E402,F401
 import elmerstudio.core.nodes  # noqa: E402,F401
 import elmerstudio.core.probes  # noqa: E402,F401
 import elmerstudio.core.particle_nodes  # noqa: E402,F401
+import elmerstudio.core.optical_nodes  # noqa: E402,F401
 from elmerstudio.core import physics as P  # noqa: E402
 from elmerstudio.core import units as U  # noqa: E402
 from elmerstudio.core.materials import LIBRARY, MATPROPS  # noqa: E402
@@ -298,6 +299,10 @@ def main():
                 "See xref:user-guide:particle-tracing.adoc[Particle tracing] for the workflow, "
                 "statistical interpretation, scripting API, verification and limitations.",
                 ["results.particles", "particle"], "Results ribbon")
+    simple_page(out, nav, "optical-transport.adoc", "Optical transport",
+                "Steady three-dimensional optical transport with volume fluence and particle exposure. "
+                "See xref:user-guide:optical-transport.adoc[Optical transport] for verified regimes and limitations.",
+                ["results.optical", "optical"], "Results ribbon")
     simple_page(out, nav, "export.adoc", "Export", "Images, data, VTU files and HTML reports.", ["export"],
                 "Results ribbon › Export")
     variables_page(out, nav)

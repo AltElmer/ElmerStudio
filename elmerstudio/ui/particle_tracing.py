@@ -121,6 +121,14 @@ class ParticleTracing(QObject):
         folder = self.folder(node)
         token = _Cancellation()
         source = sol.folder
+        optical_path = None
+        if node.get("optical_result"):
+            optical_node = self.w.model.by_tag(node.get("optical_result"))
+            if optical_node is None or optical_node.kind != "results.optical":
+                raise ValueError("Select an existing Optical Transport node tag for exposure.")
+            optical_result = self.w.optical.result(optical_node)
+            optical_result.require_resolved()
+            optical_path = self.w.optical.folder(optical_node) / "result.npz"
 
         def work(emit):
             independent = bind_results(model, Solution(source))
@@ -133,6 +141,12 @@ class ParticleTracing(QObject):
             release = make_release(field, **release_kwargs)
             result = trace(field, release, settings, cancel=token.event.is_set,
                            progress=lambda n, total: emit("particles", (n, total)))
+            if optical_path is not None:
+                from ..core.optical_fields import OpticalExposure, add_exposure
+                from ..core.optics import OpticalResult
+                optical_result = OpticalResult.load(optical_path)
+                result = add_exposure(result, {"optical_fluence": OpticalExposure(optical_result)})
+                result.metadata["optical_kernel_sha256"] = optical_result.metadata["kernel_sha256"]
             result.metadata.update(input_signature=sig, source_digest=digest)
             folder.mkdir(parents=True, exist_ok=True)
             result.save(folder / "trace.npz.part")
@@ -201,6 +215,10 @@ class ParticleTracing(QObject):
         sol = self.w.solution_of(dataset)
         if sol is not None and source_digest(sol) != result.metadata.get("source_digest"):
             raise ValueError("The CFD solution changed. Recompute Particle Tracing.")
+        if node.get("optical_result"):
+            optical = self.w.optical.result(self.w.model.by_tag(node.get("optical_result")))
+            if optical.metadata["kernel_sha256"] != result.metadata.get("optical_kernel_sha256"):
+                raise ValueError("The optical backend changed. Recompute Particle Tracing.")
         return result
 
     def ids(self, node, result):

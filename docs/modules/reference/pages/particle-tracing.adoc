@@ -46,6 +46,8 @@ Selection: Boundaries · Space dimensions: 2D, 3D · Results ribbon
 |Maximum attempts per particle | | |`+100000+` |Integer
 5+h|Exposure
 |Integrated scalar expressions | | | |Table (columns: Export name, Scalar expression, SI field unit (optional))
+|Optical Transport node tag (optional) +
+_Integrates its independent cell-average fluence field along every trajectory segment; J/m^2._ | | | |Text
 5+h|Trajectories
 |Colour by +
 _particle_id, speed, time, elapsed_time, residence_time, path_length, integral_<export name>_ | | |`+speed+` |Text
