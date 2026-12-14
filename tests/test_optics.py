@@ -7,7 +7,7 @@ import pytest
 
 from elmerstudio.core import optical_native
 from elmerstudio.core.optics import (
-    Case, Material, OpticalMesh, OpticalResult, Settings, Source, Surface,
+    Case, EvaluationGrid, Material, OpticalMesh, OpticalResult, Settings, Source, Surface,
     absorption_from_transmittance, fresnel, solve,
 )
 
@@ -187,3 +187,212 @@ def test_cpu_performance(capsys):
     assert result.diagnostics()["transport_resolved"]
     with capsys.disabled():
         print(f"\nOptical 100k packets/4 threads: {duration:.3f}s, {result.events.sum(axis=(0,1))} events")
+
+
+def test_independent_voxel_tracklength_not_resampled_cell_averages(tmp_path):
+    mesh = OpticalMesh.box(divisions=(1, 1, 1))
+    grid = EvaluationGrid([0, 0, 0], [1/13, 1/3, 1/5], [13, 3, 5])
+    case = Case(mesh, {1: Material(absorption=2)}, [beam(4)], settings=settings(packets=4000),
+                evaluation_grid=grid, bandwidths_nm=[2])
+    result = solve(case)
+    values, se = result.grid_values()
+    got = values.reshape(grid.shape).sum(axis=(1, 2))*grid.volume
+    edges = np.linspace(0, 1, 14)
+    expected = 2*np.exp(-2*edges[:-1])*(-np.expm1(-2/13))
+    assert np.allclose(got, expected, atol=1e-9)
+    assert np.sum(values)*grid.volume == pytest.approx(np.dot(result.values(), mesh.volumes), abs=1e-10)
+    assert np.allclose(result.spectral_density()[0], result.values()/2)
+    result.save(tmp_path/"independent.npz")
+    restored = OpticalResult.load(tmp_path/"independent.npz")
+    assert np.array_equal(restored.grid_scores, result.grid_scores)
+    restored.export_grid(tmp_path/"independent.vti")
+    print("Independent 13x3x5 evaluation grid on 6 transport tetrahedra, max slab error",
+          np.max(abs(got-expected)))
+
+
+def test_independent_grid_scores_repeated_scattering_paths():
+    mesh = OpticalMesh.box(divisions=(3, 3, 3))
+    case = Case(mesh, {1: Material(absorption=0.2, scattering=8)}, [Source()],
+                settings=settings(packets=4000), evaluation_grid=EvaluationGrid([0, 0, 0], [0.25]*3, [4]*3))
+    result = solve(case)
+    for quantity in ("fluence_rate", "absorbed_power_density"):
+        values, _ = result.grid_values(quantity)
+        assert values.sum()*0.25**3 == pytest.approx(np.dot(result.values(quantity), mesh.volumes), abs=1e-10)
+
+
+@pytest.mark.parametrize("phase,g,expected_mean,expected_second", [
+    ("isotropic", 0, 0, 1/3), ("HG", 0.8, 0.8, (1+2*0.8**2)/3),
+    ("HG", 0.99, 0.99, (1+2*0.99**2)/3), ("HG", -0.5, -0.5, 0.5),
+    ("Rayleigh", 0, 0, 0.4), ("tabulated", 0, 0.2, 1/3)])
+def test_actual_native_phase_function_moments(phase, g, expected_mean, expected_second):
+    table = [[-1, 0.4/(4*np.pi)], [1, 1.6/(4*np.pi)]] if phase == "tabulated" else None
+    material = Material(phase=phase, g=g, phase_table=table)
+    mu = optical_native.phase_samples(material, 200000)
+    assert abs(mu.mean()-expected_mean) < 5*mu.std()/np.sqrt(len(mu))
+    assert abs((mu*mu).mean()-expected_second) < 5*(mu*mu).std()/np.sqrt(len(mu))
+    print(phase, "mean cosine", mu.mean(), "second moment", (mu*mu).mean())
+
+
+def test_tabulated_scattering_mean_path_and_normalisation():
+    table = [[-1, 0.4/(4*np.pi)], [1, 1.6/(4*np.pi)]]
+    mat = Material(scattering=8, phase="tabulated", phase_table=table)
+    result = solve(Case(OpticalMesh.box(divisions=(2, 2, 2)), {1: mat}, diffuse_illumination(),
+                        settings=settings(packets=32000)))
+    paths = result.scores[:, 0, :, 0].sum(axis=1)
+    assert abs(paths.mean()-2/3) < 5*paths.std(ddof=1)/np.sqrt(len(paths))
+    with pytest.raises(ValueError, match="integrate to one"):
+        Material(phase="tabulated", phase_table=[[-1, 1], [1, 1]]).phase_distribution()
+
+
+@pytest.mark.parametrize("mua,mus", [(0, 8), (2, 8)])
+def test_spatially_uniform_radiance_equilibrium(mua, mus):
+    # Phi=1: isotropic boundary inflow P=A/4 and volume emission P=mu_a*V.
+    # This is an exact local RTE solution, including absorption AND multiple scattering.
+    sources = diffuse_illumination()
+    for s in sources:
+        s.power = [0.25]
+    if mua:
+        sources.append(Source([mua], [0, 0, 0], edge_u=[1, 0, 0], edge_v=[0, 1, 0], edge_w=[0, 0, 1]))
+    mesh = OpticalMesh.box(divisions=(2, 2, 2))
+    result = solve(Case(mesh, {1: Material(absorption=mua, scattering=mus)}, sources,
+                        settings=settings(packets=128000), evaluation_grid=EvaluationGrid([0,0,0], [0.25]*3, [4]*3)))
+    for mean, se in ((result.values(), result.standard_error()), result.grid_values()):
+        z = (mean-1)/se
+        assert np.mean(z*z) < 2.5
+        assert np.max(abs(z)) < 6
+        assert np.sqrt(np.mean((mean-1)**2)) < 0.04
+    assert result.diagnostics()["transport_resolved"]
+    eb = result.energy_balance()
+    assert abs(eb["volume_absorbed_W"]-mua) <= 5*eb["standard_error_W"]["volume_absorbed_W"]+1e-10
+    print(f"Spatial RTE equilibrium mu_a={mua} mu_s={mus}: RMS error {np.sqrt(np.mean((result.values()-1)**2)):.4g}")
+
+
+def test_isotropic_point_source_inverse_square_volume_field():
+    mesh = OpticalMesh.box(divisions=(2, 2, 2))
+    grid = EvaluationGrid([0, 0, 0], [0.125]*3, [8]*3)
+    result = solve(Case(mesh, {1: Material()}, [Source()],
+                        settings=settings(packets=256000), evaluation_grid=grid))
+    centers = np.stack(np.meshgrid(*([np.arange(8)*0.125+0.0625]*3), indexing="ij"), axis=-1).reshape(-1, 3)
+    selected = np.linalg.norm(centers-0.5, axis=1) > 0.2
+    nodes, weights = np.polynomial.legendre.leggauss(6)
+    offsets = np.stack(np.meshgrid(nodes, nodes, nodes, indexing="ij"), axis=-1).reshape(-1, 3)*0.0625
+    quadrature = np.einsum("i,j,k->ijk", weights, weights, weights).ravel()/8
+    expected = (1/(4*np.pi*((centers[:, None, :]+offsets[None, :, :]-0.5)**2).sum(axis=2))) @ quadrature
+    mean, se = result.grid_values()
+    z = ((mean-expected)/se)[selected]
+    assert np.mean(z*z) < 2
+    relative = np.sqrt(np.mean(((mean/expected-1)[selected])**2))
+    assert relative < 0.04
+    print("Inverse-square voxel-average RMS relative error:", relative)
+
+
+def test_native_refraction_and_total_internal_reflection_histories():
+    mesh = OpticalMesh.box(divisions=(2, 1, 1))
+    mesh.domains[mesh.centers[:, 0] > 0.5] = 2
+    src = Source([1], [0.25, 0.1, 0.37], [np.cos(np.pi/6), np.sin(np.pi/6), 0], "collimated")
+    case = Case(mesh, {1: Material(), 2: Material(n=1.5)}, [src],
+                settings=settings(packets=1024, histories=64, max_events=100))
+    result = solve(case)
+    expected_y = 0.1+0.25*np.tan(np.pi/6)+0.5*np.tan(np.arcsin(1/3))
+    direct = []
+    for history in result.histories:
+        p = history[np.isfinite(history[:, 0]), :3]
+        if np.isclose(p[-1, 0], 1) and np.all(np.diff(p[:, 0]) >= -1e-12):
+            direct.append(p[-1, 1])
+    assert len(direct) > 40
+    assert np.allclose(direct, expected_y, atol=1e-12)
+    case.sources[0] = Source([1], [0.75, 0.1, 0.37], [-0.5, np.sqrt(3)/2, 0], "collimated")
+    tir = solve(case)
+    for history in tir.histories:
+        p = history[np.isfinite(history[:, 0]), :3]
+        assert p[:, 0].min() >= 0.5-1e-12
+    assert tir.events[:, :, 2].sum() >= 1024
+
+
+def test_surface_export_and_histories_across_native_waves(tmp_path):
+    import pyvista as pv
+    case = Case(OpticalMesh.box(divisions=(2, 1, 1)), {1: Material()}, [beam()],
+                surfaces={2: Surface(absorption=0.25)},
+                settings=settings(packets=128, batches=8, histories=48, max_events=100))
+    result = solve(case)
+    assert len(result.histories) == 48
+    rays = result.ray_polydata()
+    assert rays.n_lines == 48
+    assert np.array_equal(np.unique(rays["photon_id"]), np.arange(48))
+    assert rays["batch_packet_power_W"].max() == pytest.approx(1/16)
+    rays.save(tmp_path/"rays.vtp")
+    assert pv.read(tmp_path/"rays.vtp").n_lines == 48
+    surface = result.surface_mesh()
+    assert surface["area_m2"].sum() == pytest.approx(6)
+    assert surface["absorbed_W"].sum() == pytest.approx(0.25)
+    assert surface["escaped_W"].sum() == pytest.approx(0.75)
+    assert np.all(surface["exterior"] == 1)
+    surface.save(tmp_path/"surfaces.vtp")
+    assert pv.read(tmp_path/"surfaces.vtp")["escaped_W"].sum() == pytest.approx(0.75)
+    case.settings.threads = 4
+    parallel = solve(case)
+    assert np.array_equal(parallel.histories, result.histories, equal_nan=True)
+
+
+def test_packet_count_uncertainty_convergence():
+    mesh = OpticalMesh.box(divisions=(2, 2, 2))
+    ratios, errors = [], []
+    for seed in (3, 17, 31):
+        uncertainty, error = [], []
+        for packets in (8000, 128000):
+            sources = diffuse_illumination()
+            for source in sources:
+                source.power = [0.25]
+            result = solve(Case(mesh, {1: Material(scattering=8)}, sources,
+                                settings=settings(packets=packets, seed=seed)))
+            uncertainty.append(np.sqrt(np.mean(result.standard_error()**2)))
+            error.append(np.sqrt(np.mean((result.values()-1)**2)))
+        ratios.append(uncertainty[0]/uncertainty[1])
+        errors.append(error)
+    assert 3.3 < np.mean(ratios) < 4.7  # sqrt(128000/8000)
+    assert np.mean(errors, axis=0)[1] < np.mean(errors, axis=0)[0]/2
+    print("16-fold packet increase: uncertainty ratios", ratios, "RMS errors", errors)
+
+
+def test_lambertian_surface_reflection_angular_moments():
+    case = Case(OpticalMesh.box(divisions=(1, 1, 1)), {1: Material()},
+                [Source([1], [0.5, 0.5, 0.5], [1, 0, 0], "collimated")],
+                surfaces={2: Surface(diffuse=1)},
+                settings=settings(packets=4000, batches=8, histories=4000, max_events=100))
+    result = solve(case)
+    result.require_resolved()
+    cosines = []
+    for history in result.histories:
+        p = history[np.isfinite(history[:, 0]), :3]
+        hit = np.flatnonzero(abs(p[:, 0]-1) < 1e-12)[0]
+        segments = np.diff(p[hit:], axis=0)
+        lengths = np.linalg.norm(segments, axis=1)
+        first = np.flatnonzero(lengths > 1e-12)[0]
+        cosines.append(-segments[first, 0]/lengths[first])
+    cosines = np.array(cosines)
+    for sample, exact in ((cosines, 2/3), (cosines**2, 0.5)):
+        assert abs(sample.mean()-exact) < 5*sample.std(ddof=1)/np.sqrt(len(sample))
+
+
+def test_curved_dielectric_sphere_mesh_convergence():
+    from elmerstudio.core import builder as B
+    from elmerstudio.core.optical_nodes import configuration
+    model = B.new_model("3D", [], None)
+    model.create("geom.sphere", model.component.child("geometry"), index=0, r="0.5")
+    node = model.create("results.optical", model.results, packets=128000, batches=16, threads=4)
+    model.create("optical.material", node, n="1.5").selection.all = True
+    model.create("optical.source", node, position="0 0 0")
+    # Central isotropic emitter: first path R, then 2R per reflected diameter.
+    exact = 0.5*(1+0.04)/(1-0.04)
+    errors = []
+    for preset in (9, 5, 3):
+        node.props["mesh_size"] = preset
+        case = configuration(model, node)
+        result = solve(case)
+        result.require_resolved()
+        assert result.energy_balance()["numerically_lost_W"] == 0
+        paths = result.scores[:, 0, :, 0].sum(axis=1)
+        errors.append(abs(paths.mean()/exact-1))
+        print("Dielectric sphere:", case.mesh.n_cells, "cells, relative path error", errors[-1])
+    assert errors[-1] < 0.01
+    assert errors[-1] < errors[0]/2

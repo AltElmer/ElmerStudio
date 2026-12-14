@@ -20,6 +20,10 @@ Space dimensions: 3D · Results ribbon
 |Optical mesh preset (1 fine - 9 coarse) | | |`+5+` |Integer
 5+h|Spectrum
 |Wavelengths (nm, space separated) | | |`+254+` |Text
+|Finite band widths (nm, optional) | | | |Text
+5+h|Evaluation Grid
+|Independent scoring grid (nx ny nz, optional) +
+_Direct track-length scoring on a Cartesian grid over optical mesh bounds._ | | | |Text
 5+h|Computation
 |Packets per wavelength | | |`+100000+` |Integer
 |Independent batches | | |`+16+` |Integer
@@ -54,7 +58,8 @@ _Constant expression or JSON [[wavelength_nm,value],...]; no extrapolation._ | |
 _Constant expression or JSON [[wavelength_nm,value],...]; no extrapolation._ | | |`+0+` |Text
 |Imaginary index (optional) +
 _Constant expression or JSON [[wavelength_nm,value],...]; no extrapolation._ | | | |Text
-|Phase function | | |Isotropic |Isotropic, Henyey-Greenstein, Rayleigh
+|Phase function | | |Isotropic |Isotropic, Henyey-Greenstein, Rayleigh, Tabulated density per steradian
+|Phase table JSON [[cos(theta), density/sr],...] | | | |Text (multi-line)
 |Data source and measurement conditions | | | |Text (multi-line)
 |===
 

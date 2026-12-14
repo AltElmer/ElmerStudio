@@ -286,6 +286,13 @@ class ParticleTracing(QObject):
         fig = self.w.plot1d.fig
         fig.clear()
         names = list(result.trajectories[0].integrals)
+        if "optical_fluence" in names:
+            names.remove("optical_fluence")
+            names.insert(0, "optical_fluence")
+            exposure = result.statistics(int(node.get("bins", 20)), integral="optical_fluence")
+            rows.extend([f"optical fluence {k} (J/m^2)", exposure[k] if exposure[k] is not None
+                         else "No recovered outlets"] for k in ("mean", "median", "std", "min", "max"))
+            self.w.table.show_table(node.label + " (moments: recovered outlets only)", ["Statistic", "Value"], rows)
         axes = fig.subplots(1, 3 if names else 2)
         if stats["bin_edges"]:
             edges = np.array(stats["bin_edges"])

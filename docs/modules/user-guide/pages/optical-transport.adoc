@@ -24,7 +24,7 @@ Set `CXX` to a compiler executable if necessary. MinGW/OpenMP is intended for Wi
 but has not been verified there. GPU execution is unsupported.
 
 `elmerstudio.core.optics` exposes `OpticalMesh`, `Material`, `Source`, `Surface`,
-`Settings`, `Case`, `solve` and `OpticalResult`, without importing Qt.
+`Settings`, `EvaluationGrid`, `Case`, `solve` and `OpticalResult`, without importing Qt.
 `Case.save/load` records a versioned reproducible case. The CLI supports `validate`
 and `run CASE.npz NEW_OUTPUT_DIRECTORY`. Results include CSV, VTU, NPZ and JSON metadata.
 
@@ -41,7 +41,9 @@ and `run CASE.npz NEW_OUTPUT_DIRECTORY`. Results include CSV, VTU, NPZ and JSON 
 . Optionally add selected *Optical Surface* coatings and non-perturbing *Optical Detector* nodes.
 . Compute in the normal cancellable worker. *Plot* displays a volume-field slice;
   *Statistics* opens energy and detector values in the Table window. *Export* writes cell
-  averages, band values and uncertainties. Save the `.esm` to retain results and settings.
+  averages, band values and uncertainties. Optional *Rays* shows stored first-band
+  histories, not the quantitative estimator. Export also offers independent-grid VTI
+  and surface-tally VTP. Save the `.esm` to retain results and settings.
 
 The CFD mesh and solutions are not modified. The optical mesher uses a model snapshot,
 Gmsh and linear tetrahedra. Changes to geometry, imported CAD content, optical properties,
@@ -65,6 +67,7 @@ coupled = add_exposure(trajectories, {"fluence": OpticalExposure(optical_result)
 # Optional one-band exposure: OpticalExposure(optical_result, band=0)
 # Optional dimensionless action spectrum: OpticalExposure(optical_result, action_weights=[1, 0.2])
 coupled.export_csv("trajectories.csv")
+distribution = coupled.statistics(integral="fluence")
 ----
 
 Every saved trajectory chord is split at every crossed optical face; piecewise-constant
@@ -76,6 +79,9 @@ are not supported. Leaving the optical domain raises an explicit coupling error.
 Optical-batch standard errors of final particle exposure are retained in tracking metadata;
 they account for spatial correlation of the optical field, not uncertain hydrodynamics.
 Mean-RANS pathlines still omit turbulent particle dispersion.
+Exposure statistics use the same released-weight normalization and censored/outlet
+accounting as the residence-time distribution. Moments are conditional on recovered
+outlet particles; unsuccessful trajectories and their accumulated doses remain in exports.
 
 == Estimator and physical definitions
 
@@ -100,13 +106,18 @@ See https://doi.org/10.1364/BOE.477339[Sassaroli (2023)].
 Wavelengths are in nm with no visible-only restriction. Source powers are integrated
 over user-defined discrete bands/lines, in W, *not* W/nm. Their sum is the spectral integral.
 For continuous spectra, the caller must perform explicit spectral quadrature.
+Optional `Case.bandwidths_nm` defines positive, non-overlapping finite band widths.
+`result.spectral_density()` then gives band-average W/(m^2 nm), not an inferred line
+width or a continuously resolved spectrum.
 Properties accept constants or increasing wavelength/value tables; extrapolation is rejected.
 Absorption can be supplied directly or derived from kappa, never both.
 No measured liquid/gas/solid property values are invented or bundled.
 
 Volume scattering uses exponential *scattering* optical depth with continuous absorption.
-Isotropic, Henyey-Greenstein and Rayleigh angular laws are supported; arbitrary tabulated
-phase functions, Mie preprocessing and inelastic processes are not yet implemented.
+Isotropic, Henyey-Greenstein, Rayleigh and tabulated angular laws are supported.
+Tabulated rows are `[cos(theta), density_per_steradian]`, covering [-1,1] and normalized
+under `2*pi*dcos(theta)`. The piecewise-linear density is sampled directly.
+Mie preprocessing and inelastic processes are not implemented.
 Elastic optical depth is carried across material interfaces.
 
 Interfaces use Snell and unpolarised Fresnel power probabilities including total internal
@@ -114,6 +125,27 @@ reflection. An optional surface coating first absorbs its specified fraction and
 specified specular/diffuse fractions; the remaining branch sees the dielectric interface.
 Do not supply measured total reflection as this coating and count Fresnel a second time.
 Lambertian directions follow a cosine-weighted hemisphere distribution.
+
+== Independent evaluation grids and surface measurements
+
+An optional `EvaluationGrid(origin, spacing, shape)` directly scores every crossing
+segment into Cartesian voxels, independently of tetrahedral geometry resolution.
+It is not a resampling of tetrahedral averages. `grid_values()` returns integrated-band
+fluence or absorbed power density and batch standard errors; `export_grid()` writes VTI.
+The GUI's grid-shape setting covers the optical mesh bounding box.
+
+Grid values are *full-voxel volume averages*, with zero contribution outside the meshed
+domain. A voxel can contain void or multiple materials. Use tetrahedral fields for
+material identification, discontinuity-preserving coordinate queries and particle coupling.
+Refine both geometry and scoring resolution separately.
+
+`surface_mesh()` exports labelled/internal and exterior triangle tallies with boundary
+IDs, areas, incident/absorbed/escaped W, W/m^2 and standard errors in W.
+Internal incident tallies sum crossings from *both sides*, including repeat visits;
+they are not oriented irradiance or net transmitted power. `detector()` is a virtual,
+non-perturbing selected-face measurement, optionally weighted by spectral response.
+Angular acceptance, general planar detector geometry and numerical aperture are not
+implemented. Surface absorption must be requested explicitly as a physical coating.
 
 == Validity and limitations
 
@@ -131,6 +163,78 @@ Faceted refractive normals are those of the mesh, not exact CAD normals.
 Thin layers must be explicitly resolved by a conforming mesh.
 GRIN, coherent effects, polarization, coatings with interference, photon time-of-flight,
 fluorescence and moving geometry are unsupported.
+Sources currently support points, lines, parallelograms and parallelepipeds with uniform
+spatial sampling, plus collimated/isotropic/Lambertian directions. Measured ray files,
+Gaussian distributions and source-correlated spectral sampling are not implemented.
+General conservative mapping into heat/species solvers is not supplied; exported
+absorbed power density alone is not a validated conservative multiphysics coupling.
+Resource figures are allocation estimates, not operating-system memory/time quotas.
+
+== Reproducible verification and demonstration
+
+[source,shell]
+----
+.venv/bin/python tools/optical_demo.py --output /tmp/new-optical-demo
+.venv/bin/python tools/optical_benchmark.py --output /tmp/new-optical-scaling.json
+.venv/bin/python -m pytest tests/test_optics.py tests/test_optical_exposure.py tests/test_optical_demo.py -q -s
+----
+
+The demo requires ElmerSolver and writes a reopenable `optical_channel.esm`, independent
+optical/CFD meshes, source case, optical fields, trajectories and `verification.json`.
+Its 0.1 x 0.02 x 0.02 m plug-flow channel has speed 0.01 m/s, slip walls, a 1 W collimated
+beam and *synthetic* index-matched absorption 10/m. It is not measured water optics or
+a biologically validated reactor. The exact residence time is 10 s and exact fluence
+is 15803.01397 J/m^2. A 100-particle run recovered every particle at the outlet and
+gave mean fluence relative error 0.00833%.
+
+Verification includes zero-absorption/Beer-Lambert slab cell integrals (errors below
+3.5e-10 W m), Fresnel/Snell/TIR histories, multiple-scattering mean-path invariance,
+local uniform-radiance equilibrium, inverse-square voxel averages, angular moments,
+independent narrow-sheet exposure and mesh/packet convergence. These are analytical
+checks, not an independent comparison against MMC, MCX or commercial software.
+
+Three seeds with 8000 versus 128000 packets gave standard-error reduction factors
+3.85--4.18, consistent with the expected factor 4. Spatial averaging and faceted
+geometry errors are separate: the central-emitter dielectric sphere check refines
+640 to 15225 tetrahedra against the exact repeated-diameter path sum, reducing relative
+error from 1.19% to 0.28% with no numerically lost power. This bounded
+curved-surface check is not validation of arbitrary lenses, thin windows or rough optics.
+
+On the four-core development workstation, a 256000-packet, 384-tetrahedron,
+strongly scattering case took approximately 27.1/14.8/10.3 s at 1/2/4 threads
+(2.63x four-thread speedup). Fixed-batch tallies were bitwise identical.
+These measurements include Python orchestration; they do not guarantee scaling on
+other machines or cases. Run the benchmark locally rather than assuming a GPU is present.
+
+== Optional local agent interface
+
+The deterministic `elmerstudio.optical_jobs.OpticalJobs` service accepts saved cases
+within an explicitly scoped workspace. It provides validation/resource estimates,
+queued study execution, job IDs/progress/cancellation, energy accounting, field queries,
+exports and exposure integration of saved Particle Tracing NPZ files.
+The optional MCP adapter exposes these operations over *local stdio only*:
+
+[source,shell]
+----
+.venv/bin/pip install '.[optical-agent]'
+.venv/bin/python -m elmerstudio.optical_mcp /absolute/path/to/authorised-workspace
+----
+
+This optional dependency is the MIT-licensed Python MCP SDK (tested with 1.30.0);
+neither Qt, an LLM nor MCP is required for headless optics.
+Configure a client to launch that command with the project virtual environment.
+`run_study` returns a job ID immediately. Query `get_job_status` and physical diagnostics;
+completion does not establish statistical or spatial convergence.
+Identical active/completed cases are reused within the current process.
+
+Defaults limit jobs to one million packets across bands, four native threads,
+1024 MiB estimated memory, 10000 events per packet and eight queued/running jobs.
+Paths are workspace-relative, symlink escapes are rejected, inputs use pickle-free NPZ
+and exports refuse overwrites. Field queries and exposure input sizes are bounded.
+Failures are recorded explicitly. Cancellation waits for the current batch wave.
+Status/results persist, but workers do not survive process exit; abandoned records
+are reported as interrupted. This is a trusted single-user local integration, not
+a hardened multi-tenant sandbox, remote API, authentication service or autonomous optimizer.
 
 == Backend decision and licenses
 

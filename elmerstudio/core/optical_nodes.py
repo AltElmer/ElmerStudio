@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import units
 from .model import Model, NodeType, Prop, REGISTRY, register, space_dim
-from .optics import Case, Material, OpticalMesh, Settings, Source, Surface
+from .optics import Case, EvaluationGrid, Material, OpticalMesh, Settings, Source, Surface
 
 
 register(NodeType(
@@ -19,6 +19,9 @@ register(NodeType(
         Prop("component", "Geometry component tag:", "string", "comp1", section="Geometry"),
         Prop("mesh_size", "Optical mesh preset (1 fine - 9 coarse):", "int", 5, section="Geometry"),
         Prop("wavelengths", "Wavelengths (nm, space separated):", "string", "254", section="Spectrum"),
+        Prop("bandwidths", "Finite band widths (nm, optional):", "string", "", section="Spectrum"),
+        Prop("grid_shape", "Independent scoring grid (nx ny nz, optional):", "string", "",
+             section="Evaluation Grid", tip="Direct track-length scoring on a Cartesian grid over optical mesh bounds."),
         Prop("packets", "Packets per wavelength:", "int", 100000, section="Computation"),
         Prop("batches", "Independent batches:", "int", 16, section="Computation"),
         Prop("threads", "CPU threads:", "int", 1, section="Computation"),
@@ -44,7 +47,10 @@ register(NodeType(
                                      ("scattering", "Scattering (1/m):", "0"), ("g", "HG anisotropy:", "0"),
                                      ("kappa", "Imaginary index (optional):", ""))]
           + [Prop("phase", "Phase function:", "choice", "isotropic", section="Optical Properties",
-                  choices=[("isotropic", "Isotropic"), ("HG", "Henyey-Greenstein"), ("Rayleigh", "Rayleigh")]),
+                  choices=[("isotropic", "Isotropic"), ("HG", "Henyey-Greenstein"), ("Rayleigh", "Rayleigh"),
+                           ("tabulated", "Tabulated density per steradian")]),
+             Prop("phase_table", "Phase table JSON [[cos(theta), density/sr],...]:", "text", "",
+                  section="Optical Properties", visible=lambda p: p.get("phase") == "tabulated"),
              Prop("provenance", "Data source and measurement conditions:", "text", "User supplied",
                   section="Optical Properties")]))
 register(NodeType(
@@ -136,7 +142,9 @@ def case_from_mesh(model, node, mesh):
             material = Material(name=child.label, **{k: prop(child.get(k)) for k in
                                 ("n", "absorption", "scattering", "g")}, phase=child.get("phase"),
                                 kappa=prop(child.get("kappa")) if child.get("kappa").strip() else None,
-                                provenance=child.get("provenance"))
+                                provenance=child.get("provenance"),
+                                phase_table=json.loads(child.get("phase_table")) if child.get("phase_table").strip()
+                                else None)
             selected = child.selection.resolve(mesh.domains)
             if not selected:
                 raise ValueError(f"{child.label}: select optical material domains.")
@@ -159,6 +167,15 @@ def case_from_mesh(model, node, mesh):
     settings = Settings(**{k: int(node.get(k)) for k in
                           ("packets", "batches", "threads", "seed", "max_events", "histories", "memory_limit_mb")},
                         outside_index=number(node.get("outside_index")))
-    case = Case(mesh, materials, sources, vector(node.get("wavelengths")), surfaces, settings)
+    evaluation = None
+    if node.get("grid_shape").strip():
+        shape = [int(s) for s in node.get("grid_shape").split()]
+        if len(shape) != 3 or min(shape) <= 0:
+            raise ValueError("Evaluation grid needs three positive integer cell counts.")
+        evaluation = EvaluationGrid(mesh.points.min(axis=0).tolist(),
+                                    ((mesh.points.max(axis=0)-mesh.points.min(axis=0))/shape).tolist(), shape)
+    case = Case(mesh, materials, sources, vector(node.get("wavelengths")), surfaces, settings,
+                evaluation_grid=evaluation,
+                bandwidths_nm=vector(node.get("bandwidths")) if node.get("bandwidths").strip() else None)
     case.validate()
     return case

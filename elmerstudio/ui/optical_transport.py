@@ -34,6 +34,7 @@ class OpticalTransport:
         return [("Compute", "compute", "Run independent 3D optical transport"),
                 ("Stop", "stop", "Cancel after the current native batch wave"),
                 ("Plot", "plot", "Plot an optical field slice"),
+                ("Rays", "streamline", "Display stored first-band photon histories"),
                 ("Statistics", "derived_values", "Energy, uncertainty and detectors"),
                 ("Export", "export", "Export volumetric CSV or VTU")]
 
@@ -47,12 +48,24 @@ class OpticalTransport:
                 self.show(node)
             elif name == "Statistics":
                 self.statistics(node)
+            elif name == "Rays":
+                self.show_rays(node)
             elif name == "Export":
                 path, _ = QFileDialog.getSaveFileName(self.w, "Export optical fields", node.tag+".vtu",
-                                                      "Volume mesh (*.vtu);;Cell averages (*.csv)")
+                                                      "Volume mesh (*.vtu);;Cell averages (*.csv);;Independent grid (*.vti);;"
+                                                      "Surface tallies (*.vtp)")
                 if path:
                     result = self.result(node)
-                    self.w._start_job(lambda emit: result.export(path), "Optical export",
+                    def export(emit):
+                        if path.endswith(".vti"):
+                            result.export_grid(path)
+                        elif path.endswith(".vtp"):
+                            mesh = result.surface_mesh()
+                            mesh.field_data["metadata_json"] = [json.dumps(result.metadata)]
+                            mesh.save(path)
+                        else:
+                            result.export(path)
+                    self.w._start_job(export, "Optical export",
                                       lambda _: self.w.messages.add(f"Exported optical fields: {path}"), node=node)
         except Exception as exc:
             self.w.messages.add(f"Optical transport: {exc}", "error", node=node)
@@ -159,6 +172,20 @@ class OpticalTransport:
         self.w.table.show_table(node.label + " - radiometric diagnostics", ["Quantity", "Value"], rows)
         self.w.dock_table.show()
         self.w.dock_table.raise_()
+
+    def show_rays(self, node):
+        result = self.result(node)
+        scene = Scene()
+        scene.sdim = 3
+        scene.items.append((result.mesh.grid.outline(), dict(color="gray")))
+        scene.items.append((result.ray_polydata(), dict(scalars="photon_id", cmap="viridis", line_width=2)))
+        scene.title = f"{node.label}: selected photon histories at {result.wavelengths_nm[0]:g} nm"
+        self.w.particles.stop_animation()
+        self.w.current_plot = None
+        self.w.active_sel = None
+        self.w.central.setCurrentIndex(0)
+        self.w.gstack.setCurrentIndex(0)
+        self.w.graphics.show_scene(scene)
 
     def extra(self, node):
         label = QLabel("Build the CPU backend once: python -m elmerstudio.optical build\n"

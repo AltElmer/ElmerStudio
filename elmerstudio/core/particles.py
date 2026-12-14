@@ -582,10 +582,13 @@ class TraceResult:
     trajectories: list[Trajectory]
     metadata: dict
 
-    def statistics(self, bins=20):
-        """Outlet-conditional moments; histogram/PDF/CDF normalised by ALL released weight."""
+    def statistics(self, bins=20, *, integral=None):
+        """Outlet-conditional residence time or named exposure distribution, weighted by ALL releases."""
         if bins <= 0:
             raise ValueError("Histogram bin count must be positive.")
+        if integral is not None and any(integral not in p.integrals or
+                                         not np.isfinite(p.integrals[integral][-1]) for p in self.trajectories):
+            raise ValueError(f"Undefined trajectory integral: {integral}")
         total = sum(p.statistical_weight for p in self.trajectories)
         complete = [p for p in self.trajectories if p.status == "outlet" and p.statistical_weight > 0]
         recovered = sum(p.statistical_weight for p in complete)
@@ -600,7 +603,7 @@ class TraceResult:
                "hydraulic_residence_time": (self.metadata.get("hydraulic_residence") or {}).get("time")}
         if not complete:
             return out
-        t = np.array([p.residence_time for p in complete])
+        t = np.array([p.residence_time if integral is None else p.integrals[integral][-1] for p in complete])
         w = np.array([p.statistical_weight for p in complete])
         idx = np.argsort(t)
         quant = np.cumsum(w[idx]) / recovered

@@ -22,12 +22,12 @@ CAPABILITIES = {
     "geometry": "conforming linear tetrahedra, SI; include ambient spaces as explicit domains",
     "transport": ["steady", "3D", "unpolarised", "continuous absorption", "multiple scattering",
                   "Snell", "Fresnel", "TIR", "specular", "Lambertian", "surface absorption"],
-    "phase_functions": ["isotropic", "HG", "Rayleigh"],
+    "phase_functions": ["isotropic", "HG", "Rayleigh", "tabulated"],
     "fields": ["cell-average scalar fluence rate", "band power fluence rate", "absorbed power density",
                "radiation flux vector", "independent-batch standard error"],
     "parallel": "OpenMP CPU, independent fixed batch streams, thread-count reproducible",
     "unsupported": ["GPU", "polarisation", "coherence", "GRIN", "fluorescence", "moving geometry",
-                    "photon time of flight", "complex-index Fresnel", "tabulated phase functions"],
+                    "photon time of flight", "complex-index Fresnel"],
 }
 ENERGY_COLUMNS = ("emitted_W", "escaped_W", "volume_absorbed_W", "surface_absorbed_W",
                   "event_limited_W", "numerically_lost_W")
@@ -68,6 +68,7 @@ class Material:
     phase: str = "isotropic"
     kappa: object | None = None
     provenance: str = "User supplied; not a built-in material claim"
+    phase_table: list | None = None
 
     def coefficients(self, wavelengths):
         if self.phase not in CAPABILITIES["phase_functions"]:
@@ -83,7 +84,25 @@ class Material:
             raise ValueError("Require n>0, absorption/scattering>=0 and -1<g<1.")
         if self.phase != "HG" and np.any(g != 0):
             raise ValueError("Anisotropy g is only applicable to the HG phase function.")
-        return np.column_stack((n, mua, mus, g, np.full(len(n), CAPABILITIES["phase_functions"].index(self.phase))))
+        return np.column_stack((n, mua, mus, g, np.full(len(n), CAPABILITIES["phase_functions"].index(self.phase)),
+                                np.zeros((len(n), 2))))
+
+    def phase_distribution(self):
+        """Input [cos(theta), phase per steradian]; piecewise-linear solid-angle density."""
+        if self.phase != "tabulated":
+            if self.phase_table is not None:
+                raise ValueError("A phase table requires the tabulated phase model.")
+            return np.empty((0, 3))
+        table = _finite(self.phase_table, "phase table")
+        if (table.ndim != 2 or table.shape[1] != 2 or len(table) < 2 or
+                table[0, 0] != -1 or table[-1, 0] != 1 or np.any(np.diff(table[:, 0]) <= 0)
+                or np.any(table[:, 1] < 0)):
+            raise ValueError("Phase table needs increasing cosines from -1 to 1 and nonnegative density per sr.")
+        marginal = 2*np.pi*table[:, 1]
+        cdf = np.r_[0, np.cumsum(np.diff(table[:, 0])*(marginal[1:]+marginal[:-1])/2)]
+        if not np.isclose(cdf[-1], 1, rtol=1e-6, atol=0):
+            raise ValueError("Phase table must integrate to one over solid angle (2*pi*dcos(theta)).")
+        return np.column_stack((table[:, 0], marginal/cdf[-1], cdf/cdf[-1]))
 
 
 @dataclass
@@ -155,6 +174,31 @@ class Settings:
             raise ValueError("Require packets >= batches and histories <= packets.")
         if not math.isfinite(self.outside_index) or self.outside_index <= 0:
             raise ValueError("Outside refractive index must be positive and finite.")
+
+
+@dataclass
+class EvaluationGrid:
+    """Independent Cartesian scoring volumes. Averages use FULL voxel volume, including any void.
+
+    This is direct segment scoring, not resampling tetrahedral averages. At curved/material
+    boundaries a voxel may contain several domains; use tetrahedral fields for coupling.
+    """
+    origin: list
+    spacing: list
+    shape: list
+
+    def validate(self):
+        if _finite(self.origin, "grid origin").shape != (3,) or _finite(
+                self.spacing, "grid spacing").shape != (3,) or np.any(np.asarray(self.spacing) <= 0):
+            raise ValueError("Evaluation grid needs three finite origins and positive spacings.")
+        if len(self.shape) != 3:
+            raise ValueError("Evaluation grid needs three cell counts.")
+        for n in self.shape:
+            _integer(n, "evaluation grid cell count")
+
+    @property
+    def volume(self):
+        return float(np.prod(self.spacing))
 
 
 class OpticalMesh:
@@ -313,17 +357,35 @@ class Case:
     surfaces: dict = field(default_factory=dict)
     settings: Settings = field(default_factory=Settings)
     metadata: dict = field(default_factory=dict)
+    evaluation_grid: EvaluationGrid | None = None
+    bandwidths_nm: list | None = None
 
     def validate(self):
         self.settings.validate()
         w = _finite(self.wavelengths_nm, "wavelengths")
         if w.ndim != 1 or not len(w) or np.any(w <= 0) or np.any(np.diff(w) <= 0):
             raise ValueError("Wavelengths must be positive and strictly increasing, in nm.")
+        if self.bandwidths_nm is not None:
+            widths = _finite(self.bandwidths_nm, "spectral bandwidths")
+            if widths.shape != w.shape or np.any(widths <= 0) or np.any(
+                    w[:-1]+widths[:-1]/2 > w[1:]-widths[1:]/2) or np.any(w-widths/2 <= 0):
+                raise ValueError("Spectral bands must have positive widths and nonoverlapping positive ranges.")
+        if self.evaluation_grid is not None:
+            self.evaluation_grid.validate()
+        estimate = self.estimate_resources()
+        if estimate["working_memory_bytes"] > self.settings.memory_limit_mb * 1024**2:
+            raise ValueError(f"Optical allocation exceeds memory limit: {estimate}")
         if set(self.mesh.domains) != set(self.materials):
             raise ValueError("Assign exactly one optical material to every mesh domain.")
-        properties = np.empty((len(w), self.mesh.n_cells, 5))
+        properties = np.empty((len(w), self.mesh.n_cells, 7))
+        tables = []
+        offset = 0
         for domain, material in self.materials.items():
             properties[:, self.mesh.domains == domain] = material.coefficients(w)[:, None, :]
+            table = material.phase_distribution()
+            properties[:, self.mesh.domains == domain, 5:7] = [offset, offset+len(table)]
+            tables.extend(table)
+            offset += len(table)
         surfaces = np.zeros((len(w), len(self.mesh.faces), 3))
         for label, surface in self.surfaces.items():
             if label not in self.mesh.face_labels:
@@ -340,22 +402,27 @@ class Case:
             if (not np.any(properties[band, :, 1] > 0)
                     and np.all(surfaces[band, exterior, :2].sum(axis=1) == 1)):
                 raise ValueError("Closed non-absorbing reflective domain: no finite steady-state fluence rate.")
-        estimate = self.estimate_resources()
-        if estimate["working_memory_bytes"] > self.settings.memory_limit_mb * 1024**2:
-            raise ValueError(f"Optical allocation exceeds memory limit: {estimate}")
-        return properties, surfaces
+        return properties, surfaces, np.asarray(tables, float).reshape(-1, 3)
 
     def estimate_resources(self):
         s, m = self.settings, self.mesh
         # Retained independent batch tallies plus one native wave and launch buffers.
-        tally = s.batches * len(self.wavelengths_nm) * (m.n_cells * 5 + len(m.faces) * 3 + 6) * 8
-        wave = min(s.threads, s.batches) * (s.packets // s.batches * 96 + (m.n_cells*5+len(m.faces)*3)*8)
-        return {"working_memory_bytes": int(tally * 2 + wave + s.histories*(s.max_events+1)*32),
+        voxels = math.prod(self.evaluation_grid.shape) if self.evaluation_grid is not None else 0
+        tally = s.batches * len(self.wavelengths_nm) * ((m.n_cells+voxels) * 5 + len(m.faces) * 3 + 6) * 8
+        wave = min(s.threads, s.batches) * (
+            s.packets // s.batches * 256 + ((m.n_cells+voxels)*5+len(m.faces)*3)*16)
+        properties = len(self.wavelengths_nm)*(m.n_cells*7+len(m.faces)*3)*8
+        geometry = sum(a.nbytes for a in (m.points, m.tetrahedra, m.domains, m.volumes, m.centers,
+                                         m.planes, m.neighbours, m.face_ids, m.faces, m.face_areas, m.face_labels))
+        return {"working_memory_bytes": int(tally*2 + wave + properties + geometry*2
+                                             + s.histories*(s.max_events+1)*64),
                 "launched_packets": s.packets * len(self.wavelengths_nm),
                 "maximum_events": s.packets * len(self.wavelengths_nm) * s.max_events}
 
     def description(self):
         return {"schema": 1, "backend": CAPABILITIES["backend"], "wavelengths_nm": self.wavelengths_nm,
+                "bandwidths_nm": self.bandwidths_nm,
+                "evaluation_grid": asdict(self.evaluation_grid) if self.evaluation_grid is not None else None,
                 "materials": {str(k): asdict(v) for k, v in self.materials.items()},
                 "sources": [asdict(s) for s in self.sources],
                 "surfaces": {str(k): asdict(v) for k, v in self.surfaces.items()},
@@ -380,7 +447,9 @@ class Case:
         return cls(mesh, {int(k): Material(**v) for k, v in info["materials"].items()},
                    [Source(**s) for s in info["sources"]], info["wavelengths_nm"],
                    {int(k): Surface(**v) for k, v in info["surfaces"].items()},
-                   Settings(**info["settings"]), info["metadata"])
+                   Settings(**info["settings"]), info["metadata"],
+                   EvaluationGrid(**info["evaluation_grid"]) if info.get("evaluation_grid") else None,
+                   info.get("bandwidths_nm"))
 
 
 def _launch(case, band, batch):
@@ -419,26 +488,27 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
     Each batch estimates the FULL source power. Results average completed batches, with
     standard errors between them. No roulette or ray splitting is used in this backend.
     """
-    properties, surfaces = case.validate()
+    properties, surfaces, phase_tables = case.validate()
     started = time.perf_counter()
     s, m = case.settings, case.mesh
-    records, surface_records, balances, event_records, histories = [], [], [], [], []
+    records, surface_records, balances, event_records, histories, grid_records = [], [], [], [], [], []
     complete = 0
     # Finish all wavelengths of each batch before publishing partial results.
     for first in range(0, s.batches, s.threads):
         if cancel():
             break
         batches = list(range(first, min(first + s.threads, s.batches)))
-        scores_w, faces_w, balance_w, events_w = [], [], [], []
+        scores_w, faces_w, balance_w, events_w, grids_w = [], [], [], [], []
         for band in range(len(case.wavelengths_nm)):
             inputs = [_launch(case, band, batch) for batch in batches]
             launch = np.concatenate([a for a, _ in inputs])
             cells = np.concatenate([a for _, a in inputs])
             seeds = np.array([np.random.SeedSequence([s.seed, band, b, 1]).generate_state(1, np.uint64)[0]
                               for b in batches], np.uint64)
-            count = min(s.histories, len(launch)) if first == 0 and band == 0 else 0
-            score, sf, eb, events, hist = optical_native.run(m, properties[band], surfaces[band],
-                                                           launch, cells, seeds, s, count)
+            count = min(s.histories-len(histories), len(launch)) if band == 0 else 0
+            score, sf, eb, events, hist, grid_score = optical_native.run(
+                m, properties[band], surfaces[band], launch, cells, seeds, s, count, case.evaluation_grid, phase_tables)
+            grids_w.append(grid_score)
             scores_w.append(score)
             faces_w.append(sf)
             balance_w.append(eb)
@@ -446,6 +516,7 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
             if count:
                 histories.extend(hist)
         records.extend(np.stack(scores_w, axis=1))
+        grid_records.extend(np.stack(grids_w, axis=1))
         surface_records.extend(np.stack(faces_w, axis=1))
         balances.extend(np.stack(balance_w, axis=1))
         event_records.extend(np.stack(events_w, axis=1))
@@ -464,7 +535,7 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
                 "representation": "piecewise-constant volume averages; not pointwise radiance",
                 "uncertainty": "standard error of independent batches; excludes geometry/discretization error"}
     return OpticalResult(m, np.array(records), np.array(surface_records), np.array(balances),
-                         np.array(event_records), metadata, np.array(histories))
+                         np.array(event_records), metadata, np.array(histories), np.array(grid_records))
 
 
 def _save_arrays(filename, mesh, metadata, **arrays):
@@ -479,9 +550,10 @@ def _load_mesh(z):
 
 
 class OpticalResult:
-    def __init__(self, mesh, scores, surfaces, balances, events, metadata, histories):
+    def __init__(self, mesh, scores, surfaces, balances, events, metadata, histories, grid_scores=None):
         self.mesh, self.scores, self.surfaces = mesh, scores, surfaces
         self.balances, self.events, self.metadata, self.histories = balances, events, metadata, histories
+        self.grid_scores = grid_scores
 
     @property
     def wavelengths_nm(self):
@@ -500,6 +572,39 @@ class OpticalResult:
 
     def values(self, quantity="fluence_rate", band=None):
         return self._samples(quantity, band).mean(axis=0)
+
+    def spectral_density(self, quantity="fluence_rate"):
+        """Band-average density per nm; undefined for monochromatic lines without specified widths."""
+        widths = self.metadata["case"].get("bandwidths_nm")
+        if widths is None:
+            raise ValueError("Spectral density requires explicit finite band widths; lines have band-integrated power.")
+        return np.array([self.values(quantity, i)/width for i, width in enumerate(widths)])
+
+    def grid_values(self, quantity="fluence_rate"):
+        description = self.metadata["case"].get("evaluation_grid")
+        if description is None or self.grid_scores is None:
+            raise ValueError("No independent evaluation grid was requested.")
+        column = {"fluence_rate": 0, "absorbed_power_density": 1}.get(quantity)
+        if column is None:
+            raise ValueError("Grid quantity must be fluence_rate or absorbed_power_density.")
+        a = self.grid_scores[:, :, :, column].sum(axis=1)/EvaluationGrid(**description).volume
+        return a.mean(axis=0), a.std(axis=0, ddof=1)/np.sqrt(len(a)) if len(a) > 1 else np.full(a.shape[1:], np.nan)
+
+    def export_grid(self, filename):
+        import pyvista as pv
+        description = self.metadata["case"].get("evaluation_grid")
+        if description is None:
+            raise ValueError("No independent evaluation grid was requested.")
+        grid = EvaluationGrid(**description)
+        image = pv.ImageData(dimensions=np.array(grid.shape)+1, origin=grid.origin, spacing=grid.spacing)
+        for name in ("fluence_rate", "absorbed_power_density"):
+            mean, se = self.grid_values(name)
+            image.cell_data[name] = mean.reshape(grid.shape).ravel(order="F")
+            image.cell_data[name+"_se"] = se.reshape(grid.shape).ravel(order="F")
+        image.save(filename)
+        Path(filename).with_suffix(".json").write_text(json.dumps({
+            **self.metadata, "representation": "full-voxel averages, zero contribution outside optical domain; "
+            "may span multiple materials; use tetrahedral result for discontinuity-preserving evaluation"}), encoding="utf-8")
 
     def standard_error(self, quantity="fluence_rate", band=None):
         a = self._samples(quantity, band)
@@ -559,9 +664,51 @@ class OpticalResult:
                 if len(batch) > 1 else None, "area_m2": float(self.mesh.face_areas[mask].sum()),
                 "measurement": "escaped power" if escaped_only else "two-sided incident crossings"}
 
+    def surface_mesh(self):
+        """Labelled and exterior face tallies; internal irradiance counts BOTH incident sides."""
+        import pyvista as pv
+        exterior = np.zeros(len(self.mesh.faces), bool)
+        exterior[self.mesh.face_ids[self.mesh.neighbours < 0]] = True
+        selected = np.flatnonzero(exterior | (self.mesh.face_labels >= 0))
+        faces = self.mesh.faces[selected]
+        poly = pv.PolyData(self.mesh.points, np.column_stack((np.full(len(faces), 3), faces)).ravel())
+        poly.cell_data["boundary_id"] = self.mesh.face_labels[selected]
+        poly.cell_data["exterior"] = exterior[selected].astype(np.uint8)
+        poly.cell_data["area_m2"] = self.mesh.face_areas[selected]
+        for column, name in enumerate(("incident", "absorbed", "escaped")):
+            batch = self.surfaces[:, :, selected, column].sum(axis=1)
+            poly.cell_data[name+"_W"] = batch.mean(axis=0)
+            poly.cell_data[name+"_W_m2"] = batch.mean(axis=0)/self.mesh.face_areas[selected]
+            poly.cell_data[name+"_se_W"] = (batch.std(axis=0, ddof=1)/np.sqrt(len(batch))
+                                           if len(batch) > 1 else np.full(len(selected), np.nan))
+        poly.field_data["interpretation"] = ["Internal faces: two-sided incident crossings, not net flux."]
+        return poly
+
+    def ray_polydata(self):
+        """Selected first-band histories only; statistical estimators never depend on stored histories."""
+        import pyvista as pv
+        points, lines, ids, power, offset = [], [], [], [], 0
+        for i, history in enumerate(self.histories):
+            h = history[np.isfinite(history[:, 0])]
+            if len(h) < 2:
+                continue
+            points.extend(h[:, :3])
+            lines.extend([len(h), *range(offset, offset+len(h))])
+            ids.extend([i]*len(h))
+            power.extend(h[:, 3])
+            offset += len(h)
+        if not points:
+            raise ValueError("No photon histories were stored; request histories and recompute.")
+        poly = pv.PolyData(np.array(points), lines=np.array(lines))
+        poly.point_data["photon_id"] = np.array(ids)
+        poly.point_data["batch_packet_power_W"] = np.array(power)
+        poly.field_data["wavelength_nm"] = [self.wavelengths_nm[0]]
+        return poly
+
     def save(self, filename):
         _save_arrays(filename, self.mesh, self.metadata, scores=self.scores, surfaces=self.surfaces,
-                     balances=self.balances, events=self.events, histories=self.histories)
+                     balances=self.balances, events=self.events, histories=self.histories,
+                     grid_scores=self.grid_scores if self.grid_scores is not None else np.empty(0))
 
     @classmethod
     def load(cls, filename):
@@ -569,7 +716,8 @@ class OpticalResult:
             meta = json.loads(str(z["metadata"]))
             if meta["schema"] != 1:
                 raise ValueError("Unsupported optical result schema.")
-            return cls(_load_mesh(z), z["scores"], z["surfaces"], z["balances"], z["events"], meta, z["histories"])
+            return cls(_load_mesh(z), z["scores"], z["surfaces"], z["balances"], z["events"], meta, z["histories"],
+                       z["grid_scores"] if "grid_scores" in z else None)
 
     def export(self, filename):
         """CSV cell averages or VTU; JSON companion always records units, case and diagnostics."""

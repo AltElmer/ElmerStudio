@@ -15,7 +15,8 @@ from test_optics import optical_backend
 def model3d():
     model = B.new_model("3D", [], None)
     model.create("geom.block", model.component.child("geometry"), index=0, w="1", d="1", h="1")
-    node = model.create("results.optical", model.results, packets=4000, batches=8, threads=2, mesh_size=8)
+    node = model.create("results.optical", model.results, packets=4000, batches=8, threads=2,
+                        mesh_size=8, histories=4)
     material = model.create("optical.material", node, absorption="0.4", scattering="2")
     material.selection.all = True
     model.create("optical.source", node)
@@ -65,6 +66,8 @@ def test_real_optical_settings_worker_plot_statistics_persistence(win, tmp_path)
     assert result.diagnostics()["transport_resolved"]
     assert w.graphics.mode == "results"
     assert "cell averages" in w.graphics._scene.title
+    w.on_settings_action("Rays", node)
+    assert "selected photon histories" in w.graphics._scene.title
     w.on_settings_action("Statistics", node)
     assert w.dock_table.isVisible()
     node.props["quantity"] = "standard_error"
