@@ -164,7 +164,9 @@ class ParticleTracing(QObject):
                 self.w.messages.add("Tracking inputs changed during computation. Stored trajectories use the "
                                     "previous inputs; recompute before plotting or exporting.", "warning", node=current)
                 return
-            self.show(current, result=result)
+            # Rebuilding the form queues activation of its boundary selection, which shows the geometry picker;
+            # draw the trajectories after it so they stay on screen.
+            QTimer.singleShot(0, lambda: self._show_computed(current, result))
 
         def event(kind, value):
             if kind == "particles":
@@ -177,6 +179,13 @@ class ParticleTracing(QObject):
         self.w.job.runner = token
         self.w.job.keep_cancelled_result = True
         self.w.job.particle_job = True
+
+    def _show_computed(self, node, result):
+        if self.w.model.by_tag(node.tag) is node:
+            try:
+                self.show(node, result=result)
+            except Exception as exc:
+                self.w.messages.add(f"Particle tracing: {exc}", "error", node=node)
 
     def result(self, node):
         path = self.folder(node) / "trace.npz"

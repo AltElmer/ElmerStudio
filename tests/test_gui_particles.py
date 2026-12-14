@@ -63,6 +63,8 @@ def test_gui_compute_plot_statistics_export_and_reopen(win, tmp_path, transient)
     model, node, ds = prepare(w, tmp_path, transient)
     assert w._dataset_for(node.children[0]) is ds
     assert {a[0] for a in w.header_actions(node)} >= {"Compute", "Stop", "Statistics", "Export", "Animate"}
+    w.on_node_selected(node)            # the scalar table must not stop the form before the Statistics section
+    assert w.settings.editor("scalars") is not None and w.settings.editor("bins") is not None
     w.on_settings_action("Compute", node)
     assert w.busy() and w.job.keep_cancelled_result
     # A GUI timer must remain responsive while the worker computes.

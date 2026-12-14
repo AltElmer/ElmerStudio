@@ -127,7 +127,9 @@ Changing numerical inputs requires recomputation; changing colours/subsets does 
 
 == Residence time distributions
 
-*Statistics* displays a weighted histogram/PDF, cumulative recovery, mean, median, standard deviation, percentiles,
+Select the *Particle Tracing* node and click *Statistics* in its settings header (or its context menu).
+The plots replace the Graphics view and the table opens in the *Table* window; there is no separate Statistics tree node.
+It displays a weighted histogram/PDF, cumulative recovery, mean, median, standard deviation, percentiles,
 minimum/maximum, status fractions and outlet recovery. Exposure plots show the first selected integrated quantity at recovered outlets.
 Moments and percentiles are explicitly *conditional on recovered outlet particles*.
 Histogram, PDF and CDF use *all released statistical weight* as denominator:
