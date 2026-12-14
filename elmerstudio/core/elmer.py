@@ -1,7 +1,8 @@
 """Locate an Elmer installation, write a case directory and run/parse ElmerSolver.
 
-Discovery order: explicit setting -> ELMER_HOME -> PATH -> common install locations
-on Windows, macOS and Linux. Nothing here depends on a GPU or vendor library.
+Discovery order: explicit setting -> ELMER_HOME -> Elmer Studio's own pinned Elmer (core/solvers.py, shipped inside
+the release executable) -> PATH -> common install locations on Windows, macOS and Linux. Nothing here depends on a
+GPU or vendor library.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ class ElmerInstall:
     mpiexec: str | None = None
     version: str = ""
     build_tree: bool = False          # a CMake build directory of elmerfem (from-source Elmer)
+    source: str = ""                  # how it was found: setting | ELMER_HOME | own | system
 
     def env(self) -> dict:
         env = _host_environ()
@@ -127,9 +129,8 @@ def parallel_problem(inst: ElmerInstall | None, nproc: int) -> str | None:
 
 
 def _candidate_homes() -> list[str]:
+    """Elmer installed on the system (after the explicit setting, ELMER_HOME and Elmer Studio's own Elmer)."""
     c = []
-    if os.environ.get("ELMER_HOME"):
-        c.append(os.environ["ELMER_HOME"])
     w = shutil.which("ElmerSolver") or shutil.which("ElmerSolver_mpi")
     if w:
         c.append(os.path.dirname(os.path.dirname(os.path.realpath(w))))
@@ -160,26 +161,63 @@ def _candidate_homes() -> list[str]:
     return out
 
 
-def find_elmer(preferred: str | None = None) -> ElmerInstall | None:
-    homes = ([preferred] if preferred else []) + _candidate_homes()
-    for h in homes:
-        if not h or not os.path.isdir(h):
-            continue
-        bt = os.path.join(h, "fem", "src", "ElmerSolver" + EXE)
-        if os.path.isfile(bt):                      # CMake build tree of elmerfem
-            grid = os.path.join(h, "elmergrid", "src", "ElmerGrid" + EXE)
-            return ElmerInstall(h, os.path.dirname(bt), bt, grid if os.path.isfile(grid) else None,
-                                build_tree=True)
-        for b in (os.path.join(h, "bin"), h):
-            solver = os.path.join(b, "ElmerSolver" + EXE)
-            solver_mpi = os.path.join(b, "ElmerSolver_mpi" + EXE)
-            if os.path.isfile(solver) or os.path.isfile(solver_mpi):
-                grid = os.path.join(b, "ElmerGrid" + EXE)
-                home = h if b != h else os.path.dirname(h)
-                inst = ElmerInstall(home, b, solver if os.path.isfile(solver) else solver_mpi,
-                                    grid if os.path.isfile(grid) else None,
-                                    solver_mpi if os.path.isfile(solver_mpi) else None, find_mpiexec(b))
-                return inst
+def _probe(h: str | None) -> ElmerInstall | None:
+    """The Elmer in folder *h* (an install, its bin folder, or an elmerfem build tree), or None."""
+    if not h or not os.path.isdir(h):
+        return None
+    bt = os.path.join(h, "fem", "src", "ElmerSolver" + EXE)
+    if os.path.isfile(bt):                      # CMake build tree of elmerfem
+        grid = os.path.join(h, "elmergrid", "src", "ElmerGrid" + EXE)
+        return ElmerInstall(h, os.path.dirname(bt), bt, grid if os.path.isfile(grid) else None,
+                            build_tree=True)
+    for b in (os.path.join(h, "bin"), h):
+        solver = os.path.join(b, "ElmerSolver" + EXE)
+        solver_mpi = os.path.join(b, "ElmerSolver_mpi" + EXE)
+        if os.path.isfile(solver) or os.path.isfile(solver_mpi):
+            grid = os.path.join(b, "ElmerGrid" + EXE)
+            home = h if b != h else os.path.dirname(h)
+            return ElmerInstall(home, b, solver if os.path.isfile(solver) else solver_mpi,
+                                grid if os.path.isfile(grid) else None,
+                                solver_mpi if os.path.isfile(solver_mpi) else None, find_mpiexec(b))
+    return None
+
+
+# why Elmer Studio's own Elmer could not be used the last time find_elmer looked (None: it could, or it was not needed)
+OWN_PROBLEM: str | None = None
+
+
+def own_elmer(allow_download=False, progress=None) -> ElmerInstall | None:
+    """Elmer Studio's own pinned Elmer (core/solvers.py), installed from the copy inside the application or, with
+    allow_download, from its pinned URL."""
+    global OWN_PROBLEM
+    from . import solvers
+    root, why = solvers.ensure("elmer", progress=progress, allow_download=allow_download)
+    OWN_PROBLEM = why
+    inst = _probe(root) if root else None
+    if inst is not None:
+        inst.source = "own"
+    elif root:
+        OWN_PROBLEM = f"no ElmerSolver in {root}"
+    return inst
+
+
+def find_elmer(preferred: str | None = None, own: bool = True) -> ElmerInstall | None:
+    """The Elmer to run: an explicit folder (the preference or --elmer-home), ELMER_HOME, Elmer Studio's own Elmer,
+    then one installed on the system.  inst.source says which: setting | ELMER_HOME | own | system."""
+    for h, src in ((preferred, "setting"), (os.environ.get("ELMER_HOME"), "ELMER_HOME")):
+        inst = _probe(h)
+        if inst is not None:
+            inst.source = src
+            return inst
+    if own:
+        inst = own_elmer()
+        if inst is not None:
+            return inst
+    for h in _candidate_homes():
+        inst = _probe(h)
+        if inst is not None:
+            inst.source = "system"
+            return inst
     return None
 
 

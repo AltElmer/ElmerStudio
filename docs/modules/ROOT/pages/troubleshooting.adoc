@@ -3,8 +3,8 @@
 
 == Installation and startup
 
-*"Elmer was not found" in Messages.*::
-Install Elmer (xref:installation.adoc#install-elmer[Installation]), then open menu:File[Preferences...], *Browse...* to the folder that contains `bin/ElmerSolver`, and click *Detect*. On Linux, `which ElmerSolver` shows where the package put it.
+*"Elmer is not installed yet" in Messages.*::
+The release executable carries its own Elmer; this message means it could not be unpacked or cannot run here, and Messages gives the reason (on Linux most often a glibc older than 2.38). *Compute* tries to install it again (downloading it when needed). Otherwise choose an Elmer of your own (xref:installation.adoc#install-elmer[Installation]): open menu:File[Preferences...], *Browse...* to the folder that contains `bin/ElmerSolver`, and click *Detect*. On Linux, `which ElmerSolver` shows where the package put it.
 
 *macOS says the app can't be opened.*::
 The build isn't signed. Right-click *Elmer Studio* in *Applications* and choose *Open* once.

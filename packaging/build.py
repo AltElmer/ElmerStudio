@@ -17,6 +17,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "packaging")
@@ -81,6 +82,29 @@ def _current_commit():
                                        stderr=subprocess.DEVNULL, text=True).strip() or "unknown"
     except Exception:
         return "unknown"
+
+
+SOLVERS = os.path.join(PKG, "solvers")
+
+
+def fetch_solvers():
+    """Put the pinned Elmer archive of this platform into packaging/solvers/ (checked against its SHA-256); the
+    spec ships it inside the executable, and the app unpacks it into its data folder on first start."""
+    from elmerstudio.core import solvers
+    shutil.rmtree(SOLVERS, ignore_errors=True)
+    os.makedirs(SOLVERS)
+    p = solvers.pin("elmer")
+    cache = os.environ.get("ELMERSTUDIO_SOLVER_CACHE")         # a folder of already downloaded archives
+    src = os.path.join(cache, p.file) if cache else ""
+    dest = os.path.join(SOLVERS, p.file)
+    if src and os.path.isfile(src):
+        shutil.copy2(src, dest)
+    else:
+        print(f"downloading {p.url}", flush=True)
+        solvers.download(p, dest)
+    if solvers.sha256_of(dest) != p.sha256:
+        raise SystemExit(f"{dest}: SHA-256 does not match the pin {p.sha256}")
+    print(f"bundled solver: {p.label} {p.plat} {p.file} sha256={p.sha256}", flush=True)
 
 
 def write_commit():
@@ -149,6 +173,61 @@ def release_file():
     return dest
 
 
+def clean_env(data_dir):
+    """The environment of a machine without Elmer: no ELMER_HOME, no folder holding ElmerSolver on PATH, and a new
+    empty data folder, so the release file has to install and run its own Elmer."""
+    env = dict(os.environ)
+    env.pop("ELMER_HOME", None)
+    keep = []
+    for d in env.get("PATH", "").split(os.pathsep):
+        if d and not any(os.path.isfile(os.path.join(d, n)) for n in ("ElmerSolver", "ElmerSolver.exe",
+                                                                     "ElmerSolver_mpi", "ElmerSolver_mpi.exe")):
+            keep.append(d)
+    env["PATH"] = os.pathsep.join(keep)
+    shutil.rmtree(data_dir, ignore_errors=True)
+    os.makedirs(data_dir)
+    env["ELMERSTUDIO_DATA"] = data_dir
+    return env
+
+
+def own_elmer_supported():
+    """False where the pinned Elmer cannot run (Linux older than its glibc): the build still ships it."""
+    from elmerstudio.core import solvers
+    why = solvers.unsupported(solvers.pin("elmer"))
+    if why:
+        print(f"own Elmer not checked on this runner: {why}", flush=True)
+    return why is None
+
+
+def clean_selftest(exe, example="busbar"):
+    """The acceptance check of the release file: on a machine without Elmer it solves an example with its own Elmer.
+    --example busbar --no-new --selftest-out <json> --selftest-compute --quit-after 20 must report
+    "elmer": true, "elmer_source": "own" and compute "converged"."""
+    res = os.path.join(DIST, f"selftest-clean-{example}.json")
+    if os.path.exists(res):
+        os.remove(res)
+    env = clean_env(os.path.join(DIST, "clean-data"))
+    cmd = [exe, "--example", example, "--no-new", "--selftest-out", res, "--selftest-compute", "--quit-after", "20"]
+    print("+ (clean environment)", " ".join(cmd), flush=True)
+    t0 = time.time()
+    try:
+        proc = subprocess.run(cmd, timeout=600, capture_output=True, text=True, env=env)
+    except subprocess.TimeoutExpired:
+        raise SystemExit("clean self-test timed out")
+    txt = open(res).read().strip() if os.path.exists(res) else ""
+    print(f"clean self-test ({time.time() - t0:.1f} s, exit {proc.returncode}):", txt or "(no output)", flush=True)
+    if proc.returncode != 0 or not txt:
+        print((proc.stdout or "")[-4000:], (proc.stderr or "")[-4000:], flush=True)
+        raise SystemExit(f"clean self-test failed with exit code {proc.returncode}")
+    report = json.loads(txt)
+    if report.get("elmer") is not True or report.get("elmer_source") != "own":
+        raise SystemExit(f"clean self-test did not use Elmer Studio's own Elmer: elmer={report.get('elmer')!r} "
+                         f"source={report.get('elmer_source')!r} problem={report.get('elmer_problem')!r}")
+    if report.get("stages", {}).get("compute") != "converged":
+        raise SystemExit(f"clean self-test compute: {report.get('stages', {}).get('compute')!r}")
+    return report
+
+
 def smoke(exe):
     """Start the release file on an example, build its geometry and mesh, quit; fail unless it reports OK."""
     res = os.path.join(DIST, "selftest.txt")
@@ -184,8 +263,9 @@ def smoke(exe):
     if report.get("commit") != current_commit:
         raise SystemExit(f"selftest report commit {report.get('commit')!r} does not match current {current_commit!r}")
 
-    # Compute and plot are required only when the smoke run found Elmer: the release runners build without it
-    # (the app reports elmer=false, compute "not-run").
+    # Compute and plot are required whenever the run has an Elmer: the release file brings its own, so that is every
+    # runner except a Linux one older than the pinned Elmer's glibc (elmer=false, compute "not-run"; the AppImage is
+    # then checked on a newer Linux by the release workflow's verify job).
     elmer = report.get("elmer")
     if not isinstance(elmer, bool):
         raise SystemExit(f"selftest report has no boolean 'elmer' field: {elmer!r}")
@@ -208,14 +288,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-pyinstaller", action="store_true")
     ap.add_argument("--no-smoke", action="store_true")
+    ap.add_argument("--clean-only", metavar="FILE", help="only run the clean-machine self-test on a release file")
     args = ap.parse_args()
+    if args.clean_only:
+        clean_selftest(os.path.abspath(args.clean_only))
+        return
     make_icons()
     if not args.skip_pyinstaller:
         write_commit()
+        fetch_solvers()
         run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", DIST,
              "--workpath", os.path.join(ROOT, "build"), os.path.join(PKG, "elmerstudio.spec")])
     out = release_file()
     if not args.no_smoke:
+        if own_elmer_supported():
+            clean_selftest(out)      # first: the release file installs its own Elmer into an empty data folder
         smoke(out)
     print("RELEASE FILE:")
     print(f"  {out}  ({os.path.getsize(out) / 2**20:.1f} MiB)")
