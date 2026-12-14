@@ -98,6 +98,8 @@ jobs:
   verify-linux:
     name: Solves on a clean Linux (${{ matrix.name }})
     needs: [bundle]
+    # also when the best-effort macOS job failed or never got a runner; the Linux artifact must exist either way
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -135,7 +137,9 @@ jobs:
 
   release:
     name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Windows and Linux are required (their files must be there and Linux must have solved on a clean machine);
+    # macOS ships only if its job produced its file
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.verify-linux.result == 'success' }}
     needs: [bundle, verify-linux]
     runs-on: ubuntu-latest
     steps:
@@ -147,7 +151,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           ls -l artifacts
+          ls artifacts/ElmerStudio-*-windows-x64.exe artifacts/ElmerStudio-*-linux-x86_64.AppImage
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
             --title "Elmer Studio ${GITHUB_REF_NAME}" \
             --notes "One executable per platform: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start): nothing else has to be installed. Each file solved an example from a clean environment before this release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."
