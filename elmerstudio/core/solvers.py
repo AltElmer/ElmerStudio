@@ -156,6 +156,21 @@ def _ver(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", v))
 
 
+def offline() -> bool:
+    """ELMERSTUDIO_OFFLINE=1: never download a solver (locked-down machines; the test suite)."""
+    return os.environ.get("ELMERSTUDIO_OFFLINE", "").strip().lower() not in ("", "0", "false", "no")
+
+
+def obtainable(p: Pin) -> str | None:
+    """Why the pinned package can be neither used nor installed here (None: it is installed or can be)."""
+    why = unsupported(p)
+    if why:
+        return why
+    if offline() and not installed(p) and not bundled_archive(p):
+        return f"{p.label} is not installed and downloads are off (ELMERSTUDIO_OFFLINE)"
+    return None
+
+
 def unsupported(p: Pin) -> str | None:
     """Why the pinned build cannot run on this machine (None: it can)."""
     if p.min_glibc and sys.platform.startswith("linux"):
@@ -318,6 +333,7 @@ def install(name: str, progress=None, allow_download=True, plat: str | None = No
     root = installed(p)
     if root:
         return root
+    allow_download = allow_download and not offline()
     if not allow_download and not bundled_archive(p):
         raise SolverError(f"{p.label} is not installed and this build carries no copy of it")
     home = p.home()

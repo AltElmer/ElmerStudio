@@ -75,7 +75,7 @@ def _own_elmer_unavailable() -> str | None:
     """Why Compute cannot install Elmer Studio's own Elmer on this computer (None: it can, on first Compute)."""
     from ..core import solvers
     try:
-        why = solvers.unsupported(solvers.pin("elmer"))
+        why = solvers.obtainable(solvers.pin("elmer"))
     except solvers.SolverError as e:
         why = str(e)
     return f"{why}: set an Elmer installation folder in File > Preferences" if why else None

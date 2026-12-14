@@ -70,6 +70,19 @@ jobs:
           QT_QPA_PLATFORM: xcb
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python packaging/build.py
 
+      # The hosted macOS images carry Homebrew's gcc, Open MPI and more, and dyld finds a library the bundled Elmer
+      # lacks by its build-machine path there, so the check above can pass where a clean Mac fails.  Again, with
+      # Homebrew's packages out of reach.
+      - name: Solve with Homebrew hidden (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          prefix=$(brew --prefix)
+          for d in Cellar opt lib; do [ -e "$prefix/$d" ] && sudo mv "$prefix/$d" "$prefix/$d.hidden-for-selftest"; done
+          status=0
+          python packaging/build.py --clean-only dist/release/ElmerStudio-* || status=$?
+          for d in Cellar opt lib; do [ -e "$prefix/$d.hidden-for-selftest" ] && sudo mv "$prefix/$d.hidden-for-selftest" "$prefix/$d"; done
+          exit $status
+
       - uses: actions/upload-artifact@v4
         with:
           name: ElmerStudio-${{ matrix.name }}

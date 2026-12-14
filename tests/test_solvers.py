@@ -98,6 +98,7 @@ def test_no_bundle_and_no_download_is_a_clear_error(fake):
 
 
 def test_download_is_checked(fake, monkeypatch):
+    monkeypatch.delenv("ELMERSTUDIO_OFFLINE", raising=False)
     pkg, bundle, blob = fake
     os.remove(bundle / "fake.tar.gz")
 
@@ -144,3 +145,12 @@ def test_find_elmer_prefers_setting_then_elmer_home_then_own(fake, monkeypatch, 
     assert E.find_elmer().source == "ELMER_HOME"
     monkeypatch.delenv("ELMER_HOME")
     assert E.find_elmer(own=False).source == "system"
+
+
+def test_offline_never_downloads(fake, monkeypatch):
+    os.remove(fake[1] / "fake.tar.gz")
+    monkeypatch.setenv("ELMERSTUDIO_OFFLINE", "1")
+    monkeypatch.setattr(S.urllib.request, "urlopen", lambda *a, **k: pytest.fail("downloaded while offline"))
+    root, why = S.ensure("fake", allow_download=True)
+    assert root is None and "not installed" in why
+    assert "ELMERSTUDIO_OFFLINE" in S.obtainable(S.pin("fake"))
