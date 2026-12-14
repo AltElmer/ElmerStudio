@@ -292,7 +292,7 @@ CMAPS = [(c, c) for c in ("RainbowLight", "Rainbow", "ThermalLight", "Thermal", 
                           "GrayScale", "Traffic", "Viridis", "Cividis", "Plasma", "Magma", "Jupiter", "Prism")]
 register(NodeType("results", "Results", "results", "results", label="Results", numbered=False, deletable=False,
                   can_disable=False, children=["pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets", "results.derived",
-                                               "results.tables", "results.export"]))
+                                               "results.tables", "results.export", "results.particles"]))
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
                                                "dset.parext", "dset.revolution", "dset.mirror", "dset.grid3d",

@@ -45,6 +45,7 @@ from .plots import build_scene, click_values, default_expr, draw_1d, evaluate_de
 from .ribbon import Ribbon
 from .settings import SettingsWindow, pretty_unit
 from .wizard import ModelWizard, NewDialog
+from .particle_tracing import ParticleTracing
 
 GEOM_LABELS = {k: REGISTRY[k].title for k in REGISTRY if k.startswith("geom.")}
 
@@ -59,6 +60,8 @@ class Job(QThread):
         self.fn = fn
         self.runner = None
         self.cancelled = False          # Stop: the result of a job that cannot be killed is discarded
+        self.keep_cancelled_result = False
+        self.particle_job = False
 
     def run(self):
         try:
@@ -132,6 +135,7 @@ class MainWindow(QMainWindow):
         self._build_ribbon()
         self._build_panes()
         self._build_statusbar()
+        self.particles = ParticleTracing(self)
         geom = self.qs.value("window_geometry")
         if isinstance(geom, QByteArray):
             self.restoreGeometry(geom)
@@ -506,6 +510,8 @@ class MainWindow(QMainWindow):
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon, (lambda kk=k: self.add_plot(kk)))
                      for k in ("plot.selection", "plot.colorexpr")])
         g = t.add_group("Datasets")
+        g.add_large(self._a("particle_tracing", "Particle\nTracing", "streamline",
+                            lambda: self.create_node("results.particles", self.model.results)))
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
                              (lambda kk=k: self.add_results_child("results.datasets", kk)))
                      for k in ("dset.cutline", "dset.cutpoint", "dset.cutplane")])
@@ -730,6 +736,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================== model lifecycle
     def _set_model(self, model: Model, path: str | None, workdir: str | None = None):
+        self.particles.reset()
         self.model = model
         self.file_path = path
         if workdir:
@@ -1380,7 +1387,16 @@ class MainWindow(QMainWindow):
             self.build_geometry()
         return True
 
+    def _can_replace_model(self) -> bool:
+        if self.job is not None and self.job.particle_job:
+            self.messages.add("Finish or stop particle postprocessing before replacing the current model.",
+                              "warning")
+            return False
+        return True
+
     def _confirm_discard(self) -> bool:
+        if not self._can_replace_model():
+            return False
         if not self.dirty:
             return True
         r = QMessageBox.question(self, APP_NAME, f"Save changes to {self._file_name()}?",
@@ -1411,6 +1427,8 @@ class MainWindow(QMainWindow):
                 self.tree.select(g)
 
     def open_example(self, key):
+        if not self._can_replace_model():
+            return
         title, fn = EXAMPLES[key]
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -1432,6 +1450,8 @@ class MainWindow(QMainWindow):
             self.open_file(fn)
 
     def open_file(self, fn):
+        if not self._can_replace_model():
+            return
         try:
             m, work = project.load(fn)
         except Exception as exc:
@@ -1515,9 +1535,16 @@ class MainWindow(QMainWindow):
             self.schedule_update()
 
     def closeEvent(self, ev):
+        if self.job is not None and self.job.particle_job:
+            self.stop_job()
+            self.messages.add("Particle postprocessing is stopping; close again after results have been saved.",
+                              "warning")
+            ev.ignore()
+            return
         if not self._confirm_discard():
             ev.ignore()
             return
+        self.particles.stop_animation()
         self.stop_job()
         if self._maximized_state is not None:
             self.toggle_maximize()
@@ -1594,6 +1621,17 @@ class MainWindow(QMainWindow):
             return
         self._push_undo()
         node.props[key] = value
+        if node.kind == "results.particles" and key == "data":
+            dataset = self._dataset_for(node)
+            if dataset is not None:
+                self.model.set_active(B.dataset_component(self.model, dataset))
+            for selected in (node, *node.children):
+                if selected.selection is not None:
+                    selected.selection.entities = []
+                    selected.selection.all = False
+                    selected.selection.named = ""
+                    selected.selection.sig = {}
+            self.messages.add("Particle dataset changed; reselect release, outlet and wall boundaries.", "warning")
         if (node.kind.startswith("cpl.") or node.kind == "plot.selection") and key == "level" and node.selection is not None:
             node.selection.level = value
             node.selection.entities = []
@@ -1796,7 +1834,8 @@ class MainWindow(QMainWindow):
                 n.selection.all = not mats
         if kind.startswith("plot.") and "data" in n.props:
             n.props["data"] = "fromparent"
-        if (kind in ("pg3d", "pg2d", "pg1d", "pgpolar", "plot.polar") or kind.startswith(("eval.", "export.", "dset."))) \
+        if (kind in ("pg3d", "pg2d", "pg1d", "pgpolar", "plot.polar", "results.particles")
+                or kind.startswith(("eval.", "export.", "dset."))) \
                 and kind != "dset.solution":
             ds = [d for d in self.datasets() if d.kind == "dset.solution" and d is not n]
             if ds and "data" in n.props:
@@ -2002,6 +2041,8 @@ class MainWindow(QMainWindow):
 
     def header_actions(self, node: Node):
         k = node.kind
+        if k == "results.particles":
+            return self.particles.actions(node)
         if k == "geometry" or k == "geom.finalize":
             return [("Build All Objects", "build_all", "Build the whole geometry sequence (F8)")]
         if k.startswith("geom."):
@@ -2022,7 +2063,9 @@ class MainWindow(QMainWindow):
         return []
 
     def on_settings_action(self, name, node):
-        if name in ("Build Selected",):
+        if node.kind == "results.particles":
+            self.particles.action(name, node)
+        elif name in ("Build Selected",):
             self.build_selected()
         elif name in ("Build All Objects",):
             self.build_geometry()
@@ -2051,6 +2094,8 @@ class MainWindow(QMainWindow):
         return [c for c in (res.children if res else []) if c.kind.startswith("pg")]
 
     def _dataset_for(self, node: Node) -> Node | None:
+        if node.kind.startswith("particle."):
+            node = node.ancestor("results.particles")
         tag = node.props.get("data", "")
         if tag == "fromparent" or not tag:
             pg = node.ancestor("pg") if not node.kind.startswith("pg") else node
@@ -2221,6 +2266,8 @@ class MainWindow(QMainWindow):
 
     def extra_sections(self, node: Node):
         out = []
+        if node.kind == "results.particles":
+            out.extend(self.particles.extra(node))
         if node.kind == "mesh" and self.mesh is not None and not self.mesh_stale:
             st = self.mesh.stats
             txt = (f"Number of elements: {st['elements']}\nBoundary elements: {st['boundary_elements']}\n"
@@ -2248,7 +2295,11 @@ class MainWindow(QMainWindow):
 
     # ================================================================== selection / graphics updates
     def on_node_selected(self, node: Node):
+        self.particles.stop_animation()
         comp = self.model.component_of(node)            # the active component: the selected node's (COMSOL)
+        if node.kind == "results.particles" or node.kind.startswith("particle."):
+            dataset = self._dataset_for(node)
+            comp = B.dataset_component(self.model, dataset) if dataset is not None else self.model.component
         if comp is not None and comp is not self.model.component:
             self.model.set_active(comp)
         self.active_sel = None
@@ -2415,6 +2466,12 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("compute"), "Evaluate", lambda: self.evaluate_node(node))
         if k == "results":
             m.addSeparator()
+        if k == "results.particles":
+            m.addSeparator()
+            for name, icon_name, tip in self.particles.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.particles.action(action_name, node))
         if node.parent is not None and k not in ("global", "results"):
             # the ribbon's own commands (same shortcut, availability and reason when unavailable); they act on the
             # current node, which the right-click made this node
@@ -2750,7 +2807,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _on_job_done(self, r):
-        if self.job is not None and self.job.cancelled:      # stopped while it ran: drop the result
+        if self.job is not None and self.job.cancelled and not self.job.keep_cancelled_result:
             self._job_failed(self._job_cb[0], "stopped by the user", "", self._job_cb[3])
         else:
             self._job_done(r, self._job_cb[1])
@@ -2875,6 +2932,8 @@ class MainWindow(QMainWindow):
             self.build_mesh()
         elif cur.kind.startswith("study"):
             self.compute(self._study_of(cur))
+        elif cur.kind == "results.particles" or cur.kind.startswith("particle."):
+            self.particles.action("Compute", cur)
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         else:
@@ -2888,6 +2947,8 @@ class MainWindow(QMainWindow):
             self.build_mesh()
         elif cur.kind.startswith("study"):
             self.compute(self._study_of(cur))
+        elif cur.kind == "results.particles" or cur.kind.startswith("particle."):
+            self.particles.action("Compute", cur)
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         elif cur.kind.startswith("eval."):

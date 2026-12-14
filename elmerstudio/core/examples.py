@@ -94,6 +94,28 @@ def flow_cylinder():
     return m
 
 
+def particle_cylinder():
+    """The existing cylinder CFD example with reproducible flux injection and generic exposure."""
+    m = flow_cylinder()
+    m.root.label = "particle_transport_cylinder"
+    ds = B.solution_dataset(m, m.studies()[0])
+    node = m.create("results.particles", m.results, data=ds.tag, count=100, distribution="flux", seed=3,
+                    max_time="400", max_step="0.5",
+                    scalars=[{"name": "age", "expr": "1", "unit": "1"},
+                             {"name": "distance", "expr": "spf.U", "unit": "m/s"}])
+    ph = m.component.child("physics.spf")
+    inlet = ph.child("spf.inlet").selection.entities
+    outlet = ph.child("spf.outlet").selection.entities
+    node.selection.entities = list(inlet)
+    out = m.create("particle.outlet", node)
+    out.selection.entities = list(outlet)
+    # This example has inlet/outlet and impermeable cylinder/channel walls only.
+    geo = build_geometry(m, display=False)
+    wall = m.create("particle.wall", node)
+    wall.selection.entities = [b for b in geo.numbers["boundary"] if b not in inlet + outlet]
+    return m
+
+
 def capacitor():
     m = B.new_model("2D", ["es"], "stationary")
     m.root.label = "capacitor_fringe"
@@ -287,6 +309,7 @@ EXAMPLES = {
     "heat_sink": ("Heat sink - conduction with convective cooling", heat_sink),
     "cantilever": ("Cantilever beam - eigenfrequencies", cantilever_eigen),
     "flow_cylinder": ("Flow past a cylinder - 2D laminar flow", flow_cylinder),
+    "particle_cylinder": ("Particle transport - cylinder residence time and scalar exposure", particle_cylinder),
     "capacitor": ("Parallel-plate capacitor - fringing fields (2D electrostatics)", capacitor),
     "capacitance_matrix": ("Capacitance matrix - two conductors with Electric Infinity BC", capacitance_matrix),
     "coil": ("Coil with iron core - 2D axisymmetric magnetic fields", coil_axi),

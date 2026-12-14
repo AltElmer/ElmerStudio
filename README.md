@@ -130,7 +130,7 @@ Added with it:
 |---|---|---|
 | Model Builder / Settings / Graphics / Messages, Progress, Log, Table | same windows, dockable; Widescreen and Regular Screen layouts, *Reset Desktop*, maximize Graphics | — |
 | Ribbon: Home, Definitions, Geometry, Materials, Physics, Mesh, Study, Results, Developer | same tabs and groups, Quick Access Toolbar, File menu; groups fold into menus in a narrow window, *Minimize the Ribbon*, contextual plot group tab; unavailable commands say why | — |
-| Model Wizard (space dimension → physics → study), Blank Model, Application Libraries | yes; 9 example models | — |
+| Model Wizard (space dimension → physics → study), Blank Model, Application Libraries | yes; 11 example models | — |
 | Parameters with units (`10[mm]`, `20[degC]`), Variables, Analytic and Interpolation functions | yes, unit-aware evaluation, deduced units checked against each setting (COMSOL's orange warnings), parameter table Load/Save | MATC expressions, tables |
 | Several components (`comp1`, `comp2`; `comp1.T`), one-way couplings through operators (`comp1.aveop1(T)`) | yes: own geometry, mesh, physics, solution and dataset each | one Elmer run per component |
 | Form an Assembly with identity pairs (continuity) | yes, for heat, electrostatics, currents and the coefficient-form PDE | mortar BCs |
@@ -144,6 +144,7 @@ Added with it:
 | Studies: Stationary, Time Dependent, Eigenfrequency, Frequency Domain (sweeps), Parametric Sweep, Solver Configurations | yes | Steady / Transient (BDF) / Eigen (ARPACK) / Scanning |
 | Alternative solver backend per study | *Solver backend: OpenFOAM (blockMesh)* for Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles/blocks; same Results, names and SI units; everything else refused with the reason ([OpenFOAM backend](docs/modules/user-guide/pages/openfoam.adoc)) | simpleFoam / pimpleFoam / laplacianFoam |
 | Results: 3D/2D/1D/polar plot groups; Surface, Volume, Slice, Multislice, Isosurface, Contour, Arrow, Streamline, Mesh, Line, Annotation, Deformation, Selection, Color Expression, Line Graph, Global, Point Graph, Table Graph, polar Line Graph; datasets Solution, Cut Line, Cut Point, Cut Plane, Parametric Extrusion, Revolution 2D, Mirror; color tables; unit conversion | yes | VTU results |
+| [Particle tracing](docs/modules/user-guide/pages/particle-tracing.adoc): stationary/transient passive pathlines, flux-weighted release, scalar exposure, weighted/censored RTD with V/Q diagnostic, animation, CSV/VTP/NPZ (optional Parquet) export | fixed Cartesian 2D/3D meshes; cancellable Results workflow and scripting API; `particle_cylinder` demonstration | existing CFD solutions, no solver rerun |
 | Derived values: Volume/Surface Integration, Average (2D axisymmetric: in the revolved geometry), Maximum, Minimum, Point Evaluation, Global (eigenfrequencies, operators, variables) → Tables | yes | — |
 | Click a 2D/3D result plot → its value there in *Evaluation 2D* / *Evaluation 3D* (one row per click: coordinates, every plot of the group on that dataset in its unit; deformed plots at the material point) and in Messages | yes, the same numbers as Point Evaluation; not in 1D/polar groups | — |
 | Probes (Domain, Boundary, Domain Point, Global Variable) → Probe Table and Probe Plot, updated while a time-dependent study runs | yes | — |

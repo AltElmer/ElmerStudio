@@ -821,8 +821,11 @@ class SettingsWindow(QWidget):
                 if save:
                     fn, _f = QFileDialog.getSaveFileName(self, p.label, e.text())
                 else:
+                    file_filter = ("CSV files (*.csv);;All files (*)"
+                                   if node.kind == "results.particles" and p.key == "coordinates"
+                                   else "CAD files (*.step *.stp *.iges *.igs *.brep);;All files (*)")
                     fn, _f = QFileDialog.getOpenFileName(self, p.label, e.text(),
-                                                         "CAD files (*.step *.stp *.iges *.igs *.brep);;All files (*)")
+                                                         file_filter)
                 if fn:
                     e.setText(fn)
                     commit(fn)

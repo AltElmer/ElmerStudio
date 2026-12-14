@@ -23,6 +23,7 @@
 ** xref:datasets.adoc[Datasets]
 ** xref:derived-values.adoc[Derived values]
 ** xref:plots.adoc[Plot groups and plots]
+** xref:particle-tracing.adoc[Particle tracing]
 ** xref:export.adoc[Export]
 ** xref:result-variables.adoc[Result variables]
 ** xref:expressions.adoc[Expressions and units]

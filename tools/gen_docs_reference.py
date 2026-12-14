@@ -18,6 +18,7 @@ import elmerstudio.core.geometry  # noqa: E402,F401  (registers geometry node ty
 import elmerstudio.core.meshing  # noqa: E402,F401
 import elmerstudio.core.nodes  # noqa: E402,F401
 import elmerstudio.core.probes  # noqa: E402,F401
+import elmerstudio.core.particle_nodes  # noqa: E402,F401
 from elmerstudio.core import physics as P  # noqa: E402
 from elmerstudio.core import units as U  # noqa: E402
 from elmerstudio.core.materials import LIBRARY, MATPROPS  # noqa: E402
@@ -292,6 +293,11 @@ def main():
                 "results go to a Table.", ["eval", "table"], "Results ribbon › Evaluation")
     simple_page(out, nav, "plots.adoc", "Plot groups and plots", "Plot groups and every plot type of the Results "
                 "ribbon.", ["pg3d", "pg2d", "pg1d", "pgpolar", "plot"], "Results ribbon")
+    simple_page(out, nav, "particle-tracing.adoc", "Particle tracing",
+                "Massless physical-time pathlines on existing CFD solutions. "
+                "See xref:user-guide:particle-tracing.adoc[Particle tracing] for the workflow, "
+                "statistical interpretation, scripting API, verification and limitations.",
+                ["results.particles", "particle"], "Results ribbon")
     simple_page(out, nav, "export.adoc", "Export", "Images, data, VTU files and HTML reports.", ["export"],
                 "Results ribbon › Export")
     variables_page(out, nav)

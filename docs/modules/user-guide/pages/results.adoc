@@ -10,6 +10,7 @@ Everything under *Results* works on the solutions of your studies. You can add, 
 |*Derived Values* |Numbers: integrals, averages, maxima and minima, point values, global quantities.
 |*Tables* |The numbers that derived values produce.
 |*Plot groups* |A 3D, 2D, 1D or polar view holding one or more plots.
+|*Particle Tracing* |xref:particle-tracing.adoc[Physical-time pathlines], scalar exposure, weighted residence-time statistics and trajectory export on existing CFD solutions.
 |*Export* |Images, data, VTU files and reports.
 |===
 
