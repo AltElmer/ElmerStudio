@@ -117,7 +117,10 @@ jobs:
       - name: Display libraries only (no Elmer, no compilers)
         run: |
           sudo apt-get update
+          # libglx-mesa0/libegl-mesa0: Ubuntu 24.04's Mesa GLX/EGL vendor libraries, recommends only ("Could not
+          # initialize GLX" under Xvfb without them)
           sudo apt-get install -y --no-install-recommends xvfb libgl1 libglu1-mesa libegl1 libgl1-mesa-dri \
+            libglx-mesa0 libegl-mesa0 \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 \
             libxcb-xinerama0 libxcb-shape0 libxcb-randr0 libxcursor1 libxft2 libxinerama1 libfontconfig1 libdbus-1-3
           if command -v ElmerSolver || command -v ElmerSolver_mpi; then echo "this runner has an Elmer"; exit 1; fi
