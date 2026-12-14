@@ -192,6 +192,14 @@ def main(argv=None):
                     "plots": plots
                 }
             }
+            if args.selftest_compute and compute_stage != "converged":
+                # a failed solve says why only in the Messages and Log panes: put their ends on stdout for the build log
+                try:
+                    w.logpane.flush()
+                    print("MESSAGES:\n" + w.messages.view.toPlainText()[-3000:], flush=True)
+                    print("LOG:\n" + w.logpane.view.toPlainText()[-6000:], flush=True)
+                except Exception as exc:                 # diagnostics must not hide the report
+                    print(f"(no pane text: {exc})", flush=True)
             report_json = json.dumps(report)
             print(report_json, flush=True)
             if args.selftest_out:
