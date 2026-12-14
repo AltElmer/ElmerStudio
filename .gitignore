@@ -10,6 +10,7 @@ tools/icon_sheet_*.png
 .venv-build/
 packaging/icons/
 packaging/.commit
+packaging/solvers/
 node_modules/
 .cache/
 

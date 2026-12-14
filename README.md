@@ -18,11 +18,11 @@ original icons and no COMSOL assets.
 
 ## Download
 
-Each [GitHub Release](https://github.com/AltElmer/ElmerStudio/releases) has one self-contained executable per platform: Windows x64 (`.exe`; Windows on ARM can run it through x64 emulation, not tested here), macOS (Apple silicon and Intel) and Linux x86_64 (`.AppImage`). Download it and run it: nothing to unpack or install. There is no Linux ARM build yet (gmsh publishes no wheel for it); run from source there. Each file is self-tested in CI by launching it on an example. The executables do **not** include Elmer itself — install it separately (below). A browser download is not marked executable on Linux and macOS: run `chmod +x` on the file first. The macOS executable is unsigned: right-click > Open the first time (or `xattr -d com.apple.quarantine` on the file). On Windows and macOS every start first unpacks the app (about 190 MB) into a temporary folder, so it starts more slowly than an installed program.
+Each [GitHub Release](https://github.com/AltElmer/ElmerStudio/releases) has one self-contained executable per platform: Windows x64 (`.exe`; Windows on ARM can run it through x64 emulation, not tested here), macOS on Apple silicon (best effort) and Linux x86_64 (`.AppImage`). Download it and run it: nothing to unpack or install. There is no Linux ARM build yet (gmsh publishes no wheel for it); run from source there. Each executable **includes Elmer FEM 26.2.1**: on the first start it unpacks it (checked against its pinned SHA-256) into Elmer Studio's own data folder, so a computer with nothing else installed can compute right away. Each file is self-tested in CI by solving an example in a clean environment (no Elmer installed, none on `PATH`, no `ELMER_HOME`). The Linux Elmer needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9 or later); on an older Linux the app opens and meshes models but cannot compute until you set an Elmer of your own in *File > Preferences*. A browser download is not marked executable on Linux and macOS: run `chmod +x` on the file first. The macOS executable is unsigned: right-click > Open the first time (or `xattr -d com.apple.quarantine` on the file). On Windows and macOS every start first unpacks the app (about 190 MB) into a temporary folder, so it starts more slowly than an installed program.
 
 ## Run it from source
 
-Requirements: Python 3.10+ and an Elmer installation (ElmerSolver). Nothing depends on a particular GPU or
+Requirements: Python 3.10+. Nothing depends on a particular GPU or
 vendor library. The solver runs on the CPU, and graphics need any OpenGL 3.2 driver; see *Graphics without a GPU* below for the software fallback.
 
 ```bash
@@ -36,8 +36,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m elmerstudio model.esm            # open a saved model
 ```
 
-**Elmer** is located automatically from `ELMER_HOME`, `PATH` or standard install folders, and can be set in
-*File > Preferences*. You can get it from:
+**Elmer** is chosen in this order: the folder set in *File > Preferences* (or `--elmer-home`), `ELMER_HOME`, Elmer Studio's own Elmer, then an Elmer on `PATH` or in a standard install folder. Elmer Studio's own Elmer is pinned in `elmerstudio/core/solvers.py` (version, download URL and SHA-256 for each platform, from the unmodified upstream release `release-26.2.1` built into self-contained archives by [AltElmer/elmer-portable](https://github.com/AltElmer/elmer-portable/releases)) and is installed into `%LOCALAPPDATA%\ElmerStudio` (Windows), `~/Library/Application Support/ElmerStudio` (macOS) or `~/.local/share/ElmerStudio` (Linux); `ELMERSTUDIO_DATA` moves that folder. The release executables carry it; from source, the first *Compute* downloads it, or run `python -m elmerstudio.core.solvers install elmer`. Other Elmer builds:
 
 - Windows: the prebuilt installers at <http://www.nic.funet.fi/pub/sci/physics/elmer/bin/windows/>.
 - Ubuntu/Debian: `ppa:elmer-csc-ubuntu/elmer-csc-ppa` → `apt install elmerfem-csc`.
