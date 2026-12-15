@@ -25,7 +25,7 @@ import threading
 import time
 
 OWNER = ".elmerstudio-owner.json"
-PURGING = ".elmerstudio-purge"           # suffix of a folder being deleted
+PURGING = ".deleting"                    # suffix of a folder being deleted (NovoSurface OS uses it too)
 _MEI = re.compile(r"^_MEI\w+$")
 QUIET_S = 600                            # an unmarked folder untouched this long is not being unpacked
 
