@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>OpenCourant backend (explicit dynamics) :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/opencourant.html">
+    <link rel="prev" href="nastran.html">
+    <link rel="next" href="../reference/index.html">
+    <meta name="description" content="Solving wave propagation and impact with OpenCourant (the community continuation of OpenRadioss) from an Explicit Dynamics study: what is mapped, what is verified against theory, what is refused.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Laminar Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="opencourant.html">OpenCourant backend</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/opencourant.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">OpenCourant backend (explicit dynamics)</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>A study can be solved by <strong>OpenCourant</strong>, the community continuation of OpenRadioss (AGPLv3), instead of ElmerSolver. It is an explicit finite element code: it marches in time with steps short enough to follow a stress wave, which is what impact, shock and short transients need and what Elmer&#8217;s implicit solvers are not made for. Elmer Studio runs OpenCourant&#8217;s starter and engine as separate programs and reads their output; nothing is linked.</p>
+</div>
+<div class="paragraph">
+<p>You build the model as for any Solid Mechanics study: geometry, a material, a <strong>Fixed Constraint</strong>, a mesh. Then set the study&#8217;s <strong>Solver backend</strong> to <strong>OpenCourant (explicit dynamics)</strong> and give the study one <strong>Explicit Dynamics</strong> step. The results come back as a time series (every output interval), with the displacement, the velocity and the von Mises stress.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="installing-opencourant"><a class="anchor" href="#installing-opencourant"></a>Installing OpenCourant</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Download a release from <a href="https://github.com/OpenCourant/OpenCourant/releases">OpenCourant/OpenCourant</a>, unpack it, and point <code>OPENCOURANT_PATH</code> at the folder that holds <code>exec/</code> (the one with <code>starter_linux64_gf</code>, <code>engine_linux64_gf</code>, <code>th_to_csv_linux64_gf</code> and <code>anim_to_vtk_linux64_gf</code>; <code>starter_win64.exe</code> and so on on Windows). <code>OPENCOURANT_ROOT</code>, <code>OPENRADIOSS_PATH</code> and <code>OPENRADIOSS_ROOT</code> also work, so an OpenRadioss release is found as well, as are <code>~/OpenCourant</code>, <code>~/OpenRadioss</code>, <code>/opt/OpenCourant</code> and <code>/opt/OpenRadioss</code>.</p>
+</div>
+<div class="paragraph">
+<p>Elmer Studio sets the rest of the environment that the release&#8217;s <code>INSTALL.md</code> asks for, for the programs it starts: <code>OPENCOURANT_PATH</code>, <code>OPENRADIOSS_PATH</code>, <code>RAD_CFG_PATH</code> (<code>hm_cfg_files</code>), <code>RAD_H3D_PATH</code> (<code>extlib/h3d/lib/&lt;platform&gt;</code>), the reader libraries on <code>LD_LIBRARY_PATH</code> (<code>PATH</code> on Windows), and <code>OMP_STACKSIZE</code>. It runs <code>starter -i model_0000.rad -np 1</code> and then <code>engine -i model_0001.rad</code> in the study&#8217;s case folder (<code>&#8230;&#8203;/opencourant/</code> under the solution), and converts the time history and every animation frame with the release&#8217;s <code>th_to_csv</code> and <code>anim_to_vtk</code>.</p>
+</div>
+<div class="paragraph">
+<p>If the model cannot be solved, <strong>Compute</strong> is unavailable and its tooltip says why.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="what-is-mapped"><a class="anchor" href="#what-is-mapped"></a>What is mapped</h2>
+<div class="sectionbody">
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Studio</th>
+<th class="tableblock halign-left valign-top">OpenCourant</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Solid Mechanics</strong>, one <strong>Explicit Dynamics</strong> step</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">one starter deck <code>model_0000.rad</code> (<code>/BEGIN</code>, units kg, m, s) and one engine deck <code>model_0001.rad</code> (<code>/RUN</code>, <code>/TFILE</code>, <code>/ANIM/DT</code>)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Linear Elastic Material (E, ν, ρ), no yield stress</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/MAT/ELAST</code> (law 1)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Linear Elastic Material and a <strong>Yield stress</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/MAT/PLAS_JOHNS</code> (law 2, Johnson-Cook with no strain rate or temperature term): von Mises yield, sigma = sigma<sub>y</sub> + H·ε<sub>p</sub> with the <strong>Hardening modulus</strong> H (0 is perfectly plastic)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Fixed Constraint</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/BCS</code> on the boundary&#8217;s nodes, all translations and rotations</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Initial velocity</strong> of the step</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/INIVEL/TRA</code> on every node (the nodes of a Fixed Constraint stay at rest)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>End time</strong>, <strong>Output interval</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">the number after <code>/RUN</code>, and <code>/ANIM/DT</code> and <code>/TFILE</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Minimum time step</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/DT/NODA/CST</code> (mass scaling). Blank: the solver&#8217;s own stable step</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">3D tetrahedra, 8-node hexahedra</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/TETRA4</code>, <code>/BRICK</code> with <code>/PROP/SOLID</code>. A 10-node tetrahedron is split into 8 linear ones that keep all the nodes</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2D triangles and quadrilaterals</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>/SHELL</code> with <code>/PROP/SHELL</code>, with the out-of-plane motion locked: a plane stress membrane. The 2D approximation of the interface is honoured by changing E and ν of the elastic shell (plane strain: E/(1-ν²) and ν/(1-ν), which have the in-plane stiffness of plane strain; plane stress: E and ν as they are), as for NASTRAN-95. The converted ratio is 0.5 or more from ν = 1/3 up, which the plane stress law takes. The conversion is elastic only: a <strong>Yield stress</strong> with plane strain is refused (see below). A 6-node triangle is split into 4 linear ones. 2D models are per unit depth</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Every domain becomes one part with its own material and property (a part per element type); node and element numbers are those of the mesh.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="what-is-refused-before-anything-runs"><a class="anchor" href="#what-is-refused-before-anything-runs"></a>What is refused, before anything runs</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Each is reported with a sentence and nothing is substituted:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>any study that is not exactly one enabled Explicit Dynamics step (a second step, an initial solution from another study, a Parametric Sweep);</p>
+</li>
+<li>
+<p>more than one component, an axisymmetric component, more than one physics interface, an interface other than Solid Mechanics, a multiphysics coupling;</p>
+</li>
+<li>
+<p>Solid Mechanics features other than Linear Elastic Material, Initial Values, Free and Fixed Constraint: loads, prescribed displacements, rollers, damping and gravity are not mapped;</p>
+</li>
+<li>
+<p>prisms, pyramids and other quadratic element types (second-order hexahedra and quadrilaterals);</p>
+</li>
+<li>
+<p>a <strong>Yield stress</strong> in a 2D component with the Plane strain approximation (set it to Plane stress, or use a 3D model);</p>
+</li>
+<li>
+<p>an Explicit Dynamics step in a study whose solver backend is Elmer, NASTRAN-95 or OpenFOAM, which would otherwise ignore it: those backends refuse it with a message;</p>
+</li>
+<li>
+<p>a non-positive Young&#8217;s modulus or density, or a Poisson&#8217;s ratio outside -1 to 0.5, a negative yield stress or hardening, a hardening modulus without a yield stress, more than 2000 output frames.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Contact, rigid walls and element deletion are not mapped, and neither are the other laws of the release.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="what-was-verified-and-how"><a class="anchor" href="#what-was-verified-and-how"></a>What was verified, and how</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The deck writer, the runner and the readers were checked against the real solver. The release used is <strong>OpenCourant stable build 20261011</strong> (tag <code>latest-20261011</code>, the starter reports commit <code>cb760c206e346eff12161a2268b134ef9d48a4ef</code> and reader 20260918_f907fe76 for <code>-v</code>), asset <code>OpenCourant_linux64.zip</code>, SHA-256 <code>6cb419677ca36d73acb96218cc0cf5e4f7d50494d9c7812ba27935e3c0f8ec94</code>, on Linux x86_64 with the double precision SMP build (<code>starter_linux64_gf</code>, <code>engine_linux64_gf</code>). The continuous integration installs exactly that file and fails if the solver tests cannot find it.</p>
+</div>
+<div class="paragraph">
+<p>The reference is the one-dimensional wave in a bar (E = 210 GPa, ρ = 7850 kg/m³, ν = 0, 1 m long, 0.02 m × 0.02 m, held at x = 0 and moving towards it at 10 m/s, 100 elements along it). The wave speed is c = √(E/ρ) = 5172 m/s, the front reaches the far end at L/c = 193.3 µs, the stress behind it is ρ c v<sub>0</sub> = 406 MPa, and the energy is conserved.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 40%;">
+<col style="width: 20%;">
+<col style="width: 20%;">
+<col style="width: 20%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Measured against theory</th>
+<th class="tableblock halign-left valign-top">8-node bricks</th>
+<th class="tableblock halign-left valign-top">4-node tetrahedra</th>
+<th class="tableblock halign-left valign-top">Plane stress shells</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Wave speed (fit of the front position over the transit)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.16%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">-0.41%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">-0.12%</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Arrival time at the free end (the end reverses)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.30%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.96%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.70%</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Stress behind the front</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.06%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.16%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">+0.07%</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Total energy drift over 1.3 L/c (internal + kinetic from the solver&#8217;s time history)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.12%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.14%</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.10%</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>The total energy is computed here as internal plus kinetic energy. The solver&#8217;s own total (the last column of the converted time history, which has no name) agrees with that sum to 6e-7 of the initial energy in these runs, and the tests require 1e-4.</p>
+</div>
+<div class="paragraph">
+<p>Also: the kinetic energy at t = 0 equals ½·m·v<sub>0</sub>² with the solver&#8217;s lumped nodal masses to 1e-6; the stress ahead of the front stays below 0.14 Pa while the plateau is 4e8 Pa; the energy moves from kinetic to internal (half of it is internal at L/(2c)), so that its conservation is not trivial.</p>
+</div>
+<div class="paragraph">
+<p><strong>Elastic-plastic.</strong> With a yield stress sigma<sub>y</sub> = 250 MPa, v<sub>0</sub> = -2σ<sub>y</sub>/(ρ c) and linear hardening with the plastic modulus H = E/3 (tangent modulus E/4), theory gives an elastic precursor of σ<sub>y</sub> at c and a plastic wave at c/2 with 2σ<sub>y</sub> behind it. Measured: 1.989·σ<sub>y</sub> behind the plastic wave, 0.9995·σ<sub>y</sub> between the waves, and the plastic front at 0.4424 m where 0.4500 m is expected (-1.7%). For perfect plasticity the continuum answer is a momentum gain of σ<sub>y</sub>·A per second and a plastic work rate of σ<sub>y</sub>·A·|v<sub>0</sub>|/2: the solver gives +4.0% and +5.0% on 50 elements along the bar, +3.0% and +3.5% on 100, and +2.8% and +2.8% on 200, converging slowly and from above (the tests require at most 6% and a smaller error at each refinement) (the yielding zone is one element thick and carries σ<sub>y</sub> on a larger area as it is squeezed). The stress of no cell exceeds σ<sub>y</sub>, and the energy is conserved to 0.05%.</p>
+</div>
+<div class="paragraph">
+<p>The Studio path, from a model to a solution folder, runs for a 3D free tetrahedral mesh (second order, so split) and for a 2D triangular mesh: the wall nodes do not move, the free end moves by v<sub>0</sub>·t before the wave arrives, the energy history is stored in the solution, and a failure of the solver is an error rather than a solution: a starter that stops on an error, and an engine that cannot be started, both make the study raise, and no solution is written. A 2D plane strain strip with ν = 0.4 carries its wave at the plane strain speed √(E/(ρ(1-ν²))) to 0.7%.</p>
+</div>
+<div class="paragraph">
+<p>Not verified: Windows (the file names and environment follow <code>INSTALL.md</code>), macOS, ARM Linux, the MPI engine builds (the SMP build is used, one domain), the single precision builds.</p>
+</div>
+<div class="paragraph">
+<p>See <a href="../reference/studies.html#study-explicit" class="xref page">Explicit Dynamics</a> for the settings and <a href="../known-limitations.html" class="xref page">Known limitations</a>.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="nastran.html">NASTRAN-95 backend</a></span>
+  <span class="next"><a href="../reference/index.html">Overview</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

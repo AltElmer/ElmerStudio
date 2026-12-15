@@ -1,0 +1,1776 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Physics capabilities :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/capabilities.html">
+    <meta name="description" content="Versioned capability ledger for Elmer Studio physics interfaces, formulations, studies, and backends.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="./_/css/site.css">
+    <link rel="stylesheet" href="./_/css/site-extra.css">
+    <link rel="icon" href="./_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="./_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="./installation.html">Install</a>
+        <a class="navbar-item" href="./quick-start.html">Quick start</a>
+        <a class="navbar-item" href="./tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="./user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="./reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/openfoam.html">OpenFOAM backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="user-guide/opencourant.html">OpenCourant backend</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-spf.html">Laminar Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="reference/headless.html">Headless CLI and Python API</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="index.html">Elmer Studio</a></li>
+    <li><a href="capabilities.html">Physics capabilities</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/ROOT/pages/capabilities.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Physics capabilities</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>This page is generated from <code>docs/capabilities.yml</code> by <code>tools/capability_ledger.py</code>.
+Do not edit directly; update the YAML source and regenerate.
+Every test named as evidence is checked to exist (<code>tools/capability_ledger.py --check</code>).
+A backend is listed as qualified only when a solved test backs it; generating an input file does not count.</p>
+</div>
+<div class="paragraph">
+<p>Last updated: 2026-12-01
+Generated by: tools/capability_ledger.py</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="summary"><a class="anchor" href="#summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Total physics interfaces: 12</p>
+</li>
+<li>
+<p>Qualified backends: 10</p>
+</li>
+<li>
+<p>Partly qualified backends: 8</p>
+</li>
+<li>
+<p>Not qualified backends: 2</p>
+</li>
+</ul>
+</div>
+<div class="sect2">
+<h3 id="supported-backends"><a class="anchor" href="#supported-backends"></a>Supported backends</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Elmer 9.0+</p>
+</li>
+<li>
+<p>OpenFOAM v2606 (WSL)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="physics-interfaces"><a class="anchor" href="#physics-interfaces"></a>Physics interfaces</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="heat-transfer-in-solids-physics-ht"><a class="anchor" href="#heat-transfer-in-solids-physics-ht"></a>Heat Transfer in Solids (<code>physics.ht</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Heat Transfer</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations"><a class="anchor" href="#formulations"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>conduction</code>: <code>rho*Cp*dT/dt + div(q) = Q, q = -k*grad(T)</code> (material k, rho, Cp)</p>
+</li>
+<li>
+<p><code>convection</code>: <code>rho*Cp*dT/dt + rho*Cp*u·grad(T) + div(q) = Q</code> (material k, rho, Cp; coupling spf)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings"><a class="anchor" href="#couplings"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Thermal Expansion (solid)</p>
+</li>
+<li>
+<p>Nonisothermal Flow (spf)</p>
+</li>
+<li>
+<p>Electromagnetic Heating (ec)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends"><a class="anchor" href="#backends"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer HeatSolver</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_heat_block_linear</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_heat_source_slab</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_transient_heat</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_assembly_pairs.py::test_temperature_is_continuous_across_the_pair</code></p>
+</li>
+<li>
+<p><strong>OpenFOAM v2606 (laplacianFoam)</strong> (v2606) — [Partly qualified]</p>
+</li>
+<li>
+<p>conduction in solids only (laplacianFoam): no convection, no coupling between regions, blockMesh only</p>
+</li>
+<li>
+<p>Evidence: <code>test_openfoam.py::test_heat_block_linear_is_exact</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_openfoam.py::test_transient_conduction_against_the_series_solution</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features"><a class="anchor" href="#features"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: ht.solid, ht.fluid, ht.source, ht.init</p>
+</li>
+<li>
+<p>Boundary features: ht.temperature, ht.heatflux, ht.radiation, ht.insulation, ht.symmetry</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables"><a class="anchor" href="#result-variables"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>T, ht.tfluxMag, ht.tflux</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes"><a class="anchor" href="#notes"></a>Notes</h4>
+<div class="paragraph">
+<p>Convection requires prescribed velocity or coupled flow (spf). Heat flux and radiation are boundary conditions.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="solid-mechanics-physics-solid"><a class="anchor" href="#solid-mechanics-physics-solid"></a>Solid Mechanics (<code>physics.solid</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Structural Mechanics</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time, eigen, freq, explicit</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-2"><a class="anchor" href="#formulations-2"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>linear_elastic</code>: <code>div(S) = F, S = C:epsilon(u)</code> (material E, nu, rho)</p>
+</li>
+<li>
+<p><code>plane_stress</code> (dimension 2D; note Plane stress approximation for thin structures)</p>
+</li>
+<li>
+<p><code>plane_strain</code> (dimension 2D; note Plane strain approximation (default))</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-2"><a class="anchor" href="#couplings-2"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Thermal Expansion (ht)</p>
+</li>
+<li>
+<p>Electromagnetic Heating (ec)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-2"><a class="anchor" href="#backends-2"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer StressSolver</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_tutorial_wrench.py::test_wrench_tutorial</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_cantilever_tip</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_eigen_beam</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_solid_dynamics.py::test_frequency_response_matches_the_exact_phasor</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_gossamer_structures.py::test_tension_raises_and_compression_lowers_the_frequencies</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_gossamer_structures.py::test_buckling_load_factors_are_the_euler_loads</code></p>
+</li>
+<li>
+<p><strong>Elmer ElasticSolve (geometric nonlinearity)</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Saint Venant-Kirchhoff material only; a compressive follower pressure beyond about 7 % of the modulus does not converge</p>
+</li>
+<li>
+<p>Evidence: <code>test_gossamer_structures.py::test_uniaxial_stretch_follows_the_saint_venant_kirchhoff_law</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_gossamer_structures.py::test_follower_pressure_on_a_block</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_gossamer_structures.py::test_cantilever_large_rotation_follows_the_elastica</code></p>
+</li>
+<li>
+<p><strong>OpenCourant (explicit dynamics)</strong> (OpenCourant release with the Radioss starter/engine) — [Partly qualified]</p>
+</li>
+<li>
+<p>elastic and linear-hardening plastic materials only; no contact, rigid walls, failure or element deletion; tetrahedra, bricks and plane-stress shells</p>
+</li>
+<li>
+<p>Evidence: <code>test_explicit_dynamics.py::test_elastic_bar_wave_against_theory</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_explicit_dynamics.py::test_plastic_wave_with_hardening</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_explicit_dynamics.py::test_2d_plane_strain_wave_speed</code></p>
+</li>
+<li>
+<p><strong>OpenFOAM (solidDisplacementFoam)</strong> (N/A) — [Not qualified]</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-2"><a class="anchor" href="#features-2"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: solid.lemm, solid.damp, solid.bodyload, solid.gravity, solid.rotframe, solid.init</p>
+</li>
+<li>
+<p>Boundary features: solid.fixed, solid.disp, solid.roller, solid.symmetry, solid.bload, solid.spring, solid.free</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-2"><a class="anchor" href="#result-variables-2"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>solid.disp, solid.mises, solid.stress, solid.strain</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-2"><a class="anchor" href="#notes-2"></a>Notes</h4>
+<div class="paragraph">
+<p>Frequency domain stresses not computed (Elmer gives real part only). Roller/Symmetry must be on axis-aligned boundaries. Prestressed eigenfrequency and linear buckling analyses use the model&#8217;s loads as prestress (not in 2D axisymmetric). No contact, nonlinear materials other than Saint Venant-Kirchhoff, or prestressed harmonic.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="plate-physics-plate"><a class="anchor" href="#plate-physics-plate"></a>Plate (<code>physics.plate</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Structural Mechanics</p>
+</li>
+<li>
+<p>Dimensions: 2D</p>
+</li>
+<li>
+<p>Studies: stationary, eigen</p>
+</li>
+<li>
+<p>Material laws: constant, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (linear triangles/quads)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-3"><a class="anchor" href="#formulations-3"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>reissner_mindlin_bending</code>: <code>Reissner-Mindlin plate bending (Smitc), deflection w and rotations</code> (material E, nu, rho)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-3"><a class="anchor" href="#couplings-3"></a>Couplings</h4>
+
+</div>
+<div class="sect3">
+<h4 id="backends-3"><a class="anchor" href="#backends-3"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer Smitc</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>bending only (no membrane forces), linear elements, no edge or point loads, no stresses or moments as results, no coupling to solids</p>
+</li>
+<li>
+<p>Evidence: <code>test_plate.py::test_clamped_square_plate_and_thickness_cubed</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_plate.py::test_simply_supported_square_plate</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_plate.py::test_cantilever_strip_under_uniform_load</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_plate.py::test_eigenfrequencies</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_plate.py::test_load_that_depends_on_the_deflection</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-3"><a class="anchor" href="#features-3"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: plate.lemm, plate.load</p>
+</li>
+<li>
+<p>Boundary features: plate.clamped, plate.simple, plate.disp, plate.free</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-3"><a class="anchor" href="#result-variables-3"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>plate.w, plate.thx, plate.thy</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-3"><a class="anchor" href="#notes-3"></a>Notes</h4>
+<div class="paragraph">
+<p>Flat plates in a 2D model. Curved shells and beams are not available.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="electrostatics-physics-es"><a class="anchor" href="#electrostatics-physics-es"></a>Electrostatics (<code>physics.es</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: AC/DC / Electric Fields and Currents</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-4"><a class="anchor" href="#formulations-4"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>dielectric</code>: <code>div(D) = rho_v, D = eps0*epsr*E, E = -grad(V)</code> (material epsr)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-4"><a class="anchor" href="#couplings-4"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Identity pairs (continuity for V)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-4"><a class="anchor" href="#backends-4"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer StatElecSolver</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_capacitor_2d</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_core.py::test_examples_build_and_generate_sif[capacitor]</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_tutorial_capacitance.py::test_capacitance_matrix_matches_reference</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-4"><a class="anchor" href="#features-4"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: es.ccm, es.scharge, es.init</p>
+</li>
+<li>
+<p>Boundary features: es.ground, es.pot, es.scd, es.zc, es.terminal, es.infinity</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-4"><a class="anchor" href="#result-variables-4"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>V, es.normE, es.normD</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-4"><a class="anchor" href="#notes-4"></a>Notes</h4>
+<div class="paragraph">
+<p>Conflicts with ec (Electric Currents) on same component. Terminals give the capacitance matrix (Results &gt; Table); Electric Infinity BC on an outer sphere centred on the origin.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="electric-currents-physics-ec"><a class="anchor" href="#electric-currents-physics-ec"></a>Electric Currents (<code>physics.ec</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: AC/DC / Electric Fields and Currents</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-5"><a class="anchor" href="#formulations-5"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>conduction</code>: <code>div(J) = Q, J = sigma*E, E = -grad(V)</code> (material sigma)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-5"><a class="anchor" href="#couplings-5"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Electromagnetic Heating (ht)</p>
+</li>
+<li>
+<p>Identity pairs (continuity for V)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-5"><a class="anchor" href="#backends-5"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer StatCurrentSolver</strong> (9.0+) — [Partly qualified]</p>
+</li>
+<li>
+<p>the busbar tutorial test checks bounds (Tmax above ambient, small spread) and the reversed-polarity test checks symmetry; only test_busbar_changed_variant compares the Joule-heated temperatures with a closed form (a uniformly heated 2D strip, no current-density or 3D comparison); the primary-current solver is verified analytically through the cd interface (test_electrochemistry.py::test_newman_disc_axisymmetric)</p>
+</li>
+<li>
+<p>Evidence: <code>test_tutorial_busbar.py::test_busbar_tutorial</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_busbar.py::test_busbar_changed_variant</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_core.py::test_examples_build_and_generate_sif[busbar]</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-5"><a class="anchor" href="#features-5"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: ec.cc, ec.init</p>
+</li>
+<li>
+<p>Boundary features: ec.ground, ec.pot, ec.ncd, ec.ins</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-5"><a class="anchor" href="#result-variables-5"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>V, ec.normJ, ec.J</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-5"><a class="anchor" href="#notes-5"></a>Notes</h4>
+<div class="paragraph">
+<p>Conflicts with es (Electrostatics) on same component.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="secondary-current-distribution-physics-cd"><a class="anchor" href="#secondary-current-distribution-physics-cd"></a>Secondary Current Distribution (<code>physics.cd</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Electrochemistry / Primary and Secondary Current Distribution</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-6"><a class="anchor" href="#formulations-6"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>primary</code>: <code>electrode potential = E_eq</code> (backend StatCurrentSolve)</p>
+</li>
+<li>
+<p><code>secondary</code>: <code>div(i_l) = Q_l, i_l = -sigma_l*grad(phi_l), -n·i_l = i_loc(eta)</code> (backend HeatSolve or ModelPDE)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-6"><a class="anchor" href="#couplings-6"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Heat Transfer (ht) for ModelPDE backend</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-6"><a class="anchor" href="#backends-6"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer StatCurrentSolve (primary)</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_electrochemistry.py::test_strip_kinetics</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_electrochemistry.py::test_newman_disc_axisymmetric</code></p>
+</li>
+<li>
+<p><strong>Elmer HeatSolve (Robin form, kinetics)</strong> (9.0+) — [Partly qualified]</p>
+</li>
+<li>
+<p>Butler-Volmer, Tafel, linearized, user-defined kinetics; no double-layer capacitance, no total-power electrode condition</p>
+</li>
+<li>
+<p>Evidence: <code>test_electrochemistry.py::test_strip_kinetics</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_electrochemistry.py::test_polarization_sweep</code></p>
+</li>
+<li>
+<p><strong>Elmer ModelPDE (AdvDiffSolver, Robin form)</strong> (9.0+) — [Not qualified]</p>
+</li>
+<li>
+<p>used when ht already uses HeatSolve; no test selects this backend (test_strip_kinetics runs the HeatSolve form)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-6"><a class="anchor" href="#features-6"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: cd.elyte, cd.source, cd.init</p>
+</li>
+<li>
+<p>Boundary features: cd.es, cd.pot, cd.ncd, cd.ins, cd.sym</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-6"><a class="anchor" href="#result-variables-6"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>cd.phil, cd.IlMag, cd.es1.Itot, cd.es1.vdis</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-6"><a class="anchor" href="#notes-6"></a>Notes</h4>
+<div class="paragraph">
+<p>No electrode (solid-phase) domain, no total-power electrode condition, no double-layer capacitance. Total current works in Stationary for one electrode per component.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="magnetic-fields-physics-mf"><a class="anchor" href="#magnetic-fields-physics-mf"></a>Magnetic Fields (<code>physics.mf</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: AC/DC / Electromagnetic Fields</p>
+</li>
+<li>
+<p>Dimensions: 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time, freq</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-7"><a class="anchor" href="#formulations-7"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>magnetostatics</code>: <code>curl(H) = J, B = curl(A), B = mu0*mur*H</code> (material mur, sigma)</p>
+</li>
+<li>
+<p><code>eddy_currents_harmonic</code>: <code>curl(H) + j*omega*sigma*A = J</code> (material mur, sigma)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-7"><a class="anchor" href="#couplings-7"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Electrical Circuit (cir)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-7"><a class="anchor" href="#backends-7"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer MagnetoDynamics2D / MagnetoDynamics2DHarmonic</strong> (9.0+) — [Partly qualified]</p>
+</li>
+<li>
+<p>Time Dependent eddy currents (field diffusion) are not compared with a closed form; the frequency-domain checks are 2D Cartesian</p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_mf_stationary_solve_matches_the_field_of_a_round_wire</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_skin_depth_harmonic_eddy_currents</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_magnetic_energy.py::test_side_resolved_integral_matches_elmer</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_magnetic_energy.py::test_energy_of_each_body_is_b_squared_over_two_mu</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_magnetic_energy.py::test_energy_scalar_is_the_work_of_the_coil</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_click_evaluate.py::test_click_on_2d_magnetic_flux_density</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-7"><a class="anchor" href="#features-7"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: mf.al, mf.ecd, mf.coil, mf.init</p>
+</li>
+<li>
+<p>Boundary features: mf.mi, mf.pot, mf.pmc</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-7"><a class="anchor" href="#result-variables-7"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Az, mf.normB, mf.normH, mf.Wm, mf.W_mag, mf.Q_loss</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-7"><a class="anchor" href="#notes-7"></a>Notes</h4>
+<div class="paragraph">
+<p>2D and 2D axisymmetric only (no 3D A-V formulation). Out-of-plane current density and coils (stranded, massive).</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="electrical-circuit-physics-cir"><a class="anchor" href="#electrical-circuit-physics-cir"></a>Electrical Circuit (<code>physics.cir</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: AC/DC / Electromagnetic Fields</p>
+</li>
+<li>
+<p>Dimensions: 2D</p>
+</li>
+<li>
+<p>Studies: stationary, time, freq</p>
+</li>
+<li>
+<p>Material laws: constant</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-8"><a class="anchor" href="#formulations-8"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>series_loop</code>: <code>one source, resistors and Magnetic Fields coils in one series loop</code> (backend CircuitsAndDynamics / CircuitsAndDynamicsHarmonic)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-8"><a class="anchor" href="#couplings-8"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Magnetic Fields (mf) coils</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-8"><a class="anchor" href="#backends-8"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer CircuitsAndDynamics / CircuitsAndDynamicsHarmonic</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only; coil current, voltage and impedance are written to circuit.dat but are not Studio result variables</p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_circuits_magnetodynamics.py::test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-8"><a class="anchor" href="#features-8"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: cir.resistor, cir.vsource, cir.isource</p>
+</li>
+<li>
+<p>Boundary features:</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-8"><a class="anchor" href="#result-variables-8"></a>Result variables</h4>
+<div class="paragraph">
+<p>*</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-8"><a class="anchor" href="#notes-8"></a>Notes</h4>
+<div class="paragraph">
+<p>Circuit quantities are in circuit.dat (SaveScalars) in the study folder.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="laminar-flow-physics-spf"><a class="anchor" href="#laminar-flow-physics-spf"></a>Laminar Flow (<code>physics.spf</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Fluid Flow / Single-Phase Flow</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-9"><a class="anchor" href="#formulations-9"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>navier_stokes</code>: <code>rho(u·grad)u = div(-pI + mu(grad u + grad u^T)) + F, div(u) = 0</code> (material rho, mu)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-9"><a class="anchor" href="#couplings-9"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Nonisothermal Flow (ht)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-9"><a class="anchor" href="#backends-9"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer FlowSolve (NavierStokesSolver)</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_poiseuille_2d</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_core.py::test_examples_build_and_generate_sif[flow_cylinder]</code></p>
+</li>
+<li>
+<p><strong>Elmer KESolver (k-epsilon)</strong> (9.0, 26.2; not Elmer devel built 2026-09-09 to 2026-12-04) — [Partly qualified]</p>
+</li>
+<li>
+<p>stationary, 2D and 2D axisymmetric; checked against the log law within 15 %; k-omega SST is refused on Elmer; the end-to-end tests skip on the Elmer devel builds with the KESolver regression</p>
+</li>
+<li>
+<p>Evidence: <code>test_turbulent_flow.py::test_turbulent_channel_log_law</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_turbulent_flow.py::test_turbulent_channel_solve</code></p>
+</li>
+<li>
+<p><strong>OpenFOAM v2606 (simpleFoam/pimpleFoam)</strong> (v2606) — [Partly qualified]</p>
+</li>
+<li>
+<p>blockMesh only, no conjugate heat transfer between regions; RANS k-epsilon and k-omega SST checked in stationary channel flow only; verified under WSL only</p>
+</li>
+<li>
+<p>Evidence: <code>test_gui_openfoam.py::test_choose_openfoam_compute_plot</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_openfoam.py::test_poiseuille_profile_and_pressure_drop</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_openfoam_turbulence.py::test_ras_channel_friction_follows_dean</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_openfoam_turbulence.py::test_ras_channel_first_cell_follows_the_log_law</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_openfoam_complete.py::test_parallel_decompose_and_reconstruct</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-9"><a class="anchor" href="#features-9"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: spf.fp, spf.vf, spf.gravity, spf.init</p>
+</li>
+<li>
+<p>Boundary features: spf.wall, spf.inlet, spf.outlet, spf.symmetry, spf.open</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-9"><a class="anchor" href="#result-variables-9"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>spf.U, spf.p, spf.normU</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-9"><a class="anchor" href="#notes-9"></a>Notes</h4>
+<div class="paragraph">
+<p>Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon on Elmer and OpenFOAM, k-omega SST on OpenFOAM.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="pressure-acoustics-frequency-domain-physics-acpr"><a class="anchor" href="#pressure-acoustics-frequency-domain-physics-acpr"></a>Pressure Acoustics, Frequency Domain (<code>physics.acpr</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Acoustics / Pressure Acoustics</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: frequency</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-10"><a class="anchor" href="#formulations-10"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>helmholtz</code>: <code>-(omega<sup>2/c</sup>2)p - div(grad p) = Q, c = sqrt(K/rho)</code> (material rho, K, c)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-10"><a class="anchor" href="#couplings-10"></a>Couplings</h4>
+
+</div>
+<div class="sect3">
+<h4 id="backends-10"><a class="anchor" href="#backends-10"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer HelmholtzSolver</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_tutorial_acoustics.py::test_pulsating_sphere_radiation_and_exterior_field</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_tutorial_acoustics.py::test_spherical_scatterer_benchmark</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-10"><a class="anchor" href="#features-10"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: acpr.fp, acpr.source, acpr.init</p>
+</li>
+<li>
+<p>Boundary features: acpr.impedance, acpr.soundhard, acpr.radiation, acpr.pressure</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-10"><a class="anchor" href="#result-variables-10"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>acpr.p_t, acpr.Lp, acpr.normE</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-10"><a class="anchor" href="#notes-10"></a>Notes</h4>
+<div class="paragraph">
+<p>Exterior field via Exterior Field Calculation (Kirchhoff-Helmholtz). No BEM, no PML. 2D exterior field not available.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="transport-of-diluted-species-physics-tds"><a class="anchor" href="#transport-of-diluted-species-physics-tds"></a>Transport of Diluted Species (<code>physics.tds</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Chemical Species Transport</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time</p>
+</li>
+<li>
+<p>Material laws: constant, user-defined, library (20 C)</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-11"><a class="anchor" href="#formulations-11"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>convection_diffusion</code>: <code>d(c)/dt + div(-D*grad c + c*u) = R</code> (material D)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-11"><a class="anchor" href="#couplings-11"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Flow (spf) for velocity field</p>
+</li>
+<li>
+<p>Heat Transfer (ht) for temperature-dependent D</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-11"><a class="anchor" href="#backends-11"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer AdvDiffSolver (ModelPDE)</strong> (9.0+) — [Qualified]</p>
+</li>
+<li>
+<p>Evidence: <code>test_pipeline.py::test_diffusion_1d_like</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_migration.py::test_migration_gives_the_exact_exponential_profile</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_stabilization.py::test_leveque_wall_flux_and_profile_to_the_outlet</code></p>
+</li>
+<li>
+<p>Evidence: <code>test_probes.py::test_probe_table_follows_the_exact_decay</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-11"><a class="anchor" href="#features-11"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: tds.fp, tds.source, tds.init</p>
+</li>
+<li>
+<p>Boundary features: tds.conc, tds.flux, tds.ins</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-11"><a class="anchor" href="#result-variables-11"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>tds.c, tds.flux</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-11"><a class="anchor" href="#notes-11"></a>Notes</h4>
+<div class="paragraph">
+<p>Migrating species read grad(phil) from cd interface. Identity pairs not yet supported for TDS.</p>
+</div>
+<hr>
+</div>
+</div>
+<div class="sect2">
+<h3 id="coefficient-form-pde-physics-pde"><a class="anchor" href="#coefficient-form-pde-physics-pde"></a>Coefficient Form PDE (<code>physics.pde</code>)</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Category: Mathematics / PDE Interfaces</p>
+</li>
+<li>
+<p>Dimensions: 3D, 2D, 2Daxi</p>
+</li>
+<li>
+<p>Studies: stationary, time, eigen, freq</p>
+</li>
+<li>
+<p>Material laws: user-defined coefficients</p>
+</li>
+<li>
+<p>Mesh: gmsh (tetra/prism), ElmerGrid (blocks)</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="formulations-12"><a class="anchor" href="#formulations-12"></a>Formulations</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><code>coefficient</code>: <code>ea*d<sup>2u/dt</sup>2 + da*du/dt + div(c*grad u + alpha*u - gamma) + beta*grad u + a*u = f</code> (material c, alpha, beta, a, da, ea, f, gamma)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="couplings-12"><a class="anchor" href="#couplings-12"></a>Couplings</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Identity pairs (continuity for u)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="backends-12"><a class="anchor" href="#backends-12"></a>Backends</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Elmer ModelPDE</strong> (9.0+) — [Partly qualified]</p>
+</li>
+<li>
+<p>one solved test, a stationary Poisson problem compared with its closed form; the other equation types (convection, wave, eigen) and the time, eigen and freq studies have no solved test</p>
+</li>
+<li>
+<p>Evidence: <code>test_pde_instances.py::test_two_pde_instances_real_solve_matches_analytic</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="features-12"><a class="anchor" href="#features-12"></a>Features</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Domain features: pde.coeff</p>
+</li>
+<li>
+<p>Boundary features: pde.dirichlet, pde.neumann, pde.robin</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-variables-12"><a class="anchor" href="#result-variables-12"></a>Result variables</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>pde.u, pde.flux</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="notes-12"><a class="anchor" href="#notes-12"></a>Notes</h4>
+<div class="paragraph">
+<p>General-purpose PDE interface. Elmer solver auto-selected based on equation type. Only the stationary Poisson case is checked against a closed form; the time, eigen and freq studies are not qualified.</p>
+</div>
+<hr>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="qualification-ladder"><a class="anchor" href="#qualification-ladder"></a>Qualification ladder</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Workflow rows with changed-variant and wrong-control tests. A test marked xfail is expected to fail today and is not evidence.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Joule-heated busbar</strong></p>
+</li>
+<li>
+<p><code>test_busbar.py::test_busbar_correct_baseline</code></p>
+</li>
+<li>
+<p><code>test_busbar.py::test_busbar_short_circuit</code></p>
+</li>
+<li>
+<p><code>test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating</code></p>
+</li>
+<li>
+<p><code>test_busbar.py::test_busbar_omitted_thermal_coupling</code></p>
+</li>
+<li>
+<p><code>test_busbar.py::test_busbar_changed_variant</code></p>
+</li>
+<li>
+<p><strong>Two transport species</strong></p>
+</li>
+<li>
+<p><code>test_two_species.py::test_two_species_changed_variant</code></p>
+</li>
+<li>
+<p><code>test_two_species.py::test_two_species_changed_order</code></p>
+</li>
+<li>
+<p><strong>Structural rod: frequency response, eigenfrequency, transient</strong></p>
+</li>
+<li>
+<p><code>test_structural_rod.py::test_rod_beam_changed_variant</code></p>
+</li>
+<li>
+<p><code>test_structural_rod.py::test_rod_beam_eigen_changed_variant</code></p>
+</li>
+<li>
+<p><code>test_structural_rod.py::test_rod_beam_transient_changed_variant</code></p>
+</li>
+<li>
+<p><strong>Assembly conduction across an identity pair</strong></p>
+</li>
+<li>
+<p><code>test_assembly.py::test_assembly_changed_variant</code></p>
+</li>
+<li>
+<p><code>test_assembly.py::test_assembly_3d_changed_variant</code></p>
+</li>
+<li>
+<p><strong>Laminar channel</strong></p>
+</li>
+<li>
+<p><code>test_laminar_channel.py::test_laminar_channel_changed_variant</code></p>
+</li>
+<li>
+<p><code>test_laminar_channel.py::test_laminar_channel_wrong_slip</code></p>
+</li>
+<li>
+<p><code>test_laminar_channel.py::test_laminar_channel_pressure_drop_scales_with_viscosity</code></p>
+</li>
+<li>
+<p><strong>Transient decay with probes</strong></p>
+</li>
+<li>
+<p><code>test_transient_decay.py::test_transient_decay_changed_variant</code></p>
+</li>
+<li>
+<p><code>test_transient_decay.py::test_transient_decay_wrong_time_origin</code></p>
+</li>
+<li>
+<p><strong>Imported CAD asset integrity (tampering is detected)</strong></p>
+</li>
+<li>
+<p><code>test_asset_integrity_changed.py::test_asset_integrity_changed_geometry</code></p>
+</li>
+<li>
+<p><strong>Save, reopen and recovery</strong></p>
+</li>
+<li>
+<p><code>test_recovery_changed.py::test_a_crashed_session_of_another_model_is_recovered</code></p>
+</li>
+<li>
+<p><strong>Click evaluation on a plot</strong></p>
+</li>
+<li>
+<p><code>test_click_evaluate_changed.py::test_changed_click_ht_2d</code></p>
+</li>
+<li>
+<p><code>test_click_evaluate_changed.py::test_changed_click_es_2d_uniform_gap</code></p>
+</li>
+<li>
+<p><code>test_click_evaluate_changed.py::test_changed_click_spf_2d_poiseuille</code></p>
+</li>
+<li>
+<p><code>test_click_evaluate_changed.py::test_changed_click_ht_3d_block</code></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="./_/js/site.js" data-ui-root-path="./_"></script>
+<script async src="./_/js/vendor/highlight.js"></script>
+<script src="./_/js/vendor/lunr.js"></script>
+<script src="./_/js/search-ui.js" id="search-ui-script" data-site-root-path="." data-snippet-length="100" data-stylesheet="./_/css/search.css"></script>
+<script async src="./search-index.js"></script>
+  </body>
+</html>
