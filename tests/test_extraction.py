@@ -46,6 +46,7 @@ def test_own_folder_and_other_programs_folders_are_never_touched(tmp_path):
     assert own.exists() and other.exists() and plain.exists()
 
 
+@pytest.mark.skip_budget_exempt   # Windows-only behaviour: skipping elsewhere is expected
 @pytest.mark.skipif(sys.platform != "win32", reason="unmarked folders are only taken on Windows")
 def test_an_unmarked_older_build_folder_is_taken_only_when_quiet(tmp_path):
     old = _bundle(tmp_path, "_MEI3001", age_s=3600)
@@ -55,6 +56,7 @@ def test_an_unmarked_older_build_folder_is_taken_only_when_quiet(tmp_path):
     assert not old.exists() and fresh.exists()
 
 
+@pytest.mark.skip_budget_exempt   # Windows-only behaviour: skipping elsewhere is expected
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to rename a folder with an open file")
 def test_a_folder_in_use_is_never_deleted(tmp_path):
     busy = _bundle(tmp_path, "_MEI4001", owner=_dead_owner())  # its owner looks ended, but a file is open
@@ -65,6 +67,7 @@ def test_a_folder_in_use_is_never_deleted(tmp_path):
     assert not busy.exists()
 
 
+@pytest.mark.skip_budget_exempt   # Windows-only behaviour: skipping elsewhere is expected
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows DLL loading")
 def test_a_folder_a_running_program_loaded_code_from_is_never_deleted(tmp_path):
     """The real case: a DLL loaded from the folder (as a running Elmer Studio loads python3*.dll). Windows still lets
