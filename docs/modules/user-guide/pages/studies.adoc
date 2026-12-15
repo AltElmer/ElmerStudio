@@ -12,6 +12,7 @@ A *Study* holds one study step, an optional *Parametric Sweep*, and optional *So
 |*Time Dependent* |_Time unit_, _Output times_ (`+range(0,0.1,1)+`, a list, or several ranges with growing steps, `+range(0,0.01,0.1) range(0.2,0.1,1) range(2,1,100)+`), _Solver steps per output step_, _BDF order_ (1 or 2), _Max coupling iterations per step_ |Transient, BDF time stepping; the time step runs from one output time to the next (divided by the solver steps per output step)
 |*Eigenfrequency* |_Analysis_ (eigenfrequency, prestressed eigenfrequency, linear buckling), _Desired number of eigenfrequencies_, _Search for eigenfrequencies around_ (Hz) |Eigen analysis (ARPACK); prestressed and buckling analyses add Geometric Stiffness or Stability Analysis, see xref:gossamer-structures.adoc[]
 |*Frequency Domain* |_Frequency unit_, _Frequencies_ (a value, a list or `+range(start,step,stop)+`) |Harmonic, scanned over the frequencies
+|*Ray Tracing* |_Wavelengths_, _Rays per wavelength_, _Batches_, _Seed_, _Optical Mesh_, _Voxel Grid_, _Path sorting depth_ |Not Elmer: the Monte Carlo optical engine of the *Ray Optics* physics, see xref:optical-transport.adoc[]
 |===
 
 Every step has a _Physics and Variables Selection_ table, to leave an interface out of this study.
@@ -39,6 +40,8 @@ A sweep solves the study once for each parameter value:
 Geometry, mesh and physics follow the swept parameters. When a parameter changes the geometry, it is rebuilt and remeshed for each value. Use xref:selections.adoc#box[Box Selections] for features whose boundaries may be renumbered.
 
 The results of a sweep are in one dataset, with one solution per value. Plots show one value at a time (_Solution selection_). Global evaluations and *Global* plots show all of them, against the parameter in its own unit.
+
+A Ray Tracing study sweeps the same way. Each case is a separate trace, and the Ray Tracing dataset's _Parameter case_ selects the one to show. A Ray Tracing study can instead hold an *Optical Optimization*, which varies parameters to maximise, minimise or reach a target detector power. See xref:optical-transport.adoc#tracepro-features[Coatings, scatter, ray files, sweeps and optimization].
 
 [#coupling]
 == Coupled physics

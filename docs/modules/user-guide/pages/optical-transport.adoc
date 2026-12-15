@@ -6,8 +6,11 @@ detectors), a *Ray Tracing* study and linked optical results. The engine is a qu
 steady, incoherent, unpolarised, three-dimensional Monte Carlo transport solver,
 not a rendering engine. It is not claimed to be equivalent to TracePro or COMSOL.
 The optical mesh is a conforming linear tetrahedral discretization in metres.
-Include air spaces and cavities explicitly as domains: leaving the outer mesh means escape, not
-later propagation through an implicit ambient scene.
+By default the exterior is a void: a ray leaving the outer mesh has escaped. Setting
+*Ray Optics -> Exterior* to *Ambient* instead gives a homogeneous exterior of the
+*Exterior refractive index*. In that mode rays cross the gaps between disjoint objects and
+re-enter them, which TracePro calls an implicit "air" scene. Air that should absorb or scatter
+must still be meshed as a domain.
 
 == Ray Optics workflow
 
@@ -27,20 +30,24 @@ later propagation through an implicit ambient scene.
      scattering, g or extinction coefficient κ, and phase function (automatic, isotropic,
      Henyey-Greenstein, Rayleigh, tabulated).
   ** *Surface Source* (boundaries): emits from the selected CAD faces in proportion to area,
-     into a domain. Lambertian, normal, collimated or isotropic hemisphere.
+     into a domain. With the ambient exterior, domain 0 emits outwards from an exterior face. Lambertian, normal, collimated or isotropic hemisphere.
      Power is a total flux, a radiant exitance (W/m²) or one power per band, distributed by a relative spectrum.
   ** *Region Source* (Global): a point, line, rectangle or box emitter for lamps not in the CAD.
+  ** *Ray File Source* (Global): measured or exported rays from a text/CSV or NPZ file
+     (see <<ray-files>>).
   ** *Surface Finish* (boundaries): mirror or diffuse reflector with reflectance R(λ), perfect
      absorber, or specular/Lambertian/absorbed fractions followed by Fresnel. Faces without
-     a finish are smooth Fresnel dielectric interfaces.
+     a finish are smooth Fresnel dielectric interfaces. A finish can also carry a *Thin-Film Coating*
+     and *ABg Scatter* (see <<coatings-abg>>).
   ** *Detector* (boundaries): non-perturbing power tally. It can measure escaped power, incident power (all
-     crossings), or forward, backward or net power across interior faces along an axis, with a spectral
-     response. *Exterior refractive index* on the interface sets the medium outside the model.
+     crossings), power entering from the ambient, or forward, backward or net power across interior
+     faces along an axis, with a spectral response. *Exterior refractive index* on the interface sets the medium outside the model.
 . *Ray Tracing* study step: wavelengths (band centres) and optional band widths, rays per
   wavelength, independent batches (standard errors come from the batch spread), seed, event
   limit, rays saved for display, CPU threads and memory limit. *Optical Mesh* is either physics-controlled
   (sizes 1–9) or the component mesh sequence. *Voxel Grid* sets independent Cartesian scoring
-  voxels fitted to the geometry or to a box, by counts or pitch.
+  voxels fitted to the geometry or to a box, by counts or pitch. *Path sorting depth*
+  records up to this many events per ray for the path sort (0 = off).
 . Study header: *Compute*, *Preview* (2000 rays, flagged PREVIEW, not converged) and
   *Estimate Resources* (optical mesh, rays, memory; nothing is traced). Compute runs in
   the normal cancellable job. A stopped trace keeps its completed batches, marked PARTIAL.
@@ -49,7 +56,8 @@ later propagation through an implicit ambient scene.
   *Ray Paths*. The *Optical Report* covers the energy balance, diagnostics, source band powers
   and detector powers with standard errors. Optical Plot also shows voxel-grid slices, any single
   band, error fields and a logarithmic colour scale. *Export* writes VTU or CSV cell averages, VTI voxels and VTP
-  surface tallies or rays. The report exports as CSV.
+  surface tallies or rays. The report exports as CSV. The Optical Report's *Report* setting also
+  offers *Path sort* and the *Parametric sweep / optimization* table.
 
 === Spectral values
 
@@ -76,6 +84,104 @@ A 100 × 20 × 20 mm block with n = 1 has a 1 W normal *Surface Source* on x = 0
 the voxel grid is 10 × 1 × 1. The detector reads 0.6 e^-1^ + 0.4 = 0.620728 W, and the voxel fluence rate
 matches 2500 [0.6 e^-10x^ + 0.4] W/m² averaged over each voxel. `tests/test_ray_optics.py`
 checks this to 1e-9 through the full model -> mesh -> trace -> report path.
+
+[#tracepro-features]
+=== Coatings, scatter, ray files, sweeps and optimization
+
+These features follow TracePro's workflow. They are implemented and tested as described here,
+but ElmerStudio does not claim to be equivalent to TracePro.
+
+[#coatings-abg]
+==== Thin-film coatings and ABg scatter
+
+*Surface Finish -> Thin-film coating* replaces the bare Fresnel interface with a layer stack.
+Each layer is a row of n, k and thickness in nm. n and k may be spectral, and a blank k means 0.
+Layers are listed from the *Front (incidence) domain* side. On exterior faces, leave that field
+blank to mean the exterior side.
+
+The stack is solved with the characteristic (transfer) matrix method. For each band it is
+tabulated over 257 incidence cosines. The kernel uses the s/p-averaged reflectance and
+absorptance, because rays carry no polarization state. Total internal reflection and absorbing
+layers are included. An absorbing stack reports its loss as surface absorption.
+
+Checks: a quarter-wave MgF~2~ layer on glass gives R = ((n~s~ − n~f~^2^)/(n~s~ + n~f~^2^))^2^ at
+normal incidence, and a bare stack gives Fresnel.
+
+*ABg Scatter* adds the isotropic BSDF A/(B + |β − β~0~|^g^) per steradian. Here β is the
+projection of the ray direction onto the surface plane, and β~0~ is that of the specular or
+refracted direction. It can be applied in reflection (BRDF), in transmission (BTDF) or both.
+
+The total integrated scatter TIS(β~0~) is integrated numerically over the hemisphere of real
+directions. That fraction is removed from the specular power and sampled from the same density.
+Coefficients whose TIS exceeds 1 are refused. With g = 0, ABg is Lambertian with
+TIS = πA/(B + 1).
+
+[#ray-files]
+==== Ray File Source
+
+A *Ray File Source* launches rays from a file. It suits measured source models and rays exported
+by other tools.
+
+* Text, CSV, `.dat` or `.ray` files have one ray per row: `x y z dx dy dz power [wavelength_nm]`.
+  Values may be separated by whitespace, commas or semicolons. Non-numeric lines, such as headers
+  and comments, are skipped, and every numeric row must have 7 or 8 columns.
+* NPZ files hold arrays `position` (N×3), `direction` (N×3), `power` (N) and an optional `wavelength_nm` (N).
+
+*Length unit* scales the coordinates. Directions are normalised.
+
+Each study band receives the rays whose wavelength falls in that band. Without band widths, a
+ray matches the nearest band centre within 0.5 nm. A file without wavelengths needs a single-band
+study. Rays outside every band are an error, not something that is silently dropped.
+
+Packets are drawn in proportion to ray power, and the total is the file power times
+*Power scale factor*. Starting points outside the mesh need the ambient exterior.
+
+==== Path sorting
+
+With *Path sorting depth* > 0, every packet records its sequence of events (up to that depth),
+including the boundary or domain at each event:
+
+* transmitted, specular, Lambertian, ABg reflected or transmitted;
+* volume scatter;
+* escaped, entered or absorbed.
+
+*Optical Report -> Report: Path sort* ranks distinct paths by the power they deliver. For each
+path it shows the power, its batch standard error, the fraction of emitted power, the number of
+rays and events, and how the path ended. Boundaries are named after the features that select
+them, and domains after their media. This is TracePro's "path sort" for stray-light and ghost
+analysis.
+
+Power is attributed where a path ends: it escapes, enters a detector boundary or is absorbed
+completely at a surface. Partial surface absorption along a path and volume absorption are
+not attributed to paths. Paths longer than the depth end in `... (truncated)`.
+
+==== Parametric sweeps
+
+Select the Ray Tracing study, then menu:Study[Parametric Sweep]. Any global parameter can be swept,
+including geometry. The optical mesh is rebuilt only when the swept parameter affects the
+geometry or mesh. Each case is stored in
+`sweep_NNN/result.npz`. The *Parametric sweep / optimization table* report shows a table with one row
+per case: parameter values, energy balance, and detector power ± standard error.
+
+Set *Parameter case* in the Ray Tracing dataset to view an individual case. 0 means the last
+case.
+
+==== Optical Optimization
+
+Study ribbon -> *Optical Optimization* (available for a Ray Tracing study). It varies global
+parameters within bounds to maximise, minimise or reach a target power on a Ray Optics *Detector*.
+The current parameter values are the starting point.
+
+* One parameter uses golden-section search; several use bounded Nelder–Mead in the normalised box.
+  The search stops at *Parameter tolerance* (a fraction of each range) or after *Maximum evaluations*.
+* Every evaluation traces *Rays per evaluation* with the same seed (common random numbers). This
+  keeps design differences from being dominated by Monte Carlo noise. The optical mesh is reused
+  unless a parameter changes the geometry or the mesh.
+* The optimum is then traced with the study step's full settings. The evaluation history is in the
+  *Parametric sweep / optimization table* report and in `optimization.json`.
+
+A sweep and an optimization cannot be combined in one study. Optimization is local: try
+several starting points for multimodal designs.
 
 === Headless
 
@@ -242,12 +348,22 @@ Statistical error does not include geometric error, spatial averaging error, mat
 uncertainty or spectral quadrature error. Zero-tally cells have undefined relative error:
 zero samples do not establish zero radiation. Perform independent resolution/packet studies.
 Faceted refractive normals are those of the mesh, not exact CAD normals.
-Thin layers must be explicitly resolved by a conforming mesh.
-GRIN, coherent effects, polarization, coatings with interference, photon time-of-flight,
-fluorescence and moving geometry are unsupported.
-Sources currently support points, lines, parallelograms and parallelepipeds with uniform
-spatial sampling, plus collimated/isotropic/Lambertian directions. Measured ray files,
-Gaussian distributions and source-correlated spectral sampling are not implemented.
+Thick layers must be explicitly resolved by a conforming mesh. Thin films are modelled only as
+interface coatings (see <<coatings-abg>>).
+Not implemented:
+
+* polarization state tracking (coatings are s/p averaged per interaction);
+* diffraction and other coherent effects beyond thin-film interference;
+* measured tabulated BSDF data (only ABg, Lambertian and specular);
+* importance sampling, ray splitting or Russian roulette;
+* GRIN media, fluorescence, photon time-of-flight and moving geometry;
+* GPU execution;
+* automatic enclosure of CAD assemblies (the ambient exterior must be enabled explicitly).
+
+Region sources support points, lines, parallelograms and parallelepipeds with uniform spatial
+sampling, plus collimated, isotropic or Lambertian directions. Surface sources emit from CAD
+faces, and ray files supply arbitrary measured rays. Gaussian beam profiles and
+source-correlated spectral sampling are not implemented.
 General conservative mapping into heat/species solvers is not supplied; exported
 absorbed power density alone is not a validated conservative multiphysics coupling.
 Resource figures are allocation estimates, not operating-system memory/time quotas.

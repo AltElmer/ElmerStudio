@@ -202,6 +202,8 @@ _Statistical batches; the standard error comes from their spread_ | | |`+16+` |I
 |Random seed | | |`+1+` |Integer
 |Maximum events per ray | | |`+10000+` |Integer
 |Rays saved for display | | |`+200+` |Integer
+|Path sorting depth (0 = off) +
+_Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the power they deliver; see Optical Report > Path sort_ | | |`+16+` |Integer
 5+h|Computation
 |CPU threads | | |`+4+` |Integer
 |Memory limit | |`+MiB+` |`+2048+` |Integer
@@ -221,5 +223,28 @@ _x y z in metres_ | | |`+1 1 1+` |Text
 _Cubic pitch, or three values; counts round up so the grid covers the box_ | |`+m+` |`+1e-3+` |Text
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
+|===
+
+[#study-opticopt]
+== Optical Optimization
+
+Study ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Optimization
+|Parameters +
+_Global parameters varied within bounds; their current values are the starting point_ | | | |Table (columns: Parameter name, Lower bound, Upper bound)
+5+h|Objective
+|Objective detector +
+_Label (or tag) of a Ray Optics Detector; its measured power is the objective_ | | | |Text
+|Goal | | |Maximize |Maximize, Minimize, Reach target
+|Target power | |`+W+` |`+1+` |Text
+5+h|Method
+|Maximum evaluations | | |`+30+` |Integer
+|Rays per evaluation +
+_Every evaluation uses the same random seed (common random numbers), so differences between designs are not dominated by Monte Carlo noise; the optimum is then traced with the step's rays_ | | |`+20000+` |Integer
+|Parameter tolerance (fraction of range) | | |`+0.01+` |Text
 |===
 

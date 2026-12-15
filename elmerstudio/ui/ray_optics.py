@@ -24,7 +24,9 @@ class RayOpticsResults:
         return study
 
     def result(self, node):
-        return RO.load_result(self.w.model, self.w.workdir, self.study_of(node))
+        ds = self.w.model.by_tag(node.get("data")) if node.kind.startswith("raytrace.") else node
+        case = int(ds.get("sweep_case") or 0) if ds is not None and ds.kind == "dset.optical" else 0
+        return RO.load_result(self.w.model, self.w.workdir, self.study_of(node), case=case)
 
     @staticmethod
     def _band(node, result):
@@ -84,7 +86,7 @@ class RayOpticsResults:
             return [("Plot", "plot", "Plot the optical result"),
                     ("Export", "export", "Export the plotted optical data (VTU / VTI / VTP / CSV)")]
         if node.kind == "raytrace.report":
-            return [("Evaluate", "derived_values", "Energy balance, diagnostics, sources and detectors"),
+            return [("Evaluate", "derived_values", "Energy balance and detectors, path sort, or sweep table"),
                     ("Export", "export", "Write the report as CSV")]
         if node.kind == "dset.optical":
             return [("Optical Report", "derived_values", "Energy balance and detectors of this result")]
@@ -179,25 +181,40 @@ class RayOpticsResults:
         return image
 
     # ------------------------------------------------------------------ report / export
-    def report(self, node, result=None):
+    def report_table(self, node, result=None):
+        """(title, headers, rows) of an Optical Report (or a dataset's summary)."""
         study = self.study_of(node)
-        result = result if result is not None else RO.load_result(self.w.model, self.w.workdir, study)
-        rows = RO.report_rows(self.w.model, result)
-        self.w.table.show_table(f"{study.label}: Optical Report", ["Quantity", "Value"], rows)
+        content = node.get("content", "summary") if node.kind == "raytrace.report" else "summary"
+        if content == "sweep":
+            table = RO.sweep_table(self.w.workdir, study)
+            if table is None:
+                raise ValueError(f"{study.label} has no parametric sweep or optimization results.")
+            title, headers, rows = table
+            return f"{study.label}: {title}", headers, rows
+        result = result if result is not None else self.result(node)
+        if content == "paths":
+            headers, rows = RO.path_rows(self.w.model, result, int(node.get("top") or 25))
+            return f"{study.label}: Path sort (power delivered at path end)", headers, rows
+        return f"{study.label}: Optical Report", ["Quantity", "Value"], RO.report_rows(self.w.model, result)
+
+    def report(self, node, result=None):
+        title, headers, rows = self.report_table(node, result)
+        self.w.table.show_table(title, headers, rows)
         self.w.dock_table.show()
         self.w.dock_table.raise_()
         return rows
 
     def export(self, node):
-        result = self.result(node)
         if node.kind == "raytrace.report":
             path, _ = QFileDialog.getSaveFileName(self.w, "Export optical report", node.tag + ".csv", "CSV (*.csv)")
             if path:
                 import csv
+                _title, headers, rows = self.report_table(node)
                 with open(path, "w", newline="", encoding="utf-8") as f:
-                    csv.writer(f).writerows([["Quantity", "Value"], *RO.report_rows(self.w.model, result)])
+                    csv.writer(f).writerows([headers, *rows])
                 self.w.messages.add(f"Exported optical report: {path}")
             return
+        result = self.result(node)
         view = node.get("view") or "slice"
         default = {"grid": ".vti", "surface": ".vtp", "rays": ".vtp"}.get(view, ".vtu")
         path, _ = QFileDialog.getSaveFileName(
@@ -254,9 +271,13 @@ class RayOpticsResults:
             return []
         label = QLabel("Ray Optics traces energy packets (Monte Carlo) through the meshed geometry: "
                        "Optical Medium sets refractive index and absorption/scattering spectra (from the material's "
-                       "Optical Properties or user-defined); Surface Source and Region Source emit power; "
-                       "Surface Finish sets mirrors, diffusers, absorbers and coatings; Detector reports power on "
-                       "boundaries. Compute the Ray Tracing study; results appear as Optical Plots and the "
-                       "Optical Report. Geometric optics: no interference, diffraction or polarization.")
+                       "Optical Properties or user-defined); Surface Source, Region Source and Ray File Source emit "
+                       "power; Surface Finish sets mirrors, diffusers, absorbers, thin-film coatings and ABg "
+                       "scatter; Detector reports power on boundaries. Exterior: Ambient lets rays cross the "
+                       "surrounding medium between separate objects. Compute the Ray Tracing study (optionally with "
+                       "a Parametric Sweep or an Optical Optimization); results appear as Optical Plots and the "
+                       "Optical Report (summary, path sort, sweep table). Geometric optics with unpolarised "
+                       "(s/p-averaged) rays: thin-film interference enters through the coating's reflectance and "
+                       "transmittance, but diffraction and the polarization state are not modelled.")
         label.setWordWrap(True)
         return [("About Ray Optics", label)]

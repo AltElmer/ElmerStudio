@@ -482,6 +482,7 @@ class MainWindow(QMainWindow):
         g.add_large(self._a("steps", "Study\nSteps", "stationary", menu=self._menu(
             [(STUDY_TYPES[k][0], STUDY_TYPES[k][1], (lambda kk=k: self.add_step(kk))) for k in STUDY_TYPES])))
         g.add_large(self._a("sweep", "Parametric\nSweep", "parametric_sweep", self.add_sweep))
+        g.add_large(self._a("opticopt", "Optical\nOptimization", "parametric_sweep", self.add_optical_optimization))
         g = t.add_group("Study")
         g.add_large(self._a("add_study2", "Add\nStudy", "study", menu=self.m_add_study))
         g.add_large(self._a("show_solver", "Show Default\nSolver", "solver_config", self.show_default_solver))
@@ -1106,6 +1107,9 @@ class MainWindow(QMainWindow):
                 a[name].setText(text)
         for name in ("show_sif", "show_sif2", "export_case", "export_case2", "sweep", "show_solver", "clear_sol"):
             sa(a[name], nocomp or nostudy)
+        opt_st = self._study_of(cur)
+        sa(a["opticopt"], nocomp or nostudy or (None if opt_st is not None and any(
+            c.kind == "study.raytrace" for c in opt_st.children) else "Select a Ray Tracing study"))
         sa(a["stop"], None if self.busy() else "Nothing is running")
         sa(a["mesh_clear"], nocomp or (None if self.mesh is not None else "There is no mesh"))
         pl = cur if cur is not None and cur.kind.startswith("plot.") else None
@@ -2738,6 +2742,22 @@ class MainWindow(QMainWindow):
             return
         rows = self.model.parameter_rows()
         self.create_node("study.sweep", st, index=0, pname=rows[0][0] if rows else "")
+
+    def add_optical_optimization(self):
+        st = self._study_of(self.tree.current())
+        if st is None or not any(c.kind == "study.raytrace" for c in st.children):
+            self.messages.add("Optical Optimization needs a Ray Tracing study; select one first.", "warning")
+            return
+        if st.child("study.opticopt"):
+            self.tree.select(st.child("study.opticopt"))
+            return
+        rows = self.model.parameter_rows()
+        dets = [f for ph in B.all_physics(self.model) if ph.kind == "physics.optics"
+                for f in ph.children if f.kind == "optics.detector"]
+        n = self.create_node("study.opticopt", st, index=0, detector=dets[0].label if dets else "")
+        if rows:
+            n.props["params"] = [{"name": rows[0][0], "lower": "", "upper": ""}]
+            self.tree.refresh(select=n)
 
     def show_default_solver(self):
         st = self._study_of(self.tree.current())

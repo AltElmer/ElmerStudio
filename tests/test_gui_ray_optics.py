@@ -91,3 +91,54 @@ def test_spectral_editor_roundtrip(win, tmp_path):  # noqa: F811
     dlg.mode.setCurrentText("Constant")
     dlg.const.setText("n_glass")
     assert dlg.value() == "n_glass" and dlg.buttons.button(QDialogButtonBox.Ok).isEnabled()
+
+
+def test_tracepro_features_in_gui(win, optical_backend, tmp_path):  # noqa: F811
+    """Thin film / ABg finish settings, Ray File Source, Optical Optimization ribbon command, path sort and sweep
+    tables of the Optical Report."""
+    from test_ray_optics import with_parameter
+    from elmerstudio.core.model import REGISTRY
+    w = win
+    m, ph, st, faces = slab(absorption="k")
+    with_parameter(m, "k", "0")
+    ph.props["exterior"] = "ambient"
+    w._set_model(m, None, str(tmp_path / "work"))
+    settle(w)
+    fin = w.create_node("optics.finish", ph)
+    fin.props.update(finish="coating", specular="0", diffuse="0", absorption="0", film=True, scatter="brdf")
+    w.on_node_selected(fin)
+    QApplication.processEvents()
+    for key in ("layers", "front_domain", "brdf_A", "brdf_g"):
+        assert w.settings.editor(key) is not None, key
+    assert w.settings.editor("btdf_A") is None                      # hidden unless transmitted scatter is on
+    raysrc = w.create_node("optics.raysrc", ph)
+    w.on_node_selected(raysrc)
+    QApplication.processEvents()
+    assert w.settings.editor("file") is not None
+    w.delete_node(raysrc)
+    w.delete_node(fin)
+    # Optical Optimization from the Study ribbon (only for Ray Tracing studies)
+    w.tree.select(st)
+    QApplication.processEvents()
+    w.add_optical_optimization()
+    opt = st.child("study.opticopt")
+    assert opt is not None and opt.get("detector") == "Detector 1" and opt.get("params")[0]["name"] == "k"
+    assert "study.opticopt" in REGISTRY["study"].child_kinds(st)
+    w.delete_node(opt)
+    m.create("study.sweep", st, index=0, pname="k", pvalues="0 10")
+    RO.raytrace_step(st).props.update(path_depth=8)
+    w.compute(st)
+    settle(w, limit=180)
+    report = next(n for n in m.results.children if n.kind == "raytrace.report")
+    report.props["content"] = "sweep"
+    rows = w.rayoptics.report(report)
+    assert len(rows) == 2 and rows[1][-2] == pytest.approx(np.exp(-1), rel=1e-6)   # ambient launch nudge
+    report.props["content"] = "paths"
+    rows = w.rayoptics.report(report)
+    assert rows[0][7] == "escaped @ boundary %d (Detector 1)" % faces["x+"]
+    assert rows[0][1] == pytest.approx(np.exp(-1), rel=1e-6)
+    ds = next(d for d in w.datasets() if d.kind == "dset.optical")
+    ds.props["sweep_case"] = 1
+    report.props["content"] = "summary"
+    table = dict((k, v) for k, v in w.rayoptics.report(report))
+    assert table["Detector Detector 1: power"] == pytest.approx(1.0, rel=1e-6)

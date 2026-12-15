@@ -846,6 +846,8 @@ class SettingsWindow(QWidget):
                 else:
                     file_filter = ("CSV files (*.csv);;All files (*)"
                                    if node.kind == "results.particles" and p.key == "coordinates"
+                                   else "Ray files (*.txt *.csv *.dat *.ray *.npz);;All files (*)"
+                                   if node.kind == "optics.raysrc"
                                    else "CAD files (*.step *.stp *.iges *.igs *.brep);;All files (*)")
                     fn, _f = QFileDialog.getOpenFileName(self, p.label, e.text(),
                                                          file_filter)
@@ -853,6 +855,7 @@ class SettingsWindow(QWidget):
                     e.setText(fn)
                     commit(fn)
             b.clicked.connect(browse)
+            e.setProperty("prop_key", p.key)
             e.editingFinished.connect(lambda: commit(e.text()))
             row.addWidget(e, 1)
             row.addWidget(b)

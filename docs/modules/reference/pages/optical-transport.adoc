@@ -130,7 +130,7 @@ _Tag of a Ray Tracing dataset_ | | | |Text
 5+h|Plot
 |Plot | | |Field slice (optical mesh cells) |Field slice (optical mesh cells), Voxel grid slice, Surface irradiance map, Ray paths
 |Field | | |Fluence rate (W/m²) |Fluence rate (W/m²), Absorbed power density (W/m³), Fluence rate standard error (W/m²), Fluence rate relative standard error
-|Surface quantity | | |Incident irradiance (both sides) |Incident irradiance (both sides), Absorbed surface flux, Exitance leaving the model, Transmitted, low→high cell, Transmitted, high→low cell
+|Surface quantity | | |Incident irradiance (both sides) |Incident irradiance (both sides), Absorbed surface flux, Exitance leaving the model, Transmitted, low→high cell, Transmitted, high→low cell, Entering from the ambient
 |Wavelength band +
 _'all' sums the bands; otherwise the band index (1, 2, ...)_ | | |`+all+` |Text
 |Slice normal | | |z |x, y, z
@@ -151,5 +151,8 @@ Results ribbon
 5+h|Data
 |Dataset +
 _Tag of a Ray Tracing dataset_ | | | |Text
+5+h|Report
+|Report | | |Energy balance, sources and detectors |Energy balance, sources and detectors, Path sort, Parametric sweep / optimization table
+|Paths shown | | |`+25+` |Integer
 |===
 

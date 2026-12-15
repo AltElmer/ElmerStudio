@@ -198,3 +198,126 @@ def test_headless_ray_tracing(optical_backend, tmp_path):
     rows = dict(map(tuple, summary["derived"]["rows"]))
     assert rows["Detector Detector 1: power"] == pytest.approx(0.6 * np.exp(-1) + 0.4, rel=1e-9)
     assert (tmp_path / "report.csv").read_text().startswith("Quantity,Value")
+
+
+# ------------------------------------------------------------------ TracePro-class features through the physics
+def with_parameter(m, name, expr):
+    m.global_defs.child("params").props["table"] = [{"name": name, "expr": expr, "descr": ""}]
+
+
+def test_finish_maps_thin_film_and_abg():
+    m, ph, st, faces = slab()
+    fin = m.create("optics.finish", ph)
+    fin.selection.entities = [faces["x+"]]
+    fin.props.update(finish="coating", specular="0", diffuse="0", absorption="0.01", film=True,
+                     layers=[{"n": "1.38", "k": "", "thickness": "100"}, {"n": "[[400, 2.1], [700, 2.0]]",
+                                                                         "k": "0", "thickness": "50"}],
+                     scatter="both", brdf_A="0.002", brdf_B="0.01", brdf_g="2", btdf_A="0.001")
+    surface = RO._finish_surface(RO._Values(m), fin)
+    assert surface.coating == {"layers": [[1.38, 0.0, 100.0], [[[400, 2.1], [700, 2.0]], 0.0, 50.0]],
+                               "front_domain": None}
+    assert surface.brdf == {"A": 0.002, "B": 0.01, "g": 2.0} and surface.btdf == {"A": 0.001, "B": 0.001, "g": 2.0}
+    case = RO.configuration(m, st)
+    assert case.surfaces[faces["x+"]].coating is not None
+    fin.props["finish"] = "absorber"
+    assert RO._finish_surface(RO._Values(m), fin).coating is None
+
+
+def test_ambient_exterior_with_ar_coating_and_outside_source(optical_backend, tmp_path):
+    m, ph, st, faces = slab()
+    ph.props["exterior"] = "ambient"
+    ph.children[0].props.update(n="1.5", absorption="0")
+    for f in [c for c in ph.children if c.kind == "optics.surfsrc"]:
+        f.parent.children.remove(f)
+    src = m.create("optics.regsrc", ph)
+    src.props.update(position=f"-0.01 {W/2} {W/2}", direction="1 0 0", angular="collimated", power="1",
+                     spectrum="1")
+    RO.raytrace_step(st).props.update(wavelengths="500", packets=20000, batches=4, grid="none")
+    det_in = m.create("optics.detector", ph, label="Front")
+    det_in.selection.entities = [faces["x-"]]
+    det_in.props["measurement"] = "entered"
+    StudyRunner(m, st, str(tmp_path), None).run()
+    rows = dict(RO.report_rows(m, RO.load_result(m, str(tmp_path), st)))
+    R = 0.04
+    assert rows["Detector Detector 1: power"] == pytest.approx((1 - R) / (1 + R), abs=3e-3)
+    assert rows["Detector Front: power"] == pytest.approx(1 - R, abs=3e-3)
+    fin = m.create("optics.finish", ph)
+    fin.selection.entities = [faces["x-"]]
+    nc = 1.5 ** 0.5
+    fin.props.update(finish="coating", specular="0", diffuse="0", absorption="0", film=True,
+                     layers=[{"n": str(nc), "k": "0", "thickness": str(500 / (4 * nc))}])
+    StudyRunner(m, st, str(tmp_path), None).run()
+    result = RO.load_result(m, str(tmp_path), st)
+    rows = dict(RO.report_rows(m, result))
+    assert rows["Detector Front: power"] == pytest.approx(1.0, abs=2e-3)
+    assert rows["Detector Detector 1: power"] == pytest.approx(1 - R, abs=3e-3)
+    headers, paths = RO.path_rows(m, result, 5)
+    assert headers[1] == "Power (W)" and "Front" in paths[0][-1] and "Surface Finish" in paths[0][-1]
+    ph.props["exterior"] = "void"
+    with pytest.raises(ValueError, match="(?i)outside|inside"):
+        StudyRunner(m, st, str(tmp_path), None).run()
+
+
+def test_ray_file_source_through_physics(optical_backend, tmp_path):
+    m, ph, st, faces = slab(absorption="10")
+    ph.props["exterior"] = "ambient"
+    for f in [c for c in ph.children if c.kind == "optics.surfsrc"]:
+        f.parent.children.remove(f)
+    rng = np.random.default_rng(1)
+    power = rng.random(50)
+    rays = np.column_stack((np.full(50, -5.0), rng.uniform(3, 17, 50), rng.uniform(3, 17, 50),
+                            np.tile([1.0, 0, 0], (50, 1)), power))
+    np.savetxt(tmp_path / "rays.csv", rays, delimiter=",", header="x,y,z,dx,dy,dz,power")
+    src = m.create("optics.raysrc", ph)
+    src.props.update(file=str(tmp_path / "rays.csv"), unit="0.001", scale="2")
+    RO.raytrace_step(st).props.update(wavelengths="550", grid="none")
+    StudyRunner(m, st, str(tmp_path), None).run()
+    rows = dict(RO.report_rows(m, RO.load_result(m, str(tmp_path), st)))
+    assert rows["emitted_W"] == pytest.approx(2 * power.sum(), rel=1e-12)
+    assert rows["Detector Detector 1: power"] == pytest.approx(2 * power.sum() * np.exp(-10 * L), rel=1e-9)
+    old = RO.input_signature(m, st)
+    rays[:, 6] *= 2
+    np.savetxt(tmp_path / "rays.csv", rays, delimiter=",")
+    assert RO.input_signature(m, st) != old                         # editing the ray file makes the result stale
+
+
+def test_parametric_sweep_of_ray_tracing(optical_backend, tmp_path):
+    m, ph, st, faces = slab(absorption="k")
+    with_parameter(m, "k", "0")
+    m.create("study.sweep", st, index=0, pname="k", pvalues="0 5 10")
+    StudyRunner(m, st, str(tmp_path), None).run()
+    title, headers, rows = RO.sweep_table(str(tmp_path), st)
+    assert title == "Parametric sweep" and headers[:2] == ["Case", "k"]
+    assert [r[1] for r in rows] == [0, 5, 10]
+    assert [r[headers.index("Detector 1 (W)")] for r in rows] == pytest.approx(np.exp(-np.array([0, 5, 10]) * L))
+    second = RO.load_result(m, str(tmp_path), st, case=2)
+    assert second.metadata["case"]["metadata"]["parameters"] == {"k": 5.0}
+    assert RO.load_result(m, str(tmp_path), st).metadata["case"]["metadata"]["parameters"] == {"k": 10.0}
+    with pytest.raises(ValueError, match="no parametric sweep case 4"):
+        RO.load_result(m, str(tmp_path), st, case=4)
+    assert RO._geometry_parameters(m, st) == set()
+    m.component.child("geometry").children[0].props["w"] = "wb"
+    m.global_defs.child("params").props["table"].append({"name": "wb", "expr": "2*half", "descr": ""})
+    m.global_defs.child("params").props["table"].append({"name": "half", "expr": "0.05", "descr": ""})
+    assert RO._geometry_parameters(m, st) == {"wb", "half"}
+
+
+def test_optical_optimization_reaches_target(optical_backend, tmp_path):
+    m, ph, st, faces = slab(absorption="k")
+    with_parameter(m, "k", "1")
+    opt = m.create("study.opticopt", st, index=0)
+    opt.props.update(params=[{"name": "k", "lower": "0", "upper": "20"}], detector="Detector 1", goal="target",
+                     target="0.5", eval_packets=2000, max_evals=40, xtol="0.0005")
+    StudyRunner(m, st, str(tmp_path), None).run()
+    report = json.loads((RO.result_folder(str(tmp_path), st.tag) / "optimization.json").read_text())
+    assert report["converged"] and report["optimum"]["parameters"]["k"] == pytest.approx(np.log(2) / L, abs=0.03)
+    assert report["optimum"]["power_W"] == pytest.approx(0.5, abs=2e-3)
+    title, headers, rows = RO.sweep_table(str(tmp_path), st)
+    assert title == "Optimization (target)" and rows[-1][0].startswith("Optimum")
+    assert len(rows) == report["evaluations"] + 1 <= 41
+    m.create("study.sweep", st, index=0, pname="k", pvalues="1 2")
+    with pytest.raises(RuntimeError, match="either the Parametric Sweep or the Optical Optimization"):
+        StudyRunner(m, st, str(tmp_path), None).run()
+    opt.props["detector"] = "nope"
+    with pytest.raises(ValueError, match="exactly one enabled Detector"):
+        RO.optimization_problem(m, st, opt)

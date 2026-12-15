@@ -1,7 +1,9 @@
 """Ray Optics: an addable physics interface, a Ray Tracing study step and optical results.
 
 The model is built like any other physics: Optical Medium (domains, from the material's optical properties or
-user defined), Surface Source / Region Source, Surface Finish and Detector (boundaries).  A study with a Ray
+user defined), Surface Source / Region Source / Ray File Source, Surface Finish (fractions, thin-film coatings,
+ABg scatter) and Detector (boundaries).  The exterior is either a void or a homogeneous ambient through which
+rays travel between disjoint objects.  A study with a Ray
 Tracing step traces it with the verified Monte Carlo engine in :mod:`.optics` on an independent linear optical
 mesh of the component's CAD geometry; no ElmerSolver run is involved.  The result is a dataset (``dset.optical``)
 plotted by Optical Plot nodes and summarised by an Optical Report.
@@ -11,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +23,8 @@ from .model import Model, NodeType, Prop, REGISTRY, Selection, register, space_d
 from .optical_library import parse_spectral
 from .optics import (Case, EvaluationGrid, Material, OpticalMesh, OpticalResult, Settings, Source, Surface,
                      surface_emitters, solve, spectral)
+
+LENGTH_UNITS = [("1", "m"), ("0.01", "cm"), ("0.001", "mm"), ("1e-6", "µm"), ("0.0254", "in")]
 from .physics import FEATURES, Feature, PhysicsDef, define_physics
 
 SPECTRAL_TIP = ("Constant, table [[wavelength_nm, value], ...] or formula {\"formula\": ..., \"range_nm\": [lo, hi]} "
@@ -84,7 +89,8 @@ _feature("optics.surfsrc", "Surface Source", "ssrc", "feature_boundary", "bounda
                      "cosine law about the inward normal; Normal: collimated along it.",
          props=[*POWER_PROPS,
                 Prop("medium", "Emits into domain:", "string", "", section="Emission",
-                     tip="Domain number; may be blank on exterior faces (one adjacent domain)"),
+                     tip="Domain number; may be blank on exterior faces (one adjacent domain); 0 emits outwards "
+                         "into the ambient exterior (Ray Optics > Exterior: Ambient)"),
                 Prop("angular", "Angular distribution:", "choice", "Lambertian", section="Emission",
                      choices=[("Lambertian", "Lambertian"), ("normal", "Normal (collimated)"),
                               ("collimated", "Collimated along a direction"),
@@ -103,6 +109,15 @@ _feature("optics.regsrc", "Region Source", "rsrc", "radiation", None,
                 *[_vec3(k, f"Edge {k[-1]}:", "0 0 0", "Extent",
                         tip="One nonzero edge: line; two: rectangle; three: box; none: point")
                   for k in ("edge_u", "edge_v", "edge_w")]])
+_feature("optics.raysrc", "Ray File Source", "rfs", "radiation", None,
+         description="Rays from a file (measured or exported source models): text/CSV rows x y z dx dy dz power "
+                     "[wavelength_nm], or NPZ arrays position, direction, power[, wavelength_nm]. Rays are sampled "
+                     "in proportion to their power; rays outside every study band are an error.",
+         props=[Prop("file", "Ray file:", "file", "", section="Ray File",
+                     tip="Text/CSV (.txt, .csv, .dat, .ray) or NumPy .npz"),
+                Prop("unit", "Length unit in the file:", "choice", "1", section="Ray File", choices=LENGTH_UNITS),
+                Prop("scale", "Power scale factor:", "string", "1", section="Ray File",
+                     tip="Multiplies every ray power (e.g. to a measured total flux)")])
 _finish_visible = {"R": lambda p: p.get("finish", "mirror") in ("mirror", "diffuse"),
                    "coat": lambda p: p.get("finish") == "coating"}
 _feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary",
@@ -114,12 +129,32 @@ _feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary
                 _spec("R", "Reflectance:", "0.95", "Surface Finish", visible=_finish_visible["R"]),
                 _spec("specular", "Specular fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
                 _spec("diffuse", "Lambertian fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
-                _spec("absorption", "Absorbed fraction:", "0", "Surface Finish", visible=_finish_visible["coat"])])
+                _spec("absorption", "Absorbed fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
+                Prop("film", "Thin-film coating on the interface", "bool", False, section="Thin-Film Coating",
+                     tip="Transfer-matrix stack between the two media (s/p averaged reflectance, transmittance and "
+                         "absorptance versus angle and wavelength) instead of bare Fresnel"),
+                Prop("layers", "Layers (front to back):", "table", [], section="Thin-Film Coating",
+                     visible=lambda p: bool(p.get("film")),
+                     columns=[("n", "n"), ("k", "k"), ("thickness", "Thickness (nm)")],
+                     tip="n and k: number, [[nm, value], ...] table or formula; first row faces the front medium"),
+                Prop("front_domain", "Front (incidence) domain:", "string", "", section="Thin-Film Coating",
+                     visible=lambda p: bool(p.get("film")),
+                     tip="Domain on the first layer's side; blank on exterior faces = the exterior/ambient side"),
+                Prop("scatter", "ABg scatter:", "choice", "none", section="ABg Scatter",
+                     choices=[("none", "None"), ("brdf", "Reflected (BRDF)"), ("btdf", "Transmitted (BTDF)"),
+                              ("both", "Reflected and transmitted")],
+                     tip="BSDF = A / (B + |β − β₀|^g) per steradian about the specular/refracted direction; its total "
+                         "integrated scatter (TIS) at each angle is removed from the specular power"),
+                *[Prop(f"{kind}_{k}", f"{title} {k}:", "string", default, section="ABg Scatter",
+                       visible=(lambda kind: lambda p: p.get("scatter", "none") in (kind, "both"))(kind))
+                  for kind, title in (("brdf", "BRDF"), ("btdf", "BTDF"))
+                  for k, default in (("A", "0.01"), ("B", "0.001"), ("g", "2"))]])
 _feature("optics.detector", "Detector", "det", "derived_values", "boundary",
          description="Non-perturbing power tally on the selected faces. Escaped: power leaving the model. Incident: "
                      "all crossings. Forward/backward/net: oriented crossings of interior faces along an axis.",
          props=[Prop("measurement", "Measure:", "choice", "escaped", section="Detector",
                      choices=[("escaped", "Escaped power"), ("incident", "Incident power (all crossings)"),
+                              ("entered", "Power entering from the ambient"),
                               ("forward", "Forward crossings (along axis)"), ("backward", "Backward crossings"),
                               ("net", "Net power along axis")]),
                 _vec3("axis", "Axis:", "1 0 0", "Detector",
@@ -130,14 +165,21 @@ define_physics(PhysicsDef(
     "optics", "Ray Optics", "radiation", "Optics", dims=("3D",), studies=("raytrace",), elmer=False,
     defaults=[("optics.medium", "domain")],
     domain=["optics.medium"], boundary=["optics.surfsrc", "optics.finish", "optics.detector"],
-    point=["optics.regsrc"],
+    point=["optics.regsrc", "optics.raysrc"],
     description="Monte Carlo ray tracing of incoherent, unpolarised radiation: Fresnel refraction and reflection, "
-                "absorption, volume scattering. Traced by a Ray Tracing study on an independent optical mesh.",
+                "thin-film coatings, ABg scatter, absorption, volume scattering, optional ambient exterior. Traced by a "
+                "Ray Tracing study on an independent optical mesh.",
     equation=r"$\frac{dP}{ds} = -(\mu_a+\mu_s)P + \mu_s\int p(\hat s\cdot\hat s')P'\,d\Omega'$"),
-    extra_props=[Prop("outside_index", "Exterior refractive index:", "string", "1", section="Exterior",
-                      tip="Medium outside the meshed geometry; rays leaving the model are counted as escaped"),
+    extra_props=[Prop("exterior", "Exterior:", "choice", "void", section="Exterior",
+                      choices=[("void", "Void (rays leaving the model are escaped)"),
+                               ("ambient", "Ambient medium (rays may re-enter other objects)")],
+                      tip="Ambient: rays travel straight through a homogeneous exterior between disjoint objects and "
+                          "re-enter them (voxel-accelerated); escaped power is counted at infinity"),
+                 Prop("outside_index", "Exterior refractive index:", "string", "1", section="Exterior",
+                      tip="Index of the medium outside the meshed geometry"),
                  Prop("note", "", "info", "Domains need optical properties: their Material's Optical Properties or "
-                      "a user defined Optical Medium. Model the ambient air as a domain when rays re-enter.",
+                      "a user defined Optical Medium. With an ambient exterior, sources may lie outside the objects; "
+                      "model air as a domain only when it absorbs or scatters.",
                       section="Exterior")])
 
 _phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variables Selection")
@@ -155,6 +197,9 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
     Prop("seed", "Random seed:", "int", 1, section="Rays"),
     Prop("max_events", "Maximum events per ray:", "int", 10000, section="Rays"),
     Prop("histories", "Rays saved for display:", "int", 200, section="Rays"),
+    Prop("path_depth", "Path sorting depth (0 = off):", "int", 16, section="Rays",
+         tip="Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the "
+             "power they deliver; see Optical Report > Path sort"),
     Prop("threads", "CPU threads:", "int", max(1, min(8, os.cpu_count() or 1)), section="Computation"),
     Prop("memory_limit_mb", "Memory limit:", "int", 2048, unit="MiB", section="Computation"),
     Prop("mesh", "Optical mesh:", "choice", "preset", section="Optical Mesh",
@@ -180,10 +225,12 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
 
 register(NodeType("dset.optical", "Ray Tracing", "dset", "dataset", props=[
     Prop("study", "Study:", "study_ref", "", section="Data"),
+    Prop("sweep_case", "Parameter case:", "int", 0, section="Data",
+         tip="Parametric sweep: case number 1, 2, ...; 0 = the last case (or the optimum of an optimization)"),
     Prop("info", "", "info", "Monte Carlo optical result of the study's Ray Tracing step.", section="Data")]))
 _SURFACE_QUANTITIES = [("incident", "Incident irradiance (both sides)"), ("absorbed", "Absorbed surface flux"),
                        ("escaped", "Exitance leaving the model"), ("forward", "Transmitted, low→high cell"),
-                       ("backward", "Transmitted, high→low cell")]
+                       ("backward", "Transmitted, high→low cell"), ("entered", "Entering from the ambient")]
 register(NodeType("raytrace.plot", "Optical Plot", "opg", "plot_group_3d", props=[
     Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
     Prop("view", "Plot:", "choice", "slice", section="Plot",
@@ -206,7 +253,28 @@ register(NodeType("raytrace.plot", "Optical Plot", "opg", "plot_group_3d", props
     Prop("cmap", "Color table:", "choice", "viridis", section="Coloring",
          choices=[(c, c) for c in ("viridis", "plasma", "inferno", "magma", "cividis", "turbo", "jet", "gray")])]))
 register(NodeType("raytrace.report", "Optical Report", "orep", "derived_values", props=[
-    Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset")]))
+    Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
+    Prop("content", "Report:", "choice", "summary", section="Report",
+         choices=[("summary", "Energy balance, sources and detectors"), ("paths", "Path sort"),
+                  ("sweep", "Parametric sweep / optimization table")]),
+    Prop("top", "Paths shown:", "int", 25, section="Report", visible=lambda p: p.get("content") == "paths")]))
+register(NodeType("study.opticopt", "Optical Optimization", "opt", "parametric_sweep", props=[
+    Prop("params", "Parameters:", "table", [], section="Optimization",
+         columns=[("name", "Parameter name"), ("lower", "Lower bound"), ("upper", "Upper bound")],
+         tip="Global parameters varied within bounds; their current values are the starting point"),
+    Prop("detector", "Objective detector:", "string", "", section="Objective",
+         tip="Label (or tag) of a Ray Optics Detector; its measured power is the objective"),
+    Prop("goal", "Goal:", "choice", "maximize", section="Objective",
+         choices=[("maximize", "Maximize"), ("minimize", "Minimize"), ("target", "Reach target")]),
+    Prop("target", "Target power:", "string", "1", unit="W", section="Objective",
+         visible=lambda p: p.get("goal") == "target"),
+    Prop("max_evals", "Maximum evaluations:", "int", 30, section="Method"),
+    Prop("eval_packets", "Rays per evaluation:", "int", 20000, section="Method",
+         tip="Every evaluation uses the same random seed (common random numbers), so differences between "
+             "designs are not dominated by Monte Carlo noise; the optimum is then traced with the step's rays"),
+    Prop("xtol", "Parameter tolerance (fraction of range):", "string", "0.01", section="Method"),
+    Prop("info", "", "info", "One parameter: golden-section search; several: bounded Nelder-Mead simplex. "
+         "Monte Carlo objectives are noisy: verify the optimum with more rays.", section="Method")]))
 
 
 # =========================================================================== model -> optical case
@@ -251,15 +319,16 @@ def input_signature(model, study):
 
     mats = comp.child("materials")
     nodes = [*step.walk(), *ph.walk(), *comp.child("geometry").walk(), *(mats.walk() if mats else []),
-             *model.global_defs.walk()]
+             *model.global_defs.walk(),
+             *[c for c in study.children if c.kind in ("study.sweep", "study.opticopt") and c.enabled]]
     if step.get("mesh") == "component":
         nodes += list(comp.child("mesh").walk())
     return hashlib.sha256(json.dumps([record(n) for n in nodes], sort_keys=True, default=str).encode()).hexdigest()
 
 
 class _Values:
-    def __init__(self, model):
-        self.params = model.parameters()
+    def __init__(self, model, overrides=None):
+        self.params = model.parameters(overrides)
 
     def number(self, text, name="value"):
         try:
@@ -365,10 +434,43 @@ def evaluation_grid(values, step, mesh):
     return EvaluationGrid(lo.tolist(), ((hi-lo)/counts).tolist(), counts)
 
 
-def case_from_physics(model, study, mesh):
+def _finish_surface(v, f):
+    """The optics.Surface of a Surface Finish feature (fractions, thin-film coating, ABg scatter)."""
+    preset = f.get("finish", "mirror")
+    spec = {k: v.spectral(f.get(k), f"{f.label}: {k}") for k in ("R", "specular", "diffuse", "absorption")}
+    if preset in ("mirror", "diffuse"):
+        r = spec["R"]
+        absorbed = 1 - r if isinstance(r, float) else (
+            [[w, 1 - x] for w, x in r] if isinstance(r, list) else
+            {"formula": f"1 - ({r['formula']})", "range_nm": r["range_nm"]})
+        surface = Surface(**{"specular" if preset == "mirror" else "diffuse": r, "absorption": absorbed})
+    elif preset == "absorber":
+        surface = Surface(absorption=1.0)
+    else:
+        surface = Surface(specular=spec["specular"], diffuse=spec["diffuse"], absorption=spec["absorption"])
+    if f.get("film") and preset != "absorber":
+        rows = [r for r in (f.get("layers") or []) if any(str(r.get(k, "")).strip() for k in ("n", "k", "thickness"))]
+        layers = []
+        for i, row in enumerate(rows, 1):
+            layers.append([v.spectral(row.get("n", ""), f"{f.label}: layer {i} n"),
+                           v.spectral(str(row.get("k", "")).strip() or "0", f"{f.label}: layer {i} k"),
+                           v.number(row.get("thickness", ""), f"{f.label}: layer {i} thickness (nm)")])
+        front = str(f.get("front_domain")).strip()
+        surface.coating = {"layers": layers,
+                           "front_domain": int(v.number(front, f"{f.label}: front domain")) if front else None}
+    scatter = f.get("scatter", "none")
+    if preset != "absorber":
+        for kind in ("brdf", "btdf"):
+            if scatter in (kind, "both"):
+                setattr(surface, kind, {k: v.number(f.get(f"{kind}_{k}"), f"{f.label}: {kind.upper()} {k}")
+                                        for k in ("A", "B", "g")})
+    return surface
+
+
+def case_from_physics(model, study, mesh, overrides=None):
     """Map the Ray Optics interface and Ray Tracing step of *study* onto an optical mesh."""
     step, ph, comp = _component(model, study)
-    v = _Values(model)
+    v = _Values(model, overrides)
     wavelengths = v.vector(step.get("wavelengths"), "Wavelengths")
     bandwidths = v.vector(step.get("bandwidths"), "Band widths") if str(step.get("bandwidths")).strip() else None
     domains = sorted(set(mesh.domains.tolist()))
@@ -384,21 +486,10 @@ def case_from_physics(model, study, mesh):
             labels = f.selection.resolve(sorted(set(mesh.face_labels.tolist())))
             if not labels:
                 raise ValueError(f"{f.label}: select boundaries.")
-            preset = f.get("finish", "mirror")
-            spec = {k: v.spectral(f.get(k), f"{f.label}: {k}") for k in ("R", "specular", "diffuse", "absorption")}
-            if preset in ("mirror", "diffuse"):
-                r = spec["R"]
-                absorbed = 1 - r if isinstance(r, float) else (
-                    [[w, 1 - x] for w, x in r] if isinstance(r, list) else
-                    {"formula": f"1 - ({r['formula']})", "range_nm": r["range_nm"]})
-                surface = Surface(**{"specular" if preset == "mirror" else "diffuse": r, "absorption": absorbed})
-            elif preset == "absorber":
-                surface = Surface(absorption=1.0)
-            else:
-                surface = Surface(specular=spec["specular"], diffuse=spec["diffuse"], absorption=spec["absorption"])
+            surface = _finish_surface(v, f)
             for label in labels:
                 surfaces[label] = surface                  # later finishes override earlier ones
-        elif f.kind in ("optics.surfsrc", "optics.regsrc"):
+        elif f.kind in ("optics.surfsrc", "optics.regsrc", "optics.raysrc"):
             sources.append(f)
         elif f.kind == "optics.detector":
             detectors.append(f)
@@ -419,6 +510,12 @@ def case_from_physics(model, study, mesh):
                          direction=v.vector(f.get("direction"), f"{f.label}: direction", 3))
             area = float(surface_emitters(mesh, src)[3].sum()) if f.get("power_kind") == "exitance" else None
             src.power = _band_powers(v, f, wavelengths, bandwidths, area)
+        elif f.kind == "optics.raysrc":
+            name = str(f.get("file")).strip()
+            if not name:
+                raise ValueError(f"{f.label}: choose a ray file.")
+            src = Source(name=f.label, kind="rays", file=name, unit=v.number(f.get("unit"), f"{f.label}: unit"),
+                         scale=v.number(f.get("scale"), f"{f.label}: power scale"), power=[])
         else:
             src = Source(name=f.label, angular=f.get("angular"),
                          power=_band_powers(v, f, wavelengths, bandwidths),
@@ -432,7 +529,9 @@ def case_from_physics(model, study, mesh):
     settings = Settings(packets=packets, batches=batches, seed=int(step.get("seed")), threads=int(step.get("threads")),
                         max_events=int(step.get("max_events")), histories=min(histories, packets),
                         memory_limit_mb=int(step.get("memory_limit_mb")),
-                        outside_index=v.number(ph.get("outside_index"), "Exterior refractive index"))
+                        outside_index=v.number(ph.get("outside_index"), "Exterior refractive index"),
+                        ambient=ph.get("exterior", "void") == "ambient",
+                        path_depth=max(0, min(256, int(step.get("path_depth", 0)))))
     case = Case(mesh, materials, built, wavelengths, surfaces, settings,
                 evaluation_grid=evaluation_grid(v, step, mesh), bandwidths_nm=bandwidths)
     case.metadata.update(
@@ -442,12 +541,15 @@ def case_from_physics(model, study, mesh):
                     "axis": v.vector(d.get("axis"), f"{d.label}: axis", 3),
                     "response": spectral(v.spectral(d.get("response"), f"{d.label}: response"), wavelengths,
                                          f"{d.label}: response").tolist()} for d in detectors],
-        sources=[{"label": s.name, "power_W": list(map(float, s.power)), "kind": s.kind} for s in built])
+        sources=[{"label": s.name, "power_W": list(map(float, p)), "kind": s.kind}
+                 for s, p in zip(built, case.band_powers())],
+        parameters={k: float(x) for k, x in (overrides or {}).items()},
+        domain_media={str(d): m.name for d, m in materials.items()})
     case.validate()
     return case
 
 
-def optical_mesh(model, study, progress=None):
+def optical_mesh(model, study, progress=None, overrides=None):
     """An independent linear tetrahedral mesh of the component's CAD (the model itself is never modified)."""
     from .meshing import build_mesh
     snapshot = Model.from_dict(model.to_dict())
@@ -461,16 +563,35 @@ def optical_mesh(model, study, progress=None):
         mesh_node.props.update(size=str(preset), mesher="gmsh", sequence="physics")
         mesh_node.children.clear()
     mesh_node.props["order"] = "1"
-    prepared = build_mesh(snapshot, progress=progress)
+    prepared = build_mesh(snapshot, overrides or None, progress=progress)
     return OpticalMesh.from_studio(prepared), prepared
 
 
-def configuration(model, study, progress=None):
+def configuration(model, study, progress=None, overrides=None, mesh=None):
+    """The optics.Case of *study* (with parameter *overrides*); *mesh* = (OpticalMesh, MeshResult) to reuse."""
     signature = input_signature(model, study)
-    mesh, prepared = optical_mesh(model, study, progress)
-    case = case_from_physics(model, study, mesh)
+    mesh, prepared = mesh or optical_mesh(model, study, progress, overrides)
+    case = case_from_physics(model, study, mesh, overrides)
     case.metadata.update(input_signature=signature, geometry_units=prepared.unit)
     return case
+
+
+def _geometry_parameters(model, study):
+    """Global parameters the optical mesh may depend on: referenced by geometry or mesh nodes, directly or through
+    the definitions of referenced parameters."""
+    _step, _ph, comp = _component(model, study)
+    text = json.dumps([n.props for n in (*comp.child("geometry").walk(), *comp.child("mesh").walk())], default=str)
+    rows = dict(model.parameter_rows())
+    refers = lambda name, txt: re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", txt) is not None  # noqa: E731
+    used = {name for name in rows if refers(name, text)}
+    pending = list(used)
+    while pending:
+        expr = str(rows[pending.pop()])
+        for name in rows:
+            if name not in used and refers(name, expr):
+                used.add(name)
+                pending.append(name)
+    return used
 
 
 # =========================================================================== study runner and results
@@ -487,46 +608,277 @@ class OpticalStudy:
     def run(self) -> list[str]:
         r, study = self.r, self.r.study
         others = [c for c in study.children if c.enabled and c.kind.startswith("study.")
-                  and c.kind not in ("study.raytrace", "study.solvers", "study.sweep")]
+                  and c.kind not in ("study.raytrace", "study.solvers", "study.sweep", "study.opticopt")]
         if others:
             raise RuntimeError(f"{study.label}: {others[0].label} cannot be solved in a ray tracing study; put "
                                "Elmer steps in their own study.")
-        if any(c.kind == "study.sweep" and c.enabled for c in study.children):
-            raise RuntimeError(f"{study.label}: parametric sweeps of ray tracing studies are not supported yet.")
-        r.emit("progress", (0.01, "Meshing optical geometry"))
-        case = configuration(r.model, study)
-        est = case.estimate_resources()
-        r.emit("message", f"{study.label}: optical mesh {case.mesh.n_cells} tetrahedra, {len(case.mesh.faces)} faces; "
-                          f"{est['launched_packets']} rays, ≈{est['working_memory_bytes']/2**20:.0f} MiB"
-                          + (" (PREVIEW)" if case.metadata.get("preview") else ""))
-        result = solve(case, cancel=r._stop.is_set,
-                       progress=lambda n, total: r.emit("progress", (0.05 + 0.95*n/total, f"Ray tracing: {n}/{total} batches")))
-        result.metadata["input_signature"] = case.metadata["input_signature"]
+        sweep = next((c for c in study.children if c.kind == "study.sweep" and c.enabled), None)
+        opt = next((c for c in study.children if c.kind == "study.opticopt" and c.enabled), None)
+        if sweep is not None and opt is not None:
+            raise RuntimeError(f"{study.label}: disable either the Parametric Sweep or the Optical Optimization.")
         folder = result_folder(r.workdir, study.tag)
         folder.mkdir(parents=True, exist_ok=True)
+        for old in [*folder.glob("sweep_*"), folder / "sweep.json", folder / "optimization.json"]:
+            if old.is_dir():
+                for f in old.iterdir():
+                    f.unlink()
+                old.rmdir()
+            elif old.exists():
+                old.unlink()
+        if opt is not None:
+            return self._optimize(opt, folder)
+        combos = study_sweep_cases(r.model, study)
+        if sweep is None or not sweep.get("pname", "").strip():
+            r.emit("progress", (0.01, "Meshing optical geometry"))
+            result = self._trace(configuration(r.model, study), (0.05, 1.0))
+            self._store(result, folder)
+            return [str(folder)]
+        geometric = _geometry_parameters(r.model, study)
+        mesh, cases = None, []
+        for i, overrides in enumerate(combos):
+            span = (i / len(combos), (i + 1) / len(combos))
+            label = ", ".join(f"{k}={x:g}" for k, x in overrides.items())
+            r.emit("progress", (span[0], f"Sweep case {i+1}/{len(combos)}: {label}"))
+            if mesh is None or geometric & set(overrides):
+                mesh = optical_mesh(r.model, study, overrides=overrides)
+            case = configuration(r.model, study, overrides=overrides, mesh=mesh)
+            r.emit("message", f"{study.label}: sweep case {i+1}/{len(combos)} ({label})")
+            result = self._trace(case, span)
+            sub = folder / f"sweep_{i+1:03d}"
+            sub.mkdir()
+            result.save(sub / "result.npz")
+            cases.append(_case_summary(result, overrides, sub.name))
+            (folder / "sweep.json").write_text(json.dumps({"parameters": list(overrides), "cases": cases}, indent=1))
+            if result.metadata.get("cancelled"):
+                break
+        self._store(result, folder)
+        return [str(folder)]
+
+    def _trace(self, case, span, quiet=False):
+        r, study = self.r, self.r.study
+        est = case.estimate_resources()
+        if not quiet:
+            r.emit("message", f"{study.label}: optical mesh {case.mesh.n_cells} tetrahedra, {len(case.mesh.faces)} "
+                              f"faces; {est['launched_packets']} rays, ≈{est['working_memory_bytes']/2**20:.0f} MiB"
+                              + (" (PREVIEW)" if case.metadata.get("preview") else ""))
+        a, b = span
+        result = solve(case, cancel=r._stop.is_set, progress=lambda n, total: r.emit(
+            "progress", (a + (b - a) * n / total, f"Ray tracing: {n}/{total} batches")))
+        result.metadata["input_signature"] = case.metadata["input_signature"]
+        if not quiet:
+            energy = result.energy_balance()
+            r.emit("message", f"{study.label}: ray tracing {result.metadata['seconds']:.2f} s; emitted "
+                              f"{energy['emitted_W']:.6g} W, escaped {energy['escaped_W']:.6g} W, absorbed "
+                              f"{energy['volume_absorbed_W'] + energy['surface_absorbed_W']:.6g} W, closure "
+                              f"{energy['closure_W']:.2e} W")
+        return result
+
+    def _store(self, result, folder):
+        r, study = self.r, self.r.study
         result.save(folder / "result.npz.part")
         os.replace(folder / "result.npz.part", folder / "result.npz")
         (folder / "meta.json").write_text(json.dumps({"kind": "optical", "study": study.tag,
-                                                      "input_signature": case.metadata["input_signature"],
+                                                      "input_signature": result.metadata["input_signature"],
                                                       "cancelled": bool(result.metadata.get("cancelled"))}))
-        energy = result.energy_balance()
-        r.emit("message", f"{study.label}: ray tracing {result.metadata['seconds']:.2f} s; emitted "
-                          f"{energy['emitted_W']:.6g} W, escaped {energy['escaped_W']:.6g} W, absorbed "
-                          f"{energy['volume_absorbed_W'] + energy['surface_absorbed_W']:.6g} W, closure "
-                          f"{energy['closure_W']:.2e} W")
         if result.metadata.get("cancelled"):
             r.emit("warning", f"{study.label}: stopped by the user; the stored result is PARTIAL.")
+
+    def _optimize(self, node, folder):
+        from .bounded_search import Cancelled, minimise
+        r, study, model = self.r, self.r.study, self.r.model
+        problem = optimization_problem(model, study, node)
+        names, lower, upper = problem["names"], problem["lower"], problem["upper"]
+        geometric = _geometry_parameters(model, study) & set(names)
+        mesh = None if geometric else optical_mesh(model, study)
+        history = []
+        budget = problem["max_evals"]
+
+        def overrides(x):
+            return {n: float(lo + (hi - lo) * xi) for n, lo, hi, xi in zip(names, lower, upper, x)}
+
+        def objective(x):
+            ov = overrides(x)
+            r.emit("progress", (0.9 * len(history) / budget, f"Optimization evaluation {len(history)+1}/{budget}: "
+                                + ", ".join(f"{k}={v:.6g}" for k, v in ov.items())))
+            case = configuration(model, study, overrides=ov, mesh=mesh)
+            st = case.settings
+            st.packets, st.batches, st.histories, st.path_depth = max(4, problem["packets"] // 4 * 4), 4, 0, 0
+            case.evaluation_grid = None
+            result = self._trace(case, (0.9 * len(history) / budget, 0.9 * (len(history) + 1) / budget), quiet=True)
+            if result.metadata.get("cancelled"):
+                raise Cancelled
+            power, error = _detector_power(result, _objective_detector(case, problem))
+            value = problem["objective"](power)
+            history.append({"parameters": ov, "power_W": power, "standard_error_W": error, "objective": value})
+            (folder / "optimization.json").write_text(json.dumps(
+                {"parameters": names, "lower": lower, "upper": upper, "detector": problem["detector"]["label"],
+                 "goal": problem["goal"], "target_W": problem["target"], "history": history}, indent=1))
+            return value
+        x0 = [(problem["start"][n] - lo) / (hi - lo) for n, lo, hi in zip(names, lower, upper)]
+        try:
+            best, _value, converged = minimise(objective, x0, problem["xtol"], budget)
+        except Cancelled:
+            raise RuntimeError(f"{study.label}: optimization stopped by the user after {len(history)} evaluations; "
+                               "their history is in optimization.json, no optimum was traced.") from None
+        bestrow = min(history, key=lambda h: h["objective"])
+        ov = overrides(best)
+        r.emit("message", f"{study.label}: optimum after {len(history)} evaluations"
+                          f"{'' if converged else ' (budget reached, not converged)'}: "
+                          + ", ".join(f"{k}={v:.6g}" for k, v in ov.items())
+                          + f"; {problem['detector']['label']} {bestrow['power_W']:.6g} W")
+        r.emit("progress", (0.9, "Tracing the optimum"))
+        case = configuration(model, study, overrides=ov, mesh=mesh)
+        result = self._trace(case, (0.9, 1.0))
+        power, error = _detector_power(result, _objective_detector(case, problem))
+        report = json.loads((folder / "optimization.json").read_text())
+        report.update(optimum={"parameters": ov, "power_W": power, "standard_error_W": error,
+                               "packets": case.settings.packets * case.settings.batches},
+                      converged=bool(converged), evaluations=len(history))
+        (folder / "optimization.json").write_text(json.dumps(report, indent=1))
+        self._store(result, folder)
         return [str(folder)]
 
 
-def load_result(model, workdir, study, check=True) -> OpticalResult:
-    path = result_folder(workdir, study.tag) / "result.npz"
+def study_sweep_cases(model, study):
+    from .builder import study_sweep
+    from .study_runner import sweep_combinations
+    return sweep_combinations(model, study_sweep(study))
+
+
+def _detector_power(result, detector):
+    res = result.detector(detector["boundaries"], detector["response"], measurement=detector["measurement"],
+                          axis=detector["axis"])
+    return res["power"], res["standard_error"]
+
+
+def _objective_detector(case, problem):
+    return next(d for d in case.metadata["detectors"] if d["tag"] == problem["detector"]["tag"])
+
+
+def _case_summary(result, overrides, folder):
+    meta = result.metadata.get("case", {}).get("metadata", {})
+    detectors = {}
+    for d in meta.get("detectors", []):
+        power, error = _detector_power(result, d)
+        detectors[d["label"]] = {"power_W": power, "standard_error_W": error}
+    return {"parameters": overrides, "folder": folder, "energy": result.energy_balance(), "detectors": detectors,
+            "cancelled": bool(result.metadata.get("cancelled"))}
+
+
+def optimization_problem(model, study, node):
+    """Validated parameters, bounds, objective detector and method settings of an Optical Optimization node."""
+    v = _Values(model)
+    known = dict(model.parameter_rows())
+    names, lower, upper = [], [], []
+    for row in node.get("params") or []:
+        name = str(row.get("name", "")).strip()
+        if not name:
+            continue
+        if name not in known:
+            raise ValueError(f"{node.label}: '{name}' is not a global parameter.")
+        lo, hi = v.number(row.get("lower"), f"{name}: lower bound"), v.number(row.get("upper"), f"{name}: upper bound")
+        if not hi > lo:
+            raise ValueError(f"{node.label}: the upper bound of '{name}' must exceed the lower bound.")
+        names.append(name)
+        lower.append(lo)
+        upper.append(hi)
+    if not names:
+        raise ValueError(f"{node.label}: add at least one parameter with bounds.")
+    if len(set(names)) != len(names):
+        raise ValueError(f"{node.label}: a parameter is listed twice.")
+    _step, ph, _comp = _component(model, study)
+    key = str(node.get("detector")).strip()
+    feats = [f for f in ph.children if f.kind == "optics.detector" and f.enabled and key in (f.label, f.tag)]
+    if len(feats) != 1:
+        raise ValueError(f"{node.label}: the objective must name exactly one enabled Detector of {ph.label} "
+                         f"(by label or tag); {key!r} matches {len(feats)}.")
+    goal = node.get("goal", "maximize")
+    target = v.number(node.get("target"), "Target power") if goal == "target" else None
+    objective = {"maximize": lambda p: -p, "minimize": lambda p: p,
+                 "target": lambda p: (p - target) ** 2}[goal]
+    max_evals, packets = int(node.get("max_evals")), int(node.get("eval_packets"))
+    xtol = v.number(node.get("xtol"), "Parameter tolerance")
+    if max_evals < 2 or packets < 100 or not 0 < xtol < 1:
+        raise ValueError(f"{node.label}: need at least 2 evaluations, 100 rays per evaluation and a tolerance "
+                         "between 0 and 1.")
+    start = model.parameters()
+    start = {n: min(max(float(start[n]), lo), hi) for n, lo, hi in zip(names, lower, upper)}
+    detector = feats[0]
+    return {"names": names, "lower": lower, "upper": upper, "start": start, "goal": goal, "target": target,
+            "objective": objective, "max_evals": max_evals, "packets": packets, "xtol": xtol,
+            "detector": {"label": detector.label, "tag": detector.tag}}
+
+
+def load_result(model, workdir, study, check=True, case=0) -> OpticalResult:
+    """The stored ray trace of *study*: the last sweep case (or the traced optimum) unless *case* >= 1 picks a
+    sweep case."""
+    folder = result_folder(workdir, study.tag)
+    path = folder / "result.npz"
+    if case:
+        path = folder / f"sweep_{int(case):03d}" / "result.npz"
+        if not path.is_file():
+            raise ValueError(f"{study.label} has no parametric sweep case {case}.")
     if not path.is_file():
         raise ValueError(f"{study.label} has no ray tracing result; compute it first.")
     result = OpticalResult.load(path)
     if check and result.metadata.get("input_signature") != input_signature(model, study):
         raise ValueError(f"The Ray Optics model of {study.label} changed after it was traced; compute it again.")
     return result
+
+
+def sweep_table(workdir, study):
+    """(headers, rows) of a parametric sweep or optimization of *study*; None when it has neither."""
+    folder = result_folder(workdir, study.tag)
+    if (folder / "sweep.json").is_file():
+        data = json.loads((folder / "sweep.json").read_text())
+        names = data["parameters"]
+        dets = list(dict.fromkeys(k for c in data["cases"] for k in c["detectors"]))
+        headers = ["Case", *names, "Escaped (W)", "Absorbed (W)", *[f"{d} (W)" for d in dets],
+                   *[f"{d} ± (W)" for d in dets]]
+        rows = []
+        for i, c in enumerate(data["cases"], 1):
+            e = c["energy"]
+            rows.append([i, *[c["parameters"][n] for n in names], e["escaped_W"],
+                         e["volume_absorbed_W"] + e["surface_absorbed_W"],
+                         *[c["detectors"].get(d, {}).get("power_W") for d in dets],
+                         *[c["detectors"].get(d, {}).get("standard_error_W") for d in dets]])
+        return "Parametric sweep", headers, rows
+    if (folder / "optimization.json").is_file():
+        data = json.loads((folder / "optimization.json").read_text())
+        names = data["parameters"]
+        headers = ["Evaluation", *names, f"{data['detector']} (W)", "± (W)", "Objective"]
+        rows = [[i, *[h["parameters"][n] for n in names], h["power_W"], h["standard_error_W"], h["objective"]]
+                for i, h in enumerate(data["history"], 1)]
+        if "optimum" in data:
+            o = data["optimum"]
+            rows.append([f"Optimum ({o['packets']} rays{'' if data.get('converged') else ', not converged'})",
+                         *[o["parameters"][n] for n in names], o["power_W"], o["standard_error_W"], ""])
+        return f"Optimization ({data['goal']})", headers, rows
+    return None
+
+
+def path_rows(model, result, top=25):
+    """(headers, rows) of the path sort: distinct event sequences ranked by the power they deliver at their end.
+    Boundaries are named after the Ray Optics features that select them, domains after their optical medium."""
+    labels, domains = {}, {}
+    meta = result.metadata.get("case", {}).get("metadata", {})
+    ph = model.by_tag(meta.get("physics", "")) if model is not None else None
+    if ph is not None:
+        present = sorted(set(result.mesh.face_labels.tolist()))
+        names = {}
+        for f in ph.children:
+            if f.enabled and f.selection is not None and f.kind in ("optics.finish", "optics.surfsrc",
+                                                                    "optics.detector"):
+                for b in f.selection.resolve(present):
+                    names.setdefault(int(b), []).append(f.label)
+        labels = {b: f"boundary {b} ({', '.join(n)})" for b, n in names.items()}
+    for d, mat in (meta.get("domain_media") or {}).items():
+        domains[int(d)] = f"domain {d} ({mat})"
+    ranked = result.paths(top=top, labels=labels, domains=domains)
+    headers = ["Rank", "Power (W)", "± (W)", "Fraction of emitted", "Rays", "Events", "Ends", "Path"]
+    rows = [[p["rank"], p["power_W"], p["standard_error_W"], p["fraction_of_emitted"], p["rays"], p["events"],
+             p["ends"], p["path"]] for p in ranked]
+    return headers, rows
 
 
 def dataset_study(model, dset):

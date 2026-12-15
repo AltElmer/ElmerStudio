@@ -164,7 +164,8 @@ register(NodeType("variables", "Variables", "var", "variables", props=[
 # --------------------------------------------------------------------------- study
 STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit", "study.raytrace"]
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
-                  children=STEP_KINDS + ["study.sweep"], props=[
+                  children=lambda st: STEP_KINDS + ["study.sweep"] + (
+                      ["study.opticopt"] if any(c.kind == "study.raytrace" for c in st.children) else []), props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
                            choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
