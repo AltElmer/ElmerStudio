@@ -708,7 +708,7 @@ MATC_PRELUDE = {"stmin(": "$ function stmin(a,b) { _stmin = a*(a<=b) + b*(a>b) }
                 "stmax(": "$ function stmax(a,b) { _stmax = a*(a>=b) + b*(a<b) }"}
 
 
-def to_matc(expr: str, params: dict, fields: dict[str, str]):
+def to_matc(expr: str, params: dict, fields: dict[str, str], extra_funcs: set[str] | None = None):
     """Translate an expression to an Elmer SIF value.
 
     Returns ``float`` when constant, else ``(variables, matc_string)`` where
@@ -758,6 +758,8 @@ def to_matc(expr: str, params: dict, fields: dict[str, str]):
                 return f"st{name}({args[0]}, {args[1]})"        # call the two-argument helpers in MATC_PRELUDE
             if name == "sign" and len(args) == 1:
                 return f"((({args[0]})>0)-(({args[0]})<0))"
+            if extra_funcs and name in extra_funcs:
+                return f"{name}({', '.join(args)})"
             if name not in _MATC_FUNCS:
                 raise ExprError(f"Function '{name}' cannot be exported to MATC")
             return f"{_MATC_FUNCS[name]}({', '.join(args)})"

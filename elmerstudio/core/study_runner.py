@@ -312,30 +312,56 @@ class StudyCancelled(Exception):
 
 
 class CurrentControl:
-    """An Electrode Surface with a total current (COMSOL: Electrode phase potential condition, Total current): the
-    study adjusts the electrode's potential phis_<tag> by secant steps until the current entering the electrolyte
-    through it, cd.<tag>.Itot (the sum of the nodal reactions), is the set one.  The current rises with the potential
-    (anodic positive).  One such electrode per component, in stationary studies."""
+    """An Electrode Surface with a total current or average current density (COMSOL: Electrode phase potential
+    condition, Total current / Average current density): the study adjusts the electrode's potential phis_<tag> by
+    secant steps until the current entering the electrolyte through it, cd.<tag>.Itot (or Itot/Area for avg_current),
+    matches the set value.  The current rises with the potential (anodic positive).  One such electrode per component,
+    in stationary studies and quasi-static deforming-electrode time-dependent studies."""
     MAXIT, STEP, MAXSTEP = 40, 0.05, 0.5
 
-    def __init__(self, model, comp, step, overrides):
+    def __init__(self, model, comp, step, overrides, allow_deforming: bool = False):
         es = [f for ph in comp.children if ph.kind == "physics.cd" and ph.enabled for f in ph.children
-              if f.kind == "cd.es" and f.enabled and f.get("control", "potential") == "current"]
+              if f.kind == "cd.es" and f.enabled and f.get("control", "potential") in ("current", "avg_current")]
         self.node = es[0] if es else None
         if self.node is None:
             return
         if len(es) > 1:
             raise RuntimeError(f"{es[1].label}: one electrode per component can have a total current; give the "
                                "others an electric potential")
-        if step.kind != "study.stationary":
-            raise RuntimeError(f"{self.node.label}: a total-current electrode needs a Stationary study step")
-        params = model.parameters({k: v for k, v in (overrides or {}).items() if not isinstance(v, dict)})
-        ev = lambda e: float(np.real(units.evaluate(str(e), params)))  # noqa: E731
-        self.target = ev(self.node.get("Iset", "0[A]"))
-        self.phi = ev(self.node.get("phis", "0[V]"))
-        self.param = f"phis_{self.node.tag}"
-        self.tried: list[tuple[float, float]] = []
+        if step.kind != "study.stationary" and not allow_deforming:
+            raise RuntimeError(f"{self.node.label}: a total-current electrode needs a Stationary study step "
+                               "(or a Deforming Domain Time Dependent study)")
+        self.control = self.node.get("control", "current")
+        self._base_params = model.parameters({k: v for k, v in (overrides or {}).items() if not isinstance(v, dict)})
         self.model = model
+        self.param = f"phis_{self.node.tag}"
+        self.phi = self._eval_expr(self.node.get("phis", "0[V]"), 0.0)
+        self.target = 0.0
+        self.tried: list[tuple[float, float]] = []
+        self._last_slope: float | None = None
+        self.begin_step(0.0)
+
+    def _eval_expr(self, expr: str, t: float) -> float:
+        params = {**self._base_params, "t": float(t)}
+        funcs = {}
+        g = self.model.global_defs
+        if g is not None:
+            from .sif import global_eval_funcs
+            funcs = global_eval_funcs(g, params)
+        return float(np.real(units.evaluate(str(expr), params, funcs)))
+
+    def begin_step(self, t: float = 0.0):
+        """Start a new solve (e.g. a time step at *t*), warm-starting phis from the last converged value."""
+        if self.node is None:
+            return
+        key = "iavg" if self.control == "avg_current" else "Iset"
+        default = "100[A/m^2]" if self.control == "avg_current" else "0[A]"
+        self.target = self._eval_expr(self.node.get(key, default), t)
+        self.tried = []
+
+    @property
+    def unit_label(self) -> str:
+        return "A/m^2" if self.control == "avg_current" else "A"
 
     def overrides(self, base):
         return {**(base or {}), self.param: self.phi}
@@ -344,7 +370,16 @@ class CurrentControl:
         from .nodes import bind_results
         from .results import Solution
         sol = bind_results(self.model, Solution(folder), mesh.geometry)
-        return float(np.nanmean(sol.evaluate(f"cd.{self.node.tag}.Itot", sol.frame_index("last"))))
+        fi = sol.frame_index("last")
+        itot = float(np.nanmean(sol.evaluate(f"cd.{self.node.tag}.Itot", fi)))
+        if self.control == "avg_current":
+            from .model import selection_entities
+            bnds = sorted(selection_entities(self.node, sol.meta))
+            area = sol.integrate("1", fi, "boundary", bnds, revolved=bool(sol.meta.get("axi")))
+            if not np.isfinite(area) or area <= 0:
+                raise RuntimeError(f"{self.node.label}: zero electrode area for average current density control")
+            return itot / area
+        return itot
 
     def update(self, current: float) -> bool:
         """Record the current at the present potential; True when it is the set one, else take the next step."""
@@ -353,14 +388,18 @@ class CurrentControl:
         if abs(f) <= max(1e-6 * abs(self.target), 1e-12 * max(abs(current), 1.0)):
             return True
         if len(self.tried) >= self.MAXIT:
-            raise RuntimeError(f"{self.node.label}: the total current {self.target:.6g} A was not reached in "
-                               f"{self.MAXIT} solves (last {current:.6g} A at {self.phi:.6g} V)")
+            raise RuntimeError(f"{self.node.label}: the set {self.unit_label} value {self.target:.6g} was not "
+                               f"reached in {self.MAXIT} solves (last {current:.6g} {self.unit_label} at "
+                               f"{self.phi:.6g} V)")
         step = -self.STEP if f > 0 else self.STEP
         if len(self.tried) > 1:
             (p0, i0), (p1, i1) = self.tried[-2], self.tried[-1]
             slope = (i1 - i0) / (p1 - p0) if p1 != p0 else 0.0
             if slope > 0 and np.isfinite(slope):
+                self._last_slope = slope
                 step = -f / slope
+        elif self._last_slope is not None and self._last_slope > 0:
+            step = -f / self._last_slope
         self.phi += float(np.clip(step, -self.MAXSTEP, self.MAXSTEP))
         return False
 
@@ -621,8 +660,9 @@ class StudyRunner:
                             if ctrl.node is None:
                                 break
                             current = ctrl.measure(folder, mesh)
-                            self.emit("message", f"{ctrl.node.label}: phis = {ctrl.phi:.6g} V gives I = {current:.6g} A "
-                                                  f"(set: {ctrl.target:.6g} A)")
+                            sym = "i_avg" if ctrl.control == "avg_current" else "I"
+                            self.emit("message", f"{ctrl.node.label}: phis = {ctrl.phi:.6g} V gives {sym} = "
+                                                  f"{current:.6g} {ctrl.unit_label} (set: {ctrl.target:.6g} {ctrl.unit_label})")
                             if ctrl.update(current):
                                 break
                         self.folders.append(folder)
