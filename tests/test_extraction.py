@@ -1,6 +1,7 @@
 """Leftover unpacked one-file copies: a start deletes those of ended Elmer Studio runs and nothing else."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -74,7 +75,7 @@ def test_a_folder_a_running_program_loaded_code_from_is_never_deleted(tmp_path):
     src = (glob.glob(os.path.join(os.path.dirname(sys.executable), "python3.dll"))
            + glob.glob(os.path.join(sys.base_prefix, "python3.dll")))[0]
     dll = busy / "python3.dll"
-    dll.write_bytes(open(src, "rb").read())
+    shutil.copyfile(src, dll)
     h = ctypes.WinDLL(str(dll))
     try:
         assert X.in_use(str(busy))
