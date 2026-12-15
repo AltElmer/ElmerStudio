@@ -25,8 +25,8 @@ class RayOpticsResults:
 
     def result(self, node):
         ds = self.w.model.by_tag(node.get("data")) if node.kind.startswith("raytrace.") else node
-        case = int(ds.get("sweep_case") or 0) if ds is not None and ds.kind == "dset.optical" else 0
-        return RO.load_result(self.w.model, self.w.workdir, self.study_of(node), case=case)
+        self.study_of(node)
+        return RO.resolve_dataset(self.w.model, self.w.workdir, ds)[0]
 
     @staticmethod
     def _band(node, result):
@@ -95,7 +95,8 @@ class RayOpticsResults:
     def study_actions(self):
         return [("Compute", "compute", "Trace the rays of this study"),
                 ("Preview", "streamline", "Quick low-ray-count trace (not converged)"),
-                ("Estimate Resources", "mesh_stats", "Rays, memory and optical mesh size without tracing")]
+                ("Estimate Resources", "mesh_stats", "Rays, memory and optical mesh size without tracing"),
+                ("Inspect Setup", "geometry", "Draw source directions and the independent measurement box")]
 
     def action(self, name, node):
         try:
@@ -107,6 +108,8 @@ class RayOpticsResults:
                 self.export(node)
             elif name == "Preview":
                 self.w.compute(node if node.kind == "study" else node.ancestor("study"), preview=True)
+            elif name == "Inspect Setup":
+                self.inspect_setup(node if node.kind == "study" else node.ancestor("study"))
             elif name == "Estimate Resources":
                 self.estimate(node if node.kind == "study" else node.ancestor("study"))
         except Exception as exc:
@@ -138,24 +141,22 @@ class RayOpticsResults:
             q = node.get("quantity")
             if q not in ("fluence_rate", "absorbed_power_density", "standard_error"):
                 raise ValueError("Voxel grids store fluence rate, absorbed power density and its standard error.")
-            image = self.grid_image(result)
+            image = self.grid_image(result, band)
             name = "fluence_rate_se" if q == "standard_error" else q
-            if band is not None:
-                raise ValueError("Voxel grids are summed over all bands; set Wavelength band to 'all'.")
             lo, hi = np.array(image.bounds[0::2]), np.array(image.bounds[1::2])
             cut = image.slice(normal=node.get("slice_axis"), origin=self._slice_origin(node, lo, hi))
             self._colour(scene, node, cut, name, cut.cell_data[name])
-            what = f"{name} (independent voxel averages)"
+            what = f"{name} (independent voxel averages, {bandtxt})"
         elif view == "surface":
-            if band is not None:
-                raise ValueError("Surface tallies are summed over all bands; set Wavelength band to 'all'.")
-            surface = result.surface_mesh()
+            surface = result.surface_mesh(band)
             name = node.get("surface_quantity") + "_W_m2"
             if name not in surface.cell_data:
                 raise ValueError("This result has no directional surface tallies; compute it again.")
             self._colour(scene, node, surface, name, surface.cell_data[name])
-            what = f"{name} (face averages)"
+            what = f"{name} (face averages, {bandtxt})"
         elif view == "rays":
+            if band not in (None, 0):
+                raise ValueError("Saved display rays are available only for the first wavelength.")
             rays = result.ray_polydata()
             self._colour(scene, node, rays, "batch_packet_power_W", rays.point_data["batch_packet_power_W"])
             what = f"stored ray histories at {result.wavelengths_nm[0]:g} nm (display only)"
@@ -166,7 +167,7 @@ class RayOpticsResults:
         return scene
 
     @staticmethod
-    def grid_image(result):
+    def grid_image(result, band=None):
         import pyvista as pv
         from ..core.optics import EvaluationGrid
         description = result.metadata["case"].get("evaluation_grid")
@@ -175,7 +176,7 @@ class RayOpticsResults:
         grid = EvaluationGrid(**description)
         image = pv.ImageData(dimensions=np.array(grid.shape) + 1, origin=grid.origin, spacing=grid.spacing)
         for name in ("fluence_rate", "absorbed_power_density"):
-            mean, se = result.grid_values(name)
+            mean, se = result.grid_values(name, band)
             image.cell_data[name] = mean.reshape(grid.shape).ravel(order="F")
             image.cell_data[name + "_se"] = se.reshape(grid.shape).ravel(order="F")
         return image
@@ -186,7 +187,8 @@ class RayOpticsResults:
         study = self.study_of(node)
         content = node.get("content", "summary") if node.kind == "raytrace.report" else "summary"
         if content == "sweep":
-            table = RO.sweep_table(self.w.workdir, study)
+            selected = result if result is not None else self.result(node)
+            table = RO.sweep_table(self.w.workdir, study, selected.metadata.get("run_id", ""))
             if table is None:
                 raise ValueError(f"{study.label} has no parametric sweep or optimization results.")
             title, headers, rows = table
@@ -222,42 +224,105 @@ class RayOpticsResults:
             "Volume mesh cell averages (*.vtu);;Cell averages (*.csv);;Voxel grid (*.vti);;Surface tallies or rays (*.vtp)")
         if not path:
             return
-        self.export_to(result, view, path)
+        self.export_to(result, view, path, self._band(node, result))
         self.w.messages.add(f"Exported optical data: {path}")
 
     @staticmethod
-    def export_to(result, view, path):
+    def export_to(result, view, path, band=None):
         if path.endswith(".vti"):
-            result.export_grid(path)
+            result.export_grid(path, band)
         elif path.endswith(".vtp"):
-            data = result.ray_polydata() if view == "rays" else result.surface_mesh()
-            data.field_data["metadata_json"] = [json.dumps(result.metadata, default=str)]
+            data = result.ray_polydata() if view == "rays" else result.surface_mesh(band)
+            exported_band = 0 if view == "rays" else band
+            metadata = {**result.metadata, "export_band_index": exported_band,
+                        "export_wavelength_nm": float(result.wavelengths_nm[exported_band])
+                        if exported_band is not None else None}
+            data.field_data["metadata_json"] = [json.dumps(metadata, default=str)]
             data.save(path)
         else:
             result.export(path)
 
-    def estimate(self, study):
+    def estimate(self, study, case=None):
         if study is None:
             raise ValueError("Select a study.")
-        case = RO.configuration(self.w.model, study)
+        case = case or RO.configuration(self.w.model, study)
         est = case.estimate_resources()
         rows = [["Optical mesh tetrahedra", case.mesh.n_cells], ["Optical mesh faces", len(case.mesh.faces)],
                 ["Wavelength bands", len(case.wavelengths_nm)], *[[k, v] for k, v in est.items()],
                 ["Sources", ", ".join(s["label"] for s in case.metadata.get("sources", []))],
                 ["Detectors", ", ".join(d["label"] for d in case.metadata.get("detectors", []))]]
+        grid = case.evaluation_grid
+        if grid is not None:
+            rows.extend([["Measurement voxels", " × ".join(map(str, grid.shape))],
+                         ["Actual pitch (m)", " × ".join(f"{x:g}" for x in grid.spacing)]])
+        for i, (source, powers) in enumerate(zip(case.sources, case.band_powers())):
+            rows.append([f"{source.name} · power per band (W)",
+                         ", ".join(f"{wl:g} nm: {p:.6g}" for wl, p in zip(case.wavelengths_nm, powers))])
+            if source.kind == "surface":
+                _faces, owner, _normal, areas = case.emitters(i)
+                area = areas.sum()
+                domains = sorted({int(case.mesh.domains[c]) if c >= 0 else 0 for c in owner})
+                rows.extend([[f"{source.name} · emitting area (m²)", area],
+                             [f"{source.name} · exitance (W/m²)", powers.sum() / area],
+                             [f"{source.name} · receiving domains", ", ".join(map(str, domains))]])
         self.w.table.show_table(f"{study.label}: Ray Tracing resources", ["Quantity", "Value"], rows)
         self.w.dock_table.show()
         self.w.dock_table.raise_()
         return rows
 
+    def inspect_setup(self, study):
+        import pyvista as pv
+
+        case = RO.configuration(self.w.model, study)
+        mesh = case.mesh
+        scene = Scene()
+        scene.items.append((mesh.grid.extract_surface(algorithm="dataset_surface"),
+                            dict(color="#c0cbd3", opacity=0.2)))
+        if case.evaluation_grid is not None:
+            grid = case.evaluation_grid
+            lo = np.asarray(grid.origin)
+            hi = lo + np.asarray(grid.spacing) * grid.shape
+            scene.items.append((pv.Box(bounds=np.column_stack((lo, hi)).ravel()),
+                                dict(color="#497ad0", style="wireframe", line_width=2)))
+        for index, source in enumerate(case.sources):
+            if source.kind != "surface":
+                continue
+            faces, _owner, normals, _areas = case.emitters(index)
+            sample = np.linspace(0, len(faces) - 1, min(24, len(faces)), dtype=int)
+            triangles = mesh.faces[faces]
+            selected = pv.PolyData(mesh.points, np.column_stack((np.full(len(triangles), 3), triangles)).ravel())
+            scene.items.append((selected, dict(color="#179988", opacity=0.65)))
+            points = mesh.points[triangles[sample]].mean(axis=1)
+            directions = normals[sample]
+            if source.angular == "collimated":
+                axis = np.asarray(source.direction, float)
+                directions = np.broadcast_to(axis / np.linalg.norm(axis), directions.shape)
+            arrows = pv.PolyData(points)
+            arrows["emission_direction"] = directions.copy()
+            scene.items.append((arrows.glyph(orient="emission_direction", scale=False, factor=mesh.length * 0.08),
+                                dict(color="#075d54")))
+        scene.title = "Ray Tracing setup · Emission directions and measurement bounds"
+        self._show(scene)
+        self.estimate(study, case)
+
     # ------------------------------------------------------------------ after Compute
+    def show_transient_result(self, study, path):
+        from ..core.optics import OpticalResult
+        from types import SimpleNamespace
+
+        result = OpticalResult.load(path)
+        props = dict(view="slice", band="all", quantity="fluence_rate", slice_axis="z",
+                     slice_fraction=0.5, cmap="viridis")
+        self.plot(SimpleNamespace(get=props.get, label=study.label), result)
+        self.w.messages.add(f"{study.label}: {self._status(result)}")
+
     def finished(self, study):
         """Create (once) the study's dataset, plots and report; plot the first and show the report."""
         ds, made = RO.ensure_results(self.w.model, study)
         plots = [n for n in self.w.model.results.children if n.kind == "raytrace.plot" and n.get("data") == ds.tag]
         target = plots[0] if plots else ds
         self.w.tree.refresh(select=target)
-        result = RO.load_result(self.w.model, self.w.workdir, study)
+        result = self.result(ds)
         if target.kind == "raytrace.plot":
             self.plot(target, result)
         report = next((n for n in self.w.model.results.children

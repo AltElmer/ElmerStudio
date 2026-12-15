@@ -463,3 +463,57 @@ No candidate solver source is copied, linked or redistributed. New code uses Stu
 GPL-2.0-or-later license. Existing NumPy (BSD-3-Clause) and VTK (BSD-3-Clause) are reused.
 The GCC OpenMP runtime has its own GPL/runtime-exception licensing; distributors must retain
 the relevant runtime notices. Process separation is not treated as a license exemption.
+
+== Optical property libraries
+
+Open *Add Material* to browse bulk optical properties. *Manage* creates, edits, duplicates,
+renames and deletes user properties, and imports or exports native bulk JSON catalogs.
+Duplicate a built-in to edit its copy. *Compare* shows refractive index, absorption or
+calculated internal transmittance at a selected optical path. *Apply Optical Data* copies
+spectra and provenance to the existing material selected in the model tree while preserving
+its engineering fields.
+
+*Water UVT presets* describe internal transmittance at 254 nm through 10 mm.
+*Water UVT…* generates a user material at the specified wavelength and path.
+These spectra are restricted to their reference wavelength and assume zero scattering.
+Use supplied spectral data for broadband sources.
+
+On an absorption coefficient, open *Table…* and choose *Import internal transmittance…*.
+Supply fractions, percentages or decadic absorbance and enter the optical path in mm.
+Use data corrected for interface loss with negligible scattering. Treat zero or saturated
+transmission as a measurement bound. The editor rejects conversion of zero transmission
+to an infinite coefficient. Use *Export…* to save the active table.
+
+Right-click a *Surface Finish* or *Surface Source* to apply or save an optical library
+profile. The finish picker includes ideal laws and a mixed opaque reflector generator.
+The source picker includes illustrative monochromatic Lambertian emitters. Add the
+selected line to the study wavelengths. Geometry, power, exitance and receiving media
+remain settings of the assigned feature.
+
+=== TracePro catalogs
+
+Choose *Import TracePro…* from *Add Material* and open a closed, checkpointed SQLite
+database. Browse catalogs, select properties and review their spectra. Supported
+material inputs are isotropic tables and a qualified Sellmeier 1 index with separate
+tabulated absorption. Confirm the selected reference temperature and zero bulk
+scattering assumption. A multi-selection uses that temperature for each record.
+Incompatible records are reported in the import summary.
+
+The adapter converts wavelength in µm to nm and bulk absorption in inverse
+millimetres to inverse metres. It preserves original data and provenance, bounds
+the compiled model to its supported spectral coverage and assigns distinct names
+to duplicates. Applied properties can be reused after the original database is
+unavailable. Surfaces, sources and other unqualified models are available for
+reference inspection and local reference export.
+
+=== Setup and optical runs
+
+*Inspect Setup* draws emission axes and the independent measurement box and reports
+source areas, receiving media, band powers and voxel pitch. Tetrahedral, voxel and
+surface plots support wavelength selection where the corresponding tally is available.
+
+A dataset follows the latest successful production run by default. Use *Optical run*
+to pin a stored run and *Parameter case* for a sweep case. Preview, partial and
+failed executions preserve the previous production result. Particle Tracing selects
+an optical dataset by name and uses its exact run and sweep case. Quantitative
+exposure rejects preview and unresolved results.

@@ -71,7 +71,7 @@ def test_physics_study_and_elmer_separation():
 def test_two_line_acceptance_end_to_end(optical_backend, tmp_path):
     m, ph, st, faces = slab()
     folders = StudyRunner(m, st, str(tmp_path), None).run()
-    assert folders == [str(tmp_path / st.tag / "optical")]
+    assert folders == [str(RO.result_folder(tmp_path, st.tag))]
     result = RO.load_result(m, str(tmp_path), st)
     rows = dict((k, v) for k, v in RO.report_rows(m, result))
     expected = 0.6 * np.exp(-10 * L) + 0.4

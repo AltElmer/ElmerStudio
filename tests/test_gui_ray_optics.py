@@ -27,7 +27,7 @@ def test_ray_tracing_study_in_gui(win, optical_backend, tmp_path):  # noqa: F811
     # study header: Compute, Preview, Estimate Resources
     w.on_node_selected(st)
     QApplication.processEvents()
-    assert [a[0] for a in w.header_actions(st)] == ["Compute", "Preview", "Estimate Resources"]
+    assert [a[0] for a in w.header_actions(st)] == ["Compute", "Preview", "Estimate Resources", "Inspect Setup"]
     rows = dict((k, v) for k, v in w.rayoptics.estimate(st))
     assert rows["launched_packets"] == 16000
     # Compute through the normal study path
@@ -61,7 +61,8 @@ def test_ray_tracing_study_in_gui(win, optical_backend, tmp_path):  # noqa: F811
     w.compute(st, preview=True)
     settle(w, limit=120)
     assert len([n for n in m.results.children if n.kind == "raytrace.plot"]) == 3
-    assert ("Status", "PREVIEW — not converged") in [tuple(r) for r in w.rayoptics.report(report)]
+    assert "PREVIEW" in w.graphics._scene.title
+    assert w.rayoptics.result(ds).identity() == result.identity()
     assert RO.raytrace_step(st).get("mode") == "production"
 
 

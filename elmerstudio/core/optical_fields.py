@@ -32,7 +32,9 @@ class OpticalExposure:
             self.batches = result._samples("fluence_rate", band)
         self.mean = self.batches.mean(axis=0)
         self.metadata = {"unit": self.unit, "integrated_unit": "J/m^2", "stationary": True,
-                         "case_sha256": result.metadata["case_sha256"], "band": band,
+                         "case_sha256": result.metadata["case_sha256"],
+                         "run_id": result.metadata.get("run_id"), "case_index": result.metadata.get("case_index"),
+                         "kernel_sha256": result.metadata["kernel_sha256"], "band": band,
                          "action_weights": None if action_weights is None else list(action_weights),
                          "representation": "optical cell averages, exact chord/face splitting",
                          "uncertainty": "optical batch standard error; excludes trajectory/discretization error"}

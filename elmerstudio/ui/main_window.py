@@ -90,12 +90,30 @@ def _inputs(model: Model, solvers=True) -> str:
     """What a solution depends on: the model without Results, labels and bookkeeping (to tell an out-of-date
     solution from a current one). *solvers* False leaves out Solver Configurations: the run adds the default ones to
     its copy when the study has none, which is not an edit."""
+    optical_tags = {node.tag for node in model.root.walk() if node.kind == "physics.optics"}
+
+    def is_fem_input(child):
+        kind = child.get("kind")
+        if kind in ("results", "physics.optics"):
+            return False
+        if kind == "study":
+            return child.get("props", {}).get("backend") != "optical" and not any(
+                n.get("kind") == "study.raytrace" and n.get("enabled", True)
+                for n in child.get("children", []))
+        return solvers or kind != "study.solvers"
+
     def strip(d):
         out = {k: v for k, v in d.items() if k not in ("label", "meta", "children")}
-        if isinstance(out.get("selection"), dict):                # entity signatures are bookkeeping
+        if isinstance(out.get("selection"), dict):
             out["selection"] = {k: v for k, v in out["selection"].items() if k != "sig"}
-        kids = [strip(c) for c in d.get("children", []) if c.get("kind") != "results"
-                and (solvers or c.get("kind") != "study.solvers")]
+        props = out.get("props")
+        if isinstance(props, dict):
+            if d.get("kind") == "material":
+                out["props"] = {k: v for k, v in props.items() if not k.startswith("opt_")}
+            if isinstance(props.get("physics"), dict):
+                out["props"] = {**props, "physics": {k: v for k, v in props["physics"].items()
+                                                     if k not in optical_tags}}
+        kids = [strip(c) for c in d.get("children", []) if is_fem_input(c)]
         if kids:
             out["children"] = kids
         return out
@@ -625,6 +643,7 @@ class MainWindow(QMainWindow):
         self.dock_table = self._dock("Table", "table", self.table, Qt.BottomDockWidgetArea)
         self.matbrowser = MaterialBrowser(self)
         self.matbrowser.addRequested.connect(self.add_library_material)
+        self.matbrowser.applyOpticalRequested.connect(self.apply_library_optics)
         self.dock_mat = self._dock("Add Material", "materials", self.matbrowser, Qt.RightDockWidgetArea)
         self.dock_mat.hide()
 
@@ -1188,6 +1207,15 @@ class MainWindow(QMainWindow):
     def _solution_state(self, st: Node | None):
         if st is None:
             return ("Study: none", "", "Add a study: Home > Add Study")
+        if study_backend(st) == "optical":
+            from ..core.ray_optics import result_path
+            try:
+                stored = result_path(self.workdir, st).is_file()
+            except (OSError, ValueError, KeyError):
+                return (f"{st.label}: output unavailable", "error", "Review the optical result files.")
+            if stored:
+                return (f"{st.label}: optical result stored", "ok", "Open the optical dataset to inspect its validity.")
+            return (f"{st.label}: no production run", "", "Compute the Ray Tracing study.")
         folders = sorted(glob.glob(os.path.join(self.workdir, st.tag, "**", "sol_*_*", "meta.json"), recursive=True),
                          key=os.path.getmtime)
         if not folders:
@@ -2481,6 +2509,10 @@ class MainWindow(QMainWindow):
         if k.startswith("geom.") and k not in ("geom.workplane",):
             m.addAction(self.act["build_selected"])
             m.addAction(icons.icon("build_all"), "Build All Objects", self.build_geometry)
+        if k in ("optics.finish", "optics.surfsrc"):
+            m.addAction("Apply Optical Library Property…", lambda: self.choose_optical_profile(node))
+            m.addAction("Save Optical Library Property…", lambda: self.save_optical_profile(node))
+            m.addAction("Inspect Optical Property…", lambda: self.inspect_optical_profile(node))
         if k == "material":
             m.addSeparator()
             act = m.addAction(icons.icon("materials"), "Save Optical Properties to User Library",
@@ -2841,6 +2873,21 @@ class MainWindow(QMainWindow):
     def show_material_browser(self):
         self.dock_mat.show()
         self.dock_mat.raise_()
+
+    def apply_library_optics(self, name):
+        from ..core.materials import apply_optical_material
+        from ..core.optical_library import lookup
+
+        node = self.tree.current()
+        optical = lookup(name)
+        if node is None or node.kind != "material" or optical is None:
+            self.messages.add("Select a project material in the model tree and an optical library entry.", "warning")
+            return
+        self._push_undo()
+        apply_optical_material(node, optical)
+        self.tree.refresh(select=node)
+        self.on_node_selected(node)
+        self.messages.add(f"Applied optical properties from {name} to {node.label}.")
 
     def add_library_material(self, name):
         comp = self.model.component
@@ -3209,7 +3256,13 @@ class MainWindow(QMainWindow):
                 self.progress.set(f"{study.label}: Compute", 1.0, "Done")
                 self.progress.finish_all()
                 try:
-                    self.rayoptics.finished(study)
+                    from pathlib import Path
+                    folder = Path(folders[-1])
+                    state = json.loads((folder / "meta.json").read_text()).get("state")
+                    if state in ("preview", "partial"):
+                        self.rayoptics.show_transient_result(study, folder / "result.npz")
+                    else:
+                        self.rayoptics.finished(study)
                 except Exception as exc:
                     self.messages.add(f"{study.label}: {exc}", "error", node=study)
                 self.central.setCurrentIndex(0)
@@ -3244,15 +3297,80 @@ class MainWindow(QMainWindow):
         if optical and self.job is not None:
             self.job.keep_cancelled_result = True       # a stopped trace keeps its completed batches (marked PARTIAL)
 
+    def inspect_optical_profile(self, node):
+        from .optical_profile_preview import preview_profile
+
+        try:
+            preview_profile(self, node)
+        except (OSError, ValueError) as exc:
+            self.messages.add(str(exc), "error", node=node)
+
+    def choose_optical_profile(self, node):
+        from PySide6.QtWidgets import QInputDialog
+        from ..core.model import REGISTRY
+        from ..core.optical_profiles import PROFILE_KEYS, REFLECTANCES, builtin_profiles, opaque_reflector, user_profiles
+
+        kind = "surface" if node.kind == "optics.finish" else "source"
+        try:
+            choices = builtin_profiles(kind)
+            choices.update({f"User / {name}": item["properties"] for name, item in user_profiles()[kind].items()})
+            generator = "Generate opaque reflector…"
+            if kind == "surface":
+                choices[generator] = None
+            name, ok = QInputDialog.getItem(self, "Optical property library", "Property", list(choices), 0, False)
+            if not ok:
+                return
+            values = choices[name]
+            if values is None:
+                options = [str(r) for r in REFLECTANCES]
+                reflectance, ok = QInputDialog.getItem(self, "Opaque reflector", "Total reflectance (%)",
+                                                       options, options.index("95"), True)
+                if not ok:
+                    return
+                fraction, ok = QInputDialog.getDouble(self, "Opaque reflector", "Specular fraction of reflected power",
+                                                       0.5, 0.0, 1.0, 4)
+                if not ok:
+                    return
+                values = opaque_reflector(float(reflectance) / 100, fraction)
+            if kind == "source" and node.get("power_kind") == "bands":
+                raise ValueError("Use total power or radiant exitance before applying a reusable spectral profile.")
+            self._push_undo()
+            defaults = {prop.key: prop.default for prop in REGISTRY[node.kind].props if prop.key in PROFILE_KEYS[kind]}
+            node.props.update(defaults)
+            node.props.update(values)
+            node.meta["optical_profile"] = {"schema": 1, "name": name}
+            self.tree.refresh(select=node)
+            self.on_node_selected(node)
+        except (OSError, ValueError, KeyError) as exc:
+            self.messages.add(str(exc), "error", node=node)
+
+    def save_optical_profile(self, node):
+        from PySide6.QtWidgets import QInputDialog
+        from ..core.optical_profiles import PROFILE_KEYS, save_profile
+
+        kind = "surface" if node.kind == "optics.finish" else "source"
+        if kind == "source" and node.get("power_kind") == "bands":
+            self.messages.add("Set a relative spectrum before saving a reusable source profile.", "warning", node=node)
+            return
+        name, ok = QInputDialog.getText(self, "Save Optical Property", "Name", text=node.label)
+        if ok:
+            try:
+                save_profile(kind, name, {key: node.get(key) for key in PROFILE_KEYS[kind]})
+                self.messages.add(f"Saved optical library property {name}.")
+            except (OSError, ValueError, KeyError) as exc:
+                self.messages.add(str(exc), "error", node=node)
+
     def save_optical_material(self, node):
         from ..core.optical_library import save_user_material
         try:
             path = save_user_material(node.label, {"n": node.get("opt_n"), "absorption": node.get("opt_absorption"),
                                                    "scattering": node.get("opt_scattering"), "g": node.get("opt_g"),
-                                                   "provenance": node.get("opt_provenance")})
+                                                   "provenance": node.get("opt_provenance"),
+                                                   "optical_origin": node.meta.get("optical_origin", {})})
         except Exception as exc:
             self.messages.add(f"{node.label}: {exc}", "error", node=node)
             return
+        self.matbrowser.refresh()
         self.messages.add(f"Saved '{node.label}' to the user optical library ({path}).")
 
     def convert_optical_legacy(self, node):

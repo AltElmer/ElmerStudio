@@ -780,7 +780,8 @@ class SettingsWindow(QWidget):
             b.setToolTip("Edit as a constant, a wavelength table (paste from a spreadsheet, import CSV) or a formula")
 
             def edit_spectral(_=False, e=e, p=p, unit=unit):
-                dlg = SpectralEditor(p.label.rstrip(": "), e.text(), unit, self)
+                dlg = SpectralEditor(p.label.rstrip(": "), e.text(), unit, self,
+                                     allow_transmittance=p.key in ("opt_absorption", "absorption") and p.unit == "1/m")
                 if dlg.exec():
                     e.setText(dlg.value())
                     commit(dlg.value())
@@ -896,6 +897,39 @@ class SettingsWindow(QWidget):
                 if p.default == "" and st is own:
                     continue
                 cb.addItem(st.label, st.tag)
+            cb.setCurrentIndex(max(0, cb.findData(val)))
+            cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
+            sec.add_row(p.label, cb)
+        elif k == "optical_run":
+            from datetime import datetime
+            from ..core.ray_optics import dataset_study, production_runs
+
+            cb = QComboBox()
+            cb.setProperty("prop_key", p.key)
+            cb.addItem("Latest production run", "")
+            study = dataset_study(self.ctx.model, node)
+            if study is not None:
+                for run_id, timestamp in production_runs(self.ctx.workdir, study):
+                    label = datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+                    cb.addItem(f"{label} · {run_id[:8]}", run_id)
+            if val and cb.findData(val) < 0:
+                cb.addItem(f"Unavailable ({val[:8]})", val)
+            cb.setCurrentIndex(max(0, cb.findData(val)))
+            cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
+            sec.add_row(p.label, cb)
+        elif k == "optical_dataset":
+            cb = QComboBox()
+            cb.setProperty("prop_key", p.key)
+            cb.addItem("None", "")
+            for optical in self.ctx.model.results.walk():
+                if optical.kind in ("dset.optical", "results.optical"):
+                    case = int(optical.get("sweep_case") or 0)
+                    suffix = f" · case {case}" if case else ""
+                    if optical.get("run_id"):
+                        suffix += f" · {optical.get('run_id')[:8]}"
+                    cb.addItem(optical.label + suffix, optical.tag)
+            if val and cb.findData(val) < 0:
+                cb.addItem(f"Unavailable ({val})", val)
             cb.setCurrentIndex(max(0, cb.findData(val)))
             cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
             sec.add_row(p.label, cb)

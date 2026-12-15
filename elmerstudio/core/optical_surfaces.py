@@ -70,6 +70,8 @@ def coating_table(n_front, layers, n_back, wavelength_nm):
     cos = np.linspace(0, 1, COATING_SAMPLES)
     r, t, a = stack_response(n_front, layers, n_back, wavelength_nm, cos)
     r[0], a[0] = 1.0, 0.0                       # grazing incidence: total reflection
+    if not np.isfinite([r, t, a]).all():
+        raise ValueError("Nonfinite thin-film response. Check the layer optical thickness.")
     if np.any(r < -1e-9) or np.any(np.abs(r + t + a - 1) > 1e-6):
         raise ValueError("Thin-film stack does not conserve energy; check the layer indices.")
     return np.r_[COATING_SAMPLES, np.clip(r, 0, 1), a]

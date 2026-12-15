@@ -48,7 +48,7 @@ register(NodeType(
         Prop("scalars", "Integrated scalar expressions:", "table", [], section="Exposure",
              columns=[("name", "Export name"), ("expr", "Scalar expression"),
                       ("unit", "SI field unit (optional)")]),
-        Prop("optical_result", "Optical result tag (optional):", "string", "", section="Exposure",
+        Prop("optical_result", "Optical dataset:", "optical_dataset", "", section="Exposure",
              tip="Tag of a Ray Tracing dataset (dset...) or a legacy Optical Transport node. Integrates its "
                  "independent cell-average fluence field along every trajectory segment; J/m^2."),
         Prop("color", "Colour by:", "string", "speed", section="Trajectories",
@@ -129,7 +129,11 @@ def input_signature(model, node, dataset):
             study = dataset_study(model, optical)
             if study is None:
                 raise ValueError("The Ray Tracing dataset names no study.")
-            props["optical_result"] = (optical_tag, raytrace_signature(model, study))
+            case = int(optical.get("sweep_case") or 0)
+            signature = (optical_tag, raytrace_signature(model, study))
+            run_id = optical.get("run_id") or ""
+            props["optical_result"] = (*signature, case, run_id) if run_id else (
+                (*signature, case) if case else signature)
         elif optical is None or optical.kind != "results.optical":
             raise ValueError("Optical exposure needs a Ray Tracing dataset or Optical Transport node tag.")
         else:

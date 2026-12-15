@@ -131,22 +131,35 @@ def library_categories():
     cats: dict[str, list[str]] = {}
     for name, (cat, *_rest) in LIBRARY.items():
         cats.setdefault(cat, []).append(name)
-    from .optical_library import user_library
-    user = [n for n in user_library() if n not in LIBRARY]
-    if user:
-        cats["User Optical Library"] = user
+    from .optical_library import builtin_names, user_library
+    builtins = set(builtin_names())
+    cats["Water UVT presets"] = [n for n in builtin_names() if n not in LIBRARY and n.startswith("Water UVT")]
+    for name, values in user_library().items():
+        if name not in LIBRARY and name not in builtins:
+            cats.setdefault(values.get("catalog") or "User Optical Library", []).append(name)
     return cats
 
 
 def library_entry(name: str):
-    """(category, values, colour, note) of a built-in material or a user optical library entry."""
+    """(category, values, colour, note) of a built-in or user material."""
     if name in LIBRARY:
         return LIBRARY[name]
-    from .optical_library import user_library
-    entry = user_library().get(name)
+    from .optical_library import lookup
+    entry = lookup(name)
     if entry is None:
         raise KeyError(name)
-    return ("User Optical Library", {}, (220, 230, 240), entry.get("provenance", "") or "User optical material.")
+    return (entry.get("catalog", "User Optical Library"), {}, (220, 230, 240), entry.get("provenance", ""))
+
+
+def apply_optical_material(node, optical):
+    """Copy optical properties into an existing material while preserving engineering properties."""
+    from copy import deepcopy
+
+    for key in ("n", "absorption", "scattering", "g", "provenance"):
+        node.props[f"opt_{key}"] = str(optical.get(key, ""))
+    node.meta["optical_origin"] = deepcopy(optical.get("optical_origin", {}))
+    if "property_id" in optical:
+        node.meta["optical_origin"]["property_id"] = optical["property_id"]
 
 
 def make_material(model, parent, name: str, domains=None, all_domains=False):
@@ -159,8 +172,7 @@ def make_material(model, parent, name: str, domains=None, all_domains=False):
     from .optical_library import lookup
     optical = lookup(name)
     if optical is not None:
-        for k in ("n", "absorption", "scattering", "g", "provenance"):
-            n.props[f"opt_{k}"] = str(optical.get(k, ""))
+        apply_optical_material(n, optical)
     if domains is not None:
         n.selection.entities = list(domains)
     n.selection.all = all_domains

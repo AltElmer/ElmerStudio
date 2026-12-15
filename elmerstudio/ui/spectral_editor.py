@@ -6,7 +6,7 @@ import json
 
 import numpy as np
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QPushButton, QSplitter, QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.optical_library import parse_spectral
 
@@ -38,13 +38,26 @@ def read_table_file(path):
     with open(path, newline="", encoding="utf-8-sig") as f:
         text = f.read()
     dialect = "excel-tab" if "\t" in text else "excel"
-    for cells in csv.reader(text.splitlines(), dialect):
+    header_skipped = False
+    for line, cells in enumerate(csv.reader(text.splitlines(), dialect), 1):
+        if not cells or not any(cell.strip() for cell in cells) or cells[0].lstrip().startswith("#"):
+            continue
         if len(cells) == 1:
             cells = cells[0].replace(";", " ").split()
         try:
-            rows.append([float(cells[0]), float(cells[1])])
+            wavelength = float(cells[0])
+        except ValueError:
+            if not rows and not header_skipped:
+                header_skipped = True
+                continue
+            raise ValueError(f"Row {line}: invalid wavelength.") from None
+        try:
+            value = float(cells[1])
         except (ValueError, IndexError):
-            continue
+            raise ValueError(f"Row {line}: invalid or missing spectral value.") from None
+        if not np.isfinite([wavelength, value]).all() or wavelength <= 0:
+            raise ValueError(f"Row {line}: use finite values and a positive wavelength.")
+        rows.append([wavelength, value])
     if len(rows) < 2:
         raise ValueError("The file needs at least two numeric rows: wavelength (nm), value.")
     return rows
@@ -53,12 +66,13 @@ def read_table_file(path):
 class SpectralEditor(QDialog):
     """Edit one spectral property. ``value()`` is the stored text: a number/expression, JSON table or JSON formula."""
 
-    def __init__(self, title, text, unit="", parent=None):
+    def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False):
         super().__init__(parent)
         from .settings import PasteTable
         self.setWindowTitle(f"Spectral Data — {title}")
         self.unit = unit
-        self.resize(720, 520)
+        self.log_scale = False
+        self.resize(1000, 540)
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(QLabel("Definition:"))
@@ -66,11 +80,15 @@ class SpectralEditor(QDialog):
         self.mode.addItems(MODES)
         top.addWidget(self.mode)
         top.addStretch(1)
+        log_button = QPushButton("Log scale")
+        log_button.setCheckable(True)
+        log_button.toggled.connect(self._set_log_scale)
+        top.addWidget(log_button)
         lay.addLayout(top)
-        body = QHBoxLayout()
-        lay.addLayout(body, 1)
+        body = QSplitter()
+        lay.addWidget(body, 1)
         self.stack = QStackedWidget()
-        body.addWidget(self.stack, 1)
+        body.addWidget(self.stack)
         # constant
         w = QWidget()
         f = QFormLayout(w)
@@ -88,13 +106,18 @@ class SpectralEditor(QDialog):
         v.addWidget(self.table, 1)
         row = QHBoxLayout()
         for label, slot in (("Add Row", self._add_row), ("Delete Rows", self._delete_rows),
-                            ("Import…", self._import), ("Sort", self._sort)):
+                            ("Import…", self._import), ("Export…", self._export), ("Sort", self._sort)):
             b = QPushButton(label)
             b.clicked.connect(slot)
             row.addWidget(b)
         v.addLayout(row)
-        v.addWidget(QLabel("Paste two columns from a spreadsheet (Ctrl+V). Linear interpolation; "
-                           "wavelengths outside the table are refused, never extrapolated."))
+        if allow_transmittance:
+            button = QPushButton("Import internal transmittance…")
+            button.clicked.connect(self._import_transmittance)
+            v.addWidget(button)
+        instructions = QLabel("Paste two columns with Ctrl+V. The solver interpolates linearly within the table.")
+        instructions.setWordWrap(True)
+        v.addWidget(instructions)
         self.stack.addWidget(w)
         # formula
         w = QWidget()
@@ -116,7 +139,9 @@ class SpectralEditor(QDialog):
         self.fig = Figure(figsize=(3.4, 3.0), tight_layout=True)
         self.ax = self.fig.add_subplot(111)
         self.canvas = FigureCanvasQTAgg(self.fig)
-        body.addWidget(self.canvas, 1)
+        body.addWidget(self.canvas)
+        self.canvas.setMinimumWidth(280)
+        body.setSizes([520, 460])
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -191,9 +216,9 @@ class SpectralEditor(QDialog):
             a = np.array(raw)
             return a[:, 0], a[:, 1]
         lo, hi = raw["range_nm"]
-        if not hi > lo:
-            raise ValueError("The validity range must be increasing.")
-        wl = np.linspace(lo, hi, 200)
+        if not 0 < lo <= hi:
+            raise ValueError("Use positive, ordered wavelength bounds.")
+        wl = np.linspace(lo, hi, 1 if lo == hi else 200)
         return wl, spectral(raw, wl, "formula")
 
     def _changed(self):
@@ -208,7 +233,9 @@ class SpectralEditor(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(ok)
         self.ax.clear()
         if wl is not None:
-            self.ax.plot(wl, val, "-o" if self.mode.currentText() == "Table" else "-", ms=3)
+            self.ax.plot(wl, val, "-o" if len(wl) == 1 or self.mode.currentText() == "Table" else "-", ms=3)
+            if self.log_scale and np.any(val > 0):
+                self.ax.set_yscale("log", nonpositive="mask")
         self.ax.set_xlabel("Wavelength (nm)")
         self.ax.set_ylabel(self.unit or "value")
         self.ax.grid(True, alpha=0.3)
@@ -225,8 +252,8 @@ class SpectralEditor(QDialog):
         r = self.table.rowCount()
         self.table.insertRow(r)
         if values is not None:
-            self.table.setItem(r, 0, QTableWidgetItem(f"{values[0]:g}"))
-            self.table.setItem(r, 1, QTableWidgetItem(f"{values[1]:.10g}"))
+            self.table.setItem(r, 0, QTableWidgetItem(np.format_float_positional(float(values[0]), trim="-")))
+            self.table.setItem(r, 1, QTableWidgetItem(repr(float(values[1]))))
 
     def _delete_rows(self):
         for r in sorted({ix.row() for ix in self.table.selectedIndexes()}, reverse=True):
@@ -246,14 +273,75 @@ class SpectralEditor(QDialog):
         self.table.blockSignals(False)
         self._changed()
 
+    def _set_log_scale(self, enabled):
+        self.log_scale = enabled
+        self._changed()
+
+    def _export(self):
+        import csv
+        from PySide6.QtWidgets import QMessageBox
+
+        path, _ = QFileDialog.getSaveFileName(self, "Export spectral table", "", "CSV (*.csv);;TSV (*.tsv)")
+        if path:
+            try:
+                rows = self.rows()
+                with open(path, "w", newline="", encoding="utf-8") as file:
+                    writer = csv.writer(file, delimiter="\t" if path.lower().endswith(".tsv") else ",")
+                    writer.writerow(["wavelength_nm", self.unit or "value"])
+                    writer.writerows(rows)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Cannot export table", str(exc))
+
+    def _import_transmittance(self):
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        from ..core.optics import absorption_from_transmittance
+
+        if QMessageBox.question(self, "Internal transmittance",
+                                "Use internal transmittance with negligible scattering. "
+                                "Correct interface and collection losses separately. Continue?") != QMessageBox.Yes:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import internal transmittance", "", "Tables (*.csv *.tsv *.txt)")
+        if not path:
+            return
+        representation, ok = QInputDialog.getItem(self, "Transmission data", "Values",
+                                                   ["Fraction", "Percent", "Decadic absorbance"], 0, False)
+        if not ok:
+            return
+        length, ok = QInputDialog.getDouble(self, "Optical path", "Path length (mm)", 10, 0.000001, 1e8, 6)
+        if not ok:
+            return
+        try:
+            rows = []
+            for wavelength, value in read_table_file(path):
+                if representation == "Percent":
+                    value /= 100
+                elif representation == "Decadic absorbance":
+                    if not np.isfinite(value) or value < 0:
+                        raise ValueError("Decadic absorbance must be finite and nonnegative.")
+                    value = 10 ** (-value)
+                if value == 0:
+                    raise ValueError(f"{wavelength:g} nm: zero or below the detection limit. "
+                                     "Enter a measured value or handle this bound separately.")
+                rows.append((wavelength, absorption_from_transmittance(value, length / 1000, nonscattering=True)))
+            spectral(rows, [rows[0][0]], "converted absorption")
+            self._load_rows(rows)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Cannot convert transmission", str(exc))
+
     def _import(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import spectral table", "",
                                               "Tables (*.csv *.txt *.tsv *.dat);;All files (*)")
         if path:
-            self.load_file(path)
+            from PySide6.QtWidgets import QMessageBox
+            try:
+                self.load_file(path)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Cannot import table", str(exc))
 
     def load_file(self, path):
-        rows = read_table_file(path)
+        self._load_rows(read_table_file(path))
+
+    def _load_rows(self, rows):
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         for row in rows:

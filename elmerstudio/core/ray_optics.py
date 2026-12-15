@@ -14,6 +14,8 @@ import hashlib
 import json
 import os
 import re
+import tempfile
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -88,6 +90,8 @@ _feature("optics.surfsrc", "Surface Source", "ssrc", "feature_boundary", "bounda
          description="Emits from the selected CAD faces, area weighted, into the chosen domain. Lambertian: "
                      "cosine law about the inward normal; Normal: collimated along it.",
          props=[*POWER_PROPS,
+                Prop("line_nm", "Monochromatic line:", "string", "", unit="nm", section="Spectrum",
+                     tip="Optional. This line must appear exactly in the study wavelength list."),
                 Prop("medium", "Emits into domain:", "string", "", section="Emission",
                      tip="Domain number; may be blank on exterior faces (one adjacent domain); 0 emits outwards "
                          "into the ambient exterior (Ray Optics > Exterior: Ambient)"),
@@ -225,6 +229,7 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
 
 register(NodeType("dset.optical", "Ray Tracing", "dset", "dataset", props=[
     Prop("study", "Study:", "study_ref", "", section="Data"),
+    Prop("run_id", "Optical run:", "optical_run", "", section="Data"),
     Prop("sweep_case", "Parameter case:", "int", 0, section="Data",
          tip="Parametric sweep: case number 1, 2, ...; 0 = the last case (or the optimum of an optimization)"),
     Prop("info", "", "info", "Monte Carlo optical result of the study's Ray Tracing step.", section="Data")]))
@@ -393,10 +398,17 @@ def _band_powers(values, feature, wavelengths, bandwidths, area=None):
         if len(out) != len(wavelengths):
             raise ValueError(f"{feature.label}: give one band power per wavelength ({len(wavelengths)}).")
         return out
-    weights = spectral(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"), wavelengths,
-                       f"{feature.label}: spectrum")
-    if bandwidths is not None:
-        weights = weights * np.asarray(bandwidths, float)
+    line = str(feature.get("line_nm") or "").strip()
+    if line:
+        wavelength = values.number(line, f"{feature.label}: line wavelength")
+        weights = (np.asarray(wavelengths) == wavelength).astype(float)
+        if not weights.any():
+            raise ValueError(f"{feature.label}: add the {wavelength:g} nm line to the study wavelengths.")
+    else:
+        weights = spectral(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"), wavelengths,
+                           f"{feature.label}: spectrum")
+        if bandwidths is not None:
+            weights = weights * np.asarray(bandwidths, float)
     if np.any(weights < 0) or weights.sum() <= 0:
         raise ValueError(f"{feature.label}: the relative spectrum must be nonnegative and not all zero.")
     if kind == "exitance":
@@ -595,8 +607,15 @@ def _geometry_parameters(model, study):
 
 
 # =========================================================================== study runner and results
-def result_folder(workdir, study_tag) -> Path:
-    return Path(workdir) / study_tag / "optical"
+def result_folder(workdir, study_tag, run_id="") -> Path:
+    root = Path(workdir) / study_tag / "optical"
+    if not run_id and (root / "current.json").exists():
+        run_id = json.loads((root / "current.json").read_text())["run_id"]
+    if not run_id:
+        return root                       # pre-run-identity projects
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("Invalid optical run identifier.")
+    return root / "runs" / run_id
 
 
 class OpticalStudy:
@@ -616,23 +635,57 @@ class OpticalStudy:
         opt = next((c for c in study.children if c.kind == "study.opticopt" and c.enabled), None)
         if sweep is not None and opt is not None:
             raise RuntimeError(f"{study.label}: disable either the Parametric Sweep or the Optical Optimization.")
-        folder = result_folder(r.workdir, study.tag)
-        folder.mkdir(parents=True, exist_ok=True)
-        for old in [*folder.glob("sweep_*"), folder / "sweep.json", folder / "optimization.json"]:
-            if old.is_dir():
-                for f in old.iterdir():
-                    f.unlink()
-                old.rmdir()
-            elif old.exists():
-                old.unlink()
+        root = Path(r.workdir) / study.tag / "optical"
+        root.mkdir(parents=True, exist_ok=True)
+        preview = raytrace_step(study).get("mode") == "preview"
+        run_id = uuid.uuid4().hex
+        destination = root / "runs" / run_id
+        destination.parent.mkdir(exist_ok=True)
+        staging_root = Path(r.workdir) / "_optical_staging"
+        staging_root.mkdir(exist_ok=True)
+        # The root manifest lets project archives include the pointer and legacy result, if any.
+        if not (root / "meta.json").exists():
+            (root / "meta.json").write_text(json.dumps({"kind": "optical"}))
+        with tempfile.TemporaryDirectory(dir=staging_root) as staging:
+            folder = Path(staging) / "result"
+            folder.mkdir()
+            try:
+                self._run_into(folder, None if preview else sweep, None if preview else opt, run_id)
+                meta = json.loads((folder / "meta.json").read_text())
+                if meta["cancelled"]:
+                    state = "partial"
+                elif preview:
+                    state = "preview"
+                else:
+                    state = "production"
+                meta.update(run_id=run_id, state=state)
+                (folder / "meta.json").write_text(json.dumps(meta))
+                os.replace(folder, destination)
+            except Exception as exc:
+                # Failed or pre-batch cancelled runs have diagnostic metadata and no field.
+                if not destination.exists():
+                    destination.mkdir()
+                    (destination / "meta.json").write_text(json.dumps({
+                        "kind": "optical", "run_id": run_id, "study": study.tag,
+                        "state": "cancelled" if r._stop.is_set() else "failed", "error": str(exc),
+                    }))
+                raise
+            if state == "production":
+                pointer = Path(staging) / "current.json"
+                pointer.write_text(json.dumps({"run_id": run_id}))
+                os.replace(pointer, root / "current.json")
+        return [str(destination)]
+
+    def _run_into(self, folder, sweep, opt, run_id):
+        r, study = self.r, self.r.study
         if opt is not None:
-            return self._optimize(opt, folder)
-        combos = study_sweep_cases(r.model, study)
+            return self._optimize(opt, folder, run_id)
         if sweep is None or not sweep.get("pname", "").strip():
             r.emit("progress", (0.01, "Meshing optical geometry"))
-            result = self._trace(configuration(r.model, study), (0.05, 1.0))
+            result = self._trace(configuration(r.model, study), (0.05, 1.0), run_id)
             self._store(result, folder)
             return [str(folder)]
+        combos = study_sweep_cases(r.model, study)
         geometric = _geometry_parameters(r.model, study)
         mesh, cases = None, []
         for i, overrides in enumerate(combos):
@@ -643,7 +696,7 @@ class OpticalStudy:
                 mesh = optical_mesh(r.model, study, overrides=overrides)
             case = configuration(r.model, study, overrides=overrides, mesh=mesh)
             r.emit("message", f"{study.label}: sweep case {i+1}/{len(combos)} ({label})")
-            result = self._trace(case, span)
+            result = self._trace(case, span, run_id, case_index=i + 1)
             sub = folder / f"sweep_{i+1:03d}"
             sub.mkdir()
             result.save(sub / "result.npz")
@@ -654,7 +707,7 @@ class OpticalStudy:
         self._store(result, folder)
         return [str(folder)]
 
-    def _trace(self, case, span, quiet=False):
+    def _trace(self, case, span, run_id, quiet=False, case_index=0):
         r, study = self.r, self.r.study
         est = case.estimate_resources()
         if not quiet:
@@ -664,6 +717,10 @@ class OpticalStudy:
         a, b = span
         result = solve(case, cancel=r._stop.is_set, progress=lambda n, total: r.emit(
             "progress", (a + (b - a) * n / total, f"Ray tracing: {n}/{total} batches")))
+        if not case.metadata.get("preview") and not result.metadata.get("cancelled"):
+            if not result.diagnostics()["transport_resolved"]:
+                raise ValueError("Ray tracing left unresolved power. Increase the event limit or inspect the geometry.")
+        result.metadata.update(run_id=run_id, case_index=case_index)
         result.metadata["input_signature"] = case.metadata["input_signature"]
         if not quiet:
             energy = result.energy_balance()
@@ -683,7 +740,7 @@ class OpticalStudy:
         if result.metadata.get("cancelled"):
             r.emit("warning", f"{study.label}: stopped by the user; the stored result is PARTIAL.")
 
-    def _optimize(self, node, folder):
+    def _optimize(self, node, folder, run_id):
         from .bounded_search import Cancelled, minimise
         r, study, model = self.r, self.r.study, self.r.model
         problem = optimization_problem(model, study, node)
@@ -704,9 +761,10 @@ class OpticalStudy:
             st = case.settings
             st.packets, st.batches, st.histories, st.path_depth = max(4, problem["packets"] // 4 * 4), 4, 0, 0
             case.evaluation_grid = None
-            result = self._trace(case, (0.9 * len(history) / budget, 0.9 * (len(history) + 1) / budget), quiet=True)
+            result = self._trace(case, (0.9 * len(history) / budget, 0.9 * (len(history) + 1) / budget), run_id, quiet=True)
             if result.metadata.get("cancelled"):
                 raise Cancelled
+            result.require_resolved()
             power, error = _detector_power(result, _objective_detector(case, problem))
             value = problem["objective"](power)
             history.append({"parameters": ov, "power_W": power, "standard_error_W": error, "objective": value})
@@ -728,11 +786,11 @@ class OpticalStudy:
                           + f"; {problem['detector']['label']} {bestrow['power_W']:.6g} W")
         r.emit("progress", (0.9, "Tracing the optimum"))
         case = configuration(model, study, overrides=ov, mesh=mesh)
-        result = self._trace(case, (0.9, 1.0))
+        result = self._trace(case, (0.9, 1.0), run_id)
         power, error = _detector_power(result, _objective_detector(case, problem))
         report = json.loads((folder / "optimization.json").read_text())
         report.update(optimum={"parameters": ov, "power_W": power, "standard_error_W": error,
-                               "packets": case.settings.packets * case.settings.batches},
+                               "packets": case.settings.packets * len(case.wavelengths_nm)},
                       converged=bool(converged), evaluations=len(history))
         (folder / "optimization.json").write_text(json.dumps(report, indent=1))
         self._store(result, folder)
@@ -809,26 +867,33 @@ def optimization_problem(model, study, node):
             "detector": {"label": detector.label, "tag": detector.tag}}
 
 
-def load_result(model, workdir, study, check=True, case=0) -> OpticalResult:
+def result_path(workdir, study, case=0, run_id=""):
+    folder = result_folder(workdir, study.tag, run_id)
+    return (folder / f"sweep_{int(case):03d}" if case else folder) / "result.npz"
+
+
+def load_result(model, workdir, study, check=True, case=0, run_id="") -> OpticalResult:
     """The stored ray trace of *study*: the last sweep case (or the traced optimum) unless *case* >= 1 picks a
     sweep case."""
-    folder = result_folder(workdir, study.tag)
-    path = folder / "result.npz"
-    if case:
-        path = folder / f"sweep_{int(case):03d}" / "result.npz"
-        if not path.is_file():
-            raise ValueError(f"{study.label} has no parametric sweep case {case}.")
+    path = result_path(workdir, study, case, run_id)
+    if case and not path.is_file():
+        raise ValueError(f"{study.label} has no parametric sweep case {case}.")
     if not path.is_file():
         raise ValueError(f"{study.label} has no ray tracing result; compute it first.")
+    return _load_result_path(model, study, path, check)
+
+
+def _load_result_path(model, study, path, check=True):
     result = OpticalResult.load(path)
+    result.validate_physical()
     if check and result.metadata.get("input_signature") != input_signature(model, study):
         raise ValueError(f"The Ray Optics model of {study.label} changed after it was traced; compute it again.")
     return result
 
 
-def sweep_table(workdir, study):
+def sweep_table(workdir, study, run_id=""):
     """(headers, rows) of a parametric sweep or optimization of *study*; None when it has neither."""
-    folder = result_folder(workdir, study.tag)
+    folder = result_folder(workdir, study.tag, run_id)
     if (folder / "sweep.json").is_file():
         data = json.loads((folder / "sweep.json").read_text())
         names = data["parameters"]
@@ -885,6 +950,33 @@ def dataset_study(model, dset):
     return model.by_tag(dset.get("study")) if dset is not None else None
 
 
+def production_runs(workdir, study):
+    """Stored production run manifests in newest-first order."""
+    root = Path(workdir) / study.tag / "optical" / "runs"
+    runs = []
+    for path in sorted(root.glob("*/meta.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            meta = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if meta.get("state") == "production" and (path.parent / "result.npz").is_file():
+            runs.append((path.parent.name, path.stat().st_mtime))
+    return runs
+
+
+def resolve_dataset(model, workdir, dataset):
+    study = dataset_study(model, dataset)
+    if study is None:
+        raise ValueError("The Ray Tracing dataset names no study.")
+    case = int(dataset.get("sweep_case") or 0)
+    run_id = dataset.get("run_id") or ""
+    path = result_path(workdir, study, case, run_id)
+    if not path.is_file():
+        raise ValueError(f"{study.label}: the selected optical result or parameter case is unavailable.")
+    result = _load_result_path(model, study, path)
+    return result, path
+
+
 def ensure_results(model, study):
     """Dataset, default Optical Plot (fluence slice), surface map, rays and Optical Report of *study*."""
     dsets = model.results.child("results.datasets")
@@ -911,6 +1003,9 @@ def ensure_results(model, study):
 def report_rows(model, result):
     """Energy balance, diagnostics, sources and detectors of a ray tracing result as (quantity, value) rows."""
     rows = []
+    if result.metadata.get("run_id"):
+        rows.extend([["Optical run", result.metadata["run_id"]],
+                     ["Parameter case", result.metadata.get("case_index", 0)]])
     if result.metadata.get("case", {}).get("metadata", {}).get("preview"):
         rows.append(["Status", "PREVIEW — not converged"])
     if result.metadata.get("cancelled"):
@@ -933,7 +1028,9 @@ def convert_legacy(model, node, comp=None):
     if comp is None or comp.kind != "component":
         raise ValueError("The Optical Transport node does not name an existing component.")
     with model.scoped(comp):
-        ph = next((c for c in comp.children if c.kind == "physics.optics"), None) or add_physics(model, "optics", comp)
+        if any(c.kind == "physics.optics" for c in comp.children):
+            raise ValueError("This component already has Ray Optics. Convert on a copy without an existing interface.")
+        ph = add_physics(model, "optics", comp)
     ph.props["outside_index"] = node.get("outside_index")
     for child in node.children:
         if child.kind == "optical.material":
@@ -956,6 +1053,9 @@ def convert_legacy(model, node, comp=None):
             f.props.update(measurement="escaped" if child.get("escaped") else "incident",
                            response=child.get("response").strip() or "1")
             f.selection = Selection.from_dict(child.selection.to_dict())
+        else:
+            continue
+        f.enabled = child.enabled
     st = add_study(model, "raytrace", label=f"{node.label} (Ray Tracing)")
     step = raytrace_step(st)
     step.props.update(mesh_size=node.get("mesh_size"), wavelengths=node.get("wavelengths"),

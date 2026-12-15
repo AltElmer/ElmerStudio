@@ -106,7 +106,7 @@ def spectral(value, wavelengths, name):
     a = _finite(value, name)
     if a.ndim == 0:
         return np.full(len(wavelengths), float(a))
-    if a.ndim != 2 or a.shape[1] != 2 or len(a) < 2 or np.any(np.diff(a[:, 0]) <= 0):
+    if a.ndim != 2 or a.shape[1] != 2 or len(a) < 2 or np.any(a[:, 0] <= 0) or np.any(np.diff(a[:, 0]) <= 0):
         raise ValueError(f"{name}: use a constant or strictly increasing [wavelength_nm, value] pairs.")
     if min(wavelengths) < a[0, 0] or max(wavelengths) > a[-1, 0]:
         raise ValueError(f"{name}: wavelength outside tabulated range; extrapolation is not permitted.")
@@ -136,6 +136,8 @@ class Material:
             if np.any(mua != 0):
                 raise ValueError("Specify absorption OR kappa, not both.")
             mua = 4 * np.pi * spectral(self.kappa, wavelengths, "kappa") / (np.asarray(wavelengths) * 1e-9)
+        if not np.isfinite([n, mua, mus, g]).all():
+            raise ValueError("Optical material coefficients must be finite.")
         if np.any(n <= 0) or np.any(mua < 0) or np.any(mus < 0) or np.any(np.abs(g) >= 1):
             raise ValueError("Require n>0, absorption/scattering>=0 and -1<g<1.")
         if self.phase != "HG" and np.any(g != 0):
@@ -976,6 +978,7 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
                            np.array(event_records), metadata, np.array(histories), np.array(grid_records))
     if paths is not None:
         result.path_codes, result.path_power, result.path_rays = paths.arrays(complete)
+    result.validate_physical()
     return result
 
 
@@ -1091,17 +1094,18 @@ class OpticalResult:
             raise ValueError("Spectral density requires explicit finite band widths; lines have band-integrated power.")
         return np.array([self.values(quantity, i)/width for i, width in enumerate(widths)])
 
-    def grid_values(self, quantity="fluence_rate"):
+    def grid_values(self, quantity="fluence_rate", band=None):
         description = self.metadata["case"].get("evaluation_grid")
         if description is None or self.grid_scores is None:
             raise ValueError("No independent evaluation grid was requested.")
         column = {"fluence_rate": 0, "absorbed_power_density": 1}.get(quantity)
         if column is None:
             raise ValueError("Grid quantity must be fluence_rate or absorbed_power_density.")
-        a = self.grid_scores[:, :, :, column].sum(axis=1)/EvaluationGrid(**description).volume
+        raw = self.grid_scores[..., column]
+        a = (raw.sum(axis=1) if band is None else raw[:, band]) / EvaluationGrid(**description).volume
         return a.mean(axis=0), a.std(axis=0, ddof=1)/np.sqrt(len(a)) if len(a) > 1 else np.full(a.shape[1:], np.nan)
 
-    def export_grid(self, filename):
+    def export_grid(self, filename, band=None):
         import pyvista as pv
         description = self.metadata["case"].get("evaluation_grid")
         if description is None:
@@ -1109,13 +1113,16 @@ class OpticalResult:
         grid = EvaluationGrid(**description)
         image = pv.ImageData(dimensions=np.array(grid.shape)+1, origin=grid.origin, spacing=grid.spacing)
         for name in ("fluence_rate", "absorbed_power_density"):
-            mean, se = self.grid_values(name)
+            mean, se = self.grid_values(name, band)
             image.cell_data[name] = mean.reshape(grid.shape).ravel(order="F")
             image.cell_data[name+"_se"] = se.reshape(grid.shape).ravel(order="F")
         image.save(filename)
         Path(filename).with_suffix(".json").write_text(json.dumps({
-            **self.metadata, "representation": "full-voxel averages, zero contribution outside optical domain; "
-            "may span multiple materials; use tetrahedral result for discontinuity-preserving evaluation"}), encoding="utf-8")
+            **self.metadata, "export_band_index": band,
+            "export_wavelength_nm": float(self.wavelengths_nm[band]) if band is not None else None,
+            "representation": "full-voxel averages, including ambient segments when ambient is enabled. "
+            "May span multiple materials. Use tetrahedral results for discontinuity-preserving evaluation."}),
+            encoding="utf-8")
 
     def standard_error(self, quantity="fluence_rate", band=None):
         a = self._samples(quantity, band)
@@ -1134,11 +1141,35 @@ class OpticalResult:
             a.std(axis=0, ddof=1) / np.sqrt(len(a)) if len(a) > 1 else np.full(6, np.nan))))
         return out
 
+    def validate_physical(self):
+        """Reject invalid physical arrays. Display histories may contain NaN padding."""
+        arrays = (self.scores, self.surfaces, self.balances, self.grid_scores, self.path_power)
+        if any(a is not None and not np.isfinite(a).all() for a in arrays):
+            raise ValueError("Optical result contains nonfinite physical tallies.")
+        emitted = self.balances[..., 0]
+        if np.any(emitted <= 0) or np.any(self.balances < 0):
+            raise ValueError("Optical result contains invalid powers.")
+        if not np.allclose(emitted, self.balances[..., 1:].sum(axis=-1), rtol=1e-8, atol=0):
+            raise ValueError("Optical result exceeds the power closure tolerance.")
+
+    def identity(self):
+        run_id = self.metadata.get("run_id")
+        if run_id:
+            return f"{run_id}/{self.metadata.get('case_index', 0)}"
+        return self.metadata["case_sha256"]
+
     def diagnostics(self):
         energy = self.energy_balance()
-        unresolved = (energy["event_limited_W"] + energy["numerically_lost_W"]) / energy["emitted_W"]
+        emitted = energy["emitted_W"]
+        unresolved = ((energy["event_limited_W"] + energy["numerically_lost_W"]) / emitted
+                      if np.isfinite(emitted) and emitted > 0 else float("inf"))
+        try:
+            self.validate_physical()
+            valid = True
+        except ValueError:
+            valid = False
         return {"execution_complete": not self.metadata["cancelled"],
-                "transport_resolved": unresolved <= 1e-8,
+                "transport_resolved": valid and unresolved <= 1e-8,
                 "unresolved_power_fraction": unresolved,
                 "uncertainty_available": len(self.scores) >= 4,
                 "zero_tally_cells": int(np.count_nonzero(self.values() == 0)),
@@ -1147,6 +1178,9 @@ class OpticalResult:
                 "energy": energy, "events": self.events.sum(axis=(0, 1)).tolist()}
 
     def require_resolved(self):
+        if self.metadata.get("case", {}).get("metadata", {}).get("preview"):
+            raise ValueError("Optical preview cannot be used as a quantitative field.")
+        self.validate_physical()
         if self.metadata["cancelled"] or len(self.scores) < 4 or not self.diagnostics()["transport_resolved"]:
             raise ValueError("Optical result is partial or has unresolved power; inspect diagnostics before use.")
 
@@ -1212,7 +1246,7 @@ class OpticalResult:
         _, first = np.unique(faces, return_index=True)
         return self.mesh.planes[cells[first], sides[first], :3]
 
-    def surface_mesh(self):
+    def surface_mesh(self, band=None):
         """Labelled and exterior face tallies; internal irradiance counts BOTH incident sides."""
         import pyvista as pv
         exterior = np.zeros(len(self.mesh.faces), bool)
@@ -1225,7 +1259,8 @@ class OpticalResult:
         poly.cell_data["area_m2"] = self.mesh.face_areas[selected]
         for column, name in enumerate(("incident", "absorbed", "escaped", "forward", "backward",
                                        "entered")[:self.surfaces.shape[-1]]):
-            batch = self.surfaces[:, :, selected, column].sum(axis=1)
+            scores = self.surfaces[..., column][:, :, selected]
+            batch = scores.sum(axis=1) if band is None else scores[:, band]
             poly.cell_data[name+"_W"] = batch.mean(axis=0)
             poly.cell_data[name+"_W_m2"] = batch.mean(axis=0)/self.mesh.face_areas[selected]
             poly.cell_data[name+"_se_W"] = (batch.std(axis=0, ddof=1)/np.sqrt(len(batch))

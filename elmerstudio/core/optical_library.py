@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 ABSORPTION_NOTE = "Absorption not supplied by the library: enter measured data for your grade and thickness."
@@ -59,7 +61,36 @@ for _entry in OPTICAL_LIBRARY.values():
     if _entry["n"] != "1" and "Air" not in _entry["provenance"]:
         _entry["provenance"] += " " + ABSORPTION_NOTE
 
+def water_uvt(percent, wavelength_nm=254.0, path_mm=10.0):
+    """Single-wavelength water with assumed zero scattering and a literature index."""
+    import math
+
+    from .optics import absorption_from_transmittance, spectral
+
+    wavelength_nm = float(wavelength_nm)
+    if not math.isfinite(wavelength_nm) or wavelength_nm <= 0:
+        raise ValueError("Enter a positive finite wavelength in nm.")
+    absorption = absorption_from_transmittance(float(percent) / 100, float(path_mm) / 1000,
+                                               nonscattering=True)
+    index = spectral(json.loads(OPTICAL_LIBRARY["Water, liquid"]["n"]), [wavelength_nm], "water index")[0]
+    validity = [wavelength_nm, wavelength_nm]
+    return dict(n=json.dumps({"formula": str(index), "range_nm": validity}),
+                absorption=json.dumps({"formula": str(absorption), "range_nm": validity}),
+                scattering="0", g="0", catalog="Water UVT presets",
+                optical_origin={"schema": 1, "type": "synthetic", "uvt_percent": float(percent),
+                                "path_mm": float(path_mm), "wavelength_nm": wavelength_nm},
+                provenance=f"Synthetic water: {percent:g}% internal UVT at {wavelength_nm:g} nm over "
+                           f"{path_mm:g} mm. Daimon–Masumura index at 20 °C. Scattering assumed zero.")
+
+
+WATER_PRESETS = (60, 70, 80, 82, 86, 90, 92, 95, 98)
+
+
 OPTICAL_KEYS = ("n", "absorption", "scattering", "g")
+
+
+def builtin_names():
+    return [*OPTICAL_LIBRARY, *(f"Water UVT{p} · 254 nm / 10 mm" for p in WATER_PRESETS)]
 
 
 def user_library_path() -> Path:
@@ -67,35 +98,71 @@ def user_library_path() -> Path:
     return Path(base) / "elmerstudio" / "optical_materials.json"
 
 
-def user_library() -> dict:
+def user_library(*, strict=False) -> dict:
     path = user_library_path()
     if not path.is_file():
         return {}
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
+        if strict:
+            raise ValueError(f"Cannot read the existing optical material library at {path}.")
+        return {}
+    if not isinstance(data, dict):
+        if strict:
+            raise ValueError(f"Invalid optical material library at {path}.")
         return {}
     return {str(k): dict(v) for k, v in data.items() if isinstance(v, dict) and "n" in v}
 
 
-def save_user_material(name: str, values: dict) -> Path:
-    """Store *values* (n, absorption, scattering, g, provenance) in the user optical library."""
-    if not str(name).strip():
-        raise ValueError("Give the optical material a name.")
-    for key in OPTICAL_KEYS:
-        validate_spectral(values.get(key, "0"), key)
+def _write_user_library(data):
     path = user_library_path()
-    data = user_library()
-    data[str(name)] = {k: str(values.get(k, "0")) for k in (*OPTICAL_KEYS, "provenance")}
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".part")
-    tmp.write_text(json.dumps(data, indent=2))
-    os.replace(tmp, path)
+    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        json.dump(data, file, indent=2, allow_nan=False)
+    os.replace(file.name, path)
     return path
 
 
+def save_user_material(name: str, values: dict) -> Path:
+    """Store a named, versioned bulk property while accepting older name-keyed libraries."""
+    name = str(name).strip()
+    if name.casefold() in {item.casefold() for item in builtin_names()}:
+        raise ValueError("Choose a new name for the editable copy of this built-in property.")
+    if not name:
+        raise ValueError("Give the optical material a name.")
+    for key in OPTICAL_KEYS:
+        validate_spectral(values[key] if key == "n" else values.get(key, "0"), key)
+    data = user_library(strict=True)
+    record = {k: str(values.get(k, "0")) for k in (*OPTICAL_KEYS, "provenance")}
+    record.update(schema=1, property_id=data.get(name, {}).get("property_id") or values.get("property_id") or uuid.uuid4().hex)
+    for key in ("catalog", "optical_origin"):
+        if key in values:
+            record[key] = values[key]
+    data[name] = record
+    return _write_user_library(data)
+
+
+def delete_user_material(name):
+    data = user_library(strict=True)
+    del data[name]
+    _write_user_library(data)
+
+
+def rename_user_material(old, new):
+    new = new.strip()
+    data = user_library(strict=True)
+    if not new or new.casefold() in {key.casefold() for key in (*data, *builtin_names())}:
+        raise ValueError("Choose an unused optical material name.")
+    data[new] = data.pop(old)
+    _write_user_library(data)
+
+
 def lookup(name: str) -> dict | None:
-    return user_library().get(name) or OPTICAL_LIBRARY.get(name)
+    for p in WATER_PRESETS:
+        if name == f"Water UVT{p} · 254 nm / 10 mm":
+            return water_uvt(p)
+    return OPTICAL_LIBRARY.get(name) or user_library().get(name)
 
 
 def parse_spectral(text):
@@ -106,16 +173,25 @@ def parse_spectral(text):
 
 def validate_spectral(text, name):
     """Check a stored spectral string at a wavelength inside its own range; returns the parsed value."""
+    import numpy as np
+
     from .optics import spectral
     raw = parse_spectral(str(text).strip() or "0")
     if isinstance(raw, dict):
-        probe = [sum(raw.get("range_nm", [550, 550]))/2]
+        lo, hi = raw.get("range_nm", [550, 550])
+        probe = np.linspace(lo, hi, 201)
     elif isinstance(raw, list):
-        probe = [raw[0][0] if raw and isinstance(raw[0], list) else 550.0]
+        probe = [row[0] for row in raw if isinstance(row, list) and len(row) == 2] or [550.0]
     else:
         raw = float(raw)
         probe = [550.0]
-    spectral(raw, probe, name)
+    values = spectral(raw, probe, name)
+    if name == "n" and np.any(values <= 0):
+        raise ValueError("Refractive index must be positive.")
+    if name in ("absorption", "scattering") and np.any(values < 0):
+        raise ValueError(f"{name.capitalize()} must be nonnegative.")
+    if name == "g" and np.any(np.abs(values) >= 1):
+        raise ValueError("Scattering anisotropy must be strictly between −1 and 1.")
     return raw
 
 

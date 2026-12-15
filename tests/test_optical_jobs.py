@@ -75,6 +75,7 @@ def test_job_resource_limit_and_symlink_boundary(tmp_path):
 
 
 def test_optional_mcp_real_stdio_roundtrip(tmp_path):
+    import os
     import sys
     pytest.importorskip("mcp")
     import anyio
@@ -86,7 +87,10 @@ def test_optional_mcp_real_stdio_roundtrip(tmp_path):
     case.save(tmp_path/"case.npz")
 
     async def client():
-        params = StdioServerParameters(command=sys.executable, args=["-m", "elmerstudio.optical_mcp", str(tmp_path)])
+        # MCP intentionally forwards only a small environment. Use the same native test cache in the child.
+        cache = {"XDG_CACHE_HOME": os.environ["XDG_CACHE_HOME"]} if "XDG_CACHE_HOME" in os.environ else {}
+        params = StdioServerParameters(command=sys.executable,
+                                       args=["-m", "elmerstudio.optical_mcp", str(tmp_path)], env=cache)
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()

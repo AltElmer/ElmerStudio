@@ -1,0 +1,71 @@
+"""Reusable surface and emitter settings. Geometry and absolute source power belong to the model."""
+from __future__ import annotations
+
+import json
+import math
+import os
+from tempfile import NamedTemporaryFile
+
+from .optical_library import user_library_path
+
+PROFILE_KEYS = {
+    "surface": ("finish", "R", "specular", "diffuse", "absorption", "film", "layers", "front_domain",
+                "scatter", "brdf_A", "brdf_B", "brdf_g", "btdf_A", "btdf_B", "btdf_g"),
+    "source": ("angular", "spectrum", "line_nm"),
+}
+REFLECTANCES = (10, 20, 30, 40, 50, 60, 70, 80, 85, 90, 95, 98, 99, 100)
+WAVELENGTHS = (185, 222, 254, 265, 275, 280, 310, 365)
+
+
+def opaque_reflector(reflectance, specular_fraction):
+    if not 0 <= reflectance <= 1 or not 0 <= specular_fraction <= 1:
+        raise ValueError("Reflectance and the specular fraction must be in [0, 1].")
+    specular = reflectance * specular_fraction
+    diffuse = reflectance - specular
+    return dict(finish="coating", specular=str(specular), diffuse=str(diffuse),
+                absorption=str(1 - reflectance), film=False, scatter="none")
+
+
+def builtin_profiles(kind):
+    if kind == "surface":
+        return {
+            "Perfect absorber": {"finish": "absorber"},
+            "Perfect specular reflector": opaque_reflector(1, 1),
+            "Perfect Lambertian reflector": opaque_reflector(1, 0),
+            "Bare dielectric (Fresnel/Snell)": dict(finish="coating", specular="0", diffuse="0", absorption="0"),
+        }
+    return {f"Ideal {wl} nm · Lambertian": dict(angular="Lambertian", line_nm=str(wl), spectrum="1")
+            for wl in WAVELENGTHS}
+
+
+def profile_path():
+    return user_library_path().with_name("optical_profiles.json")
+
+
+def user_profiles():
+    path = profile_path()
+    if not path.exists():
+        return {kind: {} for kind in PROFILE_KEYS}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schema") != 1:
+        raise ValueError("Unsupported optical profile schema.")
+    return data["properties"]
+
+
+def save_profile(kind, name, properties):
+    if not name.strip() or name in builtin_profiles(kind):
+        raise ValueError("Choose a distinct name for the user property.")
+    properties = {k: v for k, v in properties.items() if k in PROFILE_KEYS[kind]}
+    # A front domain refers to this model's topology. Choose it when applying a coating.
+    properties.pop("front_domain", None)
+    if kind == "source" and str(properties.get("line_nm") or "").strip():
+        line = float(properties["line_nm"])
+        if not math.isfinite(line) or line <= 0:
+            raise ValueError("Line wavelength must be positive and finite.")
+    path = profile_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = user_profiles()
+    data[kind][name] = {"properties": properties, "provenance": "User-defined in ElmerStudio"}
+    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+        json.dump({"schema": 1, "properties": data}, tmp, indent=2, allow_nan=False)
+    os.replace(tmp.name, path)

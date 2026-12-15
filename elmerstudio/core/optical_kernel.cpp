@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <limits>
 
 // Per-face surface record (SF doubles): specular, Lambertian and absorbed fractions; thin-film table offsets
 // for incidence from the front / back side (-1: none); front cell (-1: ambient); ABg BRDF / BTDF table offsets.
@@ -213,7 +214,10 @@ int64_t ambient_hit(const Config &c, const double *p, const double *d, int64_t s
             if(v<-1e-10 || u+v>1+1e-10) continue;
             double t=dot(e2,q)/det;
             // A ray leaving through a convex edge grazes the neighbouring face at t ~ 0: not an entry.
-            if(t>100*c.tolerance && t<best) { best=t; hit=f; }
+            double scale=std::max({std::abs(p[0]),std::abs(p[1]),std::abs(p[2]),
+                                   box[3]*shape[0],box[4]*shape[1],box[5]*shape[2]});
+            double roundoff=64*std::numeric_limits<double>::epsilon()*scale;
+            if(t>roundoff && t<best) { best=t; hit=f; }
         }
         if(hit>=0 && best<=next+c.tolerance) return hit;
         if(axis<0 || next>=hi) return hit;
