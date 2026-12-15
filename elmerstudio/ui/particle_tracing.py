@@ -123,12 +123,8 @@ class ParticleTracing(QObject):
         source = sol.folder
         optical_path = None
         if node.get("optical_result"):
-            optical_node = self.w.model.by_tag(node.get("optical_result"))
-            if optical_node is None or optical_node.kind != "results.optical":
-                raise ValueError("Select an existing Optical Transport node tag for exposure.")
-            optical_result = self.w.optical.result(optical_node)
+            optical_result, optical_path = self.optical_source(node)
             optical_result.require_resolved()
-            optical_path = self.w.optical.folder(optical_node) / "result.npz"
 
         def work(emit):
             independent = bind_results(model, Solution(source))
@@ -216,10 +212,25 @@ class ParticleTracing(QObject):
         if sol is not None and source_digest(sol) != result.metadata.get("source_digest"):
             raise ValueError("The CFD solution changed. Recompute Particle Tracing.")
         if node.get("optical_result"):
-            optical = self.w.optical.result(self.w.model.by_tag(node.get("optical_result")))
+            optical, _path = self.optical_source(node)
             if optical.metadata["kernel_sha256"] != result.metadata.get("optical_kernel_sha256"):
                 raise ValueError("The optical backend changed. Recompute Particle Tracing.")
         return result
+
+    def optical_source(self, node):
+        """(checked OpticalResult, result.npz path) of the node's optical exposure tag: a Ray Tracing dataset or a
+        legacy Optical Transport node."""
+        optical_node = self.w.model.by_tag(node.get("optical_result"))
+        if optical_node is not None and optical_node.kind == "dset.optical":
+            from ..core import ray_optics as RO
+            study = RO.dataset_study(self.w.model, optical_node)
+            if study is None:
+                raise ValueError("The Ray Tracing dataset names no study.")
+            return (RO.load_result(self.w.model, self.w.workdir, study),
+                    RO.result_folder(self.w.workdir, study.tag) / "result.npz")
+        if optical_node is None or optical_node.kind != "results.optical":
+            raise ValueError("Set Optical result tag to a Ray Tracing dataset or an Optical Transport node.")
+        return self.w.optical.result(optical_node), self.w.optical.folder(optical_node) / "result.npz"
 
     def ids(self, node, result):
         text = node.get("show_ids", "").strip()

@@ -1,0 +1,616 @@
+"""Ray Optics: an addable physics interface, a Ray Tracing study step and optical results.
+
+The model is built like any other physics: Optical Medium (domains, from the material's optical properties or
+user defined), Surface Source / Region Source, Surface Finish and Detector (boundaries).  A study with a Ray
+Tracing step traces it with the verified Monte Carlo engine in :mod:`.optics` on an independent linear optical
+mesh of the component's CAD geometry; no ElmerSolver run is involved.  The result is a dataset (``dset.optical``)
+plotted by Optical Plot nodes and summarised by an Optical Report.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+
+from . import units
+from .model import Model, NodeType, Prop, REGISTRY, Selection, register, space_dim
+from .optical_library import parse_spectral
+from .optics import (Case, EvaluationGrid, Material, OpticalMesh, OpticalResult, Settings, Source, Surface,
+                     surface_emitters, solve, spectral)
+from .physics import FEATURES, Feature, PhysicsDef, define_physics
+
+SPECTRAL_TIP = ("Constant, table [[wavelength_nm, value], ...] or formula {\"formula\": ..., \"range_nm\": [lo, hi]} "
+                "in lambda_um / lambda_nm. Never extrapolated. Use Table… to edit.")
+OPTICAL_MATERIAL_KEYS = ("n", "absorption", "scattering", "g")
+
+
+def _vec3(key, label, default, section, visible=None, tip=""):
+    return Prop(key, label, "string", default, section=section, visible=visible, tip=tip or "x y z")
+
+
+def _spec(key, label, default, section, unit="", visible=None, tip=SPECTRAL_TIP):
+    return Prop(key, label, "spectral", default, unit=unit, section=section, visible=visible, tip=tip)
+
+
+def _feature(kind, title, prefix, icon, level, props, description="", default=False, equation=None):
+    register(NodeType(kind, title, prefix, icon, list(props), selection=level, selection_all=default,
+                      selection_locked=default, deletable=not default, can_disable=not default,
+                      equation=equation, dims=(3,), description=description))
+    FEATURES[kind] = Feature(kind, "none", None, level or "global")
+
+
+_USER = lambda p: p.get("src", "mat") == "user"  # noqa: E731
+POWER_PROPS = [
+    Prop("power_kind", "Power specification:", "choice", "total", section="Power",
+         choices=[("total", "Total radiant flux"), ("exitance", "Radiant exitance (per emitting area)"),
+                  ("bands", "Band powers (one per study wavelength)")]),
+    Prop("power", "Total radiant flux:", "string", "1", unit="W", section="Power",
+         visible=lambda p: p.get("power_kind", "total") == "total"),
+    Prop("exitance", "Radiant exitance:", "string", "1", unit="W/m^2", section="Power",
+         visible=lambda p: p.get("power_kind") == "exitance"),
+    Prop("band_powers", "Band powers:", "string", "1", unit="W", section="Power",
+         visible=lambda p: p.get("power_kind") == "bands",
+         tip="Band-integrated powers, one per wavelength of the Ray Tracing step"),
+    _spec("spectrum", "Relative spectrum:", "1", "Power", visible=lambda p: p.get("power_kind") != "bands",
+          tip="Relative spectral weight per nm (multiplied by the band widths when the study defines them), "
+              "normalised over the study bands. " + SPECTRAL_TIP),
+]
+
+_feature("optics.medium", "Optical Medium", "med", "feature_domain", "domain", default=True,
+         description="Bulk optical properties: refractive index, absorption and scattering coefficients. "
+                     "From material: the Optical Properties of the domain's material (Materials node).",
+         equation=r"$\mu_t = \mu_a + \mu_s,\quad n(\lambda)$",
+         props=[Prop("src", "Optical properties:", "choice", "mat", section="Optical Medium",
+                     choices=[("mat", "From material"), ("user", "User defined")]),
+                _spec("n", "Refractive index:", "1", "Optical Medium", visible=_USER),
+                _spec("absorption", "Absorption coefficient:", "0", "Optical Medium", "1/m", visible=_USER),
+                _spec("scattering", "Scattering coefficient:", "0", "Optical Medium", "1/m", visible=_USER),
+                _spec("g", "Anisotropy factor g:", "0", "Optical Medium", visible=_USER),
+                _spec("kappa", "Extinction coefficient κ (instead of absorption):", "", "Optical Medium",
+                      visible=_USER),
+                Prop("phase", "Phase function:", "choice", "auto", section="Scattering",
+                     choices=[("auto", "Automatic (HG when g ≠ 0)"), ("isotropic", "Isotropic"),
+                              ("HG", "Henyey-Greenstein"), ("Rayleigh", "Rayleigh"),
+                              ("tabulated", "Tabulated density per steradian")]),
+                Prop("phase_table", "Phase table [[cos θ, density/sr], ...]:", "text", "", section="Scattering",
+                     visible=lambda p: p.get("phase") == "tabulated"),
+                Prop("provenance", "Data source:", "text", "User supplied", section="Optical Medium",
+                     visible=_USER)])
+_feature("optics.surfsrc", "Surface Source", "ssrc", "feature_boundary", "boundary",
+         description="Emits from the selected CAD faces, area weighted, into the chosen domain. Lambertian: "
+                     "cosine law about the inward normal; Normal: collimated along it.",
+         props=[*POWER_PROPS,
+                Prop("medium", "Emits into domain:", "string", "", section="Emission",
+                     tip="Domain number; may be blank on exterior faces (one adjacent domain)"),
+                Prop("angular", "Angular distribution:", "choice", "Lambertian", section="Emission",
+                     choices=[("Lambertian", "Lambertian"), ("normal", "Normal (collimated)"),
+                              ("collimated", "Collimated along a direction"),
+                              ("isotropic", "Isotropic (hemisphere)")]),
+                _vec3("direction", "Direction:", "1 0 0", "Emission",
+                      visible=lambda p: p.get("angular") == "collimated")])
+_feature("optics.regsrc", "Region Source", "rsrc", "radiation", None,
+         description="Point, line, rectangle or box emitter given by a position and up to three edge vectors "
+                     "(metres); for lamps not represented in the CAD model.",
+         props=[*POWER_PROPS,
+                _vec3("position", "Position:", "0 0 0", "Emission"),
+                Prop("angular", "Angular distribution:", "choice", "isotropic", section="Emission",
+                     choices=[("isotropic", "Isotropic"), ("collimated", "Collimated"), ("Lambertian", "Lambertian")]),
+                _vec3("direction", "Direction / axis:", "1 0 0", "Emission",
+                      visible=lambda p: p.get("angular") != "isotropic"),
+                *[_vec3(k, f"Edge {k[-1]}:", "0 0 0", "Extent",
+                        tip="One nonzero edge: line; two: rectangle; three: box; none: point")
+                  for k in ("edge_u", "edge_v", "edge_w")]])
+_finish_visible = {"R": lambda p: p.get("finish", "mirror") in ("mirror", "diffuse"),
+                   "coat": lambda p: p.get("finish") == "coating"}
+_feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary",
+         description="Boundaries without a finish are smooth Fresnel dielectric interfaces. A finish is a fraction "
+                     "model: specular, Lambertian and absorbed fractions; the remainder sees Fresnel.",
+         props=[Prop("finish", "Finish:", "choice", "mirror", section="Surface Finish",
+                     choices=[("mirror", "Mirror (specular reflector)"), ("diffuse", "Diffuse (Lambertian) reflector"),
+                              ("absorber", "Perfect absorber"), ("coating", "Fractions (coating, then Fresnel)")]),
+                _spec("R", "Reflectance:", "0.95", "Surface Finish", visible=_finish_visible["R"]),
+                _spec("specular", "Specular fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
+                _spec("diffuse", "Lambertian fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
+                _spec("absorption", "Absorbed fraction:", "0", "Surface Finish", visible=_finish_visible["coat"])])
+_feature("optics.detector", "Detector", "det", "derived_values", "boundary",
+         description="Non-perturbing power tally on the selected faces. Escaped: power leaving the model. Incident: "
+                     "all crossings. Forward/backward/net: oriented crossings of interior faces along an axis.",
+         props=[Prop("measurement", "Measure:", "choice", "escaped", section="Detector",
+                     choices=[("escaped", "Escaped power"), ("incident", "Incident power (all crossings)"),
+                              ("forward", "Forward crossings (along axis)"), ("backward", "Backward crossings"),
+                              ("net", "Net power along axis")]),
+                _vec3("axis", "Axis:", "1 0 0", "Detector",
+                      visible=lambda p: p.get("measurement") in ("forward", "backward", "net")),
+                _spec("response", "Spectral response:", "1", "Detector")])
+
+define_physics(PhysicsDef(
+    "optics", "Ray Optics", "radiation", "Optics", dims=("3D",), studies=("raytrace",), elmer=False,
+    defaults=[("optics.medium", "domain")],
+    domain=["optics.medium"], boundary=["optics.surfsrc", "optics.finish", "optics.detector"],
+    point=["optics.regsrc"],
+    description="Monte Carlo ray tracing of incoherent, unpolarised radiation: Fresnel refraction and reflection, "
+                "absorption, volume scattering. Traced by a Ray Tracing study on an independent optical mesh.",
+    equation=r"$\frac{dP}{ds} = -(\mu_a+\mu_s)P + \mu_s\int p(\hat s\cdot\hat s')P'\,d\Omega'$"),
+    extra_props=[Prop("outside_index", "Exterior refractive index:", "string", "1", section="Exterior",
+                      tip="Medium outside the meshed geometry; rays leaving the model are counted as escaped"),
+                 Prop("note", "", "info", "Domains need optical properties: their Material's Optical Properties or "
+                      "a user defined Optical Medium. Model the ambient air as a domain when rays re-enter.",
+                      section="Exterior")])
+
+_phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variables Selection")
+register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
+    Prop("mode", "Trace:", "choice", "production", section="Study Settings",
+         choices=[("production", "Production (all packets)"), ("preview", "Preview (2000 packets, 100 rays)")],
+         tip="Preview checks the model quickly; its fields are marked PREVIEW and are not converged"),
+    Prop("wavelengths", "Wavelengths:", "string", "550", unit="nm", section="Spectrum",
+         tip="Band centres, increasing, space separated"),
+    Prop("bandwidths", "Band widths (optional):", "string", "", unit="nm", section="Spectrum",
+         tip="One width per band; then a relative spectrum is a density per nm, integrated over each band"),
+    Prop("packets", "Rays per wavelength:", "int", 100000, section="Rays"),
+    Prop("batches", "Independent batches:", "int", 16, section="Rays",
+         tip="Statistical batches; the standard error comes from their spread"),
+    Prop("seed", "Random seed:", "int", 1, section="Rays"),
+    Prop("max_events", "Maximum events per ray:", "int", 10000, section="Rays"),
+    Prop("histories", "Rays saved for display:", "int", 200, section="Rays"),
+    Prop("threads", "CPU threads:", "int", max(1, min(8, os.cpu_count() or 1)), section="Computation"),
+    Prop("memory_limit_mb", "Memory limit:", "int", 2048, unit="MiB", section="Computation"),
+    Prop("mesh", "Optical mesh:", "choice", "preset", section="Optical Mesh",
+         choices=[("preset", "Physics-controlled size"), ("component", "Component mesh sequence (linear)")]),
+    Prop("mesh_size", "Element size (1 extremely fine – 9 extremely coarse):", "int", 5, section="Optical Mesh",
+         visible=lambda p: p.get("mesh", "preset") == "preset"),
+    Prop("grid", "Voxel grid:", "choice", "none", section="Voxel Grid",
+         choices=[("none", "None (tetrahedral cells only)"), ("fit", "Fit to geometry bounds"),
+                  ("box", "Box (corners)")],
+         tip="Independent Cartesian scoring voxels: direct track-length estimates, not interpolated"),
+    _vec3("grid_lo", "Lower corner:", "0 0 0", "Voxel Grid", visible=lambda p: p.get("grid") == "box",
+          tip="x y z in metres"),
+    _vec3("grid_hi", "Upper corner:", "1 1 1", "Voxel Grid", visible=lambda p: p.get("grid") == "box",
+          tip="x y z in metres"),
+    Prop("grid_by", "Resolution by:", "choice", "counts", section="Voxel Grid",
+         choices=[("counts", "Voxel counts"), ("pitch", "Voxel pitch")], visible=lambda p: p.get("grid", "none") != "none"),
+    Prop("grid_counts", "Voxels (nx ny nz):", "string", "20 20 20", section="Voxel Grid",
+         visible=lambda p: p.get("grid", "none") != "none" and p.get("grid_by", "counts") == "counts"),
+    Prop("grid_pitch", "Voxel pitch:", "string", "1e-3", unit="m", section="Voxel Grid",
+         visible=lambda p: p.get("grid", "none") != "none" and p.get("grid_by") == "pitch",
+         tip="Cubic pitch, or three values; counts round up so the grid covers the box"),
+    _phys_tbl]))
+
+register(NodeType("dset.optical", "Ray Tracing", "dset", "dataset", props=[
+    Prop("study", "Study:", "study_ref", "", section="Data"),
+    Prop("info", "", "info", "Monte Carlo optical result of the study's Ray Tracing step.", section="Data")]))
+_SURFACE_QUANTITIES = [("incident", "Incident irradiance (both sides)"), ("absorbed", "Absorbed surface flux"),
+                       ("escaped", "Exitance leaving the model"), ("forward", "Transmitted, low→high cell"),
+                       ("backward", "Transmitted, high→low cell")]
+register(NodeType("raytrace.plot", "Optical Plot", "opg", "plot_group_3d", props=[
+    Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
+    Prop("view", "Plot:", "choice", "slice", section="Plot",
+         choices=[("slice", "Field slice (optical mesh cells)"), ("grid", "Voxel grid slice"),
+                  ("surface", "Surface irradiance map"), ("rays", "Ray paths")]),
+    Prop("quantity", "Field:", "choice", "fluence_rate", section="Plot",
+         visible=lambda p: p.get("view", "slice") in ("slice", "grid"),
+         choices=[("fluence_rate", "Fluence rate (W/m²)"), ("absorbed_power_density", "Absorbed power density (W/m³)"),
+                  ("standard_error", "Fluence rate standard error (W/m²)"),
+                  ("relative_error", "Fluence rate relative standard error")]),
+    Prop("surface_quantity", "Surface quantity:", "choice", "incident", section="Plot",
+         visible=lambda p: p.get("view") == "surface", choices=_SURFACE_QUANTITIES),
+    Prop("band", "Wavelength band:", "string", "all", section="Plot",
+         tip="'all' sums the bands; otherwise the band index (1, 2, ...)"),
+    Prop("slice_axis", "Slice normal:", "choice", "z", section="Plot",
+         choices=[("x", "x"), ("y", "y"), ("z", "z")], visible=lambda p: p.get("view", "slice") in ("slice", "grid")),
+    Prop("slice_fraction", "Slice position (0–1 of bounds):", "string", "0.5", section="Plot",
+         visible=lambda p: p.get("view", "slice") in ("slice", "grid")),
+    Prop("log", "Logarithmic colour scale", "bool", False, section="Coloring"),
+    Prop("cmap", "Color table:", "choice", "viridis", section="Coloring",
+         choices=[(c, c) for c in ("viridis", "plasma", "inferno", "magma", "cividis", "turbo", "jet", "gray")])]))
+register(NodeType("raytrace.report", "Optical Report", "orep", "derived_values", props=[
+    Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset")]))
+
+
+# =========================================================================== model -> optical case
+def optics_physics(model, step=None):
+    """Enabled Ray Optics interfaces (selected in *step*'s physics table)."""
+    from .builder import all_physics
+    sel = (step.props.get("physics", {}) or {}) if step is not None else {}
+    return [ph for ph in all_physics(model) if ph.kind == "physics.optics" and ph.enabled and sel.get(ph.tag, True)]
+
+
+def raytrace_step(study):
+    steps = [c for c in study.children if c.kind == "study.raytrace" and c.enabled]
+    if len(steps) != 1:
+        raise ValueError(f"{study.label}: a ray tracing study needs exactly one enabled Ray Tracing step.")
+    return steps[0]
+
+
+def _component(model, study):
+    step = raytrace_step(study)
+    phys = optics_physics(model, step)
+    if len(phys) != 1:
+        raise ValueError(f"{step.label}: select exactly one Ray Optics interface "
+                         f"(found {len(phys)}); add Ray Optics to a 3D component.")
+    comp = phys[0].ancestor("component")
+    if comp is None or space_dim(comp) != 3 or comp.get("sdim") != "3D":
+        raise ValueError("Ray Optics requires a Cartesian 3D component.")
+    return step, phys[0], comp
+
+
+def input_signature(model, study):
+    """Hash of everything a ray trace depends on (geometry, materials, Ray Optics, the step, parameters)."""
+    step, ph, comp = _component(model, study)
+
+    def record(n):
+        props = dict(n.props)
+        if n is step:
+            props.pop("mode", None)     # a Preview result is current but flagged PREVIEW in plots and the report
+        for prop in REGISTRY[n.kind].props:
+            if prop.kind == "file" and props.get(prop.key) and os.path.isfile(props[prop.key]):
+                props[prop.key] = hashlib.sha256(Path(props[prop.key]).read_bytes()).hexdigest()
+        return (n.kind, n.tag, n.enabled, props, n.selection.to_dict() if n.selection else None)
+
+    mats = comp.child("materials")
+    nodes = [*step.walk(), *ph.walk(), *comp.child("geometry").walk(), *(mats.walk() if mats else []),
+             *model.global_defs.walk()]
+    if step.get("mesh") == "component":
+        nodes += list(comp.child("mesh").walk())
+    return hashlib.sha256(json.dumps([record(n) for n in nodes], sort_keys=True, default=str).encode()).hexdigest()
+
+
+class _Values:
+    def __init__(self, model):
+        self.params = model.parameters()
+
+    def number(self, text, name="value"):
+        try:
+            return float(units.evaluate(str(text), self.params))
+        except Exception as exc:
+            raise ValueError(f"{name}: cannot evaluate {text!r} ({exc}).") from None
+
+    def vector(self, text, name="vector", size=None):
+        out = [self.number(t, name) for t in str(text).replace(",", " ").split()]
+        if size is not None and len(out) != size:
+            raise ValueError(f"{name}: needs {size} values, got {len(out)}.")
+        return out
+
+    def spectral(self, text, name):
+        raw = parse_spectral(text)
+        return raw if isinstance(raw, (list, dict)) else self.number(raw, name)
+
+
+def _domain_materials(comp, domains):
+    """Material node per domain; a later Material overrides an earlier one (as in the Materials list)."""
+    out = {}
+    mats = comp.child("materials")
+    for mat in (mats.children if mats else []):
+        if mat.enabled and mat.kind == "material" and mat.selection is not None:
+            for d in mat.selection.resolve(domains):
+                out[d] = mat
+    return out
+
+
+def _medium_material(values, feature, mat, domain):
+    if feature.get("src", "mat") == "user":
+        get = feature.get
+        provenance = feature.get("provenance")
+        name = feature.label
+        kappa = get("kappa")
+    else:
+        if mat is None:
+            raise ValueError(f"{feature.label}: domain {domain} has no material. Assign a material with Optical "
+                             "Properties, or choose User defined.")
+        if not str(mat.props.get("opt_n", "")).strip():
+            raise ValueError(f"{mat.label} (domain {domain}) has no optical refractive index. Enter its Optical "
+                             "Properties, add an optical material from the library, or choose User defined.")
+        get = lambda k: mat.props.get(f"opt_{k}", "0") or "0"  # noqa: E731
+        provenance = mat.props.get("opt_provenance", "")
+        name = mat.label
+        kappa = ""
+    props = {k: values.spectral(get(k), f"{name}: {k}") for k in OPTICAL_MATERIAL_KEYS}
+    phase = feature.get("phase", "auto")
+    if phase == "auto":
+        g = props["g"]
+        phase = "HG" if (isinstance(g, (int, float)) and g != 0) or not isinstance(g, (int, float)) else "isotropic"
+    table = feature.get("phase_table").strip() if phase == "tabulated" else ""
+    return Material(name=name, phase=phase, provenance=provenance, **props,
+                    kappa=values.spectral(kappa, f"{name}: kappa") if str(kappa).strip() else None,
+                    phase_table=json.loads(table) if table else None)
+
+
+def _band_powers(values, feature, wavelengths, bandwidths, area=None):
+    kind = feature.get("power_kind", "total")
+    if kind == "bands":
+        out = values.vector(feature.get("band_powers"), f"{feature.label}: band powers")
+        if len(out) != len(wavelengths):
+            raise ValueError(f"{feature.label}: give one band power per wavelength ({len(wavelengths)}).")
+        return out
+    weights = spectral(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"), wavelengths,
+                       f"{feature.label}: spectrum")
+    if bandwidths is not None:
+        weights = weights * np.asarray(bandwidths, float)
+    if np.any(weights < 0) or weights.sum() <= 0:
+        raise ValueError(f"{feature.label}: the relative spectrum must be nonnegative and not all zero.")
+    if kind == "exitance":
+        if area is None:
+            raise ValueError(f"{feature.label}: radiant exitance needs a surface source.")
+        total = values.number(feature.get("exitance"), f"{feature.label}: exitance") * area
+    else:
+        total = values.number(feature.get("power"), f"{feature.label}: power")
+    if total <= 0:
+        raise ValueError(f"{feature.label}: source power must be positive.")
+    return (total * weights / weights.sum()).tolist()
+
+
+def evaluation_grid(values, step, mesh):
+    mode = step.get("grid", "none")
+    if mode == "none":
+        return None
+    if mode == "fit":
+        lo, hi = mesh.points.min(axis=0), mesh.points.max(axis=0)
+    else:
+        lo = np.asarray(values.vector(step.get("grid_lo"), "Voxel grid lower corner", 3))
+        hi = np.asarray(values.vector(step.get("grid_hi"), "Voxel grid upper corner", 3))
+    if np.any(hi <= lo):
+        raise ValueError("Voxel grid: the upper corner must exceed the lower corner in x, y and z.")
+    if step.get("grid_by", "counts") == "pitch":
+        pitch = values.vector(step.get("grid_pitch"), "Voxel pitch")
+        pitch = np.asarray(pitch*3 if len(pitch) == 1 else pitch, float)
+        if pitch.shape != (3,) or np.any(pitch <= 0):
+            raise ValueError("Voxel pitch needs one or three positive values.")
+        shape = np.ceil((hi-lo)/pitch - 1e-9).astype(int)
+        return EvaluationGrid(lo.tolist(), pitch.tolist(), shape.tolist())
+    counts = [int(c) for c in str(step.get("grid_counts")).split()]
+    if len(counts) != 3 or min(counts) <= 0:
+        raise ValueError("Voxel grid needs three positive voxel counts.")
+    return EvaluationGrid(lo.tolist(), ((hi-lo)/counts).tolist(), counts)
+
+
+def case_from_physics(model, study, mesh):
+    """Map the Ray Optics interface and Ray Tracing step of *study* onto an optical mesh."""
+    step, ph, comp = _component(model, study)
+    v = _Values(model)
+    wavelengths = v.vector(step.get("wavelengths"), "Wavelengths")
+    bandwidths = v.vector(step.get("bandwidths"), "Band widths") if str(step.get("bandwidths")).strip() else None
+    domains = sorted(set(mesh.domains.tolist()))
+    mats = _domain_materials(comp, domains)
+    media, surfaces, sources, detectors = {}, {}, [], []
+    for f in ph.children:
+        if not f.enabled:
+            continue
+        if f.kind == "optics.medium":
+            for d in f.selection.resolve(domains):
+                media[d] = f                               # later features override earlier ones
+        elif f.kind == "optics.finish":
+            labels = f.selection.resolve(sorted(set(mesh.face_labels.tolist())))
+            if not labels:
+                raise ValueError(f"{f.label}: select boundaries.")
+            preset = f.get("finish", "mirror")
+            spec = {k: v.spectral(f.get(k), f"{f.label}: {k}") for k in ("R", "specular", "diffuse", "absorption")}
+            if preset in ("mirror", "diffuse"):
+                r = spec["R"]
+                absorbed = 1 - r if isinstance(r, float) else (
+                    [[w, 1 - x] for w, x in r] if isinstance(r, list) else
+                    {"formula": f"1 - ({r['formula']})", "range_nm": r["range_nm"]})
+                surface = Surface(**{"specular" if preset == "mirror" else "diffuse": r, "absorption": absorbed})
+            elif preset == "absorber":
+                surface = Surface(absorption=1.0)
+            else:
+                surface = Surface(specular=spec["specular"], diffuse=spec["diffuse"], absorption=spec["absorption"])
+            for label in labels:
+                surfaces[label] = surface                  # later finishes override earlier ones
+        elif f.kind in ("optics.surfsrc", "optics.regsrc"):
+            sources.append(f)
+        elif f.kind == "optics.detector":
+            detectors.append(f)
+    missing = [d for d in domains if d not in media]
+    if missing:
+        raise ValueError(f"{ph.label}: domains {missing} have no Optical Medium.")
+    materials = {d: _medium_material(v, media[d], mats.get(d), d) for d in domains}
+    built = []
+    for f in sources:
+        if f.kind == "optics.surfsrc":
+            labels = f.selection.resolve(sorted(set(mesh.face_labels.tolist())))
+            if not labels:
+                raise ValueError(f"{f.label}: select the emitting boundaries.")
+            medium = str(f.get("medium")).strip()
+            src = Source(name=f.label, kind="surface", boundaries=[int(x) for x in labels],
+                         medium=int(v.number(medium, f"{f.label}: domain")) if medium else None,
+                         angular=f.get("angular"),
+                         direction=v.vector(f.get("direction"), f"{f.label}: direction", 3))
+            area = float(surface_emitters(mesh, src)[3].sum()) if f.get("power_kind") == "exitance" else None
+            src.power = _band_powers(v, f, wavelengths, bandwidths, area)
+        else:
+            src = Source(name=f.label, angular=f.get("angular"),
+                         power=_band_powers(v, f, wavelengths, bandwidths),
+                         **{k: v.vector(f.get(k), f"{f.label}: {k}", 3)
+                            for k in ("position", "direction", "edge_u", "edge_v", "edge_w")})
+        built.append(src)
+    mode = step.get("mode", "production")
+    packets, batches, histories = int(step.get("packets")), int(step.get("batches")), int(step.get("histories"))
+    if mode == "preview":
+        packets, batches, histories = 2000, 4, 100
+    settings = Settings(packets=packets, batches=batches, seed=int(step.get("seed")), threads=int(step.get("threads")),
+                        max_events=int(step.get("max_events")), histories=min(histories, packets),
+                        memory_limit_mb=int(step.get("memory_limit_mb")),
+                        outside_index=v.number(ph.get("outside_index"), "Exterior refractive index"))
+    case = Case(mesh, materials, built, wavelengths, surfaces, settings,
+                evaluation_grid=evaluation_grid(v, step, mesh), bandwidths_nm=bandwidths)
+    case.metadata.update(
+        preview=mode == "preview", study=study.tag, physics=ph.tag, component=comp.tag,
+        detectors=[{"label": d.label, "tag": d.tag, "boundaries": d.selection.resolve(
+                    sorted(set(mesh.face_labels.tolist()))), "measurement": d.get("measurement", "escaped"),
+                    "axis": v.vector(d.get("axis"), f"{d.label}: axis", 3),
+                    "response": spectral(v.spectral(d.get("response"), f"{d.label}: response"), wavelengths,
+                                         f"{d.label}: response").tolist()} for d in detectors],
+        sources=[{"label": s.name, "power_W": list(map(float, s.power)), "kind": s.kind} for s in built])
+    case.validate()
+    return case
+
+
+def optical_mesh(model, study, progress=None):
+    """An independent linear tetrahedral mesh of the component's CAD (the model itself is never modified)."""
+    from .meshing import build_mesh
+    snapshot = Model.from_dict(model.to_dict())
+    step, _ph, comp = _component(snapshot, snapshot.by_tag(study.tag))
+    snapshot.set_active(comp)
+    mesh_node = comp.child("mesh")
+    if step.get("mesh", "preset") == "preset":
+        preset = int(step.get("mesh_size"))
+        if not 1 <= preset <= 9:
+            raise ValueError("Optical element size must be between 1 and 9.")
+        mesh_node.props.update(size=str(preset), mesher="gmsh", sequence="physics")
+        mesh_node.children.clear()
+    mesh_node.props["order"] = "1"
+    prepared = build_mesh(snapshot, progress=progress)
+    return OpticalMesh.from_studio(prepared), prepared
+
+
+def configuration(model, study, progress=None):
+    signature = input_signature(model, study)
+    mesh, prepared = optical_mesh(model, study, progress)
+    case = case_from_physics(model, study, mesh)
+    case.metadata.update(input_signature=signature, geometry_units=prepared.unit)
+    return case
+
+
+# =========================================================================== study runner and results
+def result_folder(workdir, study_tag) -> Path:
+    return Path(workdir) / study_tag / "optical"
+
+
+class OpticalStudy:
+    """The Ray Tracing backend behind StudyRunner (GUI Compute, headless runs, batch jobs)."""
+
+    def __init__(self, runner):
+        self.r = runner
+
+    def run(self) -> list[str]:
+        r, study = self.r, self.r.study
+        others = [c for c in study.children if c.enabled and c.kind.startswith("study.")
+                  and c.kind not in ("study.raytrace", "study.solvers", "study.sweep")]
+        if others:
+            raise RuntimeError(f"{study.label}: {others[0].label} cannot be solved in a ray tracing study; put "
+                               "Elmer steps in their own study.")
+        if any(c.kind == "study.sweep" and c.enabled for c in study.children):
+            raise RuntimeError(f"{study.label}: parametric sweeps of ray tracing studies are not supported yet.")
+        r.emit("progress", (0.01, "Meshing optical geometry"))
+        case = configuration(r.model, study)
+        est = case.estimate_resources()
+        r.emit("message", f"{study.label}: optical mesh {case.mesh.n_cells} tetrahedra, {len(case.mesh.faces)} faces; "
+                          f"{est['launched_packets']} rays, ≈{est['working_memory_bytes']/2**20:.0f} MiB"
+                          + (" (PREVIEW)" if case.metadata.get("preview") else ""))
+        result = solve(case, cancel=r._stop.is_set,
+                       progress=lambda n, total: r.emit("progress", (0.05 + 0.95*n/total, f"Ray tracing: {n}/{total} batches")))
+        result.metadata["input_signature"] = case.metadata["input_signature"]
+        folder = result_folder(r.workdir, study.tag)
+        folder.mkdir(parents=True, exist_ok=True)
+        result.save(folder / "result.npz.part")
+        os.replace(folder / "result.npz.part", folder / "result.npz")
+        (folder / "meta.json").write_text(json.dumps({"kind": "optical", "study": study.tag,
+                                                      "input_signature": case.metadata["input_signature"],
+                                                      "cancelled": bool(result.metadata.get("cancelled"))}))
+        energy = result.energy_balance()
+        r.emit("message", f"{study.label}: ray tracing {result.metadata['seconds']:.2f} s; emitted "
+                          f"{energy['emitted_W']:.6g} W, escaped {energy['escaped_W']:.6g} W, absorbed "
+                          f"{energy['volume_absorbed_W'] + energy['surface_absorbed_W']:.6g} W, closure "
+                          f"{energy['closure_W']:.2e} W")
+        if result.metadata.get("cancelled"):
+            r.emit("warning", f"{study.label}: stopped by the user; the stored result is PARTIAL.")
+        return [str(folder)]
+
+
+def load_result(model, workdir, study, check=True) -> OpticalResult:
+    path = result_folder(workdir, study.tag) / "result.npz"
+    if not path.is_file():
+        raise ValueError(f"{study.label} has no ray tracing result; compute it first.")
+    result = OpticalResult.load(path)
+    if check and result.metadata.get("input_signature") != input_signature(model, study):
+        raise ValueError(f"The Ray Optics model of {study.label} changed after it was traced; compute it again.")
+    return result
+
+
+def dataset_study(model, dset):
+    return model.by_tag(dset.get("study")) if dset is not None else None
+
+
+def ensure_results(model, study):
+    """Dataset, default Optical Plot (fluence slice), surface map, rays and Optical Report of *study*."""
+    dsets = model.results.child("results.datasets")
+    ds = next((d for d in dsets.children if d.kind == "dset.optical" and d.get("study") == study.tag), None)
+    made = []
+    if ds is None:
+        ds = model.create("dset.optical", dsets, tag=model.new_tag("dset"))
+        ds.props["study"] = study.tag
+        ds.label = f"{study.label}/Ray Tracing {ds.tag[4:]}"
+    existing = {(n.kind, n.get("data"), n.get("view", "")) for n in model.results.children}
+    for kind, view, label in (("raytrace.plot", "slice", "Fluence Rate"), ("raytrace.plot", "surface", "Surface Irradiance"),
+                              ("raytrace.plot", "rays", "Ray Paths"), ("raytrace.report", "", "Optical Report")):
+        if (kind, ds.tag, view) in existing:
+            continue
+        n = model.create(kind, model.results, tag=model.new_tag("opg" if kind == "raytrace.plot" else "orep"))
+        n.props["data"] = ds.tag
+        if view:
+            n.props["view"] = view
+        n.label = f"{label} ({study.tag})"
+        made.append(n)
+    return ds, made
+
+
+def report_rows(model, result):
+    """Energy balance, diagnostics, sources and detectors of a ray tracing result as (quantity, value) rows."""
+    rows = []
+    if result.metadata.get("case", {}).get("metadata", {}).get("preview"):
+        rows.append(["Status", "PREVIEW — not converged"])
+    if result.metadata.get("cancelled"):
+        rows.append(["Status", "PARTIAL — stopped by the user"])
+    rows += [[k, v] for k, v in result.energy_balance().items() if k != "standard_error_W"]
+    rows += [[k, v] for k, v in result.diagnostics().items() if k not in ("energy", "events")]
+    meta = result.metadata.get("case", {}).get("metadata", {})
+    for s in meta.get("sources", []):
+        rows.append([f"Source {s['label']}: power per band (W)", " ".join(f"{p:.6g}" for p in s["power_W"])])
+    for d in meta.get("detectors", []):
+        res = result.detector(d["boundaries"], d["response"], measurement=d["measurement"], axis=d["axis"])
+        rows.extend([f"Detector {d['label']}: {k}", val] for k, val in res.items())
+    return rows
+
+
+def convert_legacy(model, node, comp=None):
+    """Create a Ray Optics interface and Ray Tracing study equivalent to a Results > Optical Transport node."""
+    from .builder import add_physics, add_study
+    comp = comp or model.by_tag(node.get("component"))
+    if comp is None or comp.kind != "component":
+        raise ValueError("The Optical Transport node does not name an existing component.")
+    with model.scoped(comp):
+        ph = next((c for c in comp.children if c.kind == "physics.optics"), None) or add_physics(model, "optics", comp)
+    ph.props["outside_index"] = node.get("outside_index")
+    for child in node.children:
+        if child.kind == "optical.material":
+            f = model.create("optics.medium", ph, label=child.label)
+            f.props.update(src="user", phase=child.get("phase"), phase_table=child.get("phase_table"),
+                           provenance=child.get("provenance"),
+                           **{k: child.get(k) for k in ("n", "absorption", "scattering", "g", "kappa")})
+            f.selection = Selection.from_dict(child.selection.to_dict())
+        elif child.kind == "optical.source":
+            f = model.create("optics.regsrc", ph, label=child.label)
+            powers = child.get("power").split()
+            f.props.update(power_kind="bands", band_powers=" ".join(powers), angular=child.get("angular"),
+                           **{k: child.get(k) for k in ("position", "direction", "edge_u", "edge_v", "edge_w")})
+        elif child.kind == "optical.surface":
+            f = model.create("optics.finish", ph, label=child.label)
+            f.props.update(finish="coating", **{k: child.get(k) for k in ("specular", "diffuse", "absorption")})
+            f.selection = Selection.from_dict(child.selection.to_dict())
+        elif child.kind == "optical.detector":
+            f = model.create("optics.detector", ph, label=child.label)
+            f.props.update(measurement="escaped" if child.get("escaped") else "incident",
+                           response=child.get("response").strip() or "1")
+            f.selection = Selection.from_dict(child.selection.to_dict())
+    st = add_study(model, "raytrace", label=f"{node.label} (Ray Tracing)")
+    step = raytrace_step(st)
+    step.props.update(mesh_size=node.get("mesh_size"), wavelengths=node.get("wavelengths"),
+                      bandwidths=node.get("bandwidths"),
+                      **{k: node.get(k) for k in ("packets", "batches", "threads", "seed", "max_events",
+                                                  "histories", "memory_limit_mb")})
+    shape = str(node.get("grid_shape")).split()
+    if shape:
+        step.props.update(grid="fit", grid_by="counts", grid_counts=" ".join(shape))
+    return ph, st

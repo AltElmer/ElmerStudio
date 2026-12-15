@@ -109,7 +109,8 @@ void grid_segment(const Config &c, double *out, const double *p, const double *d
 }
 
 // score: batch, cell, [integral P ds, absorbed W, vector integral P direction ds].
-// surface: batch, face, [incident W, absorbed W, escaped W].
+// surface: batch, face, [incident W, absorbed W, escaped W, transmitted lower->higher cell W,
+//          transmitted higher->lower cell W].
 // balance: batch, [emitted, escaped, volume absorption, surface absorption, limited, lost].
 extern "C" void optical_run(const Config *cfg, double *score, double *surface,
                             double *balance, int64_t *events, double *history, double *grid_score) {
@@ -118,7 +119,7 @@ extern "C" void optical_run(const Config *cfg, double *score, double *surface,
     for (int64_t batch=0; batch<c.batches; batch++) {
         std::mt19937_64 rng(c.seeds[batch]);
         double *sc = score + batch*c.cells*5;
-        double *sf = surface + batch*c.faces*3;
+        double *sf = surface + batch*c.faces*5;
         double *eb = balance + batch*6;
         int64_t *ev = events + batch*3;
         double *gs=grid_score+batch*c.gx*c.gy*c.gz*5;
@@ -178,9 +179,9 @@ extern "C" void optical_run(const Config *cfg, double *score, double *surface,
                     int64_t face=c.face_ids[cell*4+f], next=c.neighbours[cell*4+f];
                     const double *normal=plane+f*4, *coating=c.surfaces+face*3;
                     double ci=std::clamp(dot(normal,d),0.0,1.0);
-                    sf[face*3]+=power;
+                    sf[face*5]+=power;
                     double a=power*coating[2];
-                    eb[3]+=a; sf[face*3+1]+=a; power-=a;
+                    eb[3]+=a; sf[face*5+1]+=a; power-=a;
                     if(power==0) break;
                     double pick=uniform(rng)*(1-coating[2]), ct=0;
                     double n2=next<0 ? c.outside_index : c.properties[next*7];
@@ -197,7 +198,8 @@ extern "C" void optical_run(const Config *cfg, double *score, double *surface,
                     } else {
                         double ratio=prop[0]/n2;
                         for(int k=0;k<3;k++) d[k]=ratio*d[k]+(ct-ratio*ci)*normal[k];
-                        if(next<0) { eb[1]+=power; sf[face*3+2]+=power; power=0; break; }
+                        if(next<0) { eb[1]+=power; sf[face*5+2]+=power; power=0; break; }
+                        sf[face*5+(cell<next ? 3 : 4)]+=power;
                         cell=next;
                     }
 

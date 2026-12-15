@@ -48,8 +48,9 @@ register(NodeType(
         Prop("scalars", "Integrated scalar expressions:", "table", [], section="Exposure",
              columns=[("name", "Export name"), ("expr", "Scalar expression"),
                       ("unit", "SI field unit (optional)")]),
-        Prop("optical_result", "Optical Transport node tag (optional):", "string", "", section="Exposure",
-             tip="Integrates its independent cell-average fluence field along every trajectory segment; J/m^2."),
+        Prop("optical_result", "Optical result tag (optional):", "string", "", section="Exposure",
+             tip="Tag of a Ray Tracing dataset (dset...) or a legacy Optical Transport node. Integrates its "
+                 "independent cell-average fluence field along every trajectory segment; J/m^2."),
         Prop("color", "Colour by:", "string", "speed", section="Trajectories",
              tip="particle_id, speed, time, elapsed_time, residence_time, path_length, integral_<export name>"),
         Prop("show_count", "Maximum displayed trajectories (0 = all):", "int", 1000, section="Trajectories"),
@@ -123,9 +124,16 @@ def input_signature(model, node, dataset):
     if optical_tag:
         from .optical_nodes import input_signature as optical_signature
         optical = model.by_tag(optical_tag)
-        if optical is None or optical.kind != "results.optical":
-            raise ValueError("Optical exposure needs a valid Optical Transport node tag.")
-        props["optical_result"] = (optical_tag, optical_signature(model, optical))
+        if optical is not None and optical.kind == "dset.optical":
+            from .ray_optics import dataset_study, input_signature as raytrace_signature
+            study = dataset_study(model, optical)
+            if study is None:
+                raise ValueError("The Ray Tracing dataset names no study.")
+            props["optical_result"] = (optical_tag, raytrace_signature(model, study))
+        elif optical is None or optical.kind != "results.optical":
+            raise ValueError("Optical exposure needs a Ray Tracing dataset or Optical Transport node tag.")
+        else:
+            props["optical_result"] = (optical_tag, optical_signature(model, optical))
     if props.get("release") != "file":
         props["coordinates"] = ""
     elif props.get("coordinates"):

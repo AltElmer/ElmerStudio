@@ -5,7 +5,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget,
                                QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ..core.materials import LIBRARY, MATPROPS, library_categories
+from ..core.materials import MATPROPS, library_categories, library_entry
 from . import icons
 from .settings import pretty_unit
 
@@ -70,7 +70,7 @@ class MaterialBrowser(QWidget):
         if not name:
             self.note.setText("")
             return
-        cat, vals, _rgb, note = LIBRARY[name]
+        cat, vals, _rgb, note = library_entry(name)
         self.note.setText(f"<b>{name}</b> — {note}")
         for k, v in vals.items():
             r = self.props.rowCount()
@@ -79,6 +79,24 @@ class MaterialBrowser(QWidget):
             self.props.setItem(r, 0, QTableWidgetItem(label))
             self.props.setItem(r, 1, QTableWidgetItem(v))
             self.props.setItem(r, 2, QTableWidgetItem(pretty_unit(unit)))
+        from ..core.optical_library import index_at, lookup, parse_spectral, user_library
+        optical = lookup(name) or user_library().get(name)
+        if optical:
+            rows = [(f"Refractive index n at {wl:g} nm", "outside valid range" if v is None else f"{v:.5f}", "1")
+                    for wl, v in zip((486.1, 589.3, 656.3), index_at(optical))]
+            raw = parse_spectral(optical.get("n", "1"))
+            if isinstance(raw, dict):
+                rows.append(("Index validity range", "–".join(f"{x:g}" for x in raw["range_nm"]), "nm"))
+            elif isinstance(raw, list):
+                rows.append(("Index table range", f"{raw[0][0]:g}–{raw[-1][0]:g}", "nm"))
+            rows.append(("Absorption coefficient", str(optical.get("absorption", "0"))[:40], "1/m"))
+            for label, value, unit in rows:
+                r = self.props.rowCount()
+                self.props.insertRow(r)
+                self.props.setItem(r, 0, QTableWidgetItem(label))
+                self.props.setItem(r, 1, QTableWidgetItem(value))
+                self.props.setItem(r, 2, QTableWidgetItem(unit))
+            self.note.setText(self.note.text() + f"<br><i>Optical data:</i> {optical.get('provenance', '')}")
 
     def _add(self):
         it = self.tree.currentItem()

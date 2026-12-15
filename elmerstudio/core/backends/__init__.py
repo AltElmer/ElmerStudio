@@ -4,9 +4,11 @@ The choice is the study's ``backend`` property; models without it are Elmer stud
 from __future__ import annotations
 
 BACKENDS = [("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"), ("nastran", "NASTRAN-95"),
-            ("opencourant", "OpenCourant (explicit dynamics)")]
+            ("opencourant", "OpenCourant (explicit dynamics)"), ("optical", "Ray Optics (Monte Carlo ray tracing)")]
 
 
 def study_backend(study) -> str:
+    if study is not None and any(c.kind == "study.raytrace" and c.enabled for c in study.children):
+        return "optical"            # a Ray Tracing step is only traced by the optical engine
     b = str(study.get("backend", "elmer") or "elmer") if study is not None else "elmer"
     return b if b in dict(BACKENDS) else "elmer"

@@ -1,0 +1,262 @@
+"""Ray Tracing study results: optical plots (field / voxel / surface / rays), the Optical Report and exports."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+from PySide6.QtWidgets import QFileDialog, QLabel
+
+from ..core import ray_optics as RO
+from ..core.results import colormap
+from .graphics import Scene
+
+
+class RayOpticsResults:
+    def __init__(self, window):
+        self.w = window
+
+    # ------------------------------------------------------------------ helpers
+    def study_of(self, node):
+        ds = self.w.model.by_tag(node.get("data")) if node.kind.startswith("raytrace.") else node
+        study = RO.dataset_study(self.w.model, ds) if ds is not None and ds.kind == "dset.optical" else None
+        if study is None:
+            raise ValueError(f"{node.label}: choose a Ray Tracing dataset.")
+        return study
+
+    def result(self, node):
+        return RO.load_result(self.w.model, self.w.workdir, self.study_of(node))
+
+    @staticmethod
+    def _band(node, result):
+        text = str(node.get("band") or "all").strip().lower()
+        if text in ("", "all"):
+            return None
+        i = int(text) - 1
+        if not 0 <= i < len(result.wavelengths_nm):
+            raise ValueError(f"Band must be 'all' or 1..{len(result.wavelengths_nm)}.")
+        return i
+
+    def _status(self, result):
+        diag = result.diagnostics()
+        if result.metadata.get("cancelled"):
+            return "PARTIAL — stopped by the user"
+        if result.metadata.get("case", {}).get("metadata", {}).get("preview"):
+            return "PREVIEW — not converged"
+        if not diag["transport_resolved"]:
+            return "UNRESOLVED POWER — inspect the report"
+        settings = result.metadata['case']['settings']
+        return f"{settings['packets']} rays per band in {len(result.scores)} batches"
+
+    def _show(self, scene):
+        self.w.particles.stop_animation()
+        self.w.current_plot = None
+        self.w.active_sel = None
+        self.w.central.setCurrentIndex(0)
+        self.w.gstack.setCurrentIndex(0)
+        self.w.graphics.show_scene(scene)
+
+    def _colour(self, scene, node, data, name, values):
+        finite = values[np.isfinite(values)]
+        if node.get("log"):
+            finite = finite[finite > 0]
+        if not len(finite):
+            raise ValueError(f"No finite {'positive ' if node.get('log') else ''}values of {name}; "
+                             "inspect the sampling diagnostics in the Optical Report.")
+        clim = (float(finite.min()), float(finite.max()))
+        if clim[0] == clim[1]:
+            clim = (clim[0], clim[0] * (1 + 1e-9) + 1e-30)
+        cmap = node.get("cmap") or "viridis"
+        scene.items.append((data, dict(scalars=name, cmap=cmap, clim=clim, log_scale=bool(node.get("log")))))
+        scene.legends.append(dict(cmap=colormap(cmap), clim=clim, title=name))
+
+    def _slice_origin(self, node, lo, hi):
+        axis = "xyz".index(node.get("slice_axis"))
+        fraction = float(node.get("slice_fraction"))
+        if not 0 < fraction < 1:
+            raise ValueError("Slice position must lie strictly between 0 and 1.")
+        origin = (np.asarray(lo, float) + np.asarray(hi, float)) / 2
+        origin[axis] = lo[axis] + fraction * (hi[axis] - lo[axis])
+        return origin
+
+    # ------------------------------------------------------------------ actions
+    def actions(self, node):
+        if node.kind == "raytrace.plot":
+            return [("Plot", "plot", "Plot the optical result"),
+                    ("Export", "export", "Export the plotted optical data (VTU / VTI / VTP / CSV)")]
+        if node.kind == "raytrace.report":
+            return [("Evaluate", "derived_values", "Energy balance, diagnostics, sources and detectors"),
+                    ("Export", "export", "Write the report as CSV")]
+        if node.kind == "dset.optical":
+            return [("Optical Report", "derived_values", "Energy balance and detectors of this result")]
+        return []
+
+    def study_actions(self):
+        return [("Compute", "compute", "Trace the rays of this study"),
+                ("Preview", "streamline", "Quick low-ray-count trace (not converged)"),
+                ("Estimate Resources", "mesh_stats", "Rays, memory and optical mesh size without tracing")]
+
+    def action(self, name, node):
+        try:
+            if name == "Plot":
+                self.plot(node)
+            elif name in ("Evaluate", "Optical Report"):
+                self.report(node)
+            elif name == "Export":
+                self.export(node)
+            elif name == "Preview":
+                self.w.compute(node if node.kind == "study" else node.ancestor("study"), preview=True)
+            elif name == "Estimate Resources":
+                self.estimate(node if node.kind == "study" else node.ancestor("study"))
+        except Exception as exc:
+            self.w.messages.add(f"{node.label}: {exc}", "error", node=node)
+
+    # ------------------------------------------------------------------ plots
+    def plot(self, node, result=None):
+        result = result if result is not None else self.result(node)
+        view = node.get("view") or "slice"
+        band = self._band(node, result)
+        bandtxt = "all bands" if band is None else f"{result.wavelengths_nm[band]:g} nm"
+        scene = Scene()
+        scene.sdim = 3
+        outline = result.mesh.grid.outline()
+        scene.items.append((outline, dict(color="gray")))
+        if view == "slice":
+            q = node.get("quantity")
+            values = (result.standard_error("fluence_rate", band) if q == "standard_error" else
+                      result.relative_error("fluence_rate", band) if q == "relative_error" else result.values(q, band))
+            mesh = result.mesh.grid.copy()
+            mesh.cell_data[q] = values
+            lo, hi = mesh.points.min(axis=0), mesh.points.max(axis=0)
+            cut = mesh.slice(normal=node.get("slice_axis"), origin=self._slice_origin(node, lo, hi))
+            if cut.n_cells == 0:
+                raise ValueError("The slice does not cut the optical domain.")
+            self._colour(scene, node, cut, q, cut.cell_data[q])
+            what = f"{q} (optical mesh cell averages, {bandtxt})"
+        elif view == "grid":
+            q = node.get("quantity")
+            if q not in ("fluence_rate", "absorbed_power_density", "standard_error"):
+                raise ValueError("Voxel grids store fluence rate, absorbed power density and its standard error.")
+            image = self.grid_image(result)
+            name = "fluence_rate_se" if q == "standard_error" else q
+            if band is not None:
+                raise ValueError("Voxel grids are summed over all bands; set Wavelength band to 'all'.")
+            lo, hi = np.array(image.bounds[0::2]), np.array(image.bounds[1::2])
+            cut = image.slice(normal=node.get("slice_axis"), origin=self._slice_origin(node, lo, hi))
+            self._colour(scene, node, cut, name, cut.cell_data[name])
+            what = f"{name} (independent voxel averages)"
+        elif view == "surface":
+            if band is not None:
+                raise ValueError("Surface tallies are summed over all bands; set Wavelength band to 'all'.")
+            surface = result.surface_mesh()
+            name = node.get("surface_quantity") + "_W_m2"
+            if name not in surface.cell_data:
+                raise ValueError("This result has no directional surface tallies; compute it again.")
+            self._colour(scene, node, surface, name, surface.cell_data[name])
+            what = f"{name} (face averages)"
+        elif view == "rays":
+            rays = result.ray_polydata()
+            self._colour(scene, node, rays, "batch_packet_power_W", rays.point_data["batch_packet_power_W"])
+            what = f"stored ray histories at {result.wavelengths_nm[0]:g} nm (display only)"
+        else:
+            raise ValueError(f"Unknown optical plot: {view}")
+        scene.title = f"{node.label}: {what}\n{self._status(result)}"
+        self._show(scene)
+        return scene
+
+    @staticmethod
+    def grid_image(result):
+        import pyvista as pv
+        from ..core.optics import EvaluationGrid
+        description = result.metadata["case"].get("evaluation_grid")
+        if description is None or result.grid_scores is None:
+            raise ValueError("No voxel grid was requested: set Voxel grid in the Ray Tracing step and compute again.")
+        grid = EvaluationGrid(**description)
+        image = pv.ImageData(dimensions=np.array(grid.shape) + 1, origin=grid.origin, spacing=grid.spacing)
+        for name in ("fluence_rate", "absorbed_power_density"):
+            mean, se = result.grid_values(name)
+            image.cell_data[name] = mean.reshape(grid.shape).ravel(order="F")
+            image.cell_data[name + "_se"] = se.reshape(grid.shape).ravel(order="F")
+        return image
+
+    # ------------------------------------------------------------------ report / export
+    def report(self, node, result=None):
+        study = self.study_of(node)
+        result = result if result is not None else RO.load_result(self.w.model, self.w.workdir, study)
+        rows = RO.report_rows(self.w.model, result)
+        self.w.table.show_table(f"{study.label}: Optical Report", ["Quantity", "Value"], rows)
+        self.w.dock_table.show()
+        self.w.dock_table.raise_()
+        return rows
+
+    def export(self, node):
+        result = self.result(node)
+        if node.kind == "raytrace.report":
+            path, _ = QFileDialog.getSaveFileName(self.w, "Export optical report", node.tag + ".csv", "CSV (*.csv)")
+            if path:
+                import csv
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    csv.writer(f).writerows([["Quantity", "Value"], *RO.report_rows(self.w.model, result)])
+                self.w.messages.add(f"Exported optical report: {path}")
+            return
+        view = node.get("view") or "slice"
+        default = {"grid": ".vti", "surface": ".vtp", "rays": ".vtp"}.get(view, ".vtu")
+        path, _ = QFileDialog.getSaveFileName(
+            self.w, "Export optical data", node.tag + default,
+            "Volume mesh cell averages (*.vtu);;Cell averages (*.csv);;Voxel grid (*.vti);;Surface tallies or rays (*.vtp)")
+        if not path:
+            return
+        self.export_to(result, view, path)
+        self.w.messages.add(f"Exported optical data: {path}")
+
+    @staticmethod
+    def export_to(result, view, path):
+        if path.endswith(".vti"):
+            result.export_grid(path)
+        elif path.endswith(".vtp"):
+            data = result.ray_polydata() if view == "rays" else result.surface_mesh()
+            data.field_data["metadata_json"] = [json.dumps(result.metadata, default=str)]
+            data.save(path)
+        else:
+            result.export(path)
+
+    def estimate(self, study):
+        if study is None:
+            raise ValueError("Select a study.")
+        case = RO.configuration(self.w.model, study)
+        est = case.estimate_resources()
+        rows = [["Optical mesh tetrahedra", case.mesh.n_cells], ["Optical mesh faces", len(case.mesh.faces)],
+                ["Wavelength bands", len(case.wavelengths_nm)], *[[k, v] for k, v in est.items()],
+                ["Sources", ", ".join(s["label"] for s in case.metadata.get("sources", []))],
+                ["Detectors", ", ".join(d["label"] for d in case.metadata.get("detectors", []))]]
+        self.w.table.show_table(f"{study.label}: Ray Tracing resources", ["Quantity", "Value"], rows)
+        self.w.dock_table.show()
+        self.w.dock_table.raise_()
+        return rows
+
+    # ------------------------------------------------------------------ after Compute
+    def finished(self, study):
+        """Create (once) the study's dataset, plots and report; plot the first and show the report."""
+        ds, made = RO.ensure_results(self.w.model, study)
+        plots = [n for n in self.w.model.results.children if n.kind == "raytrace.plot" and n.get("data") == ds.tag]
+        target = plots[0] if plots else ds
+        self.w.tree.refresh(select=target)
+        result = RO.load_result(self.w.model, self.w.workdir, study)
+        if target.kind == "raytrace.plot":
+            self.plot(target, result)
+        report = next((n for n in self.w.model.results.children
+                       if n.kind == "raytrace.report" and n.get("data") == ds.tag), None)
+        if report is not None:
+            self.report(report, result)
+        return ds, made
+
+    def extra(self, node):
+        if node.kind != "physics.optics":
+            return []
+        label = QLabel("Ray Optics traces energy packets (Monte Carlo) through the meshed geometry: "
+                       "Optical Medium sets refractive index and absorption/scattering spectra (from the material's "
+                       "Optical Properties or user-defined); Surface Source and Region Source emit power; "
+                       "Surface Finish sets mirrors, diffusers, absorbers and coatings; Detector reports power on "
+                       "boundaries. Compute the Ray Tracing study; results appear as Optical Plots and the "
+                       "Optical Report. Geometric optics: no interference, diffraction or polarization.")
+        label.setWordWrap(True)
+        return [("About Ray Optics", label)]

@@ -201,3 +201,15 @@ Results ribbon › Datasets
 |Plane/line of reflection | | |x = 0 (mirror in x) |x = 0 (mirror in x), y = 0 (mirror in y), z = 0 (mirror in z), x = 0 and y = 0 (four copies)
 |===
 
+[#dset-optical]
+== Ray Tracing
+
+Results ribbon › Datasets
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Data
+|Study | | | |Study
+|===
+

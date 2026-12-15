@@ -92,12 +92,18 @@ def add_physics(m: Model, pid: str, comp: Node | None = None) -> Node:
         f.meta["default"] = True
         if f.selection is not None:
             f.selection.all = True
-    # physics table entries in existing studies
+    # physics table entries in existing studies (only the steps that can solve it)
     for st in m.studies():
         for step in st.children:
             if step.kind.startswith("study.") and "physics" in step.props:
-                step.props["physics"][ph.tag] = True
+                step.props["physics"][ph.tag] = step_solves(step, ph)
     return ph
+
+
+def step_solves(step: Node, ph: Node) -> bool:
+    """Whether study step *step* can solve physics interface *ph*: Ray Tracing steps trace Ray Optics only, and the
+    Elmer/NASTRAN/OpenFOAM/OpenCourant steps never do."""
+    return (step.kind == "study.raytrace") == (not physics_def(ph.kind).elmer)
 
 
 def add_feature(m: Model, ph: Node, kind: str, entities=None, **props) -> Node:
@@ -151,7 +157,8 @@ def all_physics(m: Model) -> list[Node]:
 def step_components(m: Model, step: Node) -> list[Node]:
     """Components with a physics interface that *step* solves."""
     sel = step.props.get("physics", {}) or {}
-    return [c for c in m.components() if any(ph.enabled and sel.get(ph.tag, True) for ph in physics_nodes(m, c))]
+    return [c for c in m.components() if any(ph.enabled and sel.get(ph.tag, True) and step_solves(step, ph)
+                                             for ph in physics_nodes(m, c))]
 
 
 def add_study(m: Model, step_kind: str = "stationary", label: str | None = None) -> Node:
@@ -167,7 +174,9 @@ def add_step(m: Model, st: Node, step_kind: str) -> Node:
     idx = next((i for i, c in enumerate(st.children) if c.kind == "study.solvers"), len(st.children))
     step = m.create(kind, st, index=idx)
     step.label = f"Step {sum(1 for c in st.children if c.kind in _nodes.STEP_KINDS)}: {node_type(kind).title}"
-    step.props["physics"] = {ph.tag: True for ph in all_physics(m)}
+    step.props["physics"] = {ph.tag: step_solves(step, ph) for ph in all_physics(m)}
+    if kind == "study.raytrace":
+        st.props["backend"] = "optical"
     return step
 
 
@@ -204,7 +213,7 @@ def ensure_solver_configs(m: Model, st: Node) -> Node:
         sols = m.create("study.solvers", st, tag=m.new_tag("sols"))
     have = {c.props.get("physics") for c in sols.children}
     for ph in all_physics(m):
-        if ph.tag not in have:
+        if ph.tag not in have and physics_def(ph.kind).elmer:
             s = m.create("study.solver", sols)
             s.props["physics"] = ph.tag
             s.label = f"Solver: {ph.label} ({ph.tag})"

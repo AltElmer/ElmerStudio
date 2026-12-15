@@ -272,6 +272,24 @@ def run_headless(argv: list[str] | None = None) -> int:
             _write_json(summary, args.json)
             return SolverError("solver run did not converge").exit_code
 
+        from .backends import study_backend
+        if study_backend(study) == "optical":           # a Ray Tracing study: radiometric report, no Elmer fields
+            from .ray_optics import load_result, report_rows
+            result = load_result(model, workdir, study)
+            rows = [[k, _finite(v) if isinstance(v, (int, float)) else str(v)] for k, v in report_rows(model, result)]
+            status = "cancelled" if result.metadata.get("cancelled") else "completed"
+            summary["solve"] = {"status": status, "folders": folders, "frames": 0, "diagnostics": None,
+                                "folders_kept": args.keep}
+            summary["derived"] = {"columns": ["Quantity", "Value"], "rows": rows, "errors": []}
+            for kind, path in exports:
+                if kind != "table":
+                    raise HeadlessError("A ray tracing study exports its report as a table only.")
+                _export_table(["Quantity", "Value"], rows, path)
+                summary["exports"].setdefault(kind, []).append(path)
+            summary["ok"] = status == "completed"
+            _write_json(summary, args.json)
+            return 0 if summary["ok"] else SolverError("ray tracing was stopped").exit_code
+
         sols = [Solution(f) for f in folders]
         last = sols[-1]
         status = last.meta.get("status", "unknown")

@@ -1,10 +1,92 @@
-= Optical and radiative transport (development)
+= Optical ray tracing and radiative transport
 
-This is a quantitative, steady, incoherent, unpolarised, three-dimensional RTE backend,
-not a rendering engine or a claim of equivalence to TracePro/COMSOL.
+ElmerStudio includes a TracePro-style optical workbench: the *Ray Optics* physics interface
+(optical media from a material library, surface and region sources, surface finishes and
+detectors), a *Ray Tracing* study and linked optical results. The engine is a quantitative,
+steady, incoherent, unpolarised, three-dimensional Monte Carlo transport solver,
+not a rendering engine. It is not claimed to be equivalent to TracePro or COMSOL.
 The optical mesh is a conforming linear tetrahedral discretization in metres.
-Include air spaces and cavities explicitly: leaving the outer mesh means escape, not
-subsequent propagation through an implicit ambient scene.
+Include air spaces and cavities explicitly as domains: leaving the outer mesh means escape, not
+later propagation through an implicit ambient scene.
+
+== Ray Optics workflow
+
+. *New model* -> Model Wizard -> 3D -> *Optics -> Ray Optics* -> study *Ray Tracing*.
+  An existing model gets it by right-clicking the component -> *Add Physics -> Ray Optics*,
+  and the study by right-clicking the root -> *Add Study -> Ray Tracing*.
+. Build the geometry, including the air or other media rays travel through.
+. *Materials*: Add Material -> category *Optical* (Vacuum, Fused silica, N-BK7,
+  Sapphire (ordinary ray), PMMA, Polycarbonate), the built-in Air and Water, liquid (which carry
+  optical data too) or *User Optical Library*. Each material has an
+  *Optical Properties* section: refractive index, absorption and scattering coefficients
+  and anisotropy g, each a spectral value. The material browser shows n at 486.1, 589.3 and 656.3 nm, the validity
+  range and the data source. Right-click a material -> *Save Optical Properties to User Library*
+  to reuse your own (stored in `~/.config/elmerstudio/optical_materials.json`).
+. *Ray Optics* features (right-click the interface):
+  ** *Optical Medium* (domains, default): *From material*, or *User defined* n, absorption,
+     scattering, g or extinction coefficient κ, and phase function (automatic, isotropic,
+     Henyey-Greenstein, Rayleigh, tabulated).
+  ** *Surface Source* (boundaries): emits from the selected CAD faces in proportion to area,
+     into a domain. Lambertian, normal, collimated or isotropic hemisphere.
+     Power is a total flux, a radiant exitance (W/m²) or one power per band, distributed by a relative spectrum.
+  ** *Region Source* (Global): a point, line, rectangle or box emitter for lamps not in the CAD.
+  ** *Surface Finish* (boundaries): mirror or diffuse reflector with reflectance R(λ), perfect
+     absorber, or specular/Lambertian/absorbed fractions followed by Fresnel. Faces without
+     a finish are smooth Fresnel dielectric interfaces.
+  ** *Detector* (boundaries): non-perturbing power tally. It can measure escaped power, incident power (all
+     crossings), or forward, backward or net power across interior faces along an axis, with a spectral
+     response. *Exterior refractive index* on the interface sets the medium outside the model.
+. *Ray Tracing* study step: wavelengths (band centres) and optional band widths, rays per
+  wavelength, independent batches (standard errors come from the batch spread), seed, event
+  limit, rays saved for display, CPU threads and memory limit. *Optical Mesh* is either physics-controlled
+  (sizes 1–9) or the component mesh sequence. *Voxel Grid* sets independent Cartesian scoring
+  voxels fitted to the geometry or to a box, by counts or pitch.
+. Study header: *Compute*, *Preview* (2000 rays, flagged PREVIEW, not converged) and
+  *Estimate Resources* (optical mesh, rays, memory; nothing is traced). Compute runs in
+  the normal cancellable job. A stopped trace keeps its completed batches, marked PARTIAL.
+. Results: a *Ray Tracing* dataset and *Optical Plot* nodes are created: *Fluence Rate* (field
+  slice), *Surface Irradiance* (incident, absorbed, escaped and transmitted face maps) and
+  *Ray Paths*. The *Optical Report* covers the energy balance, diagnostics, source band powers
+  and detector powers with standard errors. Optical Plot also shows voxel-grid slices, any single
+  band, error fields and a logarithmic colour scale. *Export* writes VTU or CSV cell averages, VTI voxels and VTP
+  surface tallies or rays. The report exports as CSV.
+
+=== Spectral values
+
+Every spectral property (n, coefficients, reflectance, source spectrum, detector response)
+is one of the following:
+
+* a constant (or parameter expression);
+* a wavelength table `[[nm, value], ...]`, linearly interpolated;
+* a formula `{"formula": "...", "range_nm": [lo, hi]}` in `lambda_um` / `lambda_nm`.
+
+The *Table…* button next to the field opens the spectral editor. It has a constant, table or
+formula mode, spreadsheet paste (Ctrl+V), CSV/TSV import, sorting, live validation and a plot.
+Values are never extrapolated outside the table or formula range: such a trace is refused.
+
+The built-in indices are dispersion formulas with stated validity ranges and references
+(Ciddor for air, Daimon & Masumura for water, Malitson for fused silica, SCHOTT for N-BK7, and
+published Sellmeier fits for sapphire, PMMA and polycarbonate). Their absorption is zero:
+supply measured internal transmittance data for absorbing glasses.
+
+=== Worked check: two-line absorbing slab
+
+A 100 × 20 × 20 mm block with n = 1 has a 1 W normal *Surface Source* on x = 0 with spectrum
+`[[450,0.6],[650,0.4]]`. Absorption is `[[450,10],[650,0]]` 1/m, a *Detector* sits on x = 100 mm, and
+the voxel grid is 10 × 1 × 1. The detector reads 0.6 e^-1^ + 0.4 = 0.620728 W, and the voxel fluence rate
+matches 2500 [0.6 e^-10x^ + 0.4] W/m² averaged over each voxel. `tests/test_ray_optics.py`
+checks this to 1e-9 through the full model -> mesh -> trace -> report path.
+
+=== Headless
+
+`.venv/bin/python -m elmerstudio run model.esm --study std2 --export table:report.csv` runs a Ray Tracing study
+without the GUI. The JSON summary's `derived` rows are the Optical Report.
+
+=== Legacy Results node
+
+Models made with the earlier *Results -> Optical Transport* node still open and compute. Right-click
+it -> *Convert to Ray Optics Physics and Study* to create an equivalent interface and study.
+The node itself is left unchanged.
 
 == Installation and headless API
 
@@ -28,7 +110,7 @@ but has not been verified there. GPU execution is unsupported.
 `Case.save/load` records a versioned reproducible case. The CLI supports `validate`
 and `run CASE.npz NEW_OUTPUT_DIRECTORY`. Results include CSV, VTU, NPZ and JSON metadata.
 
-== Studio workflow
+== Legacy Results node workflow
 
 . Create a Cartesian 3D component and build its geometry, including optical ambient spaces.
 . In Results, add *Optical Transport* using the ribbon or the Results context menu.
@@ -52,8 +134,8 @@ Cancellation is checked between batch waves; a long single batch can delay cance
 
 == Particle exposure
 
-In the existing Particle Tracing settings, enter the optical node tag (for example `opt1`)
-in *Exposure -> Optical Transport node tag*, then compute particle trajectories as usual.
+In the existing Particle Tracing settings, enter the Ray Tracing dataset tag (for example `dset3`)
+or a legacy optical node tag (for example `opt1`) in *Exposure -> Optical result tag*, then compute particle trajectories as usual.
 The additional integral is `optical_fluence` in J/m^2. Set trajectory colour to
 `integral_optical_fluence` to view accumulation. Existing CSV/VTP exports and weighted,
 censored residence-time statistics retain particle IDs, weights and termination statuses.

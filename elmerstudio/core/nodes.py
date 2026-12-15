@@ -162,17 +162,19 @@ register(NodeType("variables", "Variables", "var", "variables", props=[
 ]))
 
 # --------------------------------------------------------------------------- study
-STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit"]
+STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit", "study.raytrace"]
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
                   children=STEP_KINDS + ["study.sweep"], props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
                            choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
-                                    ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)")],
+                                    ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
+                                    ("optical", "Ray Optics (Monte Carlo ray tracing)")],
                            section="Study Settings",
                            tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned "
                                "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
-                               "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
+                               "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); Ray "
+                               "Optics traces a Ray Tracing step (chosen automatically when the study has one); "
                                "anything else is refused at Compute."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
                       Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings"),
@@ -293,11 +295,11 @@ CMAPS = [(c, c) for c in ("RainbowLight", "Rainbow", "ThermalLight", "Thermal", 
 register(NodeType("results", "Results", "results", "results", label="Results", numbered=False, deletable=False,
                   can_disable=False, children=["pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets", "results.derived",
                                                "results.tables", "results.export", "results.particles",
-                                               "results.optical"]))
+                                               "results.optical", "raytrace.plot", "raytrace.report"]))
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
                                                "dset.parext", "dset.revolution", "dset.mirror", "dset.grid3d",
-                                               "dset.grid2d", "dset.paramcurve"]))
+                                               "dset.grid2d", "dset.paramcurve", "dset.optical"]))
 register(NodeType("results.derived", "Derived Values", "dvals", "derived_values", label="Derived Values", numbered=False,
                   deletable=False, can_disable=False,
                   children=["eval.point", "eval.volint", "eval.surfint", "eval.avg", "eval.max", "eval.min",

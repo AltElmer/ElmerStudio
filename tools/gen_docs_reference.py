@@ -20,6 +20,7 @@ import elmerstudio.core.nodes  # noqa: E402,F401
 import elmerstudio.core.probes  # noqa: E402,F401
 import elmerstudio.core.particle_nodes  # noqa: E402,F401
 import elmerstudio.core.optical_nodes  # noqa: E402,F401
+import elmerstudio.core.ray_optics  # noqa: E402,F401
 from elmerstudio.core import physics as P  # noqa: E402
 from elmerstudio.core import units as U  # noqa: E402
 from elmerstudio.core.materials import LIBRARY, MATPROPS  # noqa: E402
@@ -33,7 +34,7 @@ KIND = {"expr": "Expression", "choice": "List", "string": "Text", "bool": "Check
         "runit": "Unit", "expr_table": "Table", "table": "Table", "physics_table": "Table", "savefile": "File name",
         "solnum": "Solutions", "rvexpr": "Vector expression", "study_ref": "Study", "table_ref": "Table",
         "plotgroup": "Plot group", "file": "File", "matprops": "Material properties", "color": "Color",
-        "vector": "Vector"}
+        "vector": "Vector", "spectral": "Spectral (constant, wavelength table or formula)"}
 LEVEL = {"domain": "Domains", "boundary": "Boundaries", "edge": "Edges", "point": "Points"}
 DIMS = {"3D": "3D", "2D": "2D", "2Daxi": "2D axisymmetric", "1D": "1D"}
 
@@ -299,10 +300,13 @@ def main():
                 "See xref:user-guide:particle-tracing.adoc[Particle tracing] for the workflow, "
                 "statistical interpretation, scripting API, verification and limitations.",
                 ["results.particles", "particle"], "Results ribbon")
-    simple_page(out, nav, "optical-transport.adoc", "Optical transport",
-                "Steady three-dimensional optical transport with volume fluence and particle exposure. "
-                "See xref:user-guide:optical-transport.adoc[Optical transport] for verified regimes and limitations.",
-                ["results.optical", "optical"], "Results ribbon")
+    simple_page(out, nav, "optical-transport.adoc", "Optical transport and ray tracing results",
+                "Results of Ray Tracing studies (Optical Plot, Optical Report) and the legacy Results › Optical "
+                "Transport node. The Ray Optics physics features are on "
+                "xref:physics-optics.adoc[Ray Optics (optics)]. "
+                "See xref:user-guide:optical-transport.adoc[Optical transport] for the workflow, verified regimes "
+                "and limitations.",
+                ["raytrace", "results.optical", "optical"], "Results ribbon")
     simple_page(out, nav, "export.adoc", "Export", "Images, data, VTU files and HTML reports.", ["export"],
                 "Results ribbon › Export")
     variables_page(out, nav)

@@ -766,6 +766,29 @@ class SettingsWindow(QWidget):
                 e.setToolTip(p.tip)
             e.editingFinished.connect(lambda: (commit(e.text()), e.mark_committed()))
             sec.add_row(p.label, e, unit, p.symbol)
+        elif k == "spectral":
+            from .spectral_editor import SpectralEditor, spectral_summary
+            box = QWidget()
+            row = QHBoxLayout(box)
+            row.setContentsMargins(0, 0, 0, 0)
+            e = FieldEdit(str(val))
+            e.setProperty("prop_key", p.key)
+            e.setAccessibleName(p.label.rstrip(": ") or p.key)
+            e.setToolTip((p.tip + "\n" if p.tip else "") + spectral_summary(val))
+            e.editingFinished.connect(lambda: (commit(e.text()), e.mark_committed()))
+            b = QPushButton("Table…")
+            b.setToolTip("Edit as a constant, a wavelength table (paste from a spreadsheet, import CSV) or a formula")
+
+            def edit_spectral(_=False, e=e, p=p, unit=unit):
+                dlg = SpectralEditor(p.label.rstrip(": "), e.text(), unit, self)
+                if dlg.exec():
+                    e.setText(dlg.value())
+                    commit(dlg.value())
+                    e.mark_committed()
+            b.clicked.connect(edit_spectral)
+            row.addWidget(e, 1)
+            row.addWidget(b)
+            sec.add_row(p.label, box, unit, p.symbol)
         elif k == "int":
             sb = QSpinBox()
             sb.setRange(0, 10_000_000)

@@ -56,6 +56,8 @@ class PhysicsDef:
     # (prop, default) of an interface that may be added more than once: each instance names its own dependent
     # variable.  Other interfaces solve a fixed Elmer variable and exist once per component.
     instance_var: tuple = ()
+    # False: solved outside ElmerSolver (Ray Optics); no .sif section, element order or solver configuration
+    elmer: bool = True
 
     @property
     def kind(self):
@@ -100,7 +102,7 @@ def _phys_children(pd: PhysicsDef):
 
 def define_physics(pd: PhysicsDef, extra_props=()):
     PHYSICS[pd.id] = pd
-    props = [Prop("disc", "Element order:", "choice", pd.order,
+    props = list(extra_props) if not pd.elmer else [Prop("disc", "Element order:", "choice", pd.order,
                   choices=[(o, {"1": "Linear", "2": "Quadratic"}[o]) for o in pd.orders], section="Discretization"),
              *extra_props,
              Prop("solver_extra", "Additional Elmer solver keywords:", "text", "", section="Elmer Solver",
@@ -1932,6 +1934,7 @@ WIZARD_TREE = [
     ("Heat Transfer", [("", ["ht"]), ("Electromagnetic Heating", ["@jh"]), ("Thermal-Structure Interaction", ["@te"])]),
     ("Structural Mechanics", [("", ["solid", "plate"])]),
     ("Mathematics", [("PDE Interfaces", ["pde"])]),
+    ("Optics", [("Ray Optics", ["optics"])]),
 ]
 # preset multiphysics bundles offered by the Model Wizard
 BUNDLES = {
@@ -1943,4 +1946,7 @@ STUDY_TYPES = {
     "time": ("Time Dependent", "time_dependent"),
     "eigen": ("Eigenfrequency", "eigenfrequency"),
     "freq": ("Frequency Domain", "frequency_domain"),
+    "raytrace": ("Ray Tracing", "radiation"),
 }
+
+from . import ray_optics as _ray_optics  # noqa: E402,F401  (registers Ray Optics; needs the above)

@@ -468,6 +468,9 @@ class StudyRunner:
         if study_backend(self.study) == "opencourant":
             from .backends.opencourant import OpCourantStudy
             return OpCourantStudy(self).run()
+        if study_backend(self.study) == "optical":
+            from .ray_optics import OpticalStudy
+            return OpticalStudy(self).run()
         why = explicit_step_refusal(self.study, "Elmer")
         if why:
             raise RuntimeError(why)

@@ -45,8 +45,60 @@ def _integer(value, name, minimum=1):
         raise ValueError(f"{name} must be an integer >= {minimum}.")
 
 
+_FORMULA_FUNCTIONS = {"sqrt": np.sqrt, "exp": np.exp, "log": np.log, "log10": np.log10, "abs": np.abs}
+
+
+def evaluate_formula(expression, wavelengths_nm):
+    """Evaluate a dispersion formula in lambda_um / lambda_nm with a whitelisted syntax tree (no eval of names)."""
+    import ast
+    import operator
+    binary = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+              ast.Pow: operator.pow}
+    w = np.asarray(wavelengths_nm, float)
+    names = {"lambda_um": w / 1000, "lambda_nm": w, "pi": np.pi, "e": np.e}
+
+    def walk(node):
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.Name) and node.id in names:
+            return names[node.id]
+        if isinstance(node, ast.BinOp) and type(node.op) in binary:
+            return binary[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            return -walk(node.operand) if isinstance(node.op, ast.USub) else walk(node.operand)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FORMULA_FUNCTIONS
+                and len(node.args) == 1 and not node.keywords):
+            return _FORMULA_FUNCTIONS[node.func.id](walk(node.args[0]))
+        raise ValueError(f"Unsupported formula syntax: {ast.dump(node)[:60]}. Use lambda_um, lambda_nm, numbers, "
+                         "+ - * / **, sqrt, exp, log, log10, abs.")
+    try:
+        tree = ast.parse(str(expression), mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"Formula syntax error: {exc.msg}") from None
+    with np.errstate(all="raise"):
+        try:
+            value = walk(tree)
+        except FloatingPointError:
+            raise ValueError("Formula is not finite at a requested wavelength.") from None
+    return np.broadcast_to(np.asarray(value, float), w.shape).copy()
+
+
 def spectral(value, wavelengths, name):
-    """Scalar or [[wavelength_nm, value], ...]; linear interpolation, no extrapolation."""
+    """Constant, [[wavelength_nm, value], ...] (linear interpolation) or
+    {"formula": expression in lambda_um/lambda_nm, "range_nm": [low, high]}; never extrapolated."""
+    if isinstance(value, dict):
+        if "formula" not in value or "range_nm" not in value:
+            raise ValueError(f"{name}: a formula needs 'formula' and its validity 'range_nm'.")
+        low, high = _finite(value["range_nm"], f"{name} formula range")
+        if min(wavelengths) < low or max(wavelengths) > high:
+            raise ValueError(f"{name}: wavelength outside the formula validity range {low:g}-{high:g} nm; "
+                             "extrapolation is not permitted.")
+        out = evaluate_formula(value["formula"], wavelengths)
+        if not np.isfinite(out).all():
+            raise ValueError(f"{name}: formula is not finite at a requested wavelength.")
+        return out
     a = _finite(value, name)
     if a.ndim == 0:
         return np.full(len(wavelengths), float(a))
@@ -105,12 +157,20 @@ class Material:
         return np.column_stack((table[:, 0], marginal/cdf[-1], cdf/cdf[-1]))
 
 
+SURFACE_ANGULAR = ("normal", "collimated", "Lambertian", "isotropic")
+
+
 @dataclass
 class Source:
     """Band-integrated powers, never spectral density. Launch positions must be inside the mesh.
 
-    Position + U*edge_u + V*edge_v + W*edge_w defines the emitting parallelepiped;
+    kind="region": position + U*edge_u + V*edge_v + W*edge_w defines the emitting parallelepiped;
     zero edges yield a point, one edge a line, two edges a rectangular surface.
+
+    kind="surface": area-weighted emission from labelled mesh boundary triangles into ``medium``
+    (domain id; optional on exterior faces). Angular laws: "normal" (collimated along the inward
+    normal), "collimated" (along ``direction``, which must enter the medium), "Lambertian" (cosine
+    about the inward normal), "isotropic" (uniform over the inward hemisphere).
     """
     power: list = field(default_factory=lambda: [1.0])
     position: list = field(default_factory=lambda: [0.5, 0.5, 0.5])
@@ -120,11 +180,25 @@ class Source:
     edge_v: list = field(default_factory=lambda: [0.0, 0.0, 0.0])
     edge_w: list = field(default_factory=lambda: [0.0, 0.0, 0.0])
     name: str = "Source"
+    kind: str = "region"
+    boundaries: list = field(default_factory=list)
+    medium: int | None = None
 
     def validate(self, bands):
         p = _finite(self.power, "Source band powers", 0)
         if p.shape != (bands,):
-            raise ValueError("Each source needs one band-integrated power per wavelength.")
+            raise ValueError(f"{self.name}: each source needs one band-integrated power per wavelength.")
+        if self.kind == "surface":
+            if not self.boundaries:
+                raise ValueError(f"{self.name}: select emitting boundaries for the surface source.")
+            if self.angular not in SURFACE_ANGULAR:
+                raise ValueError(f"{self.name}: surface angular law must be one of {', '.join(SURFACE_ANGULAR)}.")
+            if self.angular == "collimated" and (_finite(self.direction, "direction").shape != (3,)
+                                                  or np.linalg.norm(self.direction) == 0):
+                raise ValueError(f"{self.name}: collimated surface emission needs a nonzero direction.")
+            return
+        if self.kind != "region":
+            raise ValueError(f"{self.name}: unknown source kind {self.kind!r}.")
         for name in ("position", "direction", "edge_u", "edge_v", "edge_w"):
             if _finite(getattr(self, name), name).shape != (3,):
                 raise ValueError(f"{name} needs three SI components.")
@@ -132,6 +206,45 @@ class Source:
             raise ValueError("Source angular model must be collimated, isotropic or Lambertian.")
         if np.linalg.norm(self.direction) == 0:
             raise ValueError("Source direction cannot be zero.")
+
+
+def surface_emitters(mesh, source):
+    """(face ids, emitting cells, inward unit normals, triangle areas) of a surface source.
+
+    Each selected triangle emits into its adjacent cell in ``source.medium``; exterior triangles
+    have one cell, so the medium may be omitted there. Ambiguity is an error, never a guess.
+    """
+    labels = [int(b) for b in source.boundaries]
+    missing = sorted(set(labels) - set(mesh.face_labels.tolist()))
+    if missing:
+        raise ValueError(f"{source.name}: boundaries {missing} are not in the optical mesh.")
+    faces = np.flatnonzero(np.isin(mesh.face_labels, labels))
+    cells, sides = np.nonzero(np.isin(mesh.face_ids, faces))
+    face_of = mesh.face_ids[cells, sides]
+    if source.medium is not None:
+        keep = mesh.domains[cells] == int(source.medium)
+    else:
+        counts = np.bincount(face_of, minlength=len(mesh.faces))
+        if np.any(counts[faces] != 1):
+            raise ValueError(f"{source.name}: interior boundaries emit into two media; choose the emitting domain.")
+        keep = np.ones(len(cells), bool)
+    cells, sides, face_of = cells[keep], sides[keep], face_of[keep]
+    if len(np.unique(face_of)) != len(faces):
+        raise ValueError(f"{source.name}: some selected triangles do not border domain {source.medium}.")
+    order = np.argsort(face_of)
+    cells, sides, face_of = cells[order], sides[order], face_of[order]
+    return face_of, cells, -mesh.planes[cells, sides, :3], mesh.face_areas[face_of]
+
+
+def _hemisphere(axis, mu, rng):
+    """Directions with cosine ``mu`` about per-sample unit ``axis`` rows."""
+    phi = 2*np.pi*rng.random(len(mu))
+    helper = np.where(np.abs(axis[:, 2:3]) > 0.9, [[1.0, 0, 0]], [[0, 0, 1.0]])
+    u = np.cross(axis, helper)
+    u /= np.linalg.norm(u, axis=1)[:, None]
+    v = np.cross(axis, u)
+    s = np.sqrt(np.maximum(0, 1-mu*mu))
+    return mu[:, None]*axis + s[:, None]*(np.cos(phi)[:, None]*u + np.sin(phi)[:, None]*v)
 
 
 @dataclass
@@ -393,8 +506,10 @@ class Case:
             surfaces[:, self.mesh.face_labels == label] = surface.coefficients(w)[:, None, :]
         if not self.sources:
             raise ValueError("Define at least one radiation source.")
-        for source in self.sources:
+        for i, source in enumerate(self.sources):
             source.validate(len(w))
+            if source.kind == "surface":
+                self.emitters(i)
         if np.any(np.sum([s.power for s in self.sources], axis=0) <= 0):
             raise ValueError("Each wavelength needs positive total source power.")
         exterior = self.mesh.face_ids[self.mesh.neighbours < 0]
@@ -404,13 +519,22 @@ class Case:
                 raise ValueError("Closed non-absorbing reflective domain: no finite steady-state fluence rate.")
         return properties, surfaces, np.asarray(tables, float).reshape(-1, 3)
 
+    def emitters(self, index):
+        """Cached emitting triangles of surface source *index* (see :func:`surface_emitters`)."""
+        source = self.sources[index]
+        key = (index, id(source), tuple(source.boundaries), source.medium)
+        cache = self.__dict__.setdefault("_emitters", {})
+        if key not in cache:
+            cache[key] = surface_emitters(self.mesh, source)
+        return cache[key]
+
     def estimate_resources(self):
         s, m = self.settings, self.mesh
         # Retained independent batch tallies plus one native wave and launch buffers.
         voxels = math.prod(self.evaluation_grid.shape) if self.evaluation_grid is not None else 0
-        tally = s.batches * len(self.wavelengths_nm) * ((m.n_cells+voxels) * 5 + len(m.faces) * 3 + 6) * 8
+        tally = s.batches * len(self.wavelengths_nm) * ((m.n_cells+voxels) * 5 + len(m.faces) * 5 + 6) * 8
         wave = min(s.threads, s.batches) * (
-            s.packets // s.batches * 256 + ((m.n_cells+voxels)*5+len(m.faces)*3)*16)
+            s.packets // s.batches * 256 + ((m.n_cells+voxels)*5+len(m.faces)*5)*16)
         properties = len(self.wavelengths_nm)*(m.n_cells*7+len(m.faces)*3)*8
         geometry = sum(a.nbytes for a in (m.points, m.tetrahedra, m.domains, m.volumes, m.centers,
                                          m.planes, m.neighbours, m.face_ids, m.faces, m.face_areas, m.face_labels))
@@ -458,9 +582,33 @@ def _launch(case, band, batch):
     powers = np.array([s.power[band] for s in case.sources])
     selected = rng.choice(len(powers), count, p=powers / powers.sum())
     out = np.empty((count, 7))
+    cells = np.full(count, -1, np.int64)
     for i, source in enumerate(case.sources):
         rows = np.flatnonzero(selected == i)
         n = len(rows)
+        if source.kind == "surface":
+            faces, owner, normal, area = case.emitters(i)
+            pick = rng.choice(len(faces), n, p=area/area.sum())
+            r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
+            tri = case.mesh.points[case.mesh.faces[faces[pick]]]
+            point = ((1-r1)[:, None]*tri[:, 0] + (r1*(1-r2))[:, None]*tri[:, 1] + (r1*r2)[:, None]*tri[:, 2])
+            # Start strictly inside the emitting cell: never on the boundary plane or a shared edge.
+            out[rows, :3] = point + 1e-7*(case.mesh.centers[owner[pick]] - point)
+            cells[rows] = owner[pick]
+            inward = normal[pick]
+            if source.angular == "normal":
+                d = inward
+            elif source.angular == "collimated":
+                axis = np.asarray(source.direction, float) / np.linalg.norm(source.direction)
+                if np.any(inward @ axis <= 0):
+                    raise ValueError(f"{source.name}: collimated direction does not enter the emitting medium "
+                                     "on every selected triangle.")
+                d = np.tile(axis, (n, 1))
+            else:
+                mu = np.sqrt(rng.random(n)) if source.angular == "Lambertian" else 1-rng.random(n)
+                d = _hemisphere(inward, mu, rng)
+            out[rows, 3:6] = d
+            continue
         out[rows, :3] = np.asarray(source.position) + rng.random((n, 3)) @ np.array(
             [source.edge_u, source.edge_v, source.edge_w])
         axis = np.array(source.direction, float)
@@ -468,15 +616,11 @@ def _launch(case, band, batch):
         d = np.tile(axis, (n, 1))
         if source.angular != "collimated":
             mu = (2*rng.random(n)-1) if source.angular == "isotropic" else np.sqrt(rng.random(n))
-            phi = 2*np.pi*rng.random(n)
-            u = np.cross(axis, [1, 0, 0] if abs(axis[2]) > 0.9 else [0, 0, 1])
-            u /= np.linalg.norm(u)
-            v = np.cross(axis, u)
-            d = mu[:, None]*axis + np.sqrt(1-mu*mu)[:, None]*(
-                np.cos(phi)[:, None]*u + np.sin(phi)[:, None]*v)
+            d = _hemisphere(np.tile(axis, (n, 1)), mu, rng)
         out[rows, 3:6] = d
+        if n:
+            cells[rows] = case.mesh.locate(out[rows, :3])
     out[:, 6] = powers.sum() / count
-    cells = case.mesh.locate(out[:, :3])
     if np.any(cells < 0):
         raise ValueError("Source samples are outside the optical domain; include an explicit ambient volume.")
     return out, cells
@@ -647,22 +791,54 @@ class OpticalResult:
             raise ValueError("Optical field requested outside its valid spatial domain.")
         return self.values(quantity, band)[cells]
 
-    def detector(self, labels, response=None, escaped_only=True):
-        """Non-perturbing surface tally, W; default detects power escaping exterior faces.
+    def detector(self, labels, response=None, escaped_only=True, measurement=None, axis=None):
+        """Non-perturbing surface tally, W.
 
-        Internal incident tallies count repeated visits from both sides, not net transmitted power.
-        Response is dimensionless per-band efficiency (or A/W for photocurrent, explicitly labelled by caller).
+        measurement: "escaped" (exterior transmitted power, default), "incident" (two-sided arrivals,
+        repeat visits included), or with a reference ``axis``: "forward"/"backward" (power transmitted
+        across the faces along/against the axis) and "net" (forward - backward). Response is a
+        dimensionless per-band efficiency (or A/W for photocurrent, explicitly labelled by caller).
         """
+        measurement = measurement or ("escaped" if escaped_only else "incident")
         mask = np.isin(self.mesh.face_labels, labels)
         if not mask.any() or not set(labels).issubset(set(self.mesh.face_labels)):
             raise ValueError("Detector refers to absent boundary labels.")
         r = np.ones(len(self.wavelengths_nm)) if response is None else _finite(response, "detector response", 0)
         if r.shape != (len(self.wavelengths_nm),):
             raise ValueError("Detector response needs one value per spectral band.")
-        batch = (self.surfaces[:, :, mask, 2 if escaped_only else 0].sum(axis=2) * r).sum(axis=1)
+        if measurement in ("escaped", "incident"):
+            per_face = self.surfaces[:, :, :, 2 if measurement == "escaped" else 0]
+        elif measurement in ("forward", "backward", "net"):
+            if self.surfaces.shape[-1] < 5:
+                raise ValueError("This result has no directional surface tallies; recompute it.")
+            a = _finite(axis, "detector axis")
+            if a.shape != (3,) or not np.linalg.norm(a):
+                raise ValueError("Directional detectors need a nonzero reference axis.")
+            sign = np.sign(self.face_normals() @ a)
+            exterior = np.zeros(len(self.mesh.faces), bool)
+            exterior[self.mesh.face_ids[self.mesh.neighbours < 0]] = True
+            low_high, high_low = self.surfaces[..., 3], self.surfaces[..., 4]
+            # Exterior faces: escape leaves along the owner's outward normal.
+            low_high = np.where(exterior, self.surfaces[..., 2], low_high)
+            forward = np.where(sign > 0, low_high, high_low)
+            backward = np.where(sign > 0, high_low, low_high)
+            per_face = {"forward": forward, "backward": backward, "net": forward-backward}[measurement]
+        else:
+            raise ValueError(f"Unknown detector measurement: {measurement}")
+        batch = (per_face[:, :, mask].sum(axis=2) * r).sum(axis=1)
         return {"power": float(batch.mean()), "standard_error": float(batch.std(ddof=1)/np.sqrt(len(batch)))
                 if len(batch) > 1 else None, "area_m2": float(self.mesh.face_areas[mask].sum()),
-                "measurement": "escaped power" if escaped_only else "two-sided incident crossings"}
+                "measurement": {"escaped": "escaped power", "incident": "two-sided incident crossings",
+                                "forward": "transmitted along axis", "backward": "transmitted against axis",
+                                "net": "net transmitted along axis"}[measurement]}
+
+    def face_normals(self):
+        """Unit normal of every face, pointing out of its lowest-index adjacent cell (the kernel's
+        "lower->higher" transmission direction; outward for exterior faces)."""
+        cells, sides = np.nonzero(self.mesh.face_ids >= 0)
+        faces = self.mesh.face_ids[cells, sides]
+        _, first = np.unique(faces, return_index=True)
+        return self.mesh.planes[cells[first], sides[first], :3]
 
     def surface_mesh(self):
         """Labelled and exterior face tallies; internal irradiance counts BOTH incident sides."""
@@ -675,13 +851,14 @@ class OpticalResult:
         poly.cell_data["boundary_id"] = self.mesh.face_labels[selected]
         poly.cell_data["exterior"] = exterior[selected].astype(np.uint8)
         poly.cell_data["area_m2"] = self.mesh.face_areas[selected]
-        for column, name in enumerate(("incident", "absorbed", "escaped")):
+        for column, name in enumerate(("incident", "absorbed", "escaped", "forward", "backward")[:self.surfaces.shape[-1]]):
             batch = self.surfaces[:, :, selected, column].sum(axis=1)
             poly.cell_data[name+"_W"] = batch.mean(axis=0)
             poly.cell_data[name+"_W_m2"] = batch.mean(axis=0)/self.mesh.face_areas[selected]
             poly.cell_data[name+"_se_W"] = (batch.std(axis=0, ddof=1)/np.sqrt(len(batch))
                                            if len(batch) > 1 else np.full(len(selected), np.nan))
-        poly.field_data["interpretation"] = ["Internal faces: two-sided incident crossings, not net flux."]
+        poly.field_data["interpretation"] = ["Internal faces: two-sided incident crossings, not net flux. forward/backward: "
+                                             "power transmitted from the lower- to the higher-numbered cell and back."]
         return poly
 
     def ray_polydata(self):

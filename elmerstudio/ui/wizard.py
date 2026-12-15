@@ -18,6 +18,9 @@ STUDY_DESCR = {
     "eigen": "Used to compute eigenmodes and eigenfrequencies of a structure.",
     "freq": "Used to compute the response of a linear model subjected to harmonic excitation at one or "
             "several frequencies (frequency sweep).",
+    "raytrace": "Monte Carlo ray tracing of the Ray Optics interface (TracePro-style): sources emit spectral power "
+                "that is traced through optical media, surface finishes and detectors. Results: fluence and "
+                "absorbed power, surface irradiance maps, ray paths and the optical report with energy balance.",
 }
 
 

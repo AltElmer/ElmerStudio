@@ -47,6 +47,9 @@ def build():
     return target
 
 
+SURFACE_CHANNELS = 5  # incident, absorbed, escaped, transmitted low->high cell, high->low cell
+
+
 def run(mesh, properties, surfaces, launch, cells, seeds, settings, histories=0, evaluation_grid=None,
         phase_tables=()):
     path = library_path()
@@ -65,7 +68,7 @@ def run(mesh, properties, surfaces, launch, cells, seeds, settings, histories=0,
                  settings.threads, *grid_shape, settings.outside_index, mesh.tolerance,
                  *(a.ctypes.data for a in arrays))
     score = np.zeros((b, mesh.n_cells, 5))
-    surface = np.zeros((b, len(mesh.faces), 3))
+    surface = np.zeros((b, len(mesh.faces), SURFACE_CHANNELS))
     balance = np.zeros((b, 6))
     events = np.zeros((b, 3), np.int64)
     history = np.full((histories, settings.max_events + 1, 4), np.nan)

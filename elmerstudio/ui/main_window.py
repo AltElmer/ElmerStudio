@@ -139,6 +139,8 @@ class MainWindow(QMainWindow):
         self._build_statusbar()
         self.particles = ParticleTracing(self)
         self.optical = OpticalTransport(self)
+        from .ray_optics import RayOpticsResults
+        self.rayoptics = RayOpticsResults(self)
         geom = self.qs.value("window_geometry")
         if isinstance(geom, QByteArray):
             self.restoreGeometry(geom)
@@ -1877,7 +1879,9 @@ class MainWindow(QMainWindow):
             n.props.update({"x0": f"{b[0]:.6g}", "y0": f"{(b[1] + b[4]) / 2:.6g}", "z0": f"{(b[2] + b[5]) / 2:.6g}",
                             "x1": f"{b[3]:.6g}", "y1": f"{(b[1] + b[4]) / 2:.6g}", "z1": f"{(b[2] + b[5]) / 2:.6g}"})
         if kind.startswith("study.") and "physics" in n.props:
-            n.props["physics"] = {ph.tag: True for ph in B.all_physics(self.model)}
+            n.props["physics"] = {ph.tag: B.step_solves(n, ph) for ph in B.all_physics(self.model)}
+            if kind == "study.raytrace":
+                parent.props["backend"] = "optical"
         if kind in STEP_KINDS:
             steps = [c for c in parent.children if c.kind in STEP_KINDS]
             n.label = f"Step {len(steps)}: {nt.title}"
@@ -2050,6 +2054,10 @@ class MainWindow(QMainWindow):
             return self.optical.actions(node)
         if k == "results.particles":
             return self.particles.actions(node)
+        if k.startswith("raytrace.") or k == "dset.optical":
+            return self.rayoptics.actions(node)
+        if (k == "study" or k.startswith("study.")) and study_backend(self._study_of(node)) == "optical":
+            return self.rayoptics.study_actions()
         if k == "geometry" or k == "geom.finalize":
             return [("Build All Objects", "build_all", "Build the whole geometry sequence (F8)")]
         if k.startswith("geom."):
@@ -2074,6 +2082,9 @@ class MainWindow(QMainWindow):
             self.optical.action(name, node)
         elif node.kind == "results.particles":
             self.particles.action(name, node)
+        elif (node.kind.startswith("raytrace.") or node.kind == "dset.optical"
+              or name in ("Preview", "Estimate Resources")):
+            self.rayoptics.action(name, node)
         elif name in ("Build Selected",):
             self.build_selected()
         elif name in ("Build All Objects",):
@@ -2279,6 +2290,8 @@ class MainWindow(QMainWindow):
             out.extend(self.particles.extra(node))
         if node.kind == "results.optical":
             out.extend(self.optical.extra(node))
+        if node.kind == "physics.optics":
+            out.extend(self.rayoptics.extra(node))
         if node.kind == "mesh" and self.mesh is not None and not self.mesh_stale:
             st = self.mesh.stats
             txt = (f"Number of elements: {st['elements']}\nBoundary elements: {st['boundary_elements']}\n"
@@ -2323,6 +2336,11 @@ class MainWindow(QMainWindow):
         k = node.kind
         if k.startswith("pg"):
             self.plot(node)
+        elif k == "raytrace.plot":
+            try:
+                self.rayoptics.plot(node)
+            except Exception as exc:
+                self.statusBar().showMessage(f"{node.label}: {exc}", 6000)
         elif k == "plot.selection":           # pick the entities on the geometry, then Plot
             self._show_geometry_for(node)
         elif k.startswith("plot."):
@@ -2421,11 +2439,16 @@ class MainWindow(QMainWindow):
             sub = m.addMenu(icons.icon("multiphysics"), "Multiphysics Couplings")
             self._fill_multiphysics(sub)
         elif k.startswith("physics."):
+            kinds = nt.child_kinds(node)
             dm = m.addMenu(icons.icon("feature_domain"), "Domains")
             bm = m.addMenu(icons.icon("feature_boundary"), "Boundaries")
-            for kind in nt.child_kinds(node):
+            gm = m.addMenu(icons.icon("global_defs"), "Global") if any(
+                REGISTRY[kind].selection is None for kind in kinds) else None
+            for kind in kinds:
                 if REGISTRY[kind].selection == "domain":
                     add_kind(dm, kind)
+                elif REGISTRY[kind].selection is None and gm is not None:
+                    add_kind(gm, kind)
                 else:
                     add_kind(bm, kind)
         elif k == "geometry" or k == "geom.workplane":
@@ -2454,6 +2477,13 @@ class MainWindow(QMainWindow):
         if k.startswith("geom.") and k not in ("geom.workplane",):
             m.addAction(self.act["build_selected"])
             m.addAction(icons.icon("build_all"), "Build All Objects", self.build_geometry)
+        if k == "material":
+            m.addSeparator()
+            act = m.addAction(icons.icon("materials"), "Save Optical Properties to User Library",
+                              lambda: self.save_optical_material(node))
+            act.setEnabled(bool(str(node.get("opt_n") or "").strip()))
+            act.setToolTip("Store refractive index, absorption, scattering and anisotropy spectra for reuse "
+                           "(Add Material › User Optical Library)")
         if k == "materials":
             m.addSeparator()
             m.addAction(icons.icon("materials"), "Add Material from Library", self.show_material_browser)
@@ -2467,6 +2497,11 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction(icons.icon("compute"), "Compute", lambda: self.compute(self._study_of(node)))
             sb = study_backend(self._study_of(node))
+            if sb == "optical":
+                for name, icon_name, tip in self.rayoptics.study_actions()[1:]:
+                    action = m.addAction(icons.icon(icon_name), name)
+                    action.setToolTip(tip)
+                    action.triggered.connect(lambda _=False, nm=name: self.rayoptics.action(nm, self._study_of(node)))
             sif_text = ("Show NASTRAN Input Deck" if sb == "nastran"
                         else ("Show OpenFOAM Input Files" if sb == "openfoam" else "Show Elmer Input File"))
             m.addAction(icons.icon("sif"), sif_text, lambda: self.show_sif(self._study_of(node)))
@@ -2486,6 +2521,16 @@ class MainWindow(QMainWindow):
                 action = m.addAction(icons.icon(icon_name), name)
                 action.setToolTip(tip)
                 action.triggered.connect(lambda _=False, action_name=name: self.optical.action(action_name, node))
+        if k.startswith("raytrace.") or k == "dset.optical":
+            m.addSeparator()
+            for name, icon_name, tip in self.rayoptics.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.rayoptics.action(action_name, node))
+        if k == "results.optical":
+            action = m.addAction(icons.icon("physics"), "Convert to Ray Optics Physics and Study")
+            action.setToolTip("Create an equivalent Ray Optics interface and Ray Tracing study (TracePro-style workflow)")
+            action.triggered.connect(lambda _=False: self.convert_optical_legacy(node))
         if k == "results.particles":
             m.addSeparator()
             for name, icon_name, tip in self.particles.actions(node):
@@ -2956,6 +3001,8 @@ class MainWindow(QMainWindow):
             self.particles.action("Compute", cur)
         elif cur.kind == "results.optical" or cur.kind.startswith("optical."):
             self.optical.action("Compute", cur if cur.kind == "results.optical" else cur.ancestor("results.optical"))
+        elif cur.kind == "raytrace.plot":
+            self.rayoptics.action("Plot", cur)
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         else:
@@ -2973,6 +3020,8 @@ class MainWindow(QMainWindow):
             self.particles.action("Compute", cur)
         elif cur.kind == "results.optical" or cur.kind.startswith("optical."):
             self.optical.action("Compute", cur if cur.kind == "results.optical" else cur.ancestor("results.optical"))
+        elif cur.kind == "raytrace.plot":
+            self.rayoptics.action("Plot", cur)
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         elif cur.kind.startswith("eval."):
@@ -3040,7 +3089,7 @@ class MainWindow(QMainWindow):
         self.show_mesh(quality=True)
 
     # -- compute
-    def compute(self, study: Node | None = None):
+    def compute(self, study: Node | None = None, preview: bool = False):
         study = study or self._study_of(self.tree.current())
         if study is None:
             QMessageBox.information(self, APP_NAME, "There is no study to compute. Add one from the Study tab.")
@@ -3063,6 +3112,8 @@ class MainWindow(QMainWindow):
                 self.messages.add(f"{study.label}: OpenCourant backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenCourant:\n\n{why}")
                 return
+        elif study_backend(study) == "optical":
+            pass                                    # the built-in Monte Carlo ray tracer needs no external solver
         elif self.inst is None:
             QMessageBox.warning(self, APP_NAME, "Elmer was not found. Set its installation folder in File > Preferences.")
             return
@@ -3070,6 +3121,10 @@ class MainWindow(QMainWindow):
         model_snapshot = Model.from_dict(json.loads(json.dumps(self.model.to_dict())))
         rev = self.rev
         st_snap = model_snapshot.by_tag(study.tag)
+        optical = study_backend(study) == "optical"
+        if optical and preview:
+            from ..core.ray_optics import raytrace_step
+            raytrace_step(st_snap).props["mode"] = "preview"
         mesh_cache = {t: sl["mesh"] for t, sl in self._slots.items() if sl["mesh"] is not None and not sl["mesh_stale"]}
         self.conv.reset()
         if study.get("convplot", True) and self.central.indexOf(self.conv) < 0:
@@ -3126,6 +3181,19 @@ class MainWindow(QMainWindow):
             self._flush_log()
             self.sol_cache = {k: v for k, v in self.sol_cache.items() if not k.startswith(os.path.join(self.workdir, study.tag))}
             self._stale_studies.pop(study.tag, None)          # computed again from this model: current
+            if optical:
+                for n in self.model.root.walk():
+                    n.meta.pop("needs_update", None)
+                self.dirty = True
+                self._update_title()
+                self.progress.set(f"{study.label}: Compute", 1.0, "Done")
+                self.progress.finish_all()
+                try:
+                    self.rayoptics.finished(study)
+                except Exception as exc:
+                    self.messages.add(f"{study.label}: {exc}", "error", node=study)
+                self.central.setCurrentIndex(0)
+                return
             ds = B.solution_dataset(self.model, study)
             steps = B.study_steps(study)
             step_kind = steps[-1].kind.split(".", 1)[1] if steps else "stationary"
@@ -3153,6 +3221,32 @@ class MainWindow(QMainWindow):
             self.central.setCurrentIndex(0)
 
         self._start_job(work, f"Computing {study.label}", done, on_event, node=study)
+        if optical and self.job is not None:
+            self.job.keep_cancelled_result = True       # a stopped trace keeps its completed batches (marked PARTIAL)
+
+    def save_optical_material(self, node):
+        from ..core.optical_library import save_user_material
+        try:
+            path = save_user_material(node.label, {"n": node.get("opt_n"), "absorption": node.get("opt_absorption"),
+                                                   "scattering": node.get("opt_scattering"), "g": node.get("opt_g"),
+                                                   "provenance": node.get("opt_provenance")})
+        except Exception as exc:
+            self.messages.add(f"{node.label}: {exc}", "error", node=node)
+            return
+        self.messages.add(f"Saved '{node.label}' to the user optical library ({path}).")
+
+    def convert_optical_legacy(self, node):
+        from ..core.ray_optics import convert_legacy
+        self._push_undo()
+        try:
+            ph, study = convert_legacy(self.model, node)
+        except Exception as exc:
+            self.messages.add(f"{node.label}: {exc}", "error", node=node)
+            return
+        self.messages.add(f"{node.label} converted to {ph.label} and {study.label}; the legacy node is kept unchanged.")
+        self.dirty = True
+        self._update_title()
+        self.tree.refresh(select=ph)
 
     def show_capacitance_matrix(self, sol, label: str = "") -> bool:
         """Show the capacitance matrix of a solution with Capacitance Body terminals in the Table window (as the
