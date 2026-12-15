@@ -59,6 +59,9 @@ def _own_elmer_problem():
 
 def main(argv=None):
     _fix_stdio()
+    # a one-file build: delete the unpacked copies that earlier runs ended by force left in the temporary folder
+    from .core import extraction
+    extraction.clean_up_in_background()
     if argv is None:
         argv = sys.argv[1:]
     if argv and argv[0] == "run":
