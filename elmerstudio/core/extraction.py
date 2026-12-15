@@ -11,8 +11,11 @@ A folder is deleted only when all of these hold:
   folder;
 - its run has ended: the owner process (same pid and start time) no longer runs. A folder without an owner file
   (Windows only) must also be untouched for 10 minutes, so an extraction in progress is never taken;
-- Windows lets it be renamed. A running program keeps its DLLs open, which blocks the rename, so a folder in use is
-  never deleted. It is deleted under the new name, and a deletion that was interrupted is finished next time.
+- no program runs code from it: Windows refuses to open a loaded DLL, .pyd or exe for writing, so any such file in
+  the folder that cannot be opened that way means it is in use. (A loaded DLL does not stop the folder from being
+  renamed, so the rename is no test.)
+- Windows lets it be renamed: a file someone has open blocks that. It is then deleted under the new name, and a
+  deletion that was interrupted is finished next time.
 """
 from __future__ import annotations
 
@@ -95,15 +98,39 @@ def stale(base: str, own: str | None = None, now: float | None = None) -> list[s
     return out
 
 
+CODE = (".dll", ".pyd", ".exe", ".so", ".dylib")
+
+
+def in_use(d: str) -> bool:
+    """A program runs code from *d*: one of its DLL, .pyd or exe files is loaded (it cannot be opened for writing)."""
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return False
+    for name in names:
+        if not name.lower().endswith(CODE):
+            continue
+        try:
+            with open(os.path.join(d, name), "r+b"):
+                pass
+        except PermissionError:
+            return True
+        except OSError:
+            pass
+    return False
+
+
 def purge(base: str, own: str | None = None, now: float | None = None) -> tuple[int, int]:
     """Delete what :func:`stale` finds. Returns (folders deleted, bytes freed)."""
     count = freed = 0
     for d in stale(base, own, now):
         target = d
+        if sys.platform == "win32" and in_use(d):
+            continue
         if not d.endswith(PURGING):
             target = d + PURGING
             try:
-                os.rename(d, target)       # refused while any file in it is open: then it is in use
+                os.rename(d, target)       # refused while any file in it is open
             except OSError:
                 continue
         size = 0

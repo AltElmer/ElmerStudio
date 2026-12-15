@@ -64,6 +64,28 @@ def test_a_folder_in_use_is_never_deleted(tmp_path):
     assert not busy.exists()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows DLL loading")
+def test_a_folder_a_running_program_loaded_code_from_is_never_deleted(tmp_path):
+    """The real case: a DLL loaded from the folder (as a running Elmer Studio loads python3*.dll). Windows still lets
+    the folder be renamed, so only the write probe tells that it is in use."""
+    import ctypes
+    import glob
+    busy = _bundle(tmp_path, "_MEI6001", owner=_dead_owner())
+    src = (glob.glob(os.path.join(os.path.dirname(sys.executable), "python3.dll"))
+           + glob.glob(os.path.join(sys.base_prefix, "python3.dll")))[0]
+    dll = busy / "python3.dll"
+    dll.write_bytes(open(src, "rb").read())
+    h = ctypes.WinDLL(str(dll))
+    try:
+        assert X.in_use(str(busy))
+        assert X.purge(str(tmp_path)) == (0, 0)
+        assert (busy / "python312.dll").exists() and busy.exists()
+    finally:
+        ctypes.windll.kernel32.FreeLibrary(ctypes.c_void_p(h._handle))
+    assert not X.in_use(str(busy))                               # the control: unloaded, it goes
+    assert X.purge(str(tmp_path))[0] == 1 and not busy.exists()
+
+
 def test_an_interrupted_deletion_is_finished(tmp_path):
     half = tmp_path / ("_MEI5001" + X.PURGING)
     (half / "PySide6").mkdir(parents=True)
