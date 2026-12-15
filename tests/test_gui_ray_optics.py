@@ -143,3 +143,22 @@ def test_tracepro_features_in_gui(win, optical_backend, tmp_path):  # noqa: F811
     report.props["content"] = "summary"
     table = dict((k, v) for k, v in w.rayoptics.report(report))
     assert table["Detector Detector 1: power"] == pytest.approx(1.0, rel=1e-6)
+
+
+def test_blank_wizard_offers_ray_tracing(win):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+    from elmerstudio.ui.wizard import ModelWizard
+
+    wizard = ModelWizard(win)
+    wizard._dim("3D")
+    items = QTreeWidgetItemIterator(wizard.tree)
+    while items.value() and items.value().data(0, Qt.UserRole) != "optics":
+        items += 1
+    assert items.value() is not None
+    wizard.tree.setCurrentItem(items.value())
+    wizard._add()
+    wizard._to_study()
+    assert wizard.stree.currentItem().data(0, Qt.UserRole) == "raytrace"
+    wizard._done()
+    assert wizard.study == "raytrace"

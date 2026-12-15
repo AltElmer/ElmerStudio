@@ -207,3 +207,48 @@ def index_at(name_or_values, wavelengths_nm=(486.1, 589.3, 656.3)):
         except (ValueError, KeyError):
             out.append(None)
     return out
+
+
+def interpolate_water(first_name, second_name, target_uvt, *, wavelength_nm=254., path_mm=10.):
+    """Interpolate two same-temperature Water-UV snapshots in absorption space."""
+    import numpy as np
+
+    from .optics import absorption_from_transmittance, spectral
+
+    first, second = lookup(first_name), lookup(second_name)
+    if not first or not second or first_name == second_name:
+        raise ValueError("Choose two distinct imported water models.")
+    origins = [record.get("optical_origin", {}) for record in (first, second)]
+    if any(origin.get("original", {}).get("catalog") != "Water-UV" or origin.get("edited") for origin in origins):
+        raise ValueError("Choose two unedited original Water-UV imports.")
+    temperatures = [origin.get("temperature_K") for origin in origins]
+    if temperatures[0] is None or temperatures[0] != temperatures[1]:
+        raise ValueError("Use source spectra at the same recorded temperature.")
+    if any(float(record.get("scattering", 0)) != 0 for record in (first, second)):
+        raise ValueError("This interpolation requires zero scattering in both source models.")
+    fields = {key: [parse_spectral(record[key]) for record in (first, second)] for key in ("n", "absorption")}
+    grids = [np.asarray(table)[:, 0] for values in fields.values() for table in values]
+    lo, hi = max(g.min() for g in grids), min(g.max() for g in grids)
+    if not lo <= wavelength_nm <= hi or lo >= hi:
+        raise ValueError("The reference wavelength needs shared tabulated coverage.")
+    knots = np.unique(np.concatenate(([lo, hi, wavelength_nm], *[g[(g > lo) & (g < hi)] for g in grids])))
+    mu_target = absorption_from_transmittance(target_uvt/100, path_mm/1000, nonscattering=True)
+    mu_first, mu_second = [spectral(table, [wavelength_nm], "absorption")[0] for table in fields["absorption"]]
+    if not min(mu_first, mu_second) <= mu_target <= max(mu_first, mu_second) or mu_first == mu_second:
+        raise ValueError("The requested UVT must lie between the reference spectra.")
+    fraction = (mu_target-mu_first)/(mu_second-mu_first)
+    values = {}
+    for key, tables in fields.items():
+        a, b = [spectral(table, knots, key) for table in tables]
+        values[key] = json.dumps(np.column_stack((knots, (1-fraction)*a + fraction*b)).tolist())
+    values.update(scattering="0", g="0", catalog="Derived water models",
+                  provenance=f"Linear engineering interpolation in absorption and index at {temperatures[0]:g} K. "
+                             f"{target_uvt:g}% internal UVT at {wavelength_nm:g} nm over {path_mm:g} mm.",
+                  optical_origin={"schema": 1, "type": "interpolated-water", "parents": [
+                      {"name": name, "property_id": record.get("property_id"), "source": origin.get("original", {}).get("header", {}).get("Name"),
+                       "snapshot": {key: record[key] for key in ("n", "absorption")}}
+                      for name, record, origin in zip((first_name, second_name), (first, second), origins)],
+                                  "temperature_K": temperatures[0], "fraction_second": fraction,
+                                  "reference_wavelength_nm": wavelength_nm, "path_mm": path_mm,
+                                  "reference_UVT_percent": target_uvt, "shared_range_nm": [lo, hi]})
+    return values

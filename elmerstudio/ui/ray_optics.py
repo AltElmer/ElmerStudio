@@ -89,7 +89,8 @@ class RayOpticsResults:
             return [("Evaluate", "derived_values", "Energy balance and detectors, path sort, or sweep table"),
                     ("Export", "export", "Write the report as CSV")]
         if node.kind == "dset.optical":
-            return [("Optical Report", "derived_values", "Energy balance and detectors of this result")]
+            return [("Optical Report", "derived_values", "Energy balance and detectors of this result"),
+                    ("Line Profile", "plot", "Sample fluence along a line and compare another dataset")]
         return []
 
     def study_actions(self):
@@ -106,6 +107,9 @@ class RayOpticsResults:
                 self.report(node)
             elif name == "Export":
                 self.export(node)
+            elif name == "Line Profile":
+                from .optical_line_profile import OpticalLineProfile
+                OpticalLineProfile(self, node).exec()
             elif name == "Preview":
                 self.w.compute(node if node.kind == "study" else node.ancestor("study"), preview=True)
             elif name == "Inspect Setup":
@@ -182,6 +186,16 @@ class RayOpticsResults:
         return image
 
     # ------------------------------------------------------------------ report / export
+    _ENERGY_LABELS = {
+        "emitted_W": "Emitted power",
+        "escaped_W": "Escaped power",
+        "volume_absorbed_W": "Absorbed in media",
+        "surface_absorbed_W": "Absorbed on surfaces",
+        "event_limited_W": "Power at event limit",
+        "numerically_lost_W": "Numerically lost power",
+        "closure_W": "Power balance residual",
+    }
+
     def report_table(self, node, result=None):
         """(title, headers, rows) of an Optical Report (or a dataset's summary)."""
         study = self.study_of(node)
@@ -201,7 +215,23 @@ class RayOpticsResults:
 
     def report(self, node, result=None):
         title, headers, rows = self.report_table(node, result)
-        self.w.table.show_table(title, headers, rows)
+        if headers == ["Quantity", "Value"]:
+            shown = []
+            by_key = dict(rows)
+            emitted = by_key.get("emitted_W", 0)
+            result = result if result is not None else self.result(node)
+            stderr = result.energy_balance()["standard_error_W"]
+            for key, value in rows:
+                if key in self._ENERGY_LABELS:
+                    fraction = value / emitted if emitted else float("nan")
+                    shown.append([self._ENERGY_LABELS[key], value, fraction, stderr.get(key, ""), "W"])
+                elif key == "unresolved_power_fraction":
+                    shown.append(["Unresolved power fraction", value, "", "", "1"])
+                else:
+                    shown.append([key, value, "", "", ""])
+            self.w.table.show_table(title, ["Quantity", "Value", "Fraction of emitted", "Batch standard error", "Unit"], shown)
+        else:
+            self.w.table.show_table(title, headers, rows)
         self.w.dock_table.show()
         self.w.dock_table.raise_()
         return rows

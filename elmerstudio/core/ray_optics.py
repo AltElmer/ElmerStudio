@@ -51,6 +51,10 @@ def _feature(kind, title, prefix, icon, level, props, description="", default=Fa
 
 _USER = lambda p: p.get("src", "mat") == "user"  # noqa: E731
 POWER_PROPS = [
+    Prop("spectrum_mode", "Spectral representation:", "choice", "legacy", section="Spectrum",
+         choices=[("legacy", "Sample at study wavelengths"), ("lines", "Discrete line weights"),
+                  ("density", "Integrate tabulated density")]),
+
     Prop("power_kind", "Power specification:", "choice", "total", section="Power",
          choices=[("total", "Total radiant flux"), ("exitance", "Radiant exitance (per emitting area)"),
                   ("bands", "Band powers (one per study wavelength)")]),
@@ -123,18 +127,23 @@ _feature("optics.raysrc", "Ray File Source", "rfs", "radiation", None,
                 Prop("scale", "Power scale factor:", "string", "1", section="Ray File",
                      tip="Multiplies every ray power (e.g. to a measured total flux)")])
 _finish_visible = {"R": lambda p: p.get("finish", "mirror") in ("mirror", "diffuse"),
-                   "coat": lambda p: p.get("finish") == "coating"}
+                   "coat": lambda p: p.get("finish") in ("coating", "absolute")}
 _feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary",
          description="Boundaries without a finish are smooth Fresnel dielectric interfaces. A finish is a fraction "
                      "model: specular, Lambertian and absorbed fractions; the remainder sees Fresnel.",
          props=[Prop("finish", "Finish:", "choice", "mirror", section="Surface Finish",
                      choices=[("mirror", "Mirror (specular reflector)"), ("diffuse", "Diffuse (Lambertian) reflector"),
-                              ("absorber", "Perfect absorber"), ("coating", "Fractions (coating, then Fresnel)")]),
+                              ("absorber", "Perfect absorber"), ("coating", "Fractions (coating, then Fresnel)"),
+                               ("absolute", "Absolute surface partition")]),
                 _spec("R", "Reflectance:", "0.95", "Surface Finish", visible=_finish_visible["R"]),
                 _spec("specular", "Specular fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
                 _spec("diffuse", "Lambertian fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
                 _spec("absorption", "Absorbed fraction:", "0", "Surface Finish", visible=_finish_visible["coat"]),
+                _spec("transmission", "Specular transmission:", "0", "Surface Finish",
+                      visible=lambda p: p.get("finish") == "absolute",
+                      tip="The four absolute fractions sum to one. Transmission requires equal indices on both sides."),
                 Prop("film", "Thin-film coating on the interface", "bool", False, section="Thin-Film Coating",
+                     visible=lambda p: p.get("finish") != "absolute",
                      tip="Transfer-matrix stack between the two media (s/p averaged reflectance, transmittance and "
                          "absorptance versus angle and wavelength) instead of bare Fresnel"),
                 Prop("layers", "Layers (front to back):", "table", [], section="Thin-Film Coating",
@@ -145,6 +154,7 @@ _feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary
                      visible=lambda p: bool(p.get("film")),
                      tip="Domain on the first layer's side; blank on exterior faces = the exterior/ambient side"),
                 Prop("scatter", "ABg scatter:", "choice", "none", section="ABg Scatter",
+                     visible=lambda p: p.get("finish") != "absolute",
                      choices=[("none", "None"), ("brdf", "Reflected (BRDF)"), ("btdf", "Transmitted (BTDF)"),
                               ("both", "Reflected and transmitted")],
                      tip="BSDF = A / (B + |β − β₀|^g) per steradian about the specular/refracted direction; its total "
@@ -192,9 +202,11 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
          choices=[("production", "Production (all packets)"), ("preview", "Preview (2000 packets, 100 rays)")],
          tip="Preview checks the model quickly; its fields are marked PREVIEW and are not converged"),
     Prop("wavelengths", "Wavelengths:", "string", "550", unit="nm", section="Spectrum",
-         tip="Band centres, increasing, space separated"),
+         tip="Band centres, increasing, space separated. Explicit band edges replace these centres."),
+    Prop("spectral_edges", "Band edges (optional):", "string", "", unit="nm", section="Spectrum",
+         tip="Explicit increasing edges. Rays use band midpoints. Imported density is integrated over each bin."),
     Prop("bandwidths", "Band widths (optional):", "string", "", unit="nm", section="Spectrum",
-         tip="One width per band; then a relative spectrum is a density per nm, integrated over each band"),
+         tip="One width per band. Legacy relative spectra use center samples weighted by these widths. Clear when using edges."),
     Prop("packets", "Rays per wavelength:", "int", 100000, section="Rays"),
     Prop("batches", "Independent batches:", "int", 16, section="Rays",
          tip="Statistical batches; the standard error comes from their spread"),
@@ -391,7 +403,7 @@ def _medium_material(values, feature, mat, domain):
                     phase_table=json.loads(table) if table else None)
 
 
-def _band_powers(values, feature, wavelengths, bandwidths, area=None):
+def _band_powers(values, feature, wavelengths, bandwidths, area=None, edges=None):
     kind = feature.get("power_kind", "total")
     if kind == "bands":
         out = values.vector(feature.get("band_powers"), f"{feature.label}: band powers")
@@ -404,12 +416,17 @@ def _band_powers(values, feature, wavelengths, bandwidths, area=None):
         weights = (np.asarray(wavelengths) == wavelength).astype(float)
         if not weights.any():
             raise ValueError(f"{feature.label}: add the {wavelength:g} nm line to the study wavelengths.")
+    elif feature.get("spectrum_mode") in ("lines", "density"):
+        from .optical_spectrum import band_weights
+
+        weights = band_weights(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"),
+                               feature.get("spectrum_mode"), wavelengths, edges)
     else:
         weights = spectral(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"), wavelengths,
                            f"{feature.label}: spectrum")
         if bandwidths is not None:
             weights = weights * np.asarray(bandwidths, float)
-    if np.any(weights < 0) or weights.sum() <= 0:
+    if not np.isfinite(weights).all() or np.any(weights < 0) or not 0 < weights.sum() < np.inf:
         raise ValueError(f"{feature.label}: the relative spectrum must be nonnegative and not all zero.")
     if kind == "exitance":
         if area is None:
@@ -460,6 +477,8 @@ def _finish_surface(v, f):
         surface = Surface(absorption=1.0)
     else:
         surface = Surface(specular=spec["specular"], diffuse=spec["diffuse"], absorption=spec["absorption"])
+    if preset == "absolute":
+        surface.transmission = v.spectral(f.get("transmission"), f"{f.label}: transmission")
     if f.get("film") and preset != "absorber":
         rows = [r for r in (f.get("layers") or []) if any(str(r.get(k, "")).strip() for k in ("n", "k", "thickness"))]
         layers = []
@@ -479,12 +498,29 @@ def _finish_surface(v, f):
     return surface
 
 
+def study_spectrum(values, step):
+    """Return the wavelengths and integration intervals the optical study will actually use."""
+    v = values
+    bandwidths = v.vector(step.get("bandwidths"), "Band widths") if str(step.get("bandwidths")).strip() else None
+    edges = None
+    if str(step.get("spectral_edges") or "").strip():
+        if bandwidths is not None:
+            raise ValueError("Use explicit spectral edges or band widths.")
+        edges = np.asarray(v.vector(step.get("spectral_edges"), "Spectral edges"))
+        if len(edges) < 2 or not np.isfinite(edges).all() or edges[0] <= 0 or np.any(np.diff(edges) <= 0):
+            raise ValueError("Spectral edges must be finite, positive and strictly increasing.")
+        bandwidths = np.diff(edges).tolist()
+        wavelengths = (edges[:-1] + np.diff(edges) / 2).tolist()
+    else:
+        wavelengths = v.vector(step.get("wavelengths"), "Wavelengths")
+    return wavelengths, bandwidths, edges
+
+
 def case_from_physics(model, study, mesh, overrides=None):
     """Map the Ray Optics interface and Ray Tracing step of *study* onto an optical mesh."""
     step, ph, comp = _component(model, study)
     v = _Values(model, overrides)
-    wavelengths = v.vector(step.get("wavelengths"), "Wavelengths")
-    bandwidths = v.vector(step.get("bandwidths"), "Band widths") if str(step.get("bandwidths")).strip() else None
+    wavelengths, bandwidths, edges = study_spectrum(v, step)
     domains = sorted(set(mesh.domains.tolist()))
     mats = _domain_materials(comp, domains)
     media, surfaces, sources, detectors = {}, {}, [], []
@@ -521,7 +557,7 @@ def case_from_physics(model, study, mesh, overrides=None):
                          angular=f.get("angular"),
                          direction=v.vector(f.get("direction"), f"{f.label}: direction", 3))
             area = float(surface_emitters(mesh, src)[3].sum()) if f.get("power_kind") == "exitance" else None
-            src.power = _band_powers(v, f, wavelengths, bandwidths, area)
+            src.power = _band_powers(v, f, wavelengths, bandwidths, area, edges)
         elif f.kind == "optics.raysrc":
             name = str(f.get("file")).strip()
             if not name:
@@ -530,7 +566,7 @@ def case_from_physics(model, study, mesh, overrides=None):
                          scale=v.number(f.get("scale"), f"{f.label}: power scale"), power=[])
         else:
             src = Source(name=f.label, angular=f.get("angular"),
-                         power=_band_powers(v, f, wavelengths, bandwidths),
+                         power=_band_powers(v, f, wavelengths, bandwidths, edges=edges),
                          **{k: v.vector(f.get(k), f"{f.label}: {k}", 3)
                             for k in ("position", "direction", "edge_u", "edge_v", "edge_w")})
         built.append(src)
@@ -546,7 +582,7 @@ def case_from_physics(model, study, mesh, overrides=None):
                         path_depth=max(0, min(256, int(step.get("path_depth", 0)))))
     case = Case(mesh, materials, built, wavelengths, surfaces, settings,
                 evaluation_grid=evaluation_grid(v, step, mesh), bandwidths_nm=bandwidths)
-    case.metadata.update(
+    case.metadata.update(spectral_edges_nm=edges.tolist() if edges is not None else None,
         preview=mode == "preview", study=study.tag, physics=ph.tag, component=comp.tag,
         detectors=[{"label": d.label, "tag": d.tag, "boundaries": d.selection.resolve(
                     sorted(set(mesh.face_labels.tolist()))), "measurement": d.get("measurement", "escaped"),
@@ -1013,6 +1049,9 @@ def report_rows(model, result):
     rows += [[k, v] for k, v in result.energy_balance().items() if k != "standard_error_W"]
     rows += [[k, v] for k, v in result.diagnostics().items() if k not in ("energy", "events")]
     meta = result.metadata.get("case", {}).get("metadata", {})
+    if meta.get("spectral_edges_nm"):
+        rows.append(["spectral_edges_nm", " ".join(f"{edge:g}" for edge in meta["spectral_edges_nm"])])
+    rows.append(["spectral_wavelengths_nm", " ".join(f"{x:g}" for x in result.wavelengths_nm)])
     for s in meta.get("sources", []):
         rows.append([f"Source {s['label']}: power per band (W)", " ".join(f"{p:.6g}" for p in s["power_W"])])
     for d in meta.get("detectors", []):

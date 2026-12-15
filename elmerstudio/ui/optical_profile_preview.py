@@ -15,7 +15,7 @@ def preview_profile(window, feature):
     if not studies:
         raise ValueError("Add a Ray Tracing study for this Ray Optics interface first.")
     step = RO.raytrace_step(studies[0])
-    wavelengths = values.vector(step.get("wavelengths"), "Wavelengths")
+    wavelengths, _, _ = RO.study_spectrum(values, step)
     if not wavelengths or min(wavelengths) <= 0 or np.any(np.diff(wavelengths) <= 0):
         raise ValueError("Enter positive, increasing study wavelengths.")
     figure = Figure(layout="constrained")
@@ -24,12 +24,14 @@ def preview_profile(window, feature):
         surface = RO._finish_surface(values, feature)
         fractions = surface.coefficients(wavelengths)
         remaining = np.clip(1 - fractions.sum(axis=1), 0, 1)
-        for label, data in zip(("Explicit specular", "Explicit diffuse", "Explicit absorbed", "Remaining interaction"),
+        for label, data in zip(("Explicit specular", "Explicit diffuse", "Explicit absorbed",
+                                "Absolute transmission" if surface.transmission is not None else "Remaining interaction"),
                                [*fractions.T, remaining]):
             axes.plot(wavelengths, data, marker="o", label=label)
         axes.set(xlabel="Wavelength (nm)", ylabel="Fraction of incident power", ylim=(-.03, 1.03))
         axes.legend()
-        description = ("Remaining power is processed by any ABg component and then the bare or coated interface. "
+        description = ("The complete incident-power partition. Transmitting bands require index matching."
+                       if surface.transmission is not None else "Remaining power is processed by any ABg component and then the bare or coated interface. "
                        "Its final reflection and transmission depend on the neighboring media and incidence angle.")
     else:
         # Resolve source area and actual emitted band powers using the study compiler.

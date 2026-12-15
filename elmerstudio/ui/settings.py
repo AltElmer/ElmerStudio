@@ -526,6 +526,10 @@ class SettingsWindow(QWidget):
         vis = self._vis_props(node)
         sections: dict[str, list[Prop]] = {}
         for p in nt.props:
+            if node.kind == "study" and p.key in ("np", "nonconv", "convplot", "plots"):
+                from ..core.backends import study_backend
+                if study_backend(node) == "optical":
+                    continue
             if p.visible is not None:
                 try:
                     if not p.visible(vis):

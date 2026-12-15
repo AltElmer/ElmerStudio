@@ -330,13 +330,16 @@ class ModelWizard(QDialog):
     def _to_study(self):
         self.stree.clear()
         ids = self._phys_ids()
-        common = set.intersection(*[set(PHYSICS[p].studies) for p in ids]) if ids else set()
+        fem = [p for p in ids if PHYSICS[p].elmer]
+        common = set.intersection(*(set(PHYSICS[p].studies) for p in fem)) if fem else set()
+        if "optics" in ids:
+            common.add("raytrace")
         gen = QTreeWidgetItem(["General Studies"])
         gen.setIcon(0, icons.icon("folder"))
         preset = QTreeWidgetItem(["Preset Studies for Selected Physics Interfaces"])
         preset.setIcon(0, icons.icon("folder"))
         first = None
-        for key in ("stationary", "time", "eigen", "freq"):
+        for key in ("stationary", "time", "eigen", "freq", "raytrace"):
             title, icon_name = STUDY_TYPES[key]
             it = QTreeWidgetItem([title])
             it.setIcon(0, icons.icon(icon_name))

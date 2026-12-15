@@ -93,6 +93,29 @@ class TraceProCatalog:
                 "header": headers[0], "tables": tables}
 
 
+    def duplicate_surface_warning(self, catalog, record):
+        """Recognize identical single-row definitions without catalog-specific identifiers."""
+        rows = record["tables"].get("data", [])
+        table = self.tables.get((catalog.table + "-Data").casefold())
+        if catalog.kind != "surface" or not table or len(rows) != 1:
+            return ""
+        name = record["header"]["Name"]
+        values = {k: v for k, v in rows[0].items() if k.casefold() not in ("id", "name")}
+        if not values:
+            return ""
+        predicates = " AND ".join(f"candidate.{_identifier(key)} IS ?" for key in values)
+        sql = (f"SELECT 1 FROM {_identifier(table)} AS candidate "
+               f"JOIN {_identifier(catalog.table)} AS header "
+               "ON header.Name COLLATE BINARY = candidate.Name "
+               f"WHERE candidate.Name COLLATE BINARY <> ? AND {predicates} "
+               f"AND (SELECT COUNT(*) FROM {_identifier(table)} AS sample "
+               "WHERE sample.Name COLLATE BINARY = candidate.Name) = 1 LIMIT 1")
+        if self.connection.execute(sql, (name, *values.values())).fetchone():
+            return ("Another property in this catalog has an identical numerical row. "
+                    "Verify the source data before using the names as specifications.")
+        return ""
+
+
 def temperatures(record):
     return sorted({row["Temperature"] for row in record["tables"].get("data", [])
                    if row.get("Temperature") is not None})
@@ -161,3 +184,70 @@ def material_values(record, temperature, *, assume_no_scattering=False):
                   provenance=f"TracePro / {record['catalog']} / {header['Name']}, {temperature:g} K. "
                              f"{model_description}. Bulk scattering assumed zero.")
     return result
+
+
+def surface_profile(record, temperature, *, confirm_scalar=False):
+    """Absolute passive R/A/T tables with matching s/p and no BSDF contribution."""
+    h = record["header"]
+    if (record["kind"] != "surface" or h.get("InteractionType") != 0 or h.get("AngleType") != 1
+            or h.get("ScatterModel") != 0 or h.get("Polarization") != 0
+            or str(h.get("SolveName") or "").upper() not in ("", "NONE")
+            or any(h.get(k) for k in ("StackName", "StackCatalog", "GratingSpacing",
+                                     "MatlProperty_Side1", "MatlProperty_Side2"))
+            or record["tables"].keys() - {"data"}):
+        raise ValueError("Reference only: unqualified surface law, polarization, or scatter model.")
+    if not confirm_scalar:
+        raise ValueError("Confirm use of the scalar table on both sides at all incidence angles.")
+    rows = [r for r in record["tables"].get("data", []) if r.get("Temperature") == temperature]
+    if (not rows or any(r.get("Side") != 0 or r.get("IncidentAngle") != 0 or r.get("AzimuthAngle", 0) != 0
+                        or any(value not in (None, 0) for key, value in r.items()
+                               if key.startswith(("ACoef", "Phase-")))
+                        for r in rows)):
+        raise ValueError("Reference only: multiple sides, angular data, phase, scatter or no rows at this temperature.")
+    keys = ["Wavelength"] + [f"{p}-Spec{k}" for p in ("S", "P") for k in ("Refl", "Abso", "Tran")]
+    a = np.array([[float(row[k]) for k in keys] for row in rows])
+    a = a[a[:, 0].argsort()]
+    if (not np.isfinite(a).all() or np.any(a < 0) or np.any(a[:, 1:] > 1)
+            or np.any(np.diff(a[:, 0]) <= 0) or not np.allclose(a[:, 1:4], a[:, 4:], atol=1e-10, rtol=0)
+            or not np.allclose(a[:, 1:4].sum(axis=1), 1, atol=1e-10, rtol=0)):
+        raise ValueError("Surface data must have unique wavelengths and a complete, polarization-independent power partition.")
+    wl = a[:, 0] * 1000
+
+    def field(i):
+        if len(wl) == 1:
+            if wl[0] == 0:
+                return str(a[0, i])
+            return json.dumps({"formula": str(a[0, i]), "range_nm": [wl[0], wl[0]]})
+        if wl[0] <= 0:
+            raise ValueError("A wavelength table cannot mix a constant sentinel and spectral rows.")
+        return json.dumps(np.column_stack((wl, a[:, i])).tolist())
+
+    return dict(finish="absolute", specular=field(1), absorption=field(2), transmission=field(3),
+                diffuse="0", scatter="none", film=False)
+
+
+def source_profile(record, temperature, *, interpretation, angular, confirm_physical=False):
+    """Explicit user mapping of a separable table. Absolute power stays in the project."""
+    from .optical_spectrum import samples
+
+    description = str(record["header"].get("Description") or "").lower().replace("responce", "response")
+    if (record["kind"] != "source" or record["tables"].keys() - {"data"}
+            or record["header"].get("SpectralType") != 3):
+        raise ValueError("Reference only: source is not a qualified wavelength table.")
+    if record["header"].get("AngularType") == 4:
+        raise ValueError("Reference only: joint spectral-angular distributions cannot be reduced to a separable source.")
+    if not confirm_physical or interpretation not in ("lines", "density"):
+        raise ValueError("Confirm physical emitted radiation and explicitly choose weights or spectral density.")
+    if ("germ" in description or "action spectrum" in description) and not (
+            "without germ" in description or "not germ" in description):
+        raise ValueError("Potentially biologically weighted spectrum. Keep it as reference data.")
+    if angular not in ("Lambertian", "normal", "isotropic"):
+        raise ValueError("Choose a supported model for emission into the selected hemisphere.")
+    rows = [r for r in record["tables"].get("data", []) if r.get("Temperature") == temperature]
+    if not rows or any(r.get("PolarAngle") != 0 or r.get("AzimuthAngle") != 0 for r in rows):
+        raise ValueError("Reference only: source has angular samples or no data at this temperature.")
+    table = sorted([1000 * float(r["Wavelength"]), float(r["Emissivity"])] for r in rows)
+    x, _ = samples(table)
+    if interpretation == "density" and len(x) < 2:
+        raise ValueError("A sampled density requires at least two wavelengths.")
+    return dict(angular=angular, spectrum=json.dumps(table), spectrum_mode=interpretation, line_nm="")

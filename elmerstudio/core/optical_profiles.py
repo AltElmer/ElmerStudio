@@ -4,14 +4,15 @@ from __future__ import annotations
 import json
 import math
 import os
+import uuid
 from tempfile import NamedTemporaryFile
 
 from .optical_library import user_library_path
 
 PROFILE_KEYS = {
-    "surface": ("finish", "R", "specular", "diffuse", "absorption", "film", "layers", "front_domain",
+    "surface": ("finish", "R", "specular", "diffuse", "absorption", "transmission", "film", "layers", "front_domain",
                 "scatter", "brdf_A", "brdf_B", "brdf_g", "btdf_A", "btdf_B", "btdf_g"),
-    "source": ("angular", "spectrum", "line_nm"),
+    "source": ("angular", "spectrum", "spectrum_mode", "line_nm"),
 }
 REFLECTANCES = (10, 20, 30, 40, 50, 60, 70, 80, 85, 90, 95, 98, 99, 100)
 WAVELENGTHS = (185, 222, 254, 265, 275, 280, 310, 365)
@@ -52,7 +53,7 @@ def user_profiles():
     return data["properties"]
 
 
-def save_profile(kind, name, properties):
+def save_profile(kind, name, properties, *, provenance="User-defined in ElmerStudio", origin=None, catalog=""):
     if not name.strip() or name in builtin_profiles(kind):
         raise ValueError("Choose a distinct name for the user property.")
     properties = {k: v for k, v in properties.items() if k in PROFILE_KEYS[kind]}
@@ -62,10 +63,34 @@ def save_profile(kind, name, properties):
         line = float(properties["line_nm"])
         if not math.isfinite(line) or line <= 0:
             raise ValueError("Line wavelength must be positive and finite.")
+    data = user_profiles()
+    prior = data[kind].get(name, {})
+    data[kind][name] = {"properties": properties, "provenance": provenance, "origin": origin,
+                        "property_id": prior.get("property_id") or uuid.uuid4().hex,
+                        "catalog": catalog or prior.get("catalog", "")}
+    _write_profiles(data)
+
+
+def delete_profiles(kind, names):
+    data = user_profiles()
+    for name in names:
+        data[kind].pop(name, None)
+    _write_profiles(data)
+
+
+def organize_profile(kind, old, new, catalog):
+    data = user_profiles()
+    if not new.strip() or (new != old and (new in data[kind] or new in builtin_profiles(kind))):
+        raise ValueError("Choose an unused profile name.")
+    record = data[kind].pop(old)
+    record["catalog"] = catalog.strip()
+    data[kind][new] = record
+    _write_profiles(data)
+
+
+def _write_profiles(data):
     path = profile_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = user_profiles()
-    data[kind][name] = {"properties": properties, "provenance": "User-defined in ElmerStudio"}
     with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
         json.dump({"schema": 1, "properties": data}, tmp, indent=2, allow_nan=False)
     os.replace(tmp.name, path)

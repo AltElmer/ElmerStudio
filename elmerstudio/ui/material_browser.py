@@ -55,7 +55,8 @@ class MaterialBrowser(QWidget):
         for title, action in (("New…", lambda: self._edit_material()), ("Edit…", lambda: self._edit_material("edit")),
                               ("Duplicate…", lambda: self._edit_material("copy")), ("Rename…", self._rename),
                               ("Delete…", self._delete), ("Export selected…", self._export),
-                              ("Export catalog…", lambda: self._export(catalog=True)), ("Import native…", self._import_native)):
+                              ("Export catalog…", lambda: self._export(catalog=True)), ("Import native…", self._import_native),
+                              ("Interpolate Water-UV…", self._interpolate_water)):
             menu.addAction(title, action)
         manage.setMenu(menu)
         row.addWidget(manage)
@@ -111,6 +112,36 @@ class MaterialBrowser(QWidget):
             except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Invalid water material", str(exc))
             self.refresh()
+
+    def _interpolate_water(self):
+        from PySide6.QtWidgets import QInputDialog
+        from ..core.optical_library import interpolate_water, save_user_material, user_library
+
+        names = [name for name, record in user_library().items()
+                 if record.get("optical_origin", {}).get("original", {}).get("catalog") == "Water-UV"]
+        if len(names) < 2:
+            QMessageBox.information(self, "Interpolate Water-UV", "Import two bracketing Water-UV spectra first.")
+            return
+        first, ok = QInputDialog.getItem(self, "Interpolate Water-UV", "First spectrum", names, 0, False)
+        if not ok:
+            return
+        second, ok = QInputDialog.getItem(self, "Interpolate Water-UV", "Second spectrum", names, 1, False)
+        if not ok:
+            return
+        value, ok = QInputDialog.getDouble(self, "Interpolate Water-UV", "Target UVT254 through 10 mm (%)",
+                                           90, .0001, 100, 4)
+        if not ok:
+            return
+        name, ok = QInputDialog.getText(self, "Save engineered water model", "New property name",
+                                       text=f"Derived UVT{value:g}")
+        if ok:
+            try:
+                if name.strip() in user_library():
+                    raise ValueError("Use a distinct name for the derived property.")
+                save_user_material(name, interpolate_water(first, second, value))
+                self.refresh()
+            except (OSError, TypeError, ValueError) as exc:
+                QMessageBox.warning(self, "Cannot derive water model", str(exc))
 
     def _selected_name(self):
         item = self.tree.currentItem()

@@ -466,7 +466,7 @@ the relevant runtime notices. Process separation is not treated as a license exe
 
 == Optical property libraries
 
-Open *Add Material* to browse bulk optical properties. *Manage* creates, edits, duplicates,
+Open *Materials → Optical Library* to browse bulk, surface and source properties. The bulk tab also appears under *Add Material*. *Manage* creates, edits, duplicates,
 renames and deletes user properties, and imports or exports native bulk JSON catalogs.
 Duplicate a built-in to edit its copy. *Compare* shows refractive index, absorption or
 calculated internal transmittance at a selected optical path. *Apply Optical Data* copies
@@ -503,8 +503,20 @@ The adapter converts wavelength in µm to nm and bulk absorption in inverse
 millimetres to inverse metres. It preserves original data and provenance, bounds
 the compiled model to its supported spectral coverage and assigns distinct names
 to duplicates. Applied properties can be reused after the original database is
-unavailable. Surfaces, sources and other unqualified models are available for
-reference inspection and local reference export.
+unavailable. The browser converts complete scalar surface R/A/T tables when polarization, angles,
+side-dependent behavior, coatings and BSDF scattering are absent. Confirm applying the same
+data on both sides and over the model's incidence angles. Nonzero absolute transmission
+requires equal refractive indices on both sides. Opaque user-made mixed Lambertian/specular
+profiles remain available. The browser warns when another single-row surface in the catalog
+has identical numerical data. TracePro Fresnel-relative scatter and unqualified BSDFs
+remain reference only.
+
+For a separable physical source table, explicitly choose *Discrete line weights* or
+*Piecewise-linear spectral density* and choose the supported emission direction
+distribution for your model. Imported source weights remain relative. Enter physical
+watts or radiant exitance on the project feature. This mapping uses your interpretation
+of the data. It is distinct from a verified TracePro source equivalence. Spectra described
+as biologically weighted and measured joint spectral-angular tables cannot be activated.
 
 === Setup and optical runs
 
@@ -517,3 +529,23 @@ to pin a stored run and *Parameter case* for a sweep case. Preview, partial and
 failed executions preserve the previous production result. Particle Tracing selects
 an optical dataset by name and uses its exact run and sweep case. Quantitative
 exposure rejects preview and unresolved results.
+
+=== Spectral bands and convergence
+
+For an imported density spectrum, enter increasing *Band edges* in nm spanning its complete
+support. The solver integrates the linear density exactly over the intersection with each band
+and traces at band midpoints. Total power is conserved. Discrete lines can instead be traced
+at their exact wavelengths, or assigned to explicit bins when that approximation is suitable.
+Without binning, include every nonzero line in the study wavelengths. The input table remains
+intact in the project. With explicit edges, clear the legacy Band widths field. Legacy source
+spectra retain their sampling conventions.
+
+Use *Estimate Resources* and the source property inspector to review actual solver band
+powers. Use finer bins where transmission, absorption or detector response changes rapidly,
+and retain exact wavelengths for important lines. Repeat at finer spectral resolution and
+compare your target observables. Batch standard error measures sampling uncertainty and
+does not include spectral or geometric discretization error.
+
+Select *Line Profile* on an optical dataset to sample cell-average fluence between two
+coordinates in metres. A second dataset can be overlaid at the same sample points and wavelength.
+Export preserves run identity and batch standard error.

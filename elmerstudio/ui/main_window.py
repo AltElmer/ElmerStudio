@@ -455,6 +455,7 @@ class MainWindow(QMainWindow):
         g = t.add_group("Materials")
         g.add_large(self._a("add_mat2", "Add\nMaterial", "materials", self.show_material_browser))
         g.add_large(self._a("blank_mat", "Blank\nMaterial", "material", self.add_blank_material))
+        g.add_large(self._a("optical_library", "Optical\nLibrary", "radiation", self.show_optical_library))
 
         # --- Physics (contextual)
         t = r.add_tab("Physics")
@@ -2509,6 +2510,8 @@ class MainWindow(QMainWindow):
         if k.startswith("geom.") and k not in ("geom.workplane",):
             m.addAction(self.act["build_selected"])
             m.addAction(icons.icon("build_all"), "Build All Objects", self.build_geometry)
+        if k == "physics.optics":
+            m.addAction("Optical Property Library…", lambda: self.show_optical_library(node))
         if k in ("optics.finish", "optics.surfsrc"):
             m.addAction("Apply Optical Library Property…", lambda: self.choose_optical_profile(node))
             m.addAction("Save Optical Library Property…", lambda: self.save_optical_profile(node))
@@ -3305,44 +3308,34 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self.messages.add(str(exc), "error", node=node)
 
+    def show_optical_library(self, node=None):
+        from .optical_library_manager import OpticalLibraryManager
+
+        try:
+            OpticalLibraryManager(self, node if isinstance(node, Node) else None).exec()
+            self.matbrowser.refresh()
+        except (OSError, ValueError, KeyError) as exc:
+            self.messages.add(str(exc), "error")
+
     def choose_optical_profile(self, node):
-        from PySide6.QtWidgets import QInputDialog
-        from ..core.model import REGISTRY
-        from ..core.optical_profiles import PROFILE_KEYS, REFLECTANCES, builtin_profiles, opaque_reflector, user_profiles
+        self.show_optical_library(node)
+
+    def apply_optical_profile(self, node, name, record):
+        from ..core.optical_profiles import PROFILE_KEYS
 
         kind = "surface" if node.kind == "optics.finish" else "source"
-        try:
-            choices = builtin_profiles(kind)
-            choices.update({f"User / {name}": item["properties"] for name, item in user_profiles()[kind].items()})
-            generator = "Generate opaque reflector…"
-            if kind == "surface":
-                choices[generator] = None
-            name, ok = QInputDialog.getItem(self, "Optical property library", "Property", list(choices), 0, False)
-            if not ok:
-                return
-            values = choices[name]
-            if values is None:
-                options = [str(r) for r in REFLECTANCES]
-                reflectance, ok = QInputDialog.getItem(self, "Opaque reflector", "Total reflectance (%)",
-                                                       options, options.index("95"), True)
-                if not ok:
-                    return
-                fraction, ok = QInputDialog.getDouble(self, "Opaque reflector", "Specular fraction of reflected power",
-                                                       0.5, 0.0, 1.0, 4)
-                if not ok:
-                    return
-                values = opaque_reflector(float(reflectance) / 100, fraction)
-            if kind == "source" and node.get("power_kind") == "bands":
-                raise ValueError("Use total power or radiant exitance before applying a reusable spectral profile.")
-            self._push_undo()
-            defaults = {prop.key: prop.default for prop in REGISTRY[node.kind].props if prop.key in PROFILE_KEYS[kind]}
-            node.props.update(defaults)
-            node.props.update(values)
-            node.meta["optical_profile"] = {"schema": 1, "name": name}
-            self.tree.refresh(select=node)
-            self.on_node_selected(node)
-        except (OSError, ValueError, KeyError) as exc:
-            self.messages.add(str(exc), "error", node=node)
+        if kind == "source" and node.get("power_kind") == "bands":
+            raise ValueError("Use total power or radiant exitance before applying a reusable spectral profile.")
+        self._push_undo()
+        defaults = {prop.key: prop.default for prop in REGISTRY[node.kind].props if prop.key in PROFILE_KEYS[kind]}
+        node.props.update(defaults)
+        node.props.update({key: val for key, val in record["properties"].items() if key in defaults})
+        from copy import deepcopy
+        node.meta["optical_profile"] = deepcopy({"schema": 1, "name": name, "origin": record.get("origin"),
+                                                 "provenance": record.get("provenance"),
+                                                 "property_id": record.get("property_id"), "catalog": record.get("catalog")})
+        self.tree.refresh(select=node)
+        self.on_node_selected(node)
 
     def save_optical_profile(self, node):
         from PySide6.QtWidgets import QInputDialog
@@ -3355,7 +3348,8 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(self, "Save Optical Property", "Name", text=node.label)
         if ok:
             try:
-                save_profile(kind, name, {key: node.get(key) for key in PROFILE_KEYS[kind]})
+                save_profile(kind, name, {key: node.get(key) for key in PROFILE_KEYS[kind]},
+                             origin=node.meta.get("optical_profile", {}).get("origin"))
                 self.messages.add(f"Saved optical library property {name}.")
             except (OSError, ValueError, KeyError) as exc:
                 self.messages.add(str(exc), "error", node=node)

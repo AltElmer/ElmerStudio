@@ -330,10 +330,20 @@ class Surface:
     coating: dict | None = None
     brdf: dict | None = None
     btdf: dict | None = None
+    transmission: object = None  # Absolute residual through an index-matched boundary.
 
     def coefficients(self, wavelengths):
         a = np.column_stack([spectral(getattr(self, k), wavelengths, k)
                              for k in ("specular", "diffuse", "absorption")])
+        if self.transmission is not None:
+            transmission = spectral(self.transmission, wavelengths, "absolute transmission")
+            if (self.coating is not None or self.brdf is not None or self.btdf is not None
+                    or np.any(a < 0) or np.any(transmission < 0) or np.any(a[:, :2].sum(axis=1) > 1)
+                    or not np.allclose(a.sum(axis=1) + transmission, 1, atol=1e-10, rtol=0)):
+                raise ValueError("Absolute surface fractions must sum to one and cannot include a film or ABg law.")
+            # Store the closed partition after rejecting deviations above the table tolerance.
+            a[:, 2] = np.maximum(0, 1 - a[:, :2].sum(axis=1) - transmission)
+            return a
         if np.any(a < 0) or np.any(a.sum(axis=1) > 1):
             raise ValueError("Surface fractions must be nonnegative and sum to at most one.")
         tis = sum(float(self.scatter(k).table()[2:2+optical_surfaces.ABG_ANGLES].max())
@@ -652,7 +662,7 @@ class Case:
         if self.bandwidths_nm is not None:
             widths = _finite(self.bandwidths_nm, "spectral bandwidths")
             if widths.shape != w.shape or np.any(widths <= 0) or np.any(
-                    w[:-1]+widths[:-1]/2 > w[1:]-widths[1:]/2) or np.any(w-widths/2 <= 0):
+                    w[:-1]+widths[:-1]/2 > w[1:]-widths[1:]/2 + 8*np.spacing(w[1:])) or np.any(w-widths/2 <= 0):
                 raise ValueError("Spectral bands must have positive widths and nonoverlapping positive ranges.")
         if self.evaluation_grid is not None:
             self.evaluation_grid.validate()
@@ -711,6 +721,13 @@ class Case:
                 raise ValueError(f"Unknown optical surface label: {label}")
             faces = np.flatnonzero(m.face_labels == label)
             surfaces[:, faces, :3] = surface.coefficients(w)[:, None, :]
+            if surface.transmission is not None:
+                pair = adjacent[faces]
+                indices = np.where(pair[None, :, :] >= 0,
+                                   properties[:, np.maximum(pair, 0), 0], self.settings.outside_index)
+                positive = spectral(surface.transmission, w, "absolute transmission") > 0
+                if np.any(indices[positive, :, 0] != indices[positive, :, 1]):
+                    raise ValueError(f"Surface {label}: absolute transmission requires index matching on both sides.")
             for column, kind in ((6, "brdf"), (7, "btdf")):
                 model = surface.scatter(kind)
                 if model is not None:
