@@ -11,8 +11,14 @@ from test_optics import optical_backend  # noqa: F401  (fixture)
 from test_ray_optics import slab
 
 
-def test_ray_tracing_study_in_gui(win, optical_backend, tmp_path):  # noqa: F811
+def test_ray_tracing_study_in_gui(win, optical_backend, tmp_path, monkeypatch):  # noqa: F811
     w = win
+    # Offline, no bundled archive, no system FEM solver. Use the ribbon, not a direct callback.
+    w.inst = None
+    monkeypatch.setenv("ELMERSTUDIO_OFFLINE", "1")
+    monkeypatch.setenv("ELMERSTUDIO_DATA", str(tmp_path / "empty"))
+    monkeypatch.delenv("ELMERSTUDIO_BUNDLE", raising=False)
+    monkeypatch.setattr("elmerstudio.core.solvers.install", lambda *a, **k: pytest.fail("Unexpected FEM install"))
     m, ph, st, faces = slab()
     w._set_model(m, None, str(tmp_path / "work"))
     settle(w)
@@ -31,7 +37,10 @@ def test_ray_tracing_study_in_gui(win, optical_backend, tmp_path):  # noqa: F811
     rows = dict((k, v) for k, v in w.rayoptics.estimate(st))
     assert rows["launched_packets"] == 16000
     # Compute through the normal study path
-    w.compute(st)
+    w.update_actions()
+    assert w.act["compute"].isEnabled() and w.act["compute2"].isEnabled()
+    assert not any(w.act[k].isEnabled() for k in ("show_sif", "show_sif2", "export_case", "export_case2", "show_solver"))
+    w.act["compute"].trigger()
     assert w.busy() and w.job.keep_cancelled_result
     settle(w, limit=120)
     ds = next(d for d in w.datasets() if d.kind == "dset.optical")

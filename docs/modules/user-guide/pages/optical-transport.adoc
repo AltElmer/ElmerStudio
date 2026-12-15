@@ -196,7 +196,15 @@ The node itself is left unchanged.
 
 == Installation and headless API
 
-The optional native kernel uses C++17 and OpenMP. On Linux, install a GCC C++ compiler,
+The extended Linux AppImage includes the native C++17/OpenMP library.
+It uses the packaged binary and ignores development cache entries.
+Ray Tracing does not request an Elmer download. Desktop startup can unpack the bundled
+FEM archive locally. Headless `run` on a Ray Tracing study skips Elmer discovery entirely.
+A headless preview reports `solve.status` as `preview`. Check the returned `run_id` and
+`case_index` before comparing fields. Only a completed production calculation updates
+the current production dataset.
+
+For a source or wheel installation on Linux, install a GCC C++ compiler,
 then run from the existing Studio environment:
 
 [source,shell]

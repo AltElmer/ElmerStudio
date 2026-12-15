@@ -51,6 +51,12 @@ def _get_commit():
         return "unknown"
 
 
+def _own_elmer_problem():
+    """Why Elmer Studio's own Elmer could not be used (None when it could or was not needed)."""
+    from .core import elmer
+    return elmer.OWN_PROBLEM
+
+
 def main(argv=None):
     _fix_stdio()
     if argv is None:
@@ -86,7 +92,7 @@ def main(argv=None):
     from .ui import theme
     theme.apply(app)
     from .ui.main_window import MainWindow
-    w = MainWindow(args.file, show_new=not (args.no_new or args.example or args.file))
+    w = MainWindow(args.file, elmer_home=args.elmer_home, show_new=not (args.no_new or args.example or args.file))
     w.show()
     if args.example:
         w.open_example(args.example)
@@ -169,6 +175,10 @@ def main(argv=None):
                 "schema": 1,
                 "commit": commit,
                 "elmer": w.inst is not None,
+                # which Elmer ran: "own" is Elmer Studio's pinned copy (core/solvers.py), not one on the system
+                "elmer_source": w.inst.source if w.inst is not None else None,
+                "elmer_home": w.inst.home if w.inst is not None else None,
+                "elmer_problem": _own_elmer_problem(),
                 "stages": {
                     "geometry": "built" if w.geo is not None else "not-run",
                     "mesh": "built" if w.geo is not None else "not-run",
@@ -182,6 +192,14 @@ def main(argv=None):
                     "plots": plots
                 }
             }
+            if args.selftest_compute and compute_stage != "converged":
+                # a failed solve says why only in the Messages and Log panes: put their ends on stdout for the build log
+                try:
+                    w.logpane.flush()
+                    print("MESSAGES:\n" + w.messages.view.toPlainText()[-3000:], flush=True)
+                    print("LOG:\n" + w.logpane.view.toPlainText()[-6000:], flush=True)
+                except Exception as exc:                 # diagnostics must not hide the report
+                    print(f"(no pane text: {exc})", flush=True)
             report_json = json.dumps(report)
             print(report_json, flush=True)
             if args.selftest_out:

@@ -14,7 +14,8 @@ from PySide6.QtCore import QByteArray, QSettings, QSize, Qt, QThread, QTimer, Si
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
+                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog,
+                               QPushButton, QSpinBox,
                                QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, DOCS_URL, FILE_EXT, __version__
@@ -75,6 +76,16 @@ class Job(QThread):
             self.failed.emit(str(exc), traceback.format_exc())
 
 
+def _own_elmer_unavailable() -> str | None:
+    """Why Compute cannot install Elmer Studio's own Elmer on this computer (None: it can, on first Compute)."""
+    from ..core import solvers
+    try:
+        why = solvers.obtainable(solvers.pin("elmer"))
+    except solvers.SolverError as e:
+        why = str(e)
+    return f"{why}: set an Elmer installation folder in File > Preferences" if why else None
+
+
 def _caps_text(inst) -> str:
     """One line on the optional Elmer features this installation has."""
     from ..core.elmer import capabilities, parallel_problem
@@ -121,10 +132,10 @@ def _inputs(model: Model, solvers=True) -> str:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, open_path: str | None = None, show_new=True):
+    def __init__(self, open_path: str | None = None, show_new=True, elmer_home=None):
         super().__init__()
         self.qs = QSettings("ElmerStudio", "ElmerStudio")
-        self.inst = find_elmer(self.qs.value("elmer_home") or None)
+        self.inst = find_elmer(elmer_home or self.qs.value("elmer_home") or None)
         self.model: Model = B.new_model(None)
         self.workdir = project.new_workdir()
         self.file_path: str | None = None
@@ -182,9 +193,13 @@ class MainWindow(QMainWindow):
         self.messages.add(f"{APP_NAME} {__version__}")
         if self.inst:
             v = elmer_version(self.inst)
-            self.messages.add(f"Elmer found: {self.inst.solver}" + (f"  [{v}]" if v else ""))
+            own = " (Elmer Studio's own)" if self.inst.source == "own" else ""
+            self.messages.add(f"Elmer found{own}: {self.inst.solver}" + (f"  [{v}]" if v else ""))
         else:
-            self.messages.add("Elmer was not found. Set the installation folder in File > Preferences.", "warning")
+            from ..core import elmer as _elmer
+            why = f" ({_elmer.OWN_PROBLEM})" if _elmer.OWN_PROBLEM else ""
+            self.messages.add(f"Elmer FEM is unavailable{why}. FEM studies can use a configured installation "
+                              "or install the pinned solver on Compute. Ray Tracing runs independently.")
         self._startup = (open_path, show_new)
         QTimer.singleShot(0, self._after_start)
 
@@ -1103,19 +1118,21 @@ class MainWindow(QMainWindow):
             sa(a[name], nophys or (None if any_mp else "No multiphysics coupling applies to these physics interfaces"))
         has_study = bool(self.model.studies())
         nostudy = None if has_study else "Add a study first (Home > Add Study)"
-        noelmer = None if self.inst is not None else "Elmer was not found: set its folder in File > Preferences"
-        st = self._study_of(cur) if cur is not None else None
-        st = st or (self.model.studies()[0] if has_study else None)
-        if st is not None and study_backend(st) == "openfoam":
-            noelmer = self.foam_unavailable(st)
-        elif st is not None and study_backend(st) == "nastran":
-            noelmer = self.nastran_unavailable(st)
-        elif st is not None and study_backend(st) == "opencourant":
-            noelmer = self.opencourant_unavailable(st)
+        st = self._study_of(cur)
+        backend = study_backend(st)
+        unavailable = None
+        if backend == "openfoam":
+            unavailable = self.foam_unavailable(st)
+        elif backend == "nastran":
+            unavailable = self.nastran_unavailable(st)
+        elif backend == "opencourant":
+            unavailable = self.opencourant_unavailable(st)
+        elif st is not None and backend == "elmer" and self.inst is None:
+            unavailable = _own_elmer_unavailable()
         for name in ("compute", "compute2"):
-            sa(a[name], nostudy or noelmer)
-        foam_st = st is not None and study_backend(st) == "openfoam"
-        nastran_st = st is not None and study_backend(st) == "nastran"
+            sa(a[name], nostudy or unavailable)
+        foam_st = backend == "openfoam"
+        nastran_st = backend == "nastran"
         for name in ("show_sif", "show_sif2"):
             if foam_st:
                 text = "Show OpenFOAM\nInput Files"
@@ -1126,7 +1143,9 @@ class MainWindow(QMainWindow):
             if a[name].text() != text:
                 a[name].setText(text)
         for name in ("show_sif", "show_sif2", "export_case", "export_case2", "sweep", "show_solver", "clear_sol"):
-            sa(a[name], nocomp or nostudy)
+            reason = ("Ray Tracing uses the optical engine, without an Elmer case or solver configuration"
+                      if backend == "optical" and name not in ("sweep", "clear_sol") else None)
+            sa(a[name], nocomp or nostudy or reason)
         opt_st = self._study_of(cur)
         sa(a["opticopt"], nocomp or nostudy or (None if opt_st is not None and any(
             c.kind == "study.raytrace" for c in opt_st.children) else "Select a Ray Tracing study"))
@@ -2541,11 +2560,12 @@ class MainWindow(QMainWindow):
                     action = m.addAction(icons.icon(icon_name), name)
                     action.setToolTip(tip)
                     action.triggered.connect(lambda _=False, nm=name: self.rayoptics.action(nm, self._study_of(node)))
-            sif_text = ("Show NASTRAN Input Deck" if sb == "nastran"
-                        else ("Show OpenFOAM Input Files" if sb == "openfoam" else "Show Elmer Input File"))
-            m.addAction(icons.icon("sif"), sif_text, lambda: self.show_sif(self._study_of(node)))
-            if k == "study":
-                m.addAction(icons.icon("solver_config"), "Show Default Solver", self.show_default_solver)
+            else:
+                sif_text = ("Show NASTRAN Input Deck" if sb == "nastran"
+                            else ("Show OpenFOAM Input Files" if sb == "openfoam" else "Show Elmer Input File"))
+                m.addAction(icons.icon("sif"), sif_text, lambda: self.show_sif(self._study_of(node)))
+                if k == "study":
+                    m.addAction(icons.icon("solver_config"), "Show Default Solver", self.show_default_solver)
         if k.startswith("pg"):
             m.addSeparator()
             m.addAction(icons.icon("plot"), "Plot", lambda: self.plot(node))
@@ -3164,34 +3184,32 @@ class MainWindow(QMainWindow):
         if study is None:
             QMessageBox.information(self, APP_NAME, "There is no study to compute. Add one from the Study tab.")
             return
-        if study_backend(study) == "openfoam":
+        backend = study_backend(study)
+        if backend == "openfoam":
             why = self.foam_unavailable(study)
             if why:
                 self.messages.add(f"{study.label}: OpenFOAM backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenFOAM:\n\n{why}")
                 return
-        elif study_backend(study) == "nastran":
+        elif backend == "nastran":
             why = self.nastran_unavailable(study)
             if why:
                 self.messages.add(f"{study.label}: NASTRAN-95 backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with NASTRAN-95:\n\n{why}")
                 return
-        elif study_backend(study) == "opencourant":
+        elif backend == "opencourant":
             why = self.opencourant_unavailable(study)
             if why:
                 self.messages.add(f"{study.label}: OpenCourant backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenCourant:\n\n{why}")
                 return
-        elif study_backend(study) == "optical":
-            pass                                    # the built-in Monte Carlo ray tracer needs no external solver
-        elif self.inst is None:
-            QMessageBox.warning(self, APP_NAME, "Elmer was not found. Set its installation folder in File > Preferences.")
+        elif backend == "elmer" and self.inst is None and not self.install_own_elmer():
             return
         self.dock_mat.hide()
         model_snapshot = Model.from_dict(json.loads(json.dumps(self.model.to_dict())))
         rev = self.rev
         st_snap = model_snapshot.by_tag(study.tag)
-        optical = study_backend(study) == "optical"
+        optical = backend == "optical"
         if optical and preview:
             from ..core.ray_optics import raytrace_step
             raytrace_step(st_snap).props["mode"] = "preview"
@@ -3885,23 +3903,68 @@ class MainWindow(QMainWindow):
         self.geo_stale = self.mesh_stale = True
         self.tree.refresh()
 
+    def install_own_elmer(self) -> bool:
+        """Install Elmer Studio's own pinned Elmer (downloading it when this build carries no copy), with progress."""
+        from ..core import elmer as _elmer
+        from ..core import solvers
+        try:
+            p = solvers.pin("elmer")
+        except solvers.SolverError as e:
+            QMessageBox.warning(self, APP_NAME, f"Elmer cannot be installed on this computer:\n\n{e}")
+            return False
+        dlg = None
+        if not self.no_modal:
+            dlg = QProgressDialog(f"Installing {p.label} ({p.size / 2**20:.0f} MiB, checked against its pinned "
+                                  f"SHA-256)...", "", 0, 100, self)
+            dlg.setWindowTitle(APP_NAME)
+            dlg.setCancelButton(None)
+            dlg.setMinimumDuration(0)
+            dlg.setWindowModality(Qt.WindowModal)
+            dlg.show()
+            QApplication.processEvents()
+
+        def progress(done, total):
+            if dlg is not None:
+                dlg.setValue(int(100 * done / max(total, 1)))
+                QApplication.processEvents()
+        self.messages.add(f"Installing {p.label} into {p.home()}")
+        inst = _elmer.own_elmer(allow_download=True, progress=progress)
+        if dlg is not None:
+            dlg.close()
+        if inst is None:
+            why = _elmer.OWN_PROBLEM or "unknown error"
+            self.messages.add(f"Elmer could not be installed: {why}", "error")
+            QMessageBox.warning(self, APP_NAME, f"Elmer could not be installed:\n\n{why}\n\n"
+                                                "Set an existing Elmer installation in File > Preferences instead.")
+            return False
+        self.inst = inst
+        self.messages.add(f"Elmer installed (Elmer Studio's own): {inst.solver} {elmer_version(inst)}")
+        return True
+
     def preferences(self):
         dlg = QDialog(self)
         dlg.setWindowTitle("Preferences")
         dlg.resize(620, 220)
         f = QFormLayout(dlg)
         row = QHBoxLayout()
-        le = QLineEdit(self.inst.home if self.inst else (self.qs.value("elmer_home") or ""))
+        own = self.inst is not None and self.inst.source == "own"
+        # Keep automatic discovery and command-line overrides out of the persisted preference.
+        saved_home = self.qs.value("elmer_home") or ""
+        le = QLineEdit(saved_home)
+        le.setPlaceholderText("empty: automatic discovery, including the bundled solver")
         b = QPushButton("Browse...")
         b.clicked.connect(lambda: (lambda d: d and le.setText(d))(QFileDialog.getExistingDirectory(dlg, "Elmer installation folder")))
         det = QPushButton("Detect")
-        info = QLabel(self.inst.version if self.inst and self.inst.version else "")
+        info = QLabel(((self.inst.version or self.inst.solver) + ("\nElmer Studio's own Elmer" if own else ""))
+                      if self.inst else "")
 
         def detect():
-            inst = find_elmer(le.text().strip() or None)
+            path = le.text().strip()
+            inst = find_elmer(path or None, fallback=not path)
             if inst:
-                le.setText(inst.home)
-                info.setText((elmer_version(inst) or inst.solver) + "\n" + _caps_text(inst))
+                le.setText("" if inst.source == "own" else inst.home)
+                info.setText((elmer_version(inst) or inst.solver) + "\n" + _caps_text(inst)
+                             + ("\nElmer Studio's own Elmer" if inst.source == "own" else ""))
             else:
                 info.setText("<span style='color:#c0392b'>ElmerSolver not found</span>")
         det.clicked.connect(detect)
@@ -3988,13 +4051,18 @@ class MainWindow(QMainWindow):
             else:
                 self.autosave_timer.stop()
             self.qs.setValue("offer_recovery", rec.isChecked())
-            inst = find_elmer(le.text().strip() or None)
-            if inst:
-                self.inst = inst
-                self.qs.setValue("elmer_home", inst.home)
-                self.messages.add(f"Elmer: {inst.solver} {elmer_version(inst)}; {_caps_text(inst)}")
-            else:
-                QMessageBox.warning(self, APP_NAME, "ElmerSolver was not found in that folder.")
+            path = le.text().strip()
+            if path != saved_home:
+                inst = find_elmer(path or None, fallback=not path)
+                if path and inst is None:
+                    QMessageBox.warning(self, APP_NAME, "ElmerSolver was not found in that folder. "
+                                        "The previous preference is unchanged.")
+                else:
+                    self.inst = inst
+                    self.qs.setValue("elmer_home", path)
+                    if inst:
+                        self.messages.add(f"Elmer: {inst.solver} {elmer_version(inst)}; {_caps_text(inst)}")
+                    self.update_actions()
             from ..core.backends.nastran.install import find_nastran
             nas = find_nastran(le_nas.text().strip() or None)
             if nas:

@@ -10,6 +10,13 @@ warnings.filterwarnings("ignore", message=".*extract_surface.*")
 if "ELMERSTUDIO_RECOVERY_DIR" not in os.environ:
     import tempfile as _tf
     os.environ["ELMERSTUDIO_RECOVERY_DIR"] = _tf.mkdtemp(prefix="es_recovery_")
+# Elmer Studio's own solvers (core/solvers.py): the tests never download one and never install into the user's data
+# folder, so which Elmer a test finds does not depend on what an earlier test did.  Point ELMERSTUDIO_DATA at an
+# installed copy to run the tests with it.
+os.environ.setdefault("ELMERSTUDIO_OFFLINE", "1")
+if "ELMERSTUDIO_DATA" not in os.environ:
+    import tempfile as _tf
+    os.environ["ELMERSTUDIO_DATA"] = _tf.mkdtemp(prefix="es_data_")
 
 # a script (drives the GUI event loop); run it directly:  python tests/test_gui_smoke.py
 collect_ignore = ["test_gui_smoke.py"]

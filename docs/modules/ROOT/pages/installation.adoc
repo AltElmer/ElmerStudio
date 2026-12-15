@@ -1,12 +1,10 @@
 = Installation
 :description: Install Elmer Studio and the Elmer FEM solver on Windows, macOS or Linux.
 
-Elmer Studio is the desktop. The *Elmer* solver that does the computation is a separate program, so installation has two parts:
+Elmer Studio is the desktop. The *Elmer* solver that does the computation is a separate program, and Elmer Studio brings its own copy of it: the release executable includes Elmer FEM 26.2.1, so there is nothing else to install.
 
-. <<install-studio,Install Elmer Studio>>: a ready-to-run package, or from source.
-. <<install-elmer,Install Elmer>>: the official CSC builds.
-
-Elmer Studio finds Elmer by itself in the usual places. Without Elmer you can still build geometry and meshes, but you cannot solve.
+. <<install-studio,Install Elmer Studio>>: one ready-to-run file, or from source.
+. <<install-elmer,Elmer>>: included; you can choose another Elmer instead.
 
 .Requirements
 [cols="1,3"]
@@ -14,28 +12,25 @@ Elmer Studio finds Elmer by itself in the usual places. Without Elmer you can st
 |Operating system |Windows 10/11 (x64), macOS on Apple silicon (arm64), Linux x86-64 (glibc-based distributions such as Ubuntu 22.04+)
 |Graphics |Any OpenGL 3.2 driver. Without a GPU there is a <<no-gpu,software fallback>>.
 |Memory |4 GB is enough for the tutorials; large 3D models need more.
-|Elmer |Elmer 9.0 or newer (the official CSC builds, a distribution package, or your own build from source)
+|Elmer |Included (Elmer FEM 26.2.1). On Linux it needs glibc 2.35 or newer (for example Ubuntu 22.04 or Debian 12). Any Elmer 9.0 or newer can be chosen instead.
 |===
 
 [#install-studio]
 == 1. Install Elmer Studio
 
-Every release on the {url-releases}[GitHub Releases page] carries these files (version {app-version} shown):
+Every release on the {url-releases}[GitHub Releases page] carries one self-contained file per system (version {app-version} shown). Download it and run it: nothing to unpack or install.
 
 [cols="1,2,3",options="header"]
 |===
 |System |File |How to use it
-|Windows |`ElmerStudio-{app-version}-windows-x64-setup.exe` |Installer. Run it, then start *Elmer Studio* from the Start menu.
-|Windows |`ElmerStudio-{app-version}-windows-x64-portable.zip` |No installation. Extract it anywhere and run `ElmerStudio.exe`.
-|macOS |`ElmerStudio-{app-version}-macos-arm64.dmg` |Open it and drag *Elmer Studio* to *Applications*.
-|Linux |`ElmerStudio-{app-version}-linux-x86_64.AppImage` |`chmod +x` the file, then run it.
-|Linux |`ElmerStudio-{app-version}-linux-x86_64.tar.gz` |Extract it and run the `ElmerStudio` program inside.
-|Any |`elmerstudio-{app-version}-py3-none-any.whl` |Python wheel: `pip install` it into Python 3.10 or newer, then run `elmerstudio`.
+|Windows (x64; Windows on ARM through x64 emulation) |`ElmerStudio-{app-version}-windows-x64.exe` |Run it.
+|macOS, Apple silicon (best effort) |`ElmerStudio-{app-version}-macos-arm64` |`chmod +x` the file, then run it.
+|Linux x86-64 |`ElmerStudio-{app-version}-linux-x86_64.AppImage` |`chmod +x` the file, then run it.
 |===
 
 IMPORTANT: The macOS build is not signed. The first time, right-click *Elmer Studio* in *Applications* and choose *Open*. Afterwards it opens normally.
 
-Each package is tested before release by starting the packaged application on an example, building its geometry and, where Elmer is present, solving and plotting it.
+Each file is tested before release on a runner with no Elmer installed: the released file itself opens the busbar example, installs its own Elmer into an empty data folder and solves it to a converged solution.
 
 === From source
 
@@ -59,7 +54,21 @@ python -m venv .venv
 ----
 
 [#install-elmer]
-== 2. Install Elmer
+== 2. Elmer
+
+The release executable carries Elmer FEM 26.2.1: the unmodified upstream release (tag `release-26.2.1` of ElmerCSC/elmerfem), built into self-contained archives by https://github.com/AltElmer/elmer-portable[AltElmer/elmer-portable]. Each build is pinned in `elmerstudio/core/solvers.py` by version, download address, size and SHA-256. On the first start Elmer Studio checks the copy it carries against that SHA-256 and unpacks it into its own data folder:
+
+* Windows: `%LOCALAPPDATA%\ElmerStudio\solvers`
+* macOS: `~/Library/Application Support/ElmerStudio/solvers`
+* Linux: `~/.local/share/ElmerStudio/solvers` (or under `$XDG_DATA_HOME`)
+
+`ELMERSTUDIO_DATA` moves that folder. Run from source, Elmer Studio has no copy to unpack: if no installation is found, the first desktop *Compute* for an Elmer study downloads and checks the pinned archive (or run `python -m elmerstudio.core.solvers install elmer` beforehand). The Linux and Windows builds of Elmer Studio's own Elmer run serially; for parallel runs choose an MPI build of Elmer (below).
+
+*Ray Tracing* runs independently of ElmerSolver. The extended Linux package builds its own optical CPU library.
+For a source checkout, follow the xref:user-guide:optical-transport.adoc[Ray Optics build instructions].
+Use `ELMERSTUDIO_OFFLINE=1` to disable solver downloads. This still allows local installation from a bundled archive.
+
+To use another Elmer instead (an MPI build, a newer release, your own build):
 
 [cols="1,4",options="header"]
 |===
@@ -78,10 +87,13 @@ At startup Elmer Studio looks in these places, in order:
 
 . the folder saved in menu:File[Preferences...];
 . the `ELMER_HOME` environment variable (or `--elmer-home` on the command line);
+. Elmer Studio's own Elmer;
 . `ElmerSolver` on your `PATH`;
 . the standard install folders listed above.
 
-The *Messages* pane then reports `Elmer found: …` with the solver's version. If it shows *Elmer was not found*, open menu:File[Preferences...]. In the dialog:
+Leave the folder in menu:File[Preferences...] empty to use Elmer Studio's own Elmer.
+
+The *Messages* pane then reports `Elmer found: …` with the solver's version (`Elmer found (Elmer Studio's own)` for the included one). To choose another Elmer, open menu:File[Preferences...]. In the dialog:
 
 * click *Browse...* and choose the Elmer installation folder (the one that contains `bin/ElmerSolver`), then click *Detect*;
 * or point it at a CMake build directory of elmerfem. Elmer Studio recognises a build tree and sets up the solver, its modules and libraries from it.
@@ -138,6 +150,5 @@ From source, run the same options as `python -m elmerstudio ...`.
 
 == Updating and uninstalling
 
-* *Installer (Windows):* run the newer installer over the old one. Uninstall from *Settings › Apps*.
-* *Portable zip, AppImage, tarball, macOS app:* replace or delete the file or folder.
+* Replace or delete the downloaded file. Elmer Studio's own Elmer stays in its data folder (above) for the next version that pins the same build; delete that folder to remove it.
 * Your models (`.esm` files) are separate and stay where you saved them.

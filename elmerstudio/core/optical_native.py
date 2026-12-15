@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
@@ -29,14 +30,20 @@ SURFACE_CHANNELS = 6  # incident, absorbed, left the model, transmitted low->hig
 
 
 def library_path():
+    name = "transport.dll" if os.name == "nt" else "transport.so"
+    if getattr(sys, "frozen", False):
+        # Never substitute the user's development cache for a release binary.
+        return Path(__file__).with_name(name)
     source = Path(__file__).with_name("optical_kernel.cpp")
     digest = hashlib.sha256(source.read_bytes() + platform.machine().encode()).hexdigest()[:20]
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return cache / "elmerstudio" / "optical" / digest / ("transport.dll" if os.name == "nt" else "transport.so")
+    return cache / "elmerstudio" / "optical" / digest / name
 
 
 def build():
     """Compile with GCC/MinGW C++17 and OpenMP. No downloaded code or optional GPU runtime."""
+    if getattr(sys, "frozen", False):
+        raise RuntimeError("Use a release with the optical CPU backend or build from source.")
     target = library_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -58,8 +65,14 @@ def build():
 def _library():
     path = library_path()
     if not path.is_file():
+        if getattr(sys, "frozen", False):
+            raise RuntimeError(f"No optical CPU backend in this build ({platform.system()} {platform.machine()}). "
+                               "Install a release with Ray Optics or run from source with GCC and OpenMP.")
         raise RuntimeError("Build the optical CPU backend first: python -m elmerstudio.optical build")
-    return ct.CDLL(str(path))
+    try:
+        return ct.CDLL(str(path))
+    except OSError as exc:
+        raise RuntimeError(f"Cannot load {path}. Check CPU architecture and OpenMP runtime dependencies: {exc}") from exc
 
 
 def run(mesh, properties, surfaces, launch, cells, seeds, settings, histories=0, evaluation_grid=None,

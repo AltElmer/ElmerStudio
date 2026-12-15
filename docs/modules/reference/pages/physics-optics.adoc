@@ -75,6 +75,8 @@ Selection: Boundaries · Space dimensions: 3D · Physics ribbon › Boundaries, 
 [cols="3,1,1,2,3",options="header",stripes=even]
 |===
 |Setting |Symbol |Unit |Default |Choices / type
+5+h|Spectrum
+|Spectral representation | | |Sample at study wavelengths |Sample at study wavelengths, Discrete line weights, Integrate tabulated density
 5+h|Power
 |Power specification | | |Total radiant flux |Total radiant flux, Radiant exitance (per emitting area), Band powers (one per study wavelength)
 |Total radiant flux | |`+W+` |`+1+` |Text
@@ -83,6 +85,9 @@ Selection: Boundaries · Space dimensions: 3D · Physics ribbon › Boundaries, 
 _Band-integrated powers, one per wavelength of the Ray Tracing step_ | |`+W+` |`+1+` |Text
 |Relative spectrum +
 _Relative spectral weight per nm (multiplied by the band widths when the study defines them), normalised over the study bands. Constant, table [[wavelength_nm, value], ...] or formula {"formula": ..., "range_nm": [lo, hi]} in lambda_um / lambda_nm. Never extrapolated. Use Table… to edit._ | | |`+1+` |Spectral (constant, wavelength table or formula)
+5+h|Spectrum
+|Monochromatic line +
+_Optional. This line must appear exactly in the study wavelength list._ | |`+nm+` | |Text
 5+h|Emission
 |Emits into domain +
 _Domain number; may be blank on exterior faces (one adjacent domain); 0 emits outwards into the ambient exterior (Ray Optics > Exterior: Ambient)_ | | | |Text
@@ -102,7 +107,7 @@ Selection: Boundaries · Space dimensions: 3D · Physics ribbon › Boundaries, 
 |===
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Surface Finish
-|Finish | | |Mirror (specular reflector) |Mirror (specular reflector), Diffuse (Lambertian) reflector, Perfect absorber, Fractions (coating, then Fresnel)
+|Finish | | |Mirror (specular reflector) |Mirror (specular reflector), Diffuse (Lambertian) reflector, Perfect absorber, Fractions (coating, then Fresnel), Absolute surface partition
 |Reflectance +
 _Constant, table [[wavelength_nm, value], ...] or formula {"formula": ..., "range_nm": [lo, hi]} in lambda_um / lambda_nm. Never extrapolated. Use Table… to edit._ | | |`+0.95+` |Spectral (constant, wavelength table or formula)
 |Specular fraction +
@@ -111,6 +116,8 @@ _Constant, table [[wavelength_nm, value], ...] or formula {"formula": ..., "rang
 _Constant, table [[wavelength_nm, value], ...] or formula {"formula": ..., "range_nm": [lo, hi]} in lambda_um / lambda_nm. Never extrapolated. Use Table… to edit._ | | |`+0+` |Spectral (constant, wavelength table or formula)
 |Absorbed fraction +
 _Constant, table [[wavelength_nm, value], ...] or formula {"formula": ..., "range_nm": [lo, hi]} in lambda_um / lambda_nm. Never extrapolated. Use Table… to edit._ | | |`+0+` |Spectral (constant, wavelength table or formula)
+|Specular transmission +
+_The four absolute fractions sum to one. Transmission requires equal indices on both sides._ | | |`+0+` |Spectral (constant, wavelength table or formula)
 5+h|Thin-Film Coating
 |Thin-film coating on the interface +
 _Transfer-matrix stack between the two media (s/p averaged reflectance, transmittance and absorptance versus angle and wavelength) instead of bare Fresnel_ | | |Off |Check box
@@ -159,6 +166,8 @@ Space dimensions: 3D · Physics ribbon › Points, or right-click the interface 
 [cols="3,1,1,2,3",options="header",stripes=even]
 |===
 |Setting |Symbol |Unit |Default |Choices / type
+5+h|Spectrum
+|Spectral representation | | |Sample at study wavelengths |Sample at study wavelengths, Discrete line weights, Integrate tabulated density
 5+h|Power
 |Power specification | | |Total radiant flux |Total radiant flux, Radiant exitance (per emitting area), Band powers (one per study wavelength)
 |Total radiant flux | |`+W+` |`+1+` |Text

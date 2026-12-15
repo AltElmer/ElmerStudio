@@ -116,7 +116,7 @@ def configuration(model, node, solution):
     return mesh_field, release, settings
 
 
-def input_signature(model, node, dataset):
+def input_signature(model, node, dataset, *, legacy=False):
     """Reproducible numerical inputs; exclude presentation and absolute imported-asset paths."""
     display = {"color", "show_count", "show_ids", "markers", "bins", "animation_frames", "fps"}
     props = {k: v for k, v in node.props.items() if k not in display}
@@ -130,7 +130,7 @@ def input_signature(model, node, dataset):
             if study is None:
                 raise ValueError("The Ray Tracing dataset names no study.")
             case = int(optical.get("sweep_case") or 0)
-            signature = (optical_tag, raytrace_signature(model, study))
+            signature = (optical_tag, raytrace_signature(model, study, legacy=legacy))
             run_id = optical.get("run_id") or ""
             props["optical_result"] = (*signature, case, run_id) if run_id else (
                 (*signature, case) if case else signature)

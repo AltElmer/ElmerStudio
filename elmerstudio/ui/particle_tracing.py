@@ -205,7 +205,9 @@ class ParticleTracing(QObject):
             self._cache = (key, TraceResult.load(path))
         result = self._cache[1]
         dataset = self.w._dataset_for(node)
-        if result.metadata.get("input_signature") != input_signature(self.w.model, node, dataset):
+        stored = result.metadata.get("input_signature")
+        if (stored != input_signature(self.w.model, node, dataset)
+                and stored != input_signature(self.w.model, node, dataset, legacy=True)):
             raise ValueError("Tracking inputs changed. Recompute Particle Tracing; stored trajectories are unchanged.")
         sol = self.w.solution_of(dataset)
         if sol is not None and source_digest(sol) != result.metadata.get("source_digest"):

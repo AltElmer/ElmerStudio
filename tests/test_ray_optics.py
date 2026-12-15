@@ -186,7 +186,8 @@ def test_convert_legacy_node(optical_backend):
         json.dumps(legacy.materials[next(iter(legacy.materials))].coefficients([254.0]), default=str)
 
 
-def test_headless_ray_tracing(optical_backend, tmp_path):
+def test_headless_ray_tracing(optical_backend, tmp_path, monkeypatch):
+    monkeypatch.setattr("elmerstudio.core.headless.find_elmer", lambda: pytest.fail("Unexpected FEM discovery"))
     from elmerstudio.core.headless import run_headless
     m, ph, st, faces = slab()
     f = tmp_path / "slab.esm"
@@ -321,3 +322,22 @@ def test_optical_optimization_reaches_target(optical_backend, tmp_path):
     opt.props["detector"] = "nope"
     with pytest.raises(ValueError, match="exactly one enabled Detector"):
         RO.optimization_problem(m, st, opt)
+
+
+def test_headless_preview_reports_its_own_run(optical_backend, tmp_path):
+    """A preview must never export the archive's previous production report."""
+    from elmerstudio.core.headless import run_headless
+    model, _, study, _ = slab()
+    work = str(tmp_path / "work")
+    StudyRunner(model, study, work, None).run()
+    production = RO.load_result(model, work, study).metadata["run_id"]
+    RO.raytrace_step(study).props["mode"] = "preview"
+    archive, summary = tmp_path / "preview.esm", tmp_path / "summary.json"
+    project.save(model, str(archive), work)
+    assert run_headless([str(archive), "--json", str(summary)]) == 0
+    report = json.loads(summary.read_text())
+    rows = dict(report["derived"]["rows"])
+    assert report["solve"]["status"] == "preview"
+    assert rows["Status"].startswith("PREVIEW")
+    assert rows["Optical run"] != production
+    assert report["solve"]["run_id"] == rows["Optical run"]

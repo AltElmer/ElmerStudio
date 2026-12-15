@@ -17,8 +17,26 @@ ONEFILE = not sys.platform.startswith("linux")
 # gmsh.py looks for its shared library next to itself; in the bundle that is the bundle root
 binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
+# Build on the target runner. Include the exact source for kernel_sha256 in saved results.
+# PyInstaller examines the shared library for dependencies, including the OpenMP runtime.
+core = os.path.join("elmerstudio", "core")
+datas += [(os.path.join(ROOT, core, "optical_kernel.cpp"), core), (os.path.join(ROOT, "LICENSE"), ".")]
+if sys.platform.startswith("linux") or os.environ.get("CXX"):
+    from elmerstudio.core import optical_native
+    binaries.append((str(optical_native.build()), core))
+    # Debian/Ubuntu builders ship the GCC runtime exception in the libgomp package notice.
+    for notice in ("/usr/share/doc/libgomp1/copyright", "/usr/share/common-licenses/GPL-3"):
+        if sys.platform.startswith("linux") and os.path.isfile(notice):
+            datas.append((notice, "licenses/libgomp"))
+else:
+    print("Ray Optics unavailable in this package: set CXX to an OpenMP-capable GCC compiler to enable it.")
 # the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
 datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
+# Elmer Studio's own solvers: the pinned archive(s) packaging/build.py fetched and checked (core/solvers.py unpacks
+# them into the user's data folder on first start)
+SOLVERS = os.path.join(SPECPATH, "solvers")
+if os.path.isdir(SOLVERS):
+    datas += [(os.path.join(SOLVERS, f), "solvers") for f in os.listdir(SOLVERS)]
 # the commit the build was made from (written by packaging/build.py); the app reads it from its data folder
 commit = os.path.join(SPECPATH, ".commit")
 if os.path.exists(commit):

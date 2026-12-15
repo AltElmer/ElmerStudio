@@ -321,7 +321,7 @@ def _component(model, study):
     return step, phys[0], comp
 
 
-def input_signature(model, study):
+def input_signature(model, study, *, legacy=False):
     """Hash of everything a ray trace depends on (geometry, materials, Ray Optics, the step, parameters)."""
     step, ph, comp = _component(model, study)
 
@@ -332,7 +332,12 @@ def input_signature(model, study):
         for prop in REGISTRY[n.kind].props:
             if prop.kind == "file" and props.get(prop.key) and os.path.isfile(props[prop.key]):
                 props[prop.key] = hashlib.sha256(Path(props[prop.key]).read_bytes()).hexdigest()
-        return (n.kind, n.tag, n.enabled, props, n.selection.to_dict() if n.selection else None)
+        selection = n.selection.to_dict() if n.selection else None
+        if selection and not legacy:
+            # CAD refresh caches remapping hints even on an unchanged selection. Only the
+            # resolved entities, level, named selection and scope enter the transport case.
+            selection.pop("sig", None)
+        return (n.kind, n.tag, n.enabled, props, selection)
 
     mats = comp.child("materials")
     nodes = [*step.walk(), *ph.walk(), *comp.child("geometry").walk(), *(mats.walk() if mats else []),
@@ -922,7 +927,9 @@ def load_result(model, workdir, study, check=True, case=0, run_id="") -> Optical
 def _load_result_path(model, study, path, check=True):
     result = OpticalResult.load(path)
     result.validate_physical()
-    if check and result.metadata.get("input_signature") != input_signature(model, study):
+    # M1/M2 archives included the remapping hints. Accept their original digest too.
+    stored = result.metadata.get("input_signature")
+    if check and stored != input_signature(model, study) and stored != input_signature(model, study, legacy=True):
         raise ValueError(f"The Ray Optics model of {study.label} changed after it was traced; compute it again.")
     return result
 

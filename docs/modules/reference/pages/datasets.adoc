@@ -211,6 +211,7 @@ Results ribbon › Datasets
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Data
 |Study | | | |Study
+|Optical run | | | |Production run
 |Parameter case +
 _Parametric sweep: case number 1, 2, ...; 0 = the last case (or the optimum of an optimization)_ | | |`+0+` |Integer
 |===

@@ -192,9 +192,11 @@ Study ribbon
 _Preview checks the model quickly; its fields are marked PREVIEW and are not converged_ | | |Production (all packets) |Production (all packets), Preview (2000 packets, 100 rays)
 5+h|Spectrum
 |Wavelengths +
-_Band centres, increasing, space separated_ | |`+nm+` |`+550+` |Text
+_Band centres, increasing, space separated. Explicit band edges replace these centres._ | |`+nm+` |`+550+` |Text
+|Band edges (optional) +
+_Explicit increasing edges. Rays use band midpoints. Imported density is integrated over each bin._ | |`+nm+` | |Text
 |Band widths (optional) +
-_One width per band; then a relative spectrum is a density per nm, integrated over each band_ | |`+nm+` | |Text
+_One width per band. Legacy relative spectra use center samples weighted by these widths. Clear when using edges._ | |`+nm+` | |Text
 5+h|Rays
 |Rays per wavelength | | |`+100000+` |Integer
 |Independent batches +

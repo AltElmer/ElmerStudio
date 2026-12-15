@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from .backends import study_backend
 from .elmer import find_elmer
 from .examples import EXAMPLES
 from .model import Model
@@ -257,7 +258,7 @@ def run_headless(argv: list[str] | None = None) -> int:
         study = _pick_study(model, args.study)
         summary["study"] = {"tag": study.tag, "label": study.label}
 
-        inst = find_elmer()
+        inst = find_elmer() if study_backend(study) == "elmer" else None
         try:
             folders = StudyRunner(model, study, workdir, inst).run()
         except StudyRunError as exc:
@@ -272,13 +273,16 @@ def run_headless(argv: list[str] | None = None) -> int:
             _write_json(summary, args.json)
             return SolverError("solver run did not converge").exit_code
 
-        from .backends import study_backend
         if study_backend(study) == "optical":           # a Ray Tracing study: radiometric report, no Elmer fields
             from .ray_optics import load_result, report_rows
-            result = load_result(model, workdir, study)
+            # The production pointer deliberately does not advance for a preview or partial run.
+            run_id = os.path.basename(folders[-1])
+            result = load_result(model, workdir, study, run_id=run_id)
             rows = [[k, _finite(v) if isinstance(v, (int, float)) else str(v)] for k, v in report_rows(model, result)]
-            status = "cancelled" if result.metadata.get("cancelled") else "completed"
-            summary["solve"] = {"status": status, "folders": folders, "frames": 0, "diagnostics": None,
+            preview = result.metadata["case"]["metadata"].get("preview", False)
+            status = "cancelled" if result.metadata.get("cancelled") else ("preview" if preview else "completed")
+            summary["solve"] = {"status": status, "run_id": run_id, "case_index": result.metadata["case_index"],
+                                "folders": folders, "frames": 0, "diagnostics": None,
                                 "folders_kept": args.keep}
             summary["derived"] = {"columns": ["Quantity", "Value"], "rows": rows, "errors": []}
             for kind, path in exports:
@@ -286,7 +290,7 @@ def run_headless(argv: list[str] | None = None) -> int:
                     raise HeadlessError("A ray tracing study exports its report as a table only.")
                 _export_table(["Quantity", "Value"], rows, path)
                 summary["exports"].setdefault(kind, []).append(path)
-            summary["ok"] = status == "completed"
+            summary["ok"] = status in ("completed", "preview")
             _write_json(summary, args.json)
             return 0 if summary["ok"] else SolverError("ray tracing was stopped").exit_code
 

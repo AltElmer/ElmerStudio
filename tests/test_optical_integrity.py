@@ -155,3 +155,26 @@ def test_optical_edits_preserve_fem_status_signature():
     assert _inputs(model, solvers=False) == previous
     material.props["values"]["rho"] = "999"
     assert _inputs(model, solvers=False) != previous
+
+
+def test_geometry_refresh_preserves_optical_and_exposure_identity(tmp_path):
+    """Opening the archive in Studio builds CAD and populates manual-selection remapping hints."""
+    from elmerstudio.core.geometry import build_geometry
+    from elmerstudio.core.particle_nodes import input_signature as particle_signature
+
+    model, physics, study, faces = slab()
+    StudyRunner(model, study, str(tmp_path), None).run()
+    ds, _ = RO.ensure_results(model, study)
+    particle = model.create("results.particles", model.results, optical_result=ds.tag)
+    before = particle_signature(model, particle, None)
+    run = RO.resolve_dataset(model, tmp_path, ds)[0].identity()
+    build_geometry(model, display=False)
+    detector = physics.child("optics.detector")
+    assert detector.selection.sig
+    assert particle_signature(model, particle, None) == before
+    assert RO.resolve_dataset(model, tmp_path, ds)[0].identity() == run
+
+    detector.selection.entities = [faces["x-"]]
+    assert particle_signature(model, particle, None) != before
+    with pytest.raises(ValueError, match="changed"):
+        RO.resolve_dataset(model, tmp_path, ds)
