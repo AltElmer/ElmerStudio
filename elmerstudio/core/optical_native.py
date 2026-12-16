@@ -152,8 +152,10 @@ def _compile(target, cancel, progress):
             shutil.copy2(path, output.with_name(path.name))
         progress("Checking the compiled Ray Optics library…")
         # A probe in a separate interpreter leaves the Windows DLL movable.
-        _command([sys.executable, "-c", "import sys; from pathlib import Path; "
-                  "from elmerstudio.core.optical_native import _load; _load(Path(sys.argv[1]))", str(output)], cancel)
+        package_root = Path(__file__).resolve().parents[2]
+        _command([sys.executable, "-c", "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[2]); "
+                  "from elmerstudio.core.optical_native import _load; _load(Path(sys.argv[1]))",
+                  str(output), str(package_root)], cancel)
         if cancel():
             raise InterruptedError("Ray Optics backend preparation cancelled.")
         for path in runtime:

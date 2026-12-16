@@ -14,6 +14,7 @@ def test_source_recovers_invalid_cache_and_coordinates_builders(tmp_path, monkey
     if not shutil.which(os.environ.get("CXX", "g++")):
         pytest.skip("GCC/OpenMP compiler unavailable")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     target = native.library_path()
     target.parent.mkdir(parents=True)
     target.write_bytes(b"an incomplete previous build")
