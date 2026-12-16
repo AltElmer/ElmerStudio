@@ -5,6 +5,12 @@
 #include <random>
 #include <limits>
 
+#ifdef _WIN32
+#define OPTICAL_API extern "C" __declspec(dllexport)
+#else
+#define OPTICAL_API extern "C"
+#endif
+
 // Per-face surface record (SF doubles): specular, Lambertian and absorbed fractions; thin-film table offsets
 // for incidence from the front / back side (-1: none); front cell (-1: ambient); ABg BRDF / BTDF table offsets.
 constexpr int SF = 8;
@@ -331,7 +337,7 @@ int64_t interact(const Config &c, std::mt19937_64 &rng, int64_t face, const doub
 // balance: batch, [emitted, escaped, volume absorption, surface absorption, limited, lost].
 // paths: packet, path_depth codes; path_count: events per packet; terminal: power ending the path (escape or
 // complete absorption at a surface).
-extern "C" void optical_run(const Config *cfg, double *score, double *surface,
+OPTICAL_API void optical_run(const Config *cfg, double *score, double *surface,
                             double *balance, int64_t *events, double *history, double *grid_score,
                             int32_t *paths, int64_t *path_count, double *terminal) {
     const Config &c = *cfg;
@@ -439,14 +445,14 @@ extern "C" void optical_run(const Config *cfg, double *score, double *surface,
     }
 }
 
-extern "C" void optical_phase_samples(const double *properties, const double *table,
+OPTICAL_API void optical_phase_samples(const double *properties, const double *table,
                                       int64_t count, uint64_t seed, double *output) {
     std::mt19937_64 rng(seed);
     for(int64_t i=0;i<count;i++) output[i]=scatter_mu(properties,table,rng);
 }
 
 // Verification helper: scattered directions of an ABg table about `spec` on the side of `axis`.
-extern "C" void optical_abg_samples(const double *table, const double *axis, const double *spec,
+OPTICAL_API void optical_abg_samples(const double *table, const double *axis, const double *spec,
                                     int64_t count, uint64_t seed, double *output) {
     std::mt19937_64 rng(seed);
     for(int64_t i=0;i<count;i++)

@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,9 +36,32 @@ def library_path():
         # Never substitute the user's development cache for a release binary.
         return Path(__file__).with_name(name)
     source = Path(__file__).with_name("optical_kernel.cpp")
-    digest = hashlib.sha256(source.read_bytes() + platform.machine().encode()).hexdigest()[:20]
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    key = platform.machine().encode()
+    if os.name == "nt":
+        key += f":windows-mingw64:{ct.sizeof(ct.c_void_p)}".encode()
+    digest = hashlib.sha256(source.read_bytes() + key).hexdigest()[:20]
+    default_cache = Path(os.environ.get("LOCALAPPDATA", Path.home())) if os.name == "nt" else Path.home() / ".cache"
+    cache = Path(os.environ.get("XDG_CACHE_HOME", default_cache))
     return cache / "elmerstudio" / "optical" / digest / name
+
+
+WINDOWS_RUNTIME = ("libgomp-1.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll")
+
+
+def compiler_path():
+    compiler = shutil.which(os.environ.get("CXX", "g++"))
+    if compiler is None:
+        raise RuntimeError("Optics needs a GCC/MinGW-w64 C++17 compiler with OpenMP. Set CXX to its executable.")
+    return Path(compiler).resolve()
+
+
+def windows_runtime(compiler):
+    """Use matching MinGW runtime files from the selected compiler prefix."""
+    paths = [compiler.parent / name for name in WINDOWS_RUNTIME]
+    missing = [p.name for p in paths if not p.is_file()]
+    if missing:
+        raise RuntimeError(f"Missing MinGW-w64 runtime DLLs beside {compiler}: {', '.join(missing)}.")
+    return paths
 
 
 def build():
@@ -46,9 +70,16 @@ def build():
         raise RuntimeError("Use a release with the optical CPU backend or build from source.")
     target = library_path()
     target.parent.mkdir(parents=True, exist_ok=True)
+    compiler = compiler_path()
+    runtime = []
+    if os.name == "nt":
+        triplet = subprocess.check_output([str(compiler), "-dumpmachine"], text=True).strip()
+        if not triplet.startswith("x86_64-") or "mingw" not in triplet or ct.sizeof(ct.c_void_p) != 8:
+            raise RuntimeError("Use native x86-64 MinGW-w64 GCC and 64-bit Python for the Windows optical backend.")
+        runtime = windows_runtime(compiler)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         output = Path(tmp) / target.name
-        command = [os.environ.get("CXX", "g++"), "-std=c++17", "-O3", "-fopenmp", "-shared"]
+        command = [str(compiler), "-std=c++17", "-O3", "-fopenmp", "-shared"]
         if os.name != "nt":
             command.append("-fPIC")
         command += [str(Path(__file__).with_name("optical_kernel.cpp")), "-o", str(output)]
@@ -58,6 +89,9 @@ def build():
             raise RuntimeError("Optics needs a GCC/MinGW C++17 compiler with OpenMP; set CXX to its executable.") from exc
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f"Optical backend compilation failed:\n{exc.stderr}") from exc
+        for path in runtime:
+            shutil.copy2(path, Path(tmp) / path.name)
+            os.replace(Path(tmp) / path.name, target.with_name(path.name))
         os.replace(output, target)
     return target
 
@@ -70,6 +104,9 @@ def _library():
                                "Install a release with Ray Optics or run from source with GCC and OpenMP.")
         raise RuntimeError("Build the optical CPU backend first: python -m elmerstudio.optical build")
     try:
+        if os.name == "nt":
+            with os.add_dll_directory(str(path.parent.resolve())):
+                return ct.CDLL(str(path.resolve()))
         return ct.CDLL(str(path))
     except OSError as exc:
         raise RuntimeError(f"Cannot load {path}. Check CPU architecture and OpenMP runtime dependencies: {exc}") from exc

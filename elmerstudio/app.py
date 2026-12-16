@@ -64,6 +64,9 @@ def main(argv=None):
     extraction.clean_up_in_background()
     if argv is None:
         argv = sys.argv[1:]
+    if len(argv) == 2 and argv[0] == "--selftest-optical":
+        from .core.optical_smoke import write_report
+        return write_report(argv[1])
     if argv and argv[0] == "run":
         from .core.headless import run_headless
         return run_headless(argv[1:])

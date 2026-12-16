@@ -20,7 +20,7 @@ original icons and no COMSOL assets.
 
 Each [GitHub Release](https://github.com/AltElmer/ElmerStudio/releases) has one self-contained executable per platform: Windows x64 (`.exe`; Windows on ARM can run it through x64 emulation, not tested here), macOS on Apple silicon (best effort) and Linux x86_64 (`.AppImage`). Download it and run it: nothing to unpack or install. There is no Linux ARM build yet (gmsh publishes no wheel for it); run from source there. Each executable **includes Elmer FEM 26.2.1**: on the first start it unpacks it (checked against its pinned SHA-256) into Elmer Studio's own data folder, so a computer with nothing else installed can compute right away. Each file is self-tested in CI by solving an example in a clean environment (no Elmer installed, none on `PATH`, no `ELMER_HOME`). The Linux Elmer needs glibc 2.35 or newer (for example Ubuntu 22.04 or Debian 12); on an older Linux the app opens and meshes models but cannot compute until you set an Elmer of your own in *File > Preferences*. A browser download is not marked executable on Linux and macOS: run `chmod +x` on the file first. The macOS executable is unsigned: right-click > Open the first time (or `xattr -d com.apple.quarantine` on the file). On Windows and macOS every start first unpacks the app (about 190 MB) into a temporary folder, so it starts more slowly than an installed program.
 
-The **extended Linux build** also packages the CPU library for Ray Optics. The upstream download links describe official releases. To use this branch from source, build the optical backend with `python -m elmerstudio.optical build` in the project environment. Ray Tracing requires no ElmerSolver.
+The extended Linux and Windows package workflows build the Ray Optics CPU library and require a packaged transport and dose check. The upstream download links describe official releases. To use this branch from source, build the optical backend with `python -m elmerstudio.optical build` in the project environment. Ray Tracing requires no ElmerSolver.
 
 ## Extended engineering workflows
 
@@ -283,3 +283,5 @@ These are deliberately listed, so nobody assumes they exist. The full list, incl
   - integrals over quadratic elements use VTK's linearized cells (≈0.1 % on smooth fields); fluxes from reaction loads (electrode currents, heat flows) are exact;
   - units are checked and reported, but a value with the wrong unit is still used (its SI number), as in COMSOL.
 - **Parallel:** MPI runs need an MPI-enabled Elmer. The Windows `-nompi` build runs serially, and the Messages window says why a study ran serially. On more than one process, UMFPACK solves become BiCGStab + ILU(0) and the Newton line search is off; an eigenfrequency study needs an Elmer with MUMPS.
+
+[Optical Dose Analysis](docs/modules/user-guide/pages/optical-dose.adoc) derives path, volume and surface exposure from saved results.

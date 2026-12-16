@@ -60,6 +60,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Provision native Windows C++17 and OpenMP
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
+      - name: Select the Windows optical compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $bin = Join-Path $env:MSYS2_ROOT 'mingw64/bin'
+          $bin >> $env:GITHUB_PATH
+          "CXX=$(Join-Path $bin 'g++.exe')" >> $env:GITHUB_ENV
+          & (Join-Path $bin 'g++.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile and invoke the Windows optical kernel from source
+        if: runner.os == 'Windows'
+        run: |
+          python -m elmerstudio.optical build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m elmerstudio --selftest-optical optical-smoke.json
+          Get-Content optical-smoke.json
+          if ((Get-Content optical-smoke.json | ConvertFrom-Json).ok -ne $true) { exit 1 }
+
       - name: Build and self-test the executable (Windows / macOS)
         if: runner.os != 'Linux'
         run: python packaging/build.py
@@ -158,4 +188,4 @@ jobs:
           ls artifacts/ElmerStudio-*-windows-x64.exe artifacts/ElmerStudio-*-linux-x86_64.AppImage
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
             --title "Elmer Studio ${GITHUB_REF_NAME}" \
-            --notes "One executable per platform: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start): nothing else has to be installed. Each file solved an example from a clean environment before this release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."
+            --notes "Windows and Linux include the native optical backend, verified by a small packaged transport and dose check. One executable per platform: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start): nothing else has to be installed. Each file solved an example from a clean environment before this release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."
