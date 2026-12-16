@@ -98,9 +98,8 @@ def weighted_distribution(values, weights, denominator, *, bins=20, limits=None,
     return report
 
 
-def summarize_batches(samples, o, mode, *, population="all", outlets=(), bins=20, limits=None,
-                      percentiles=PERCENTILES, threshold=None, factor=1.):
-    """Common population selection and uncertainty for physical dose and its linear derivatives."""
+def select_population(o, mode, *, population="all", outlets=()):
+    """Return selected observations, distribution denominator, and recovery evidence."""
     if population not in ("all", "recovered", "outlet"):
         raise ValueError("Choose all released, recovered, or selected outlets.")
     w = o["weight"]
@@ -124,6 +123,14 @@ def summarize_batches(samples, o, mode, *, population="all", outlets=(), bins=20
                            by_coverage={k: float(w[o["coverage"] == k].sum()) for k in np.unique(o["coverage"])})
         if population != "all":
             denom = float(w[recovered].sum())
+    return selected, denom, populations
+
+
+def summarize_batches(samples, o, mode, *, population="all", outlets=(), bins=20, limits=None,
+                      percentiles=PERCENTILES, threshold=None, factor=1.):
+    """Common dose statistics and shared-batch mean uncertainty."""
+    selected, denom, populations = select_population(o, mode, population=population, outlets=outlets)
+    w = o["weight"]
     sample = samples[:, selected] * factor
     average = sample.mean(axis=0)
     out = weighted_distribution(average, w[selected], denom, bins=bins, limits=limits,
@@ -366,6 +373,7 @@ def analyse(optical, request: DoseRequest, *, trajectories=None, sources=None, c
                     request=asdict(request), source=sources or {}, optical_identity=optical.identity(),
                     optical_run=optical.metadata.get("run_id"), optical_case=optical.metadata.get("case_index"),
                     case_sha256=optical.metadata.get("case_sha256"), kernel_sha256=optical.metadata.get("kernel_sha256"),
+                    spectral_weighting=case.get("metadata", {}).get("spectral_weighting", "unknown"),
                     wavelengths_nm=optical.wavelengths_nm.tolist(), band_edges_nm=case.get("metadata", {}).get("spectral_edges_nm"),
                     bandwidths_nm=case.get("bandwidths_nm"), weighting=weighting,
                     axes=["optical_batch", "integrated_band", "observation"], unit=QUANTITIES[request.quantity][1],

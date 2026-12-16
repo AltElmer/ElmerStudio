@@ -125,3 +125,26 @@ def test_binned_product_convergence_and_edge_validity():
                                 use_band_centres=True, memory_limit_mib=64)
         errors.append(abs(out.values()[0][0]-2/3))
     np.testing.assert_allclose(np.array(errors[:-1])/errors[1:], [4, 4])
+
+
+def test_log_linear_interpolation_and_reference_normalization():
+    p = ResponseProfile("Synthetic exponential", "relative_energy", "1", ((400, 1), (600, 100)),
+                        normalization="unity_at_reference", reference_nm=500, interpolation="log_linear")
+    np.testing.assert_allclose(p.evaluate([400, 500, 600]), [.1, 1., 10.])
+    with pytest.raises(ValueError, match="requires positive"):
+        replace(p, samples=((400, 0), (600, 1)))
+
+
+def test_tracepro_spectral_basis_keeps_prior_response_weighting_reference_only():
+    from elmerstudio.core.tracepro_import import source_profile, source_spectral_basis
+
+    record = dict(kind="source", header={"Description": "Tabulated with germ-responce", "SpectralType": 3},
+                  tables={"data": [{"Temperature": 293, "Wavelength": .55, "Emissivity": 1,
+                                    "PolarAngle": 0, "AzimuthAngle": 0}]})
+    assert source_spectral_basis(record) == "reference_weighted"
+    with pytest.raises(ValueError, match="weighted spectrum"):
+        source_profile(record, 293, interpretation="lines", angular="normal", confirm_physical=True)
+    record["header"]["Description"] = "Tabulated without germ-responce"
+    assert source_spectral_basis(record) == "described_unweighted"
+    assert source_profile(record, 293, interpretation="lines", angular="normal",
+                          confirm_physical=True)["spectral_basis"] == "physical"

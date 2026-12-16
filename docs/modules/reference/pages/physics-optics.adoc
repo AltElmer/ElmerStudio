@@ -76,6 +76,8 @@ Selection: Boundaries · Space dimensions: 3D · Physics ribbon › Boundaries, 
 |===
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Spectrum
+|Spectral provenance +
+_Weighted input is kept for reference. Declare physical spectra before applying any response._ | | |Undeclared |Undeclared, Physical radiant spectrum, Externally response-weighted (reference only)
 |Spectral representation | | |Sample at study wavelengths |Sample at study wavelengths, Discrete line weights, Integrate tabulated density
 5+h|Power
 |Power specification | | |Total radiant flux |Total radiant flux, Radiant exitance (per emitting area), Band powers (one per study wavelength)
@@ -169,6 +171,8 @@ Space dimensions: 3D · Physics ribbon › Points, or right-click the interface 
 |===
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Spectrum
+|Spectral provenance +
+_Weighted input is kept for reference. Declare physical spectra before applying any response._ | | |Undeclared |Undeclared, Physical radiant spectrum, Externally response-weighted (reference only)
 |Spectral representation | | |Sample at study wavelengths |Sample at study wavelengths, Discrete line weights, Integrate tabulated density
 5+h|Power
 |Power specification | | |Total radiant flux |Total radiant flux, Radiant exitance (per emitting area), Band powers (one per study wavelength)
@@ -205,6 +209,9 @@ Space dimensions: 3D · Physics ribbon › Points, or right-click the interface 
 [cols="3,1,1,2,3",options="header",stripes=even]
 |===
 |Setting |Symbol |Unit |Default |Choices / type
+5+h|Spectrum
+|Spectral provenance +
+_Weighted input is kept for reference. Declare physical spectra before applying any response._ | | |Undeclared |Undeclared, Physical radiant spectrum, Externally response-weighted (reference only)
 5+h|Ray File
 |Ray file +
 _Text/CSV (.txt, .csv, .dat, .ray) or NumPy .npz_ | | | |File

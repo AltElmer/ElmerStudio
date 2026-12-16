@@ -144,6 +144,12 @@ class TraceProBrowser(QDialog):
                 header = self.record["header"]
                 counts = ", ".join(f"{t}: {len(rows):,} rows" for t, rows in self.record["tables"].items())
                 warning = self.database.duplicate_surface_warning(self.catalog.currentData(), self.record)
+                if kind == "source":
+                    basis = tracepro_import.source_spectral_basis(self.record)
+                    note = {"reference_weighted": "Response-weighted spectrum · reference only",
+                            "described_unweighted": "Description identifies unweighted emission · confirm physical provenance",
+                            "unknown": "Physical spectral basis undeclared · confirmation required"}[basis]
+                    warning = "\n".join(filter(None, (warning, note)))
                 self.description.setPlainText(f"{name}\n{header.get('Description') or ''}\n{counts}"
                                               + (f"\n{warning}" if warning else "")
                                               + (f"\n{row['status']} · {row['reason']}" if self.native else ""))
@@ -286,7 +292,8 @@ class TraceProBrowser(QDialog):
                 if self.native:
                     import hashlib
                     import json
-                    identity = hashlib.sha256(json.dumps([record["native_id"], origin, values],
+                    identity = hashlib.sha256(json.dumps([record["native_id"], origin,
+                                                          {k: v for k, v in values.items() if k != "spectral_basis"}],
                                                          sort_keys=True).encode()).hexdigest()
                     current = (optical_library.user_library() if catalog.kind == "bulk"
                                else optical_profiles.user_profiles()[catalog.kind])

@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
+import re
 from pathlib import Path
 import sqlite3
 
@@ -309,23 +310,35 @@ def surface_profile(record, temperature, *, confirm_scalar=False):
                 diffuse="0", scatter="none", film=False)
 
 
+def source_spectral_basis(record):
+    """Conservative metadata flag. Descriptive text does not establish radiometric calibration."""
+    header = record.get("header") or {}
+    name = str(header.get("Name") or "").casefold()
+    description = str(header.get("Description") or "").casefold().replace("responce", "response")
+    marker = r"germ[- ]+response|germicid\w*|biolog\w*[- ]+weight\w*|action[ -](?:spectrum|weighted)"
+    negative = r"(?:without\s+(?:any\s+)?|not\s+|non[- ]?)" + r"(?:" + marker + r")"
+    if re.search(marker, re.sub(negative, "", name + "\n" + description)):
+        return "reference_weighted"
+    if re.search(negative, description) or re.search(r"\bunweighted\b", description):
+        return "described_unweighted"
+    return "unknown"
+
+
 def source_profile(record, temperature, *, interpretation, angular, confirm_physical=False):
     """Explicit user mapping of a separable table. Absolute power stays in the project."""
     if record.get("ambiguous_headers"):
         raise ValueError("Invalid: multiple headers share this catalog name.")
     from .optical_spectrum import samples
 
-    description = str(record["header"].get("Description") or "").lower().replace("responce", "response")
     if (record["kind"] != "source" or record["tables"].keys() - {"data"}
             or record["header"].get("SpectralType") != 3):
         raise ValueError("Reference only: source is not a qualified wavelength table.")
     if record["header"].get("AngularType") == 4:
         raise ValueError("Reference only: joint spectral-angular distributions cannot be reduced to a separable source.")
+    if source_spectral_basis(record) == "reference_weighted":
+        raise ValueError("Potentially biologically weighted spectrum. Keep it as reference data.")
     if not confirm_physical or interpretation not in ("lines", "density"):
         raise ValueError("Confirm physical emitted radiation and explicitly choose weights or spectral density.")
-    if ("germ" in description or "action spectrum" in description) and not (
-            "without germ" in description or "not germ" in description):
-        raise ValueError("Potentially biologically weighted spectrum. Keep it as reference data.")
     if angular not in ("Lambertian", "normal", "isotropic"):
         raise ValueError("Choose a supported model for emission into the selected hemisphere.")
     rows = [r for r in record["tables"].get("data", []) if r.get("Temperature") == temperature]
@@ -335,4 +348,5 @@ def source_profile(record, temperature, *, interpretation, angular, confirm_phys
     x, _ = samples(table)
     if interpretation == "density" and len(x) < 2:
         raise ValueError("A sampled density requires at least two wavelengths.")
-    return dict(angular=angular, spectrum=json.dumps(table), spectrum_mode=interpretation, line_nm="")
+    return dict(angular=angular, spectrum=json.dumps(table), spectrum_mode=interpretation, line_nm="",
+                spectral_basis="physical")

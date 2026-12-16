@@ -52,7 +52,12 @@ def _feature(kind, title, prefix, icon, level, props, description="", default=Fa
 
 
 _USER = lambda p: p.get("src", "mat") == "user"  # noqa: E731
+_SPECTRAL_BASIS = Prop("spectral_basis", "Spectral provenance:", "choice", "unknown",
+                       section="Spectrum", choices=[("unknown", "Undeclared"), ("physical", "Physical radiant spectrum"),
+                                                    ("external_weighted", "Externally response-weighted (reference only)")],
+                       tip="Weighted input is kept for reference. Declare physical spectra before applying any response.")
 POWER_PROPS = [
+    _SPECTRAL_BASIS,
     Prop("spectrum_mode", "Spectral representation:", "choice", "legacy", section="Spectrum",
          choices=[("legacy", "Sample at study wavelengths"), ("lines", "Discrete line weights"),
                   ("density", "Integrate tabulated density")]),
@@ -127,7 +132,7 @@ _feature("optics.raysrc", "Ray File Source", "rfs", "optical_ray_file", None,
          description="Rays from a file (measured or exported source models): text/CSV rows x y z dx dy dz power "
                      "[wavelength_nm], or NPZ arrays position, direction, power[, wavelength_nm]. Rays are sampled "
                      "in proportion to their power; rays outside every study band are an error.",
-         props=[Prop("file", "Ray file:", "file", "", section="Ray File",
+         props=[_SPECTRAL_BASIS, Prop("file", "Ray file:", "file", "", section="Ray File",
                      tip="Text/CSV (.txt, .csv, .dat, .ray) or NumPy .npz"),
                 Prop("unit", "Length unit in the file:", "choice", "1", section="Ray File", choices=LENGTH_UNITS),
                 Prop("scale", "Power scale factor:", "string", "1", section="Ray File",
@@ -404,6 +409,8 @@ def input_signature(model, study, *, legacy=False):
         elif n.kind in ("optics.surfsrc", "optics.regsrc") and (step.get("spectral_mode") not in ("range", "edges")
                                                                or props.get("power_kind") == "bands"):
             props.pop("power_reference", None)
+        if props.get("spectral_basis") == "unknown":
+            props.pop("spectral_basis", None)
         for prop in REGISTRY[n.kind].props:
             if prop.kind == "file" and props.get(prop.key) and os.path.isfile(props[prop.key]):
                 props[prop.key] = hashlib.sha256(Path(props[prop.key]).read_bytes()).hexdigest()
@@ -665,6 +672,14 @@ def case_from_physics(model, study, mesh, overrides=None):
     clip = step.get("spectral_mode") in ("range", "edges")
     built, power_notes = [], []
     for f in sources:
+        basis = f.get("spectral_basis", "unknown")
+        origin = (f.meta.get("optical_profile", {}).get("origin") or {}).get("original")
+        if isinstance(origin, dict):
+            from .tracepro_import import source_spectral_basis
+            if source_spectral_basis(origin) == "reference_weighted":
+                basis = "external_weighted"
+        if basis not in ("physical", "unknown"):
+            raise ValueError(f"{f.label}: response-weighted spectra are reference data, not physical radiation.")
         note = {"power_reference": "Absolute ray file powers"}
         if f.kind == "optics.surfsrc":
             labels = f.selection.resolve(sorted(set(mesh.face_labels.tolist())))
@@ -689,7 +704,7 @@ def case_from_physics(model, study, mesh, overrides=None):
                          **{k: v.vector(f.get(k), f"{f.label}: {k}", 3)
                             for k in ("position", "direction", "edge_u", "edge_v", "edge_w")})
         built.append(src)
-        power_notes.append(note)
+        power_notes.append(dict(note, spectral_basis=basis))
     mode = step.get("mode", "production")
     packets, batches, histories = int(step.get("packets")), int(step.get("batches")), int(step.get("histories"))
     if mode == "preview":
@@ -733,6 +748,7 @@ def case_from_physics(model, study, mesh, overrides=None):
         sources=[{**note, "label": s.name, "power_W": list(map(float, p)), "kind": s.kind,
                   "launched_power_W": float(sum(p))}
                  for s, p, note in zip(built, case.band_powers(), power_notes)],
+        spectral_weighting="physical" if built and all(n["spectral_basis"] == "physical" for n in power_notes) else "unknown",
         parameters={k: float(x) for k, x in (overrides or {}).items()},
         domain_media={str(d): m.name for d, m in materials.items()})
     case.validate()
@@ -1184,7 +1200,7 @@ def ensure_results(model, study):
 def source_power_rows(source):
     """Same source accounting for setup, resource estimation and result reports."""
     yield "power per band (W)", " ".join(f"{p:.6g}" for p in source["power_W"])
-    for key, label in (("power_reference", "power convention"), ("source_range_nm", "full range (nm)"),
+    for key, label in (("power_reference", "power convention"), ("spectral_basis", "spectral provenance"), ("source_range_nm", "full range (nm)"),
                        ("retained_fraction", "retained fraction"), ("specified_power_W", "specified power (W)"),
                        ("excluded_power_W", "excluded power (W)"), ("launched_power_W", "launched power (W)")):
         if key in source:

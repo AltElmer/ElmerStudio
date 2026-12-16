@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from .dose import PERCENTILES, DoseResult, summarize_batches
+from .dose import PERCENTILES, DoseResult, select_population, summarize_batches
 from .optical_library import user_library_path
 from .resources import MIB, memory_budget
 
@@ -27,6 +27,7 @@ QUANTITIES = {
     "cross_section": ("Absorption cross-section", ("m^2", "cm^2")),
     "molar_napierian": ("Napierian molar absorption coefficient", ("m^2/mol",)),
     "molar_decadic": ("Decadic molar absorption coefficient", ("L/(mol cm)", "m^2/mol")),
+    "absorption_share": ("Species share of total absorbed power", ("1",)),
     "quantum_yield": ("Quantum yield", ("events/absorbed photon", "mol/mol absorbed photons")),
 }
 RELATIVE = frozenset(("relative_energy", "relative_photon"))
@@ -71,8 +72,8 @@ class ResponseProfile:
         allowed = QUANTITIES[self.quantity][1]
         if allowed and self.units not in allowed:
             raise ValueError(f"Use {', '.join(allowed)} for {QUANTITIES[self.quantity][0]}.")
-        if self.interpolation != "linear":
-            raise ValueError("This response schema supports linear interpolation.")
+        if self.interpolation not in ("linear", "log_linear"):
+            raise ValueError("Choose linear or log-linear ordinate interpolation.")
         try:
             table = np.asarray(self.samples, dtype=float)
             limits = np.asarray(self.valid_nm if self.valid_nm is not None else table[[0, -1], 0], dtype=float)
@@ -82,6 +83,10 @@ class ResponseProfile:
         if (table.ndim != 2 or table.shape[1] != 2 or len(table) < 2 or not np.isfinite(table).all()
                 or np.any(table[:, 0] <= 0) or np.any(np.diff(table[:, 0]) <= 0) or np.any(table[:, 1] < 0)):
             raise ValueError("Use two or more finite, nonnegative ordinates at positive, strictly increasing wavelengths.")
+        if self.interpolation == "log_linear" and np.any(table[:, 1] <= 0):
+            raise ValueError("Log-linear interpolation requires positive ordinates.")
+        if self.quantity == "absorption_share" and np.any(table[:, 1] > 1):
+            raise ValueError("A species absorption share must remain within [0, 1].")
         if (limits.shape != (2,) or not np.isfinite(limits).all()
                 or not table[0, 0] <= limits[0] < limits[1] <= table[-1, 0]):
             raise ValueError("The validity interval must be increasing and lie within the measured wavelengths.")
@@ -130,8 +135,14 @@ class ResponseProfile:
             if not np.isfinite(ends).all() or np.any((ends < lo) | (ends > hi)):
                 raise ValueError(f"{self.name}: finite band edges must be inside {lo:g}–{hi:g} nm.")
         x, y = np.asarray(self.samples).T
-        values = np.interp(wavelengths, x, y)
-        if self.normalization == "unity_at_reference":
+        if self.interpolation == "log_linear":
+            values = np.exp(np.interp(wavelengths, x, np.log(y)))
+            if self.normalization == "unity_at_reference":
+                values = np.exp(np.interp(wavelengths, x, np.log(y))
+                                - np.interp(self.reference_nm, x, np.log(y)))
+        else:
+            values = np.interp(wavelengths, x, y)
+        if self.normalization == "unity_at_reference" and self.interpolation == "linear":
             with np.errstate(over="ignore"):
                 values = values / np.interp(self.reference_nm, x, y)
         if not np.isfinite(values).all():
@@ -142,8 +153,11 @@ class ResponseProfile:
 class ResponseLibrary:
     """Local SQLite profile revisions, with portable JSON snapshots."""
 
+    record_type = ResponseProfile
+    filename = "spectral_response.sqlite3"
+
     def __init__(self, path=None):
-        self.path = Path(path) if path is not None else user_library_path().with_name("spectral_response.sqlite3")
+        self.path = Path(path) if path is not None else user_library_path().with_name(self.filename)
 
     def records(self):
         if not self.path.exists():
@@ -151,7 +165,7 @@ class ResponseLibrary:
         from contextlib import closing
         with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             records = db.execute("SELECT record FROM response_profiles ORDER BY id, revision DESC").fetchall()
-        return [ResponseProfile.from_snapshot(json.loads(row[0])) for row in records]
+        return [self.record_type.from_snapshot(json.loads(row[0])) for row in records]
 
     def save(self, profile, *, previous_revision=None):
         """Insert an immutable revision. Imported historical revisions can arrive out of order."""
@@ -176,7 +190,7 @@ class ResponseLibrary:
         return profile
 
     def import_profile(self, filename):
-        return self.save(ResponseProfile.from_snapshot(json.loads(Path(filename).read_text(encoding="utf-8"))))
+        return self.save(self.record_type.from_snapshot(json.loads(Path(filename).read_text(encoding="utf-8"))))
 
 
 @dataclass
@@ -192,9 +206,11 @@ class ResponseResult:
         se = total.std(axis=0, ddof=1) / np.sqrt(len(total)) if len(total) > 1 else np.full(total.shape[1], np.nan)
         return total.mean(axis=0), se
 
-    def statistics(self, *, population="all", outlets=(), bins=20, limits=None,
+    def statistics(self, *, population=None, outlets=None, bins=20, limits=None,
                    percentiles=PERCENTILES, threshold=None):
         source = self.metadata["source_metadata"]
+        population = population or self.metadata.get("statistics_population", "all")
+        outlets = self.metadata.get("statistics_outlets", ()) if outlets is None else outlets
         out, populations = summarize_batches(self.batches.sum(axis=1), self.observations,
                                               source["request"]["mode"], population=population, outlets=outlets,
                                               bins=bins, limits=limits, percentiles=percentiles, threshold=threshold)
@@ -237,29 +253,8 @@ class ResponseResult:
         return cls(data.metadata, data.batches, data.observations)
 
 
-def evaluate_response(dose, profile=None, *, physical_spectrum_confirmed=False, use_band_centres=False,
-                      memory_limit_mib=None):
-    """Linear response or photon-number conversion, preserving joint optical batches.
-
-    With no profile this converts physical joules to photon counts. Relative
-    profiles retain the exposure basis of their definition, energy or photons.
-    Absolute coefficients, absorption data and quantum yields require their
-    own physical response model.
-    """
-    if not isinstance(dose, DoseResult) or dose.metadata.get("algorithm") != "stationary-optical-dose/1":
-        raise ValueError("Select an original M6 physical dose result. A derived response cannot be weighted again.")
-    if physical_spectrum_confirmed is not True:
-        raise ValueError("Confirm the input spectrum represents physical radiation without prior response weighting.")
-    if dose.metadata.get("spectral_weighting") not in (None, "unweighted", "physical"):
-        raise ValueError("The input is explicitly marked as spectrally weighted.")
-    quantity = dose.metadata["request"]["quantity"]
-    if quantity not in ("fluence", "incident", "absorbed_surface", "absorbed_volume"):
-        raise ValueError("Unsupported physical exposure quantity.")
-    if profile is not None:
-        if profile.quantity not in RELATIVE:
-            raise ValueError("This quantity needs a physical response model. Only relative profiles apply directly to exposure.")
-        if quantity not in ("fluence", "incident"):
-            raise ValueError("Relative incident-exposure sensitivity cannot be applied to absorbed energy.")
+def evaluation_grid(dose, *, use_band_centres=False):
+    """Validate the calculation wavelengths and the finite extent of integrated bands."""
     wavelengths = dose.wavelengths_nm.astype(float)
     if wavelengths.ndim != 1 or not len(wavelengths) or not np.isfinite(wavelengths).all() or np.any(
             wavelengths <= 0) or np.any(np.diff(wavelengths) <= 0):
@@ -283,6 +278,34 @@ def evaluate_response(dose, profile=None, *, physical_spectrum_confirmed=False, 
             raise ValueError("The source dose has invalid spectral coverage.")
         if use_band_centres is not True:
             raise ValueError("This result has integrated bands. Explicitly accept approximation at each calculation wavelength.")
+    return wavelengths, extents
+
+
+def evaluate_response(dose, profile=None, *, physical_spectrum_confirmed=False, use_band_centres=False,
+                      memory_limit_mib=None, population="all", outlets=()):
+    """Linear response or photon-number conversion, preserving joint optical batches.
+
+    With no profile this converts physical joules to photon counts. Relative
+    profiles retain the exposure basis of their definition, energy or photons.
+    Absolute coefficients, absorption data and quantum yields require their
+    own physical response model.
+    """
+    if not isinstance(dose, DoseResult) or dose.metadata.get("algorithm") != "stationary-optical-dose/1":
+        raise ValueError("Select an original M6 physical dose result. A derived response cannot be weighted again.")
+    if physical_spectrum_confirmed is not True:
+        raise ValueError("Confirm the input spectrum represents physical radiation without prior response weighting.")
+    if dose.metadata.get("spectral_weighting") not in (None, "unknown", "unweighted", "physical"):
+        raise ValueError("The input is explicitly marked as spectrally weighted.")
+    select_population(dose.observations, dose.metadata["request"]["mode"], population=population, outlets=outlets)
+    quantity = dose.metadata["request"]["quantity"]
+    if quantity not in ("fluence", "incident", "absorbed_surface", "absorbed_volume"):
+        raise ValueError("Unsupported physical exposure quantity.")
+    if profile is not None:
+        if profile.quantity not in RELATIVE:
+            raise ValueError("This quantity needs a physical response model. Only relative profiles apply directly to exposure.")
+        if quantity not in ("fluence", "incident"):
+            raise ValueError("Relative incident-exposure sensitivity cannot be applied to absorbed energy.")
+    wavelengths, extents = evaluation_grid(dose, use_band_centres=use_band_centres)
     factors = profile.evaluate(wavelengths, band_extents_nm=extents) if profile else np.ones_like(wavelengths)
     if profile is None or profile.quantity == "relative_photon":
         factors = factors * (wavelengths * 1e-9 / HC)
@@ -318,6 +341,7 @@ def evaluate_response(dose, profile=None, *, physical_spectrum_confirmed=False, 
                     wavelengths_nm=wavelengths.tolist(), band_edges_nm=dose.metadata.get("band_edges_nm"),
                     bandwidths_nm=dose.metadata.get("bandwidths_nm"), factors=factors.tolist(), unit=unit,
                     quantity=name, physical_spectrum_confirmed=True,
+                    statistics_population=population, statistics_outlets=list(outlets),
                     evaluation="calculation wavelengths for integrated bands" if extents is not None
                     else "discrete calculation wavelengths",
                     profile=profile.snapshot() if profile else None, profile_sha256=profile.digest() if profile else None,

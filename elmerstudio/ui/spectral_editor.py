@@ -66,12 +66,14 @@ def read_table_file(path):
 class SpectralEditor(QDialog):
     """Edit one spectral property. ``value()`` is the stored text: a number/expression, JSON table or JSON formula."""
 
-    def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False, table_only=False):
+    def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False, table_only=False,
+                 log_interpolation=False):
         super().__init__(parent)
         from .settings import PasteTable
         self.setWindowTitle(f"Spectral Data — {title}")
         self.unit = unit
         self.table_only = table_only
+        self.log_interpolation = log_interpolation
         self.log_scale = False
         self.resize(1000, 540)
         lay = QVBoxLayout(self)
@@ -116,7 +118,8 @@ class SpectralEditor(QDialog):
             button = QPushButton("Absorption from internal transmittance…")
             button.clicked.connect(self._import_transmittance)
             v.addWidget(button)
-        instructions = QLabel("Paste two columns with Ctrl+V. The solver interpolates linearly within the table.")
+        interpolation_text = "log-linearly in the ordinate" if log_interpolation else "linearly"
+        instructions = QLabel(f"Paste two columns with Ctrl+V. Values interpolate {interpolation_text} within the table.")
         instructions.setWordWrap(True)
         v.addWidget(instructions)
         self.stack.addWidget(w)
@@ -217,6 +220,11 @@ class SpectralEditor(QDialog):
                 raise ValueError("Use at least two wavelengths with nonnegative response values.")
             spectral(raw, [raw[0][0]] if raw else [550.0], "table")
             a = np.array(raw)
+            if self.log_interpolation:
+                if np.any(a[:, 1] <= 0):
+                    raise ValueError("Log-linear interpolation requires positive ordinates.")
+                centres = np.union1d(a[:, 0], np.linspace(a[0, 0], a[-1, 0], 200))
+                return centres, np.exp(np.interp(centres, a[:, 0], np.log(a[:, 1])))
             return a[:, 0], a[:, 1]
         lo, hi = raw["range_nm"]
         if not 0 < lo <= hi:

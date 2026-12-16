@@ -71,7 +71,12 @@ class ResponseEditor(QDialog):
         if profile:
             self.normalization.setCurrentIndex(self.normalization.findData(profile.normalization))
         form.addRow("Normalization", self.normalization)
-        form.addRow("Interpolation", QLabel("Linear within validity interval"))
+        self.interpolation = QComboBox()
+        self.interpolation.addItem("Linear", "linear")
+        self.interpolation.addItem("Log-linear ordinate (positive values)", "log_linear")
+        if profile:
+            self.interpolation.setCurrentIndex(self.interpolation.findData(profile.interpolation))
+        form.addRow("Interpolation", self.interpolation)
         self.table_button = QPushButton()
         self._show_table_count()
         self.table_button.clicked.connect(self.edit_table)
@@ -94,7 +99,8 @@ class ResponseEditor(QDialog):
         self.table_button.setText(f"Edit spectral table ({len(self.samples)} rows)…")
 
     def edit_table(self):
-        editor = SpectralEditor("Response", json.dumps(self.samples), self.units.currentText(), self, table_only=True)
+        editor = SpectralEditor("Response", json.dumps(self.samples), self.units.currentText(), self, table_only=True,
+                                log_interpolation=self.interpolation.currentData() == "log_linear")
         if editor.exec():
             self.samples = json.loads(editor.value())
             self._show_table_count()
@@ -104,6 +110,7 @@ class ResponseEditor(QDialog):
             updates = {k: field.text().strip() for k, field in self.fields.items()}
             updates.update(quantity=self.kind.currentData(), units=self.units.currentText().strip(),
                            samples=self.samples, normalization=self.normalization.currentData(),
+                           interpolation=self.interpolation.currentData(),
                            reference_nm=float(self.reference.text()) if self.reference.text().strip() else None,
                            valid_nm=tuple(map(float, self.limits.text().split())) if self.limits.text().strip() else None)
             if self.profile:
@@ -181,6 +188,7 @@ class ResponseLibraryPanel(QWidget):
                         raise ValueError("Compare unity-normalized profiles at the same reference wavelength.")
                     lo, hi = p.valid_nm
                     wl = np.unique(np.r_[lo, [x for x, _ in p.samples if lo < x < hi], hi])
+                    wl = np.union1d(wl, np.linspace(lo, hi, 200)) if p.interpolation == "log_linear" else wl
                     self.axes.plot(wl, p.evaluate(wl), label=f"{p.name} · rev {p.revision}")
                 self.axes.set(xlabel="Wavelength (nm)", ylabel=f"{QUANTITIES[first.quantity][0]} ({first.units})")
                 self.axes.legend(fontsize=8)
@@ -248,7 +256,7 @@ class ResponseLibraryPanel(QWidget):
 
 
 class ResponseDialog(QDialog):
-    def __init__(self, parent, dose, previous=None):
+    def __init__(self, parent, dose, previous=None, map_previous=None):
         super().__init__(parent)
         self.setWindowTitle("Apply Spectral Response")
         layout = QVBoxLayout(self)
@@ -278,6 +286,11 @@ class ResponseDialog(QDialog):
             export = QPushButton("Export Saved Response…")
             export.clicked.connect(lambda: export_response(self, previous))
             layout.addWidget(export)
+            if map_previous and previous.metadata["source_metadata"]["request"]["mode"] != "lagrangian":
+                field = QPushButton("Map Saved Response")
+                field.clicked.connect(self.reject)
+                field.clicked.connect(map_previous)
+                layout.addWidget(field)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         ok = buttons.button(QDialogButtonBox.Ok)
         ok.setText("Evaluate")
@@ -312,18 +325,44 @@ def open_response(workbench, node):
     folder = DN.folder(window.workdir, node)
     path = folder / "response.npz"
     previous = ResponseResult.load(path) if path.is_file() else None
+    def map_previous():
+        from .dose_field import draw_field
+
+        try:
+            values, _ = previous.values()
+            info = previous.metadata
+            draw_field(window, node, info["source_metadata"], previous.observations,
+                       values, f"{info['quantity']} ({info['unit']})")
+        except (ValueError, OSError, KeyError) as exc:
+            window.messages.add(str(exc), "error", node=node)
+            window.dock_msg.show()
+
     try:
-        dialog = ResponseDialog(window, dose, previous)
+        dialog = ResponseDialog(window, dose, previous, map_previous)
     except sqlite3.Error as exc:
         raise ValueError(f"Cannot read the spectral response library: {exc}") from exc
     if not dialog.exec():
         return
-    original = window.model
     profile, centres = dialog.profile.currentData(), dialog.approximate.isChecked()
-    temporary = folder / (uuid4().hex + ".part")
+    population = analysis_population(node, dose.metadata)
+
+    def produce():
+        return evaluate_response(dose, profile, physical_spectrum_confirmed=True, use_band_centres=centres,
+                                 **population)
+
+    def report(result):
+        show_spectral_comparison(window, node, dose, result)
+
+    publish_analysis(window, node, path, "Spectral Response", produce, report)
+
+
+def publish_analysis(window, node, path, title, produce, present):
+    """Publish a complete derivative without replacing the source or an earlier successful result."""
+    original = window.model
+    temporary = path.parent / (uuid4().hex + ".part")
 
     def work(_emit):
-        result = evaluate_response(dose, profile, physical_spectrum_confirmed=True, use_band_centres=centres)
+        result = produce()
         result.save(temporary)
         return result
 
@@ -336,23 +375,60 @@ def open_response(workbench, node):
             temporary.unlink(missing_ok=True)
         window.dirty = True
         window._update_title()
-        info = result.metadata
-        stats = result.statistics()
-        rows = [["Quantity", info["quantity"]], ["Unit", info["unit"]], ["Source dose", info["source_dose"]],
-                ["Optical run/case", info["optical_identity"]], ["Evaluation", info["evaluation"]],
-                ["Population weight", stats["population_weight"]], ["Population mean", stats["mean"]],
-                ["Optical batch SE of mean", stats["mean_optical_se"]],
-                ["Uncertainty scope", info["uncertainty"]]]
-        rows += [[f"{wl:g} nm · conversion factor", weight]
-                 for wl, weight in zip(info["wavelengths_nm"], info["factors"])]
-        window.table.show_table("Spectral Response", ["Quantity", "Value"],
-                                [[k, "Unavailable" if v is None else v] for k, v in rows], compact=True)
-        window.dock_table.show()
-        window.dock_table.raise_()
-        window.messages.add(f"{node.label}: published response {info['response_id'][:8]} for the saved dose.", node=node)
+        window.messages.add(f"{node.label}: {title} saved for the selected source.", node=node)
+        present(result)
 
-    window._start_job(work, "Spectral Response", done, node=node)
+    window._start_job(work, title, done, node=node)
     worker = window.job
     worker.dose_tag = node.tag
     worker.postprocessing_job = True
     worker.keep_cancelled_result = True
+
+
+def analysis_population(node, source_metadata):
+    if source_metadata["request"]["mode"] != "lagrangian":
+        return dict(population="all", outlets=())
+    population = node.get("population", "all")
+    outlets = tuple(map(int, (node.get("outlets") or "").split())) if population == "outlet" else ()
+    return dict(population=population, outlets=outlets)
+
+
+def show_spectral_comparison(window, node, dose, result):
+    info = result.metadata
+    stats = result.statistics()
+    physical = dose.statistics(population=stats["population"], outlets=info.get("statistics_outlets", ()))
+    rows = [["Quantity", info["quantity"]], ["Unit", info["unit"]], ["Source dose", info["source_dose"]],
+            ["Optical run/case", info["optical_identity"]], ["Evaluation", info["evaluation"]],
+            ["Population weight", stats["population_weight"]], ["Population mean", stats["mean"]],
+            ["Optical batch SE of mean", stats["mean_optical_se"]], ["Uncertainty scope", info["uncertainty"]]]
+    from ..core.dose import select_population
+
+    selected, _, _ = select_population(result.observations, dose.metadata["request"]["mode"],
+                                        population=stats["population"], outlets=info.get("statistics_outlets", ()))
+    weights = result.observations["weight"][selected]
+    if weights.sum() > 0:
+        weights = weights / weights.sum()
+        physical_bands = dose.batches[..., selected].mean(axis=0) @ weights
+        response_bands = result.batches[..., selected].mean(axis=0) @ weights
+        for wl, a, b in zip(info["wavelengths_nm"], physical_bands, response_bands):
+            rows.append([f"{wl:g} nm · physical ({physical['unit']}) / response ({info['unit']})", f"{a:.6g} / {b:.6g}"])
+    rows += [[f"{wl:g} nm · conversion factor", weight]
+             for wl, weight in zip(info["wavelengths_nm"], info["factors"])]
+    window.table.show_table("Spectral Response", ["Quantity", "Value"],
+                            [[k, "Unavailable" if v is None else v] for k, v in rows], compact=True)
+    window.dock_table.show()
+    window.dock_table.raise_()
+    fig = window.plot1d.fig
+    fig.clear()
+    for (density, cdf), distribution in zip(fig.subplots(2, 2), (physical, stats)):
+        unit = distribution["unit"]
+        if distribution["bin_edges"]:
+            density.stairs(distribution["pdf"], distribution["bin_edges"])
+            x, y = distribution["ecdf_dose"], distribution["ecdf"]
+            cdf.step([x[0], *x], [0, *y], where="post")
+        density.set(ylabel=f"Density (1/{unit})", xlabel=distribution["quantity"])
+        cdf.set(ylabel="Cumulative fraction", xlabel=unit, ylim=(0, 1.02))
+    fig.tight_layout()
+    window.plot1d.draw()
+    window.central.setCurrentIndex(0)
+    window.gstack.setCurrentIndex(1)
