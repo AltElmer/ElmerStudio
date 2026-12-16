@@ -15,7 +15,7 @@ class MaterialBrowser(QWidget):
     applyOpticalRequested = Signal(str)
     opticalCatalogChanged = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, medium=False):
         super().__init__(parent)
         v = QVBoxLayout(self)
         v.setContentsMargins(6, 6, 6, 6)
@@ -40,15 +40,16 @@ class MaterialBrowser(QWidget):
         self.props.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         v.addWidget(self.props, 2)
         row = QHBoxLayout()
-        for caption, callback in (("Import TracePro…", self._import_database), ("Local optical catalog…", self._browse_catalog), ("Water UVT…", self._water),
+        for caption, callback in (("Import TracePro…", self._import_database), ("Local optical catalog…", self._browse_catalog), ("Water transmittance…", self._water),
                                   ("Compare…", self._compare)):
             button = QPushButton(caption)
             button.clicked.connect(callback)
             row.addWidget(button)
         v.addLayout(row)
         row = QHBoxLayout()
-        apply = QPushButton("Apply Optical Data")
-        apply.setToolTip("Copy optical data to the material selected in the model tree.")
+        apply = QPushButton("Use in Optical Medium" if medium else "Apply Optical Data")
+        apply.setToolTip("Copy an optical snapshot to the selected medium." if medium else
+                         "Copy optical data to the material selected in the model tree.")
         apply.clicked.connect(self._apply_optical)
         row.addWidget(apply)
         manage = QPushButton("Manage")
@@ -119,7 +120,8 @@ class MaterialBrowser(QWidget):
         values = []
         for label, default in (("Internal transmittance (%)", 90.0), ("Wavelength (nm)", 254.0),
                                ("Optical path (mm)", 10.0)):
-            value, ok = QInputDialog.getDouble(self, "Single-wavelength water", label, default, 0.000001, 1e7, 6)
+            value, ok = QInputDialog.getDouble(self, "Water internal transmittance at one wavelength", label, default,
+                                                   0.000001, 100.0 if label.endswith("(%)") else 1e7, 6)
             if not ok:
                 return
             values.append(value)

@@ -112,7 +112,7 @@ class SpectralEditor(QDialog):
             row.addWidget(b)
         v.addLayout(row)
         if allow_transmittance:
-            button = QPushButton("Import internal transmittance…")
+            button = QPushButton("Absorption from internal transmittance…")
             button.clicked.connect(self._import_transmittance)
             v.addWidget(button)
         instructions = QLabel("Paste two columns with Ctrl+V. The solver interpolates linearly within the table.")

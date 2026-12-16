@@ -9,10 +9,12 @@ from ..core import optical_catalog, optical_library, optical_profiles, tracepro_
 
 
 class TraceProBrowser(QDialog):
-    def __init__(self, database, parent=None):
+    def __init__(self, database, parent=None, *, kind=None):
         super().__init__(parent)
         self.database = database
         self.native = isinstance(database, optical_catalog.NativeCatalog)
+        self.catalog_kind = kind
+        self.last_created = None
         self.setWindowTitle("Local optical catalog" if self.native else "Import optical catalog")
         self.resize(1000, 640)
         layout = QVBoxLayout(self)
@@ -20,6 +22,8 @@ class TraceProBrowser(QDialog):
         if self.native:
             self.catalog.addItem("All local catalogs", None)
         for catalog in database.catalogs():
+            if kind is not None and catalog.kind != kind:
+                continue
             self.catalog.addItem(f"{catalog.kind.title()} / {catalog.name}", catalog)
         layout.addWidget(self.catalog)
         self.search = QLineEdit(placeholderText="Search this catalog")
@@ -102,7 +106,7 @@ class TraceProBrowser(QDialog):
             if self.native:
                 status = self.filter_status.currentText() if self.filter_status.currentIndex() else ""
                 for row in self.database.entries(catalog, search=query, status=status,
-                                                 wavelength=self.wavelength.value() or None):
+                                                 wavelength=self.wavelength.value() or None, kind=self.catalog_kind):
                     label = f"{row['catalog']} / " if catalog is None else ""
                     item = QListWidgetItem(f"{label}{row['name']} · {row['status']}")
                     item.setData(Qt.UserRole, row)
@@ -303,6 +307,7 @@ class TraceProBrowser(QDialog):
                                                   origin=origin, property_id=identity)
                 names.add(name.casefold())
                 imported.append(name)
+                self.last_created = name
             except (OSError, ValueError, TypeError) as exc:
                 skipped.append(f"{original}: {exc}")
         QMessageBox.information(self, "Import summary", f"Imported {len(imported)} properties. "

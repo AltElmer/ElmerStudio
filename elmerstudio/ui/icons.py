@@ -1047,6 +1047,38 @@ def _build() -> dict[str, str]:  # noqa: C901 - a flat catalogue of drawings
         _g(layout_body(), "translate(-1,-1.5) scale(0.82)")
         + _circle(23.5, 23.5, 7, WHITE)
         + _arc_arrow(23.5, 23.5, 4.5, -250, 20, BLUE, 2.2, 3.5, 5))
+    # Optical model tree, ribbon, and result controls.
+    ray = _polyline([(3, 23), (13, 15), (19, 17), (29, 9)], "#d97706", 2.8)
+    S["optical_physics"] = _doc(_poly([(13, 5), (23, 25), (3, 25)], "#d9efff", BLUE_D, 1.7) + ray)
+    S["optical_trace"] = _doc(ray + _arrow(5, 8, 26, 22, GREEN,
+                                           sw=2.3, length=5, width=5))
+    S["optical_library"] = _doc(_rect(4, 5, 24, 23, "#e8f3ff", BLUE_D, 1.7, rx=2) +
+                                _line(10, 5, 10, 28, BLUE_D, 1.5) +
+                                _polyline([(13, 22), (16, 12), (19, 20), (22, 9), (25, 22)], "#d97706", 2))
+    S["optical_medium"] = _doc(_cube(r=11, top="#dff5ff", left="#86d5e1", right="#4695c7", stroke=BLUE_D))
+    S["optical_surface_source"] = _doc(_line(4, 26, 28, 26, BLUE_D, 3.0) +
+                                       "".join(_arrow(x, 24, x + dx, 6, "#d97706", length=5, width=5)
+                                               for x, dx in [(9, -4), (16, 0), (23, 4)]))
+    S["optical_region_source"] = _doc(_circle(16, 16, 6, "#ffd98d", "#cb7100", 1.5) +
+                                      "".join(_line(*p, "#cb7100", 2.0) for p in
+                                              [(16, 3, 16, 8), (16, 24, 16, 29), (3, 16, 8, 16),
+                                               (24, 16, 29, 16), (7, 7, 11, 11), (21, 21, 25, 25)]))
+    S["optical_ray_file"] = _doc(_page(5, 3, 22, 26) + _arrow(9, 22, 24, 13, "#cb7100", length=5, width=5))
+    S["optical_finish"] = _doc(_line(5, 25, 28, 25, BLUE_D, 3) +
+                               _polyline([(5, 7), (16, 22), (27, 7)], "#d97706", 2.8))
+    S["optical_detector"] = _doc(_circle(19, 16, 10, "#e3f7ef", GREEN, 2) +
+                                 _circle(19, 16, 4, WHITE, GREEN, 2) + _arrow(2, 16, 15, 16, "#d97706"))
+    defs, data = _db(16, 7, 11, 3.8, 19, "opticaldata")
+    S["optical_dataset"] = _doc(data + _polyline([(9, 20), (13, 14), (17, 20), (23, 12)], "#bb6400", 2), defs)
+    S["optical_report"] = _doc(_page(5, 3, 22, 26) + _line(9, 24, 23, 24, BLUE_D, 1.4) +
+                               _rect(10, 17, 3, 7, BLUE) + _rect(15, 12, 3, 12, "#d97706") +
+                               _rect(20, 15, 3, 9, GREEN))
+    defs, field = _rainbow_cube(16, 16, 11)
+    S["optical_field"] = _doc(field, defs)
+    S["optical_volume"] = _doc(field + _circle(16, 16, 4, "none", WHITE, 1.6), defs)
+    S["optical_iso"] = _doc(_ellipse(16, 17, 12, 8, "#dceffd", BLUE_D, 1.8) +
+                            _ellipse(16, 15, 8, 5, "#a6dbdc", GREEN, 1.8) +
+                            _ellipse(16, 14, 3.5, 2.5, "#ffd98d", "#cb7100", 1.4))
     return S
 
 
@@ -1138,6 +1170,12 @@ def pixmap(name: str, size: int) -> QPixmap:
     except (TypeError, ValueError):
         size = 16
     return _cached_pixmap(_key(name), size, _dpr())
+
+
+def node_icon(node, default):
+    if node.kind == "raytrace.plot":
+        return {"volume": "optical_volume", "isosurfaces": "optical_iso"}.get(node.get("view"), default)
+    return default
 
 
 def icon(name: str) -> QIcon:

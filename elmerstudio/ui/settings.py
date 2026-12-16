@@ -404,7 +404,7 @@ class SettingsWindow(QWidget):
             self._swap_body(body)
             return
         nt = REGISTRY.get(node.kind)
-        self.h_icon.setPixmap(icons.pixmap(nt.icon if nt else "info", 20))
+        self.h_icon.setPixmap(icons.pixmap(icons.node_icon(node, nt.icon if nt else "info"), 20))
         self.h_title.setText(type_title(node.kind, space_dim(self.ctx.model.component)) if nt else node.kind)
         for name, icon_name, tip in self.ctx.header_actions(node):
             b = QPushButton(icons.icon(icon_name), name)
@@ -766,9 +766,12 @@ class SettingsWindow(QWidget):
             e.setProperty("prop_key", p.key)
             e.setAccessibleName(p.label.rstrip(": ") or p.key)
             e.setReadOnly(p.readonly)
+            if p.enabled_if is not None:
+                e.setEnabled(p.enabled_if(self._vis_props(node)))
             if p.tip:
                 e.setToolTip(p.tip)
-            e.editingFinished.connect(lambda: (commit(e.text()), e.mark_committed()))
+            e.editingFinished.connect(lambda: (commit(e.text(), rebuild=node.kind == "study.raytrace" and
+                                                                    p.section == "Spectrum"), e.mark_committed()))
             sec.add_row(p.label, e, unit, p.symbol)
         elif k == "spectral":
             from .spectral_editor import SpectralEditor, spectral_summary

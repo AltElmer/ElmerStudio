@@ -280,7 +280,7 @@ class ModelBuilder(QWidget):
         """Icon marks, color and tooltip: what state the node is in and why (disabled, inactive, default, stale,
         invalid), in words and shapes as well as colors."""
         nt = REGISTRY.get(node.kind)
-        icon_name = nt.icon if nt else "info"
+        icon_name = icons.node_icon(node, nt.icon if nt else "info")
         is_default = bool(node.meta.get("default"))
         issues = list(self.issues(node)) if self.issues is not None else []
         mark = next((lv for lv in ("error", "warning", "stale") if any(i[0] == lv for i in issues)), "")

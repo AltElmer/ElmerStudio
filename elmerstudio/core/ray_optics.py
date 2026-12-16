@@ -23,6 +23,7 @@ import numpy as np
 from . import units
 from .model import Model, NodeType, Prop, REGISTRY, Selection, register, space_dim
 from .optical_library import parse_spectral
+from .optical_spectrum import automatic_edges, band_weights, window_weights
 from .optics import (Case, EvaluationGrid, Material, OpticalMesh, OpticalResult, Settings, Source, Surface,
                      surface_emitters, solve, spectral)
 
@@ -58,6 +59,10 @@ POWER_PROPS = [
     Prop("power_kind", "Power specification:", "choice", "total", section="Power",
          choices=[("total", "Total radiant flux"), ("exitance", "Radiant exitance (per emitting area)"),
                   ("bands", "Band powers (one per study wavelength)")]),
+    Prop("power_reference", "Power refers to:", "choice", "full", section="Power",
+         visible=lambda p: p.get("power_kind") != "bands",
+         choices=[("full", "Full source spectrum"), ("interval", "Selected study interval")],
+         tip="For Automatic range or Explicit edges modes. Legacy studies retain their original normalization."),
     Prop("power", "Total radiant flux:", "string", "1", unit="W", section="Power",
          visible=lambda p: p.get("power_kind", "total") == "total"),
     Prop("exitance", "Radiant exitance:", "string", "1", unit="W/m^2", section="Power",
@@ -70,7 +75,7 @@ POWER_PROPS = [
               "normalised over the study bands. " + SPECTRAL_TIP),
 ]
 
-_feature("optics.medium", "Optical Medium", "med", "feature_domain", "domain", default=True,
+_feature("optics.medium", "Optical Medium", "med", "optical_medium", "domain", default=True,
          description="Bulk optical properties: refractive index, absorption and scattering coefficients. "
                      "From material: the Optical Properties of the domain's material (Materials node).",
          equation=r"$\mu_t = \mu_a + \mu_s,\quad n(\lambda)$",
@@ -90,7 +95,7 @@ _feature("optics.medium", "Optical Medium", "med", "feature_domain", "domain", d
                      visible=lambda p: p.get("phase") == "tabulated"),
                 Prop("provenance", "Data source:", "text", "User supplied", section="Optical Medium",
                      visible=_USER)])
-_feature("optics.surfsrc", "Surface Source", "ssrc", "feature_boundary", "boundary",
+_feature("optics.surfsrc", "Surface Source", "ssrc", "optical_surface_source", "boundary",
          description="Emits from the selected CAD faces, area weighted, into the chosen domain. Lambertian: "
                      "cosine law about the inward normal; Normal: collimated along it.",
          props=[*POWER_PROPS,
@@ -105,7 +110,7 @@ _feature("optics.surfsrc", "Surface Source", "ssrc", "feature_boundary", "bounda
                               ("isotropic", "Isotropic (hemisphere)")]),
                 _vec3("direction", "Direction:", "1 0 0", "Emission",
                       visible=lambda p: p.get("angular") == "collimated")])
-_feature("optics.regsrc", "Region Source", "rsrc", "radiation", None,
+_feature("optics.regsrc", "Region Source", "rsrc", "optical_region_source", None,
          description="Point, line, rectangle or box emitter given by a position and up to three edge vectors "
                      "(metres); for lamps not represented in the CAD model.",
          props=[*POWER_PROPS,
@@ -117,7 +122,7 @@ _feature("optics.regsrc", "Region Source", "rsrc", "radiation", None,
                 *[_vec3(k, f"Edge {k[-1]}:", "0 0 0", "Extent",
                         tip="One nonzero edge: line; two: rectangle; three: box; none: point")
                   for k in ("edge_u", "edge_v", "edge_w")]])
-_feature("optics.raysrc", "Ray File Source", "rfs", "radiation", None,
+_feature("optics.raysrc", "Ray File Source", "rfs", "optical_ray_file", None,
          description="Rays from a file (measured or exported source models): text/CSV rows x y z dx dy dz power "
                      "[wavelength_nm], or NPZ arrays position, direction, power[, wavelength_nm]. Rays are sampled "
                      "in proportion to their power; rays outside every study band are an error.",
@@ -128,7 +133,7 @@ _feature("optics.raysrc", "Ray File Source", "rfs", "radiation", None,
                      tip="Multiplies every ray power (e.g. to a measured total flux)")])
 _finish_visible = {"R": lambda p: p.get("finish", "mirror") in ("mirror", "diffuse"),
                    "coat": lambda p: p.get("finish") in ("coating", "absolute")}
-_feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary",
+_feature("optics.finish", "Surface Finish", "fin", "optical_finish", "boundary",
          description="Boundaries without a finish are smooth Fresnel dielectric interfaces. A finish is a fraction "
                      "model: specular, Lambertian and absorbed fractions; the remainder sees Fresnel.",
          props=[Prop("finish", "Finish:", "choice", "mirror", section="Surface Finish",
@@ -163,7 +168,7 @@ _feature("optics.finish", "Surface Finish", "fin", "feature_boundary", "boundary
                        visible=(lambda kind: lambda p: p.get("scatter", "none") in (kind, "both"))(kind))
                   for kind, title in (("brdf", "BRDF"), ("btdf", "BTDF"))
                   for k, default in (("A", "0.01"), ("B", "0.001"), ("g", "2"))]])
-_feature("optics.detector", "Detector", "det", "derived_values", "boundary",
+_feature("optics.detector", "Detector", "det", "optical_detector", "boundary",
          description="Non-perturbing power tally on the selected faces. Escaped: power leaving the model. Incident: "
                      "all crossings. Forward/backward/net: oriented crossings of interior faces along an axis.",
          props=[Prop("measurement", "Measure:", "choice", "escaped", section="Detector",
@@ -176,7 +181,7 @@ _feature("optics.detector", "Detector", "det", "derived_values", "boundary",
                 _spec("response", "Spectral response:", "1", "Detector")])
 
 define_physics(PhysicsDef(
-    "optics", "Ray Optics", "radiation", "Optics", dims=("3D",), studies=("raytrace",), elmer=False,
+    "optics", "Ray Optics", "optical_physics", "Optics", dims=("3D",), studies=("raytrace",), elmer=False,
     defaults=[("optics.medium", "domain")],
     domain=["optics.medium"], boundary=["optics.surfsrc", "optics.finish", "optics.detector"],
     point=["optics.regsrc", "optics.raysrc"],
@@ -197,16 +202,33 @@ define_physics(PhysicsDef(
                       section="Exterior")])
 
 _phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variables Selection")
-register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
+register(NodeType("study.raytrace", "Ray Tracing", "ray", "optical_trace", props=[
     Prop("mode", "Trace:", "choice", "production", section="Study Settings",
          choices=[("production", "Production (all packets)"), ("preview", "Preview (2000 packets, 100 rays)")],
          tip="Preview checks the model quickly; its fields are marked PREVIEW and are not converged"),
-    Prop("wavelengths", "Wavelengths:", "string", "550", unit="nm", section="Spectrum",
-         tip="Band centres, increasing, space separated. Explicit band edges replace these centres."),
-    Prop("spectral_edges", "Band edges (optional):", "string", "", unit="nm", section="Spectrum",
-         tip="Explicit increasing edges. Rays use band midpoints. Imported density is integrated over each bin."),
-    Prop("bandwidths", "Band widths (optional):", "string", "", unit="nm", section="Spectrum",
-         tip="One width per band. Legacy relative spectra use center samples weighted by these widths. Clear when using edges."),
+    Prop("spectral_mode", "Spectral mode:", "choice", "legacy", section="Spectrum",
+         choices=[("legacy", "Legacy study spectrum"), ("mono", "Monochromatic"),
+                  ("range", "Automatic wavelength range"), ("edges", "Explicit band edges"),
+                  ("centres", "Manual centres or exact lines")]),
+    Prop("monochromatic_nm", "Monochromatic wavelength:", "string", "550", unit="nm", section="Spectrum",
+         visible=lambda p: p.get("spectral_mode") == "mono"),
+    Prop("range_min_nm", "Minimum wavelength:", "string", "200", unit="nm", section="Spectrum",
+         visible=lambda p: p.get("spectral_mode") == "range"),
+    Prop("range_max_nm", "Maximum wavelength:", "string", "310", unit="nm", section="Spectrum",
+         visible=lambda p: p.get("spectral_mode") == "range"),
+    Prop("band_max_nm", "Maximum band width:", "string", "5", unit="nm", section="Spectrum",
+         visible=lambda p: p.get("spectral_mode") == "range"),
+    Prop("wavelengths", "Wavelength centres:", "string", "550", unit="nm", section="Spectrum",
+         enabled_if=lambda p: p.get("spectral_mode", "legacy") == "centres" or (
+             p.get("spectral_mode", "legacy") == "legacy" and not str(p.get("spectral_edges") or "").strip()),
+         tip="Increasing, space separated. Include exact line wavelengths if you want each traced separately."),
+    Prop("spectral_edges", "Band edges:", "string", "", unit="nm", section="Spectrum",
+         visible=lambda p: p.get("spectral_mode", "legacy") in ("legacy", "edges"),
+         tip="Increasing edges. The solver traces at bin midpoints and integrates source power over each bin."),
+    Prop("bandwidths", "Manual band widths (optional):", "string", "", unit="nm", section="Spectrum",
+         enabled_if=lambda p: p.get("spectral_mode", "legacy") == "centres" or (
+             p.get("spectral_mode", "legacy") == "legacy" and not str(p.get("spectral_edges") or "").strip()),
+         tip="One width per centre. Applies to relative spectra sampled at the study centres."),
     Prop("packets", "Rays per wavelength:", "int", 100000, section="Rays"),
     Prop("batches", "Independent batches:", "int", 16, section="Rays",
          tip="Statistical batches; the standard error comes from their spread"),
@@ -239,7 +261,7 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "radiation", props=[
          tip="Cubic pitch, or three values; counts round up so the grid covers the box"),
     _phys_tbl]))
 
-register(NodeType("dset.optical", "Ray Tracing", "dset", "dataset", props=[
+register(NodeType("dset.optical", "Ray Tracing", "dset", "optical_dataset", props=[
     Prop("study", "Study:", "study_ref", "", section="Data"),
     Prop("run_id", "Optical run:", "optical_run", "", section="Data"),
     Prop("sweep_case", "Parameter case:", "int", 0, section="Data",
@@ -248,15 +270,19 @@ register(NodeType("dset.optical", "Ray Tracing", "dset", "dataset", props=[
 _SURFACE_QUANTITIES = [("incident", "Incident irradiance (both sides)"), ("absorbed", "Absorbed surface flux"),
                        ("escaped", "Exitance leaving the model"), ("forward", "Transmitted, low→high cell"),
                        ("backward", "Transmitted, high→low cell"), ("entered", "Entering from the ambient")]
-register(NodeType("raytrace.plot", "Optical Plot", "opg", "plot_group_3d", props=[
+_VOXEL_VIEWS = ("grid", "orthogonal", "volume", "isosurfaces")
+register(NodeType("raytrace.plot", "Optical Plot", "opg", "optical_field", props=[
     Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
     Prop("view", "Plot:", "choice", "slice", section="Plot",
          choices=[("slice", "Field slice (optical mesh cells)"), ("grid", "Voxel grid slice"),
+                  ("orthogonal", "Orthogonal voxel slices"), ("volume", "Volume rendering"),
+                  ("isosurfaces", "Voxel isosurfaces"),
                   ("surface", "Surface irradiance map"), ("rays", "Ray paths")]),
     Prop("quantity", "Field:", "choice", "fluence_rate", section="Plot",
-         visible=lambda p: p.get("view", "slice") in ("slice", "grid"),
+         visible=lambda p: p.get("view", "slice") in ("slice", *_VOXEL_VIEWS),
          choices=[("fluence_rate", "Fluence rate (W/m²)"), ("absorbed_power_density", "Absorbed power density (W/m³)"),
                   ("standard_error", "Fluence rate standard error (W/m²)"),
+                  ("absorption_error", "Absorbed power density standard error (W/m³)"),
                   ("relative_error", "Fluence rate relative standard error")]),
     Prop("surface_quantity", "Surface quantity:", "choice", "incident", section="Plot",
          visible=lambda p: p.get("view") == "surface", choices=_SURFACE_QUANTITIES),
@@ -266,10 +292,34 @@ register(NodeType("raytrace.plot", "Optical Plot", "opg", "plot_group_3d", props
          choices=[("x", "x"), ("y", "y"), ("z", "z")], visible=lambda p: p.get("view", "slice") in ("slice", "grid")),
     Prop("slice_fraction", "Slice position (0–1 of bounds):", "string", "0.5", section="Plot",
          visible=lambda p: p.get("view", "slice") in ("slice", "grid")),
+    Prop("slice_axes", "Visible slice normals:", "string", "xyz", section="Plot",
+         visible=lambda p: p.get("view") == "orthogonal", tip="Any of x, y, z. For example, xz shows two planes."),
+    Prop("slice_positions", "Slice positions (x y z):", "string", "0.5 0.5 0.5", section="Plot",
+         visible=lambda p: p.get("view") == "orthogonal", tip="Three fractions strictly between 0 and 1."),
+    Prop("iso_values", "Iso-values (field units):", "string", "", section="Plot",
+         visible=lambda p: p.get("view") == "isosurfaces", tip="Space separated. Blank selects the midpoint of the field."),
+    Prop("render_opacity", "Opacity (0–1):", "string", "0.65", section="Plot",
+         visible=lambda p: p.get("view") in ("volume", "isosurfaces")),
+    Prop("opacity_curve", "Volume transfer function:", "choice", "ramp", section="Plot",
+         visible=lambda p: p.get("view") == "volume",
+         choices=[("ramp", "Linear ramp"), ("high", "Emphasize high values"), ("uniform", "Uniform opacity")]),
+    Prop("cutaway_axis", "Cutaway:", "choice", "none", section="Plot",
+         visible=lambda p: p.get("view") == "volume",
+         choices=[("none", "None"), ("x", "Along x"), ("y", "Along y"), ("z", "Along z")]),
+    Prop("cutaway_fraction", "Remove lower fraction:", "string", "0.25", section="Plot",
+         visible=lambda p: p.get("view") == "volume" and p.get("cutaway_axis", "none") != "none"),
+    Prop("optical_mesh_context", "Show translucent optical mesh outline", "bool", False, section="Plot",
+         visible=lambda p: p.get("view") in _VOXEL_VIEWS),
+    Prop("color_limits", "Color limits:", "choice", "auto", section="Coloring",
+         choices=[("auto", "Automatic"), ("fixed", "Fixed physical limits")]),
+    Prop("color_min", "Lower color limit (field units):", "string", "0", section="Coloring",
+         visible=lambda p: p.get("color_limits") == "fixed"),
+    Prop("color_max", "Upper color limit (field units):", "string", "1", section="Coloring",
+         visible=lambda p: p.get("color_limits") == "fixed"),
     Prop("log", "Logarithmic colour scale", "bool", False, section="Coloring"),
     Prop("cmap", "Color table:", "choice", "viridis", section="Coloring",
          choices=[(c, c) for c in ("viridis", "plasma", "inferno", "magma", "cividis", "turbo", "jet", "gray")])]))
-register(NodeType("raytrace.report", "Optical Report", "orep", "derived_values", props=[
+register(NodeType("raytrace.report", "Optical Report", "orep", "optical_report", props=[
     Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
     Prop("content", "Report:", "choice", "summary", section="Report",
          choices=[("summary", "Energy balance, sources and detectors"), ("paths", "Path sort"),
@@ -328,7 +378,19 @@ def input_signature(model, study, *, legacy=False):
     def record(n):
         props = dict(n.props)
         if n is step:
-            props.pop("mode", None)     # a Preview result is current but flagged PREVIEW in plots and the report
+            props.pop("mode", None)
+            mode = props.get("spectral_mode", "legacy")
+            active = {"legacy": {"wavelengths", "spectral_edges", "bandwidths"},
+                      "centres": {"wavelengths", "bandwidths"}, "edges": {"spectral_edges"},
+                      "mono": {"monochromatic_nm"}, "range": {"range_min_nm", "range_max_nm", "band_max_nm"}}
+            # Keep the previous hash for unchanged legacy studies, including saved M3 results.
+            if mode == "legacy":
+                props.pop("spectral_mode", None)
+            for key in set().union(*active.values()) - active[mode]:
+                props.pop(key, None)
+        elif n.kind in ("optics.surfsrc", "optics.regsrc") and (step.get("spectral_mode") not in ("range", "edges")
+                                                               or props.get("power_kind") == "bands"):
+            props.pop("power_reference", None)
         for prop in REGISTRY[n.kind].props:
             if prop.kind == "file" and props.get(prop.key) and os.path.isfile(props[prop.key]):
                 props[prop.key] = hashlib.sha256(Path(props[prop.key]).read_bytes()).hexdigest()
@@ -408,40 +470,67 @@ def _medium_material(values, feature, mat, domain):
                     phase_table=json.loads(table) if table else None)
 
 
-def _band_powers(values, feature, wavelengths, bandwidths, area=None, edges=None):
+def _source_powers(values, feature, wavelengths, bandwidths, area=None, edges=None, *, clip=False):
+    label = feature.label
     kind = feature.get("power_kind", "total")
     if kind == "bands":
-        out = values.vector(feature.get("band_powers"), f"{feature.label}: band powers")
+        out = values.vector(feature.get("band_powers"), f"{label}: band powers")
         if len(out) != len(wavelengths):
-            raise ValueError(f"{feature.label}: give one band power per wavelength ({len(wavelengths)}).")
-        return out
+            raise ValueError(f"{label}: give one band power per wavelength ({len(wavelengths)}).")
+        return out, {"power_reference": "Explicit band powers"}
+    if kind == "exitance" and area is None:
+        raise ValueError(f"{label}: radiant exitance needs a surface source.")
+    total = (values.number(feature.get("exitance"), f"{label}: exitance") * area if kind == "exitance"
+             else values.number(feature.get("power"), f"{label}: power"))
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError(f"{label}: source power must be finite and positive.")
     line = str(feature.get("line_nm") or "").strip()
-    if line:
-        wavelength = values.number(line, f"{feature.label}: line wavelength")
-        weights = (np.asarray(wavelengths) == wavelength).astype(float)
-        if not weights.any():
-            raise ValueError(f"{feature.label}: add the {wavelength:g} nm line to the study wavelengths.")
-    elif feature.get("spectrum_mode") in ("lines", "density"):
-        from .optical_spectrum import band_weights
-
-        weights = band_weights(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"),
-                               feature.get("spectrum_mode"), wavelengths, edges)
-    else:
-        weights = spectral(values.spectral(feature.get("spectrum"), f"{feature.label}: spectrum"), wavelengths,
-                           f"{feature.label}: spectrum")
-        if bandwidths is not None:
-            weights = weights * np.asarray(bandwidths, float)
-    if not np.isfinite(weights).all() or np.any(weights < 0) or not 0 < weights.sum() < np.inf:
-        raise ValueError(f"{feature.label}: the relative spectrum must be nonnegative and not all zero.")
-    if kind == "exitance":
-        if area is None:
-            raise ValueError(f"{feature.label}: radiant exitance needs a surface source.")
-        total = values.number(feature.get("exitance"), f"{feature.label}: exitance") * area
-    else:
-        total = values.number(feature.get("power"), f"{feature.label}: power")
-    if total <= 0:
-        raise ValueError(f"{feature.label}: source power must be positive.")
-    return (total * weights / weights.sum()).tolist()
+    mode = feature.get("spectrum_mode")
+    convention = feature.get("power_reference", "full") if clip else "legacy"
+    full, support = None, None
+    try:
+        if line or mode in ("lines", "density"):
+            if line:
+                wavelength = values.number(line, f"{label}: line wavelength")
+                table, mode = [[wavelength, 1.0]], "lines"
+                if not clip and wavelength not in wavelengths:
+                    raise ValueError(f"add the {wavelength:g} nm line to the study wavelengths.")
+            else:
+                table = values.spectral(feature.get("spectrum"), f"{label}: spectrum")
+            if clip:
+                weights, full, support = window_weights(table, mode, wavelengths, edges)
+            else:
+                weights = band_weights(table, mode, wavelengths, edges if not line else None)
+                x = np.asarray(table)[:, 0]
+                support = [float(x[0]), float(x[-1])]
+        else:
+            if clip and convention == "full":
+                raise ValueError("the sampled-at-centres spectrum has no defined full-spectrum integral. "
+                                 "Choose Selected study interval power, or identify the table as density or lines.")
+            weights = spectral(values.spectral(feature.get("spectrum"), f"{label}: spectrum"), wavelengths,
+                               f"{label}: spectrum")
+            if bandwidths is not None:
+                weights = weights * np.asarray(bandwidths, float)
+        retained = float(weights.sum())
+        if not np.isfinite(weights).all() or np.any(weights < 0) or not np.isfinite(retained):
+            raise ValueError("relative spectrum must be finite and nonnegative.")
+        if not retained and (convention != "full" or full is None):
+            raise ValueError("no source power falls in the requested spectrum. Check the interval and source.")
+    except ValueError as exc:
+        raise ValueError(f"{label}: {exc}") from exc
+    fraction = min(1.0, retained / full) if full is not None else None
+    launched = total * fraction if convention == "full" else total
+    excluded = (total * (1.0 - fraction) if convention == "full" else
+                total * (1.0 - fraction) / fraction if fraction else None)
+    if excluded is not None and not np.isfinite(excluded):
+        raise ValueError(f"{label}: inferred excluded power exceeds the numerical range.")
+    powers = (weights / retained * launched).tolist() if retained else weights.tolist()
+    return powers, {
+        "power_reference": {"full": "Full source spectrum", "interval": "Selected study interval",
+                            "legacy": "Original study normalization"}[convention],
+        "source_range_nm": support, "retained_fraction": fraction, "specified_power_W": total,
+        "excluded_power_W": excluded, "launched_power_W": launched,
+    }
 
 
 def evaluation_grid(values, step, mesh):
@@ -506,18 +595,28 @@ def _finish_surface(v, f):
 def study_spectrum(values, step):
     """Return the wavelengths and integration intervals the optical study will actually use."""
     v = values
-    bandwidths = v.vector(step.get("bandwidths"), "Band widths") if str(step.get("bandwidths")).strip() else None
-    edges = None
-    if str(step.get("spectral_edges") or "").strip():
-        if bandwidths is not None:
-            raise ValueError("Use explicit spectral edges or band widths.")
+    mode = step.get("spectral_mode", "legacy")
+    edges, bandwidths = None, None
+    if mode == "range":
+        edges = automatic_edges(*(v.number(step.get(k), label) for k, label in (
+            ("range_min_nm", "Minimum wavelength"), ("range_max_nm", "Maximum wavelength"),
+            ("band_max_nm", "Maximum band width"))))
+    elif mode == "edges" or (mode == "legacy" and str(step.get("spectral_edges") or "").strip()):
         edges = np.asarray(v.vector(step.get("spectral_edges"), "Spectral edges"))
+    if edges is not None:
         if len(edges) < 2 or not np.isfinite(edges).all() or edges[0] <= 0 or np.any(np.diff(edges) <= 0):
             raise ValueError("Spectral edges must be finite, positive and strictly increasing.")
         bandwidths = np.diff(edges).tolist()
         wavelengths = (edges[:-1] + np.diff(edges) / 2).tolist()
+    elif mode == "mono":
+        wavelengths = [v.number(step.get("monochromatic_nm"), "Monochromatic wavelength")]
     else:
-        wavelengths = v.vector(step.get("wavelengths"), "Wavelengths")
+        wavelengths = v.vector(step.get("wavelengths"), "Wavelength centres")
+        if str(step.get("bandwidths") or "").strip():
+            bandwidths = v.vector(step.get("bandwidths"), "Band widths")
+    if not len(wavelengths) or not np.isfinite(wavelengths).all() or wavelengths[0] <= 0 or np.any(
+            np.diff(wavelengths) <= 0):
+        raise ValueError("Wavelength centres must be finite, positive and strictly increasing.")
     return wavelengths, bandwidths, edges
 
 
@@ -550,8 +649,10 @@ def case_from_physics(model, study, mesh, overrides=None):
     if missing:
         raise ValueError(f"{ph.label}: domains {missing} have no Optical Medium.")
     materials = {d: _medium_material(v, media[d], mats.get(d), d) for d in domains}
-    built = []
+    clip = step.get("spectral_mode") in ("range", "edges")
+    built, power_notes = [], []
     for f in sources:
+        note = {"power_reference": "Absolute ray file powers"}
         if f.kind == "optics.surfsrc":
             labels = f.selection.resolve(sorted(set(mesh.face_labels.tolist())))
             if not labels:
@@ -562,7 +663,7 @@ def case_from_physics(model, study, mesh, overrides=None):
                          angular=f.get("angular"),
                          direction=v.vector(f.get("direction"), f"{f.label}: direction", 3))
             area = float(surface_emitters(mesh, src)[3].sum()) if f.get("power_kind") == "exitance" else None
-            src.power = _band_powers(v, f, wavelengths, bandwidths, area, edges)
+            src.power, note = _source_powers(v, f, wavelengths, bandwidths, area, edges, clip=clip)
         elif f.kind == "optics.raysrc":
             name = str(f.get("file")).strip()
             if not name:
@@ -570,11 +671,12 @@ def case_from_physics(model, study, mesh, overrides=None):
             src = Source(name=f.label, kind="rays", file=name, unit=v.number(f.get("unit"), f"{f.label}: unit"),
                          scale=v.number(f.get("scale"), f"{f.label}: power scale"), power=[])
         else:
-            src = Source(name=f.label, angular=f.get("angular"),
-                         power=_band_powers(v, f, wavelengths, bandwidths, edges=edges),
+            powers, note = _source_powers(v, f, wavelengths, bandwidths, edges=edges, clip=clip)
+            src = Source(name=f.label, angular=f.get("angular"), power=powers,
                          **{k: v.vector(f.get(k), f"{f.label}: {k}", 3)
                             for k in ("position", "direction", "edge_u", "edge_v", "edge_w")})
         built.append(src)
+        power_notes.append(note)
     mode = step.get("mode", "production")
     packets, batches, histories = int(step.get("packets")), int(step.get("batches")), int(step.get("histories"))
     if mode == "preview":
@@ -587,15 +689,29 @@ def case_from_physics(model, study, mesh, overrides=None):
                         path_depth=max(0, min(256, int(step.get("path_depth", 0)))))
     case = Case(mesh, materials, built, wavelengths, surfaces, settings,
                 evaluation_grid=evaluation_grid(v, step, mesh), bandwidths_nm=bandwidths)
+    detector_notes = []
+    for detector in detectors:
+        label = detector.label
+        boundaries = detector.selection.resolve(sorted(set(mesh.face_labels.tolist())))
+        if not boundaries:
+            raise ValueError(f"{label}: select detector boundaries present in the optical mesh.")
+        measurement = detector.get("measurement", "escaped")
+        axis = v.vector(detector.get("axis"), f"{label}: axis", 3)
+        if measurement in ("forward", "backward", "net") and not np.linalg.norm(axis):
+            raise ValueError(f"{label}: directional detector needs a nonzero reference axis.")
+        response = spectral(v.spectral(detector.get("response"), f"{label}: response"), wavelengths,
+                            f"{label}: response")
+        if np.any(response < 0):
+            raise ValueError(f"{label}: detector response must be nonnegative.")
+        detector_notes.append(dict(label=label, tag=detector.tag, boundaries=boundaries,
+                                   measurement=measurement, axis=axis, response=response.tolist()))
     case.metadata.update(spectral_edges_nm=edges.tolist() if edges is not None else None,
+        allow_dark_bands=clip, spectral_mode=step.get("spectral_mode", "legacy"),
         preview=mode == "preview", study=study.tag, physics=ph.tag, component=comp.tag,
-        detectors=[{"label": d.label, "tag": d.tag, "boundaries": d.selection.resolve(
-                    sorted(set(mesh.face_labels.tolist()))), "measurement": d.get("measurement", "escaped"),
-                    "axis": v.vector(d.get("axis"), f"{d.label}: axis", 3),
-                    "response": spectral(v.spectral(d.get("response"), f"{d.label}: response"), wavelengths,
-                                         f"{d.label}: response").tolist()} for d in detectors],
-        sources=[{"label": s.name, "power_W": list(map(float, p)), "kind": s.kind}
-                 for s, p in zip(built, case.band_powers())],
+        detectors=detector_notes,
+        sources=[{**note, "label": s.name, "power_W": list(map(float, p)), "kind": s.kind,
+                  "launched_power_W": float(sum(p))}
+                 for s, p, note in zip(built, case.band_powers(), power_notes)],
         parameters={k: float(x) for k, x in (overrides or {}).items()},
         domain_media={str(d): m.name for d, m in materials.items()})
     case.validate()
@@ -1043,6 +1159,18 @@ def ensure_results(model, study):
     return ds, made
 
 
+def source_power_rows(source):
+    """Same source accounting for setup, resource estimation and result reports."""
+    yield "power per band (W)", " ".join(f"{p:.6g}" for p in source["power_W"])
+    for key, label in (("power_reference", "power convention"), ("source_range_nm", "full range (nm)"),
+                       ("retained_fraction", "retained fraction"), ("specified_power_W", "specified power (W)"),
+                       ("excluded_power_W", "excluded power (W)"), ("launched_power_W", "launched power (W)")):
+        if key in source:
+            value = source[key]
+            yield label, ("—" if value is None else " – ".join(f"{x:g}" for x in value)
+                          if isinstance(value, list) else value)
+
+
 def report_rows(model, result):
     """Energy balance, diagnostics, sources and detectors of a ray tracing result as (quantity, value) rows."""
     rows = []
@@ -1057,10 +1185,12 @@ def report_rows(model, result):
     rows += [[k, v] for k, v in result.diagnostics().items() if k not in ("energy", "events")]
     meta = result.metadata.get("case", {}).get("metadata", {})
     if meta.get("spectral_edges_nm"):
-        rows.append(["spectral_edges_nm", " ".join(f"{edge:g}" for edge in meta["spectral_edges_nm"])])
+        edges = meta["spectral_edges_nm"]
+        rows.extend([["Selected study interval (nm)", f"{edges[0]:g} – {edges[-1]:g}"],
+                     ["spectral_edges_nm", " ".join(f"{edge:g}" for edge in edges)]])
     rows.append(["spectral_wavelengths_nm", " ".join(f"{x:g}" for x in result.wavelengths_nm)])
     for s in meta.get("sources", []):
-        rows.append([f"Source {s['label']}: power per band (W)", " ".join(f"{p:.6g}" for p in s["power_W"])])
+        rows.extend([[f"Source {s['label']}: {label}", value] for label, value in source_power_rows(s)])
     for d in meta.get("detectors", []):
         res = result.detector(d["boundaries"], d["response"], measurement=d["measurement"], axis=d["axis"])
         rows.extend([f"Detector {d['label']}: {k}", val] for k, val in res.items())

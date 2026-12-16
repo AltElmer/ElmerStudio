@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QLabel
 from ..core import ray_optics as RO
 from ..core.results import colormap
 from .graphics import Scene
+from .optical_volume import FIELDS, colour_limits, plot_voxels
 
 
 class RayOpticsResults:
@@ -39,15 +40,16 @@ class RayOpticsResults:
         return i
 
     def _status(self, result):
-        diag = result.diagnostics()
         if result.metadata.get("cancelled"):
             return "PARTIAL — stopped by the user"
         if result.metadata.get("case", {}).get("metadata", {}).get("preview"):
             return "PREVIEW — not converged"
-        if not diag["transport_resolved"]:
+        balance = result.energy_balance()
+        if balance["numerically_lost_W"] + balance["event_limited_W"] > 1e-8 * balance["emitted_W"]:
             return "UNRESOLVED POWER — inspect the report"
         settings = result.metadata['case']['settings']
-        return f"{settings['packets']} rays per band in {len(result.scores)} batches"
+        bands = "illuminated band" if not all(result.metadata.get("active_bands", [True])) else "band"
+        return f"{settings['packets']} rays per {bands} in {len(result.scores)} batches"
 
     def _show(self, scene):
         self.w.particles.stop_animation()
@@ -57,19 +59,20 @@ class RayOpticsResults:
         self.w.gstack.setCurrentIndex(0)
         self.w.graphics.show_scene(scene)
 
-    def _colour(self, scene, node, data, name, values):
-        finite = values[np.isfinite(values)]
-        if node.get("log"):
-            finite = finite[finite > 0]
-        if not len(finite):
-            raise ValueError(f"No finite {'positive ' if node.get('log') else ''}values of {name}; "
-                             "inspect the sampling diagnostics in the Optical Report.")
-        clim = (float(finite.min()), float(finite.max()))
-        if clim[0] == clim[1]:
-            clim = (clim[0], clim[0] * (1 + 1e-9) + 1e-30)
+    def _colour(self, scene, node, data, name, values, *, clim=None, legend=True, **style):
+        clim = clim or colour_limits(node, values, name)
+        log = bool(node.get("log"))
+        if log and np.any(values <= 0):
+            values = np.where(values > 0, values, np.nan)
+            # Work on a display dataset only.
+            if name in data.cell_data:
+                data.cell_data[name] = values
+            else:
+                data.point_data[name] = values
         cmap = node.get("cmap") or "viridis"
-        scene.items.append((data, dict(scalars=name, cmap=cmap, clim=clim, log_scale=bool(node.get("log")))))
-        scene.legends.append(dict(cmap=colormap(cmap), clim=clim, title=name))
+        scene.items.append((data, dict(scalars=name, cmap=cmap, clim=clim, log_scale=log, nan_opacity=0.0, **style)))
+        if legend:
+            scene.legends.append(dict(cmap=colormap(cmap), clim=clim, title=name, log=log))
 
     def _slice_origin(self, node, lo, hi):
         axis = "xyz".index(node.get("slice_axis"))
@@ -83,8 +86,9 @@ class RayOpticsResults:
     # ------------------------------------------------------------------ actions
     def actions(self, node):
         if node.kind == "raytrace.plot":
-            return [("Plot", "plot", "Plot the optical result"),
-                    ("Export", "export", "Export the plotted optical data (VTU / VTI / VTP / CSV)")]
+            return [("Plot", {"volume": "optical_volume", "isosurfaces": "optical_iso"}.get(
+                        node.get("view"), "optical_field"), "Plot the optical result"),
+                    ("Export", "export", "Export optical data, including NPZ or NPY for voxel views")]
         if node.kind == "raytrace.report":
             return [("Evaluate", "derived_values", "Energy balance and detectors, path sort, or sweep table"),
                     ("Export", "export", "Write the report as CSV")]
@@ -113,11 +117,13 @@ class RayOpticsResults:
             elif name == "Preview":
                 self.w.compute(node if node.kind == "study" else node.ancestor("study"), preview=True)
             elif name == "Inspect Setup":
-                self.inspect_setup(node if node.kind == "study" else node.ancestor("study"))
+                self.preflight(node if node.kind == "study" else node.ancestor("study"), draw=True)
             elif name == "Estimate Resources":
-                self.estimate(node if node.kind == "study" else node.ancestor("study"))
+                self.preflight(node if node.kind == "study" else node.ancestor("study"))
         except Exception as exc:
             self.w.messages.add(f"{node.label}: {exc}", "error", node=node)
+            self.w.dock_msg.show()
+            self.w.dock_msg.raise_()
 
     # ------------------------------------------------------------------ plots
     def plot(self, node, result=None):
@@ -131,7 +137,8 @@ class RayOpticsResults:
         scene.items.append((outline, dict(color="gray")))
         if view == "slice":
             q = node.get("quantity")
-            values = (result.standard_error("fluence_rate", band) if q == "standard_error" else
+            values = (result.standard_error("absorbed_power_density" if q == "absorption_error" else "fluence_rate", band)
+                      if q in ("standard_error", "absorption_error") else
                       result.relative_error("fluence_rate", band) if q == "relative_error" else result.values(q, band))
             mesh = result.mesh.grid.copy()
             mesh.cell_data[q] = values
@@ -141,16 +148,9 @@ class RayOpticsResults:
                 raise ValueError("The slice does not cut the optical domain.")
             self._colour(scene, node, cut, q, cut.cell_data[q])
             what = f"{q} (optical mesh cell averages, {bandtxt})"
-        elif view == "grid":
-            q = node.get("quantity")
-            if q not in ("fluence_rate", "absorbed_power_density", "standard_error"):
-                raise ValueError("Voxel grids store fluence rate, absorbed power density and its standard error.")
-            image = self.grid_image(result, band)
-            name = "fluence_rate_se" if q == "standard_error" else q
-            lo, hi = np.array(image.bounds[0::2]), np.array(image.bounds[1::2])
-            cut = image.slice(normal=node.get("slice_axis"), origin=self._slice_origin(node, lo, hi))
-            self._colour(scene, node, cut, name, cut.cell_data[name])
-            what = f"{name} (independent voxel averages, {bandtxt})"
+        elif view in ("grid", "orthogonal", "volume", "isosurfaces"):
+            what = plot_voxels(scene, node, result, band, lambda *a, **kw: self._colour(scene, node, *a, **kw))
+            what += f" · {bandtxt}"
         elif view == "surface":
             surface = result.surface_mesh(band)
             name = node.get("surface_quantity") + "_W_m2"
@@ -159,14 +159,16 @@ class RayOpticsResults:
             self._colour(scene, node, surface, name, surface.cell_data[name])
             what = f"{name} (face averages, {bandtxt})"
         elif view == "rays":
-            if band not in (None, 0):
-                raise ValueError("Saved display rays are available only for the first wavelength.")
+            ray_band = result.metadata.get("display_ray_band", 0)
+            if band not in (None, ray_band):
+                raise ValueError(f"Saved display rays are available only for band {ray_band + 1}.")
             rays = result.ray_polydata()
             self._colour(scene, node, rays, "batch_packet_power_W", rays.point_data["batch_packet_power_W"])
-            what = f"stored ray histories at {result.wavelengths_nm[0]:g} nm (display only)"
+            what = f"stored ray histories at {result.wavelengths_nm[ray_band]:g} nm (display only)"
         else:
             raise ValueError(f"Unknown optical plot: {view}")
-        scene.title = f"{node.label}: {what}\n{self._status(result)}"
+        wrapped = what.replace(" · ", "\n", 1) if view in ("volume", "isosurfaces", "orthogonal") else what
+        scene.title = f"{node.label}\n{wrapped}\n{self._status(result)}"
         self._show(scene)
         return scene
 
@@ -248,22 +250,34 @@ class RayOpticsResults:
             return
         result = self.result(node)
         view = node.get("view") or "slice"
-        default = {"grid": ".vti", "surface": ".vtp", "rays": ".vtp"}.get(view, ".vtu")
-        path, _ = QFileDialog.getSaveFileName(
+        is_volume = view in ("grid", "orthogonal", "volume", "isosurfaces")
+        default = ".npz" if is_volume else {"surface": ".vtp", "rays": ".vtp"}.get(view, ".vtu")
+        selected_filter = "Optical volume (selected band or integrated) (*.npz)"
+        spectral_filter = "Complete spectral volume (*.npz)"
+        formats = ("Volume mesh cell averages (*.vtu);;Cell averages (*.csv);;Voxel grid (*.vti);;"
+                   "Surface tallies or rays (*.vtp)")
+        if is_volume:
+            formats = ";;".join((selected_filter, spectral_filter, "Selected field array (*.npy)", formats))
+        path, selected = QFileDialog.getSaveFileName(
             self.w, "Export optical data", node.tag + default,
-            "Volume mesh cell averages (*.vtu);;Cell averages (*.csv);;Voxel grid (*.vti);;Surface tallies or rays (*.vtp)")
+            formats)
         if not path:
             return
-        self.export_to(result, view, path, self._band(node, result))
+        quantity = {"standard_error": "fluence_rate_se", "absorption_error": "absorbed_power_density_se"}.get(
+            node.get("quantity"), node.get("quantity"))
+        self.export_to(result, view, path, None if selected == spectral_filter else self._band(node, result),
+                       all_bands=selected == spectral_filter, quantity=quantity)
         self.w.messages.add(f"Exported optical data: {path}")
 
     @staticmethod
-    def export_to(result, view, path, band=None):
-        if path.endswith(".vti"):
+    def export_to(result, view, path, band=None, *, all_bands=False, quantity="fluence_rate"):
+        if path.lower().endswith((".npz", ".npy")):
+            result.export_volume(path, band, all_bands=all_bands, quantity=quantity)
+        elif path.endswith(".vti"):
             result.export_grid(path, band)
         elif path.endswith(".vtp"):
             data = result.ray_polydata() if view == "rays" else result.surface_mesh(band)
-            exported_band = 0 if view == "rays" else band
+            exported_band = result.metadata.get("display_ray_band", 0) if view == "rays" else band
             metadata = {**result.metadata, "export_band_index": exported_band,
                         "export_wavelength_nm": float(result.wavelengths_nm[exported_band])
                         if exported_band is not None else None}
@@ -272,20 +286,66 @@ class RayOpticsResults:
         else:
             result.export(path)
 
+    def preflight(self, study, *, draw=False):
+        if study is None:
+            raise ValueError("Select a Ray Tracing study.")
+        if self.w.busy():
+            raise ValueError("Wait for the current task before checking the optical setup.")
+        model = self.w._snapshot()
+        snapshot = model.by_tag(study.tag)
+        revision = self.w.rev
+        title = "Inspect Setup" if draw else "Estimate Resources"
+        self.w.table.show_table(f"{study.label}: Resource estimate pending", ["Status"],
+                                [["Previous estimates replaced. Checking the current optical setup."]])
+        self.w.messages.add(f"{study.label}: {title} running", node=study)
+        self.w.dock_msg.show()
+        self.w.dock_msg.raise_()
+
+        def work(_emit):
+            return RO.configuration(model, snapshot)
+
+        def done(case):
+            if revision != self.w.rev:
+                self.w.messages.add("Setup changed during inspection. Run the check again.", "warning", node=study)
+                return
+            if draw:
+                self.inspect_setup(study, case)
+                message = "Setup OK — ready for preview. Convergence has not been assessed."
+            else:
+                self.estimate(study, case)
+                message = "Resource estimate complete. See the Ray Tracing resources table."
+            self.w.messages.add(f"{study.label}: {message}", node=study)
+            self.w.statusBar().showMessage(message, 6000)
+            if draw:
+                self.w.dock_msg.raise_()
+
+        self.w._start_job(work, f"{study.label} · {title}", done, node=study)
+
     def estimate(self, study, case=None):
         if study is None:
             raise ValueError("Select a study.")
         case = case or RO.configuration(self.w.model, study)
         est = case.estimate_resources()
         rows = [["Optical mesh tetrahedra", case.mesh.n_cells], ["Optical mesh faces", len(case.mesh.faces)],
-                ["Wavelength bands", len(case.wavelengths_nm)], *[[k, v] for k, v in est.items()],
+                ["Wavelength bands", len(case.wavelengths_nm)],
+                ["Actual calculation wavelengths (nm)", " ".join(f"{x:g}" for x in case.wavelengths_nm)],
+                ["Independent batches", case.settings.batches], ["Memory limit (MiB)", case.settings.memory_limit_mb],
+                ["Estimated working memory (MiB)", est["working_memory_bytes"] / 2**20],
+                ["Launched rays", est["launched_packets"]], *[[k, v] for k, v in est.items()],
                 ["Sources", ", ".join(s["label"] for s in case.metadata.get("sources", []))],
                 ["Detectors", ", ".join(d["label"] for d in case.metadata.get("detectors", []))]]
+        edges = case.metadata.get("spectral_edges_nm")
+        if edges:
+            rows.append(["Selected study interval (nm)", f"{edges[0]:g} – {edges[-1]:g}"])
+            rows.append(["Band edges (nm)", " ".join(f"{x:g}" for x in edges)])
         grid = case.evaluation_grid
         if grid is not None:
             rows.extend([["Measurement voxels", " × ".join(map(str, grid.shape))],
                          ["Actual pitch (m)", " × ".join(f"{x:g}" for x in grid.spacing)]])
         for i, (source, powers) in enumerate(zip(case.sources, case.band_powers())):
+            summary = case.metadata.get("sources", [{}] * len(case.sources))[i]
+            rows.extend([[f"{source.name} · {k}", v] for k, v in RO.source_power_rows(summary)
+                         if k != "power per band (W)"] if "power_W" in summary else [])
             rows.append([f"{source.name} · power per band (W)",
                          ", ".join(f"{wl:g} nm: {p:.6g}" for wl, p in zip(case.wavelengths_nm, powers))])
             if source.kind == "surface":
@@ -300,10 +360,10 @@ class RayOpticsResults:
         self.w.dock_table.raise_()
         return rows
 
-    def inspect_setup(self, study):
+    def inspect_setup(self, study, case=None):
         import pyvista as pv
 
-        case = RO.configuration(self.w.model, study)
+        case = case or RO.configuration(self.w.model, study)
         mesh = case.mesh
         scene = Scene()
         scene.items.append((mesh.grid.extract_surface(algorithm="dataset_surface"),
@@ -362,6 +422,19 @@ class RayOpticsResults:
         return ds, made
 
     def extra(self, node):
+        if node.kind == "study.raytrace":
+            try:
+                wavelengths, _, edges = RO.study_spectrum(RO._Values(self.w.model), node)
+                shown = "  ".join(f"{x:g}" for x in wavelengths[:20])
+                more = " … see Estimate Resources for all bands" if len(wavelengths) > 20 else ""
+                text = f"{len(wavelengths)} calculation band(s)\nWavelengths (nm)  {shown}{more}"
+                if edges is not None:
+                    text += f"\nStudy interval  {edges[0]:g}–{edges[-1]:g} nm"
+            except (ValueError, TypeError) as exc:
+                text = str(exc)
+            label = QLabel(text)
+            label.setWordWrap(True)
+            return [("Effective spectrum", label)]
         if node.kind != "physics.optics":
             return []
         label = QLabel("Ray Optics traces energy packets (Monte Carlo) through the meshed geometry: "

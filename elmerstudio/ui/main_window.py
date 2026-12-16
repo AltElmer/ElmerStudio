@@ -470,7 +470,7 @@ class MainWindow(QMainWindow):
         g = t.add_group("Materials")
         g.add_large(self._a("add_mat2", "Add\nMaterial", "materials", self.show_material_browser))
         g.add_large(self._a("blank_mat", "Blank\nMaterial", "material", self.add_blank_material))
-        g.add_large(self._a("optical_library", "Optical\nLibrary", "radiation", self.show_optical_library))
+        g.add_large(self._a("optical_library", "Optical\nLibrary", "optical_library", self.show_optical_library))
 
         # --- Physics (contextual)
         t = r.add_tab("Physics")
@@ -1703,6 +1703,8 @@ class MainWindow(QMainWindow):
             self._show_geometry_for(node)
         if rebuild:
             self.settings.refresh()
+        if node.kind == "raytrace.plot" and key == "view":
+            self.tree.update_node(node)
         if node.kind.startswith(("plot.", "pg")) and self.current_plot is not None:
             pg = node if node.kind.startswith("pg") else node.ancestor("pg")
             if pg is self.current_plot or node.ancestor("pg") is self.current_plot:
@@ -2108,6 +2110,10 @@ class MainWindow(QMainWindow):
             return self.particles.actions(node)
         if k.startswith("raytrace.") or k == "dset.optical":
             return self.rayoptics.actions(node)
+        optical_profiles = {"optics.medium": "Select optical material", "optics.surfsrc": "Select source profile",
+                            "optics.finish": "Select surface property"}
+        if k in optical_profiles:
+            return [(optical_profiles[k], "optical_library", "Open the relevant optical library section")]
         if (k == "study" or k.startswith("study.")) and study_backend(self._study_of(node)) == "optical":
             return self.rayoptics.study_actions()
         if k == "geometry" or k == "geom.finalize":
@@ -2134,8 +2140,10 @@ class MainWindow(QMainWindow):
             self.optical.action(name, node)
         elif node.kind == "results.particles":
             self.particles.action(name, node)
+        elif name in ("Select optical material", "Select source profile", "Select surface property"):
+            self.show_optical_library(node)
         elif (node.kind.startswith("raytrace.") or node.kind == "dset.optical"
-              or name in ("Preview", "Estimate Resources")):
+              or name in ("Preview", "Estimate Resources", "Inspect Setup")):
             self.rayoptics.action(name, node)
         elif name in ("Build Selected",):
             self.build_selected()
@@ -2342,7 +2350,7 @@ class MainWindow(QMainWindow):
             out.extend(self.particles.extra(node))
         if node.kind == "results.optical":
             out.extend(self.optical.extra(node))
-        if node.kind == "physics.optics":
+        if node.kind in ("physics.optics", "study.raytrace"):
             out.extend(self.rayoptics.extra(node))
         if node.kind == "mesh" and self.mesh is not None and not self.mesh_stale:
             st = self.mesh.stats
@@ -3011,6 +3019,10 @@ class MainWindow(QMainWindow):
         self.job = None
         self._pending_after_geo = None
         self.messages.add(f"{title} failed: {msg}", "error", node=node)
+        self.dock_msg.show()
+        self.dock_msg.raise_()
+        if title.endswith(("· Inspect Setup", "· Estimate Resources")):
+            self.table.show_table("Optical resource estimate unavailable", ["Status"], [[msg]])
         if tb:
             self.logpane.add(tb)
         self.statusBar().showMessage(f"{title} failed", 6000)
@@ -3314,7 +3326,7 @@ class MainWindow(QMainWindow):
                 self.conv.redraw()
             self.central.setCurrentIndex(0)
 
-        self._start_job(work, f"Computing {study.label}", done, on_event, node=study)
+        self._start_job(work, f"{'Previewing' if preview else 'Computing'} {study.label}", done, on_event, node=study)
         if optical and self.job is not None:
             self.job.keep_cancelled_result = True       # a stopped trace keeps its completed batches (marked PARTIAL)
 

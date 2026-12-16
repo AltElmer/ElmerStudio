@@ -25,10 +25,33 @@ class OpticalLibraryManager(QDialog):
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
         layout.addWidget(tabs)
-        bulk = MaterialBrowser(self)
+        medium = target is not None and target.kind == "optics.medium"
+        bulk = MaterialBrowser(self, medium=medium)
         tabs.addTab(bulk, "Bulk Materials")
         bulk.addRequested.connect(lambda name: (window.add_library_material(name), self.accept()))
-        bulk.applyOpticalRequested.connect(lambda name: (window.apply_library_optics(name), self.accept()))
+        def use_optics(name):
+            if medium:
+                from copy import deepcopy
+                from ..core.optical_library import lookup
+
+                values = lookup(name)
+                if values is None:
+                    QMessageBox.information(self, "Optical Medium", "Select an entry with optical properties.")
+                    return
+                window._push_undo()
+                target.props.update(src="user", phase="isotropic", kappa="",
+                                    provenance=values.get("provenance", ""),
+                                    **{key: values.get(key, "0") for key in ("n", "absorption", "scattering", "g")})
+                origin = deepcopy(values.get("optical_origin", {}))
+                if values.get("property_id"):
+                    origin["property_id"] = values["property_id"]
+                target.meta["optical_origin"] = origin
+                window.tree.refresh(select=target)
+            else:
+                window.apply_library_optics(name)
+            self.accept()
+
+        bulk.applyOpticalRequested.connect(use_optics)
         for kind, title in (("surface", "Surface Properties"), ("source", "Optical Sources")):
             panel = ProfileLibrary(kind, window, self, target)
             tabs.addTab(panel, title)
@@ -43,7 +66,12 @@ class ProfileLibrary(QWidget):
         self.kind, self.window, self.dialog, self.target = kind, window, dialog, target
         layout = QVBoxLayout(self)
         self.search = QLineEdit(placeholderText="Search properties")
-        layout.addWidget(self.search)
+        browse = QHBoxLayout()
+        browse.addWidget(self.search, 1)
+        catalog = QPushButton("Local optical catalog…")
+        catalog.clicked.connect(self.open_catalog)
+        browse.addWidget(catalog)
+        layout.addLayout(browse)
         body = QHBoxLayout()
         layout.addLayout(body, 1)
         self.list = QListWidget()
@@ -67,6 +95,29 @@ class ProfileLibrary(QWidget):
         self.search.textChanged.connect(self.refresh)
         self.list.itemSelectionChanged.connect(self.plot)
         self.refresh()
+
+    def open_catalog(self):
+        import sqlite3
+        from ..core.optical_catalog import NativeCatalog
+        from .tracepro_browser import TraceProBrowser
+
+        catalog = NativeCatalog()
+        if not catalog.path.exists():
+            self.info.setText("Import TracePro records from the Bulk Materials tab first.")
+            return
+        try:
+            browser = TraceProBrowser(catalog, self, kind=self.kind)
+            browser.exec()
+            if browser.last_created:
+                self.search.clear()
+            self.refresh()
+            if browser.last_created:
+                for i in range(self.list.count()):
+                    if self.list.item(i).text() == f"Imported / {browser.last_created}":
+                        self.list.setCurrentRow(i)
+                        break
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self.info.setText(str(exc))
 
     def refresh(self):
         self.records = {f"Built-in / {name}": {"properties": props, "provenance": "Synthetic built-in"}

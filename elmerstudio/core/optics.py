@@ -97,7 +97,8 @@ def spectral(value, wavelengths, name):
             raise ValueError(f"{name}: a formula needs 'formula' and its validity 'range_nm'.")
         low, high = _finite(value["range_nm"], f"{name} formula range")
         if min(wavelengths) < low or max(wavelengths) > high:
-            raise ValueError(f"{name}: wavelength outside the formula validity range {low:g}-{high:g} nm; "
+            raise ValueError(f"{name}: study wavelengths {min(wavelengths):g}–{max(wavelengths):g} nm exceed "
+                             f"formula validity {low:g}–{high:g} nm. Adjust the study or supply a supported property. "
                              "extrapolation is not permitted.")
         out = evaluate_formula(value["formula"], wavelengths)
         if not np.isfinite(out).all():
@@ -109,7 +110,9 @@ def spectral(value, wavelengths, name):
     if a.ndim != 2 or a.shape[1] != 2 or len(a) < 2 or np.any(a[:, 0] <= 0) or np.any(np.diff(a[:, 0]) <= 0):
         raise ValueError(f"{name}: use a constant or strictly increasing [wavelength_nm, value] pairs.")
     if min(wavelengths) < a[0, 0] or max(wavelengths) > a[-1, 0]:
-        raise ValueError(f"{name}: wavelength outside tabulated range; extrapolation is not permitted.")
+        raise ValueError(f"{name}: study wavelengths {min(wavelengths):g}–{max(wavelengths):g} nm outside "
+                         f"tabulated range {a[0, 0]:g}–{a[-1, 0]:g} nm. Adjust the study or supply a supported "
+                         "property. Wavelength extrapolation is not permitted.")
     return np.interp(wavelengths, a[:, 0], a[:, 1])
 
 
@@ -675,7 +678,10 @@ class Case:
         tables = []
         offset = 0
         for domain, material in self.materials.items():
-            properties[:, self.mesh.domains == domain] = material.coefficients(w)[:, None, :]
+            try:
+                properties[:, self.mesh.domains == domain] = material.coefficients(w)[:, None, :]
+            except ValueError as exc:
+                raise ValueError(f"Domain {domain} ({material.name}): {exc}") from exc
             table = material.phase_distribution()
             properties[:, self.mesh.domains == domain, 5:7] = [offset, offset+len(table)]
             tables.extend(table)
@@ -686,14 +692,20 @@ class Case:
         for i, source in enumerate(self.sources):
             source.validate(len(w))
             if source.kind == "surface":
-                self.emitters(i)
+                _faces, _owner, normals, _areas = self.emitters(i)
+                if source.angular == "collimated" and np.any(normals @ np.asarray(source.direction) <= 0):
+                    raise ValueError(f"{source.name}: the collimated direction must enter the receiving medium "
+                                     "on every selected triangle.")
                 if source.medium is not None and int(source.medium) == 0 and not self.settings.ambient:
                     raise ValueError(f"{source.name}: emission into the ambient (medium 0) needs the ambient "
                                      "exterior enabled.")
-        if np.any(self.band_powers().sum(axis=0) <= 0):
+        active = self.active_bands()
+        if not np.any(active):
+            raise ValueError("No source emits power in the study wavelengths. Check spectra and interval.")
+        if not self.metadata.get("allow_dark_bands") and not active.all():
             raise ValueError("Each wavelength needs positive total source power.")
         exterior = self.mesh.face_ids[self.mesh.neighbours < 0]
-        for band in range(len(w)):
+        for band in np.flatnonzero(active):
             if (not np.any(properties[band, :, 1] > 0)
                     and np.all(surfaces[band, exterior, :2].sum(axis=1) == 1)):
                 raise ValueError("Closed non-absorbing reflective domain: no finite steady-state fluence rate.")
@@ -720,7 +732,11 @@ class Case:
             if label not in m.face_labels:
                 raise ValueError(f"Unknown optical surface label: {label}")
             faces = np.flatnonzero(m.face_labels == label)
-            surfaces[:, faces, :3] = surface.coefficients(w)[:, None, :]
+            try:
+                surfaces[:, faces, :3] = surface.coefficients(w)[:, None, :]
+                layers = surface.layers(w)
+            except ValueError as exc:
+                raise ValueError(f"Surface {label}: {exc}") from exc
             if surface.transmission is not None:
                 pair = adjacent[faces]
                 indices = np.where(pair[None, :, :] >= 0,
@@ -734,7 +750,6 @@ class Case:
                     table = model.table()
                     for band in range(len(w)):
                         surfaces[band, faces, column] = append(band, table)
-            layers = surface.layers(w)
             if layers is None:
                 continue
             front_domain = surface.coating.get("front_domain")
@@ -806,6 +821,9 @@ class Case:
                 out[i] = source.power
         return out
 
+    def active_bands(self):
+        return self.band_powers().sum(axis=0) > 0
+
     def emitters(self, index):
         """Cached emitting triangles of surface source *index* (see :func:`surface_emitters`)."""
         source = self.sources[index]
@@ -827,10 +845,13 @@ class Case:
         wave += min(s.threads, s.batches) * s.packets // s.batches * (s.path_depth * 4 + 16)
         geometry = sum(a.nbytes for a in (m.points, m.tetrahedra, m.domains, m.volumes, m.centers,
                                          m.planes, m.neighbours, m.face_ids, m.faces, m.face_areas, m.face_labels))
+        active = (int(np.count_nonzero(self.active_bands())) if self.metadata.get("allow_dark_bands")
+                  else len(self.wavelengths_nm))
         return {"working_memory_bytes": int(tally*2 + wave + properties + geometry*2
                                              + s.histories*(s.max_events+1)*64),
-                "launched_packets": s.packets * len(self.wavelengths_nm),
-                "maximum_events": s.packets * len(self.wavelengths_nm) * s.max_events}
+                "illuminated_bands": active,
+                "launched_packets": s.packets * active,
+                "maximum_events": s.packets * active * s.max_events}
 
     def description(self):
         return {"schema": 1, "backend": CAPABILITIES["backend"], "wavelengths_nm": self.wavelengths_nm,
@@ -947,6 +968,9 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
     records, surface_records, balances, event_records, histories, grid_records = [], [], [], [], [], []
     paths = _PathTally(s.batches, len(case.wavelengths_nm), s.path_depth) if s.path_depth else None
     complete = 0
+    active = case.active_bands()
+    display_band = int(np.flatnonzero(active)[0])
+    voxels = math.prod(case.evaluation_grid.shape) if case.evaluation_grid else 0
     # Finish all wavelengths of each batch before publishing partial results.
     for first in range(0, s.batches, s.threads):
         if cancel():
@@ -954,12 +978,19 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
         batches = list(range(first, min(first + s.threads, s.batches)))
         scores_w, faces_w, balance_w, events_w, grids_w = [], [], [], [], []
         for band in range(len(case.wavelengths_nm)):
+            if not active[band]:
+                scores_w.append(np.zeros((len(batches), m.n_cells, 5)))
+                faces_w.append(np.zeros((len(batches), len(m.faces), optical_native.SURFACE_CHANNELS)))
+                balance_w.append(np.zeros((len(batches), 6)))
+                events_w.append(np.zeros((len(batches), 3), np.int64))
+                grids_w.append(np.zeros((len(batches), voxels, 5)))
+                continue
             inputs = [_launch(case, band, batch) for batch in batches]
             launch = np.concatenate([a for a, _ in inputs])
             cells = np.concatenate([a for _, a in inputs])
             seeds = np.array([np.random.SeedSequence([s.seed, band, b, 1]).generate_state(1, np.uint64)[0]
                               for b in batches], np.uint64)
-            count = min(s.histories-len(histories), len(launch)) if band == 0 else 0
+            count = min(s.histories-len(histories), len(launch)) if band == display_band else 0
             score, sf, eb, events, hist, grid_score, codes, depth, terminal = optical_native.run(
                 m, properties[band], surfaces[band], launch, cells, seeds, s, count, case.evaluation_grid,
                 phase_tables, surface_tables[band], ambient, s.path_depth)
@@ -983,7 +1014,7 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
         raise ValueError("Optical calculation cancelled before any complete batch; no field was produced.")
     metadata = {"schema": 1, "case": case.description(), "case_sha256": case.digest(),
                 "completed_batches": complete, "requested_batches": s.batches,
-                "cancelled": complete != s.batches, "seconds": time.perf_counter() - started,
+                "display_ray_band": display_band, "active_bands": active.tolist(), "cancelled": complete != s.batches, "seconds": time.perf_counter() - started,
                 "kernel_sha256": hashlib.sha256(Path(optical_native.__file__).with_name(
                     "optical_kernel.cpp").read_bytes()).hexdigest(),
                 "estimator": "continuous-absorption track length / tetrahedral volume",
@@ -1122,6 +1153,68 @@ class OpticalResult:
         a = (raw.sum(axis=1) if band is None else raw[:, band]) / EvaluationGrid(**description).volume
         return a.mean(axis=0), a.std(axis=0, ddof=1)/np.sqrt(len(a)) if len(a) > 1 else np.full(a.shape[1:], np.nan)
 
+    def export_volume(self, filename, band=None, *, all_bands=False, quantity="fluence_rate"):
+        """Export the scored means and standard errors in NumPy index order."""
+        path = Path(filename)
+        description = self.metadata["case"].get("evaluation_grid")
+        if description is None or self.grid_scores is None:
+            raise ValueError("No independent evaluation grid was requested.")
+        grid = EvaluationGrid(**description)
+        if band is not None and (all_bands or not 0 <= band < len(self.wavelengths_nm)):
+            raise ValueError("Choose an integrated, single-band or complete spectral volume.")
+        if path.suffix.lower() not in (".npz", ".npy"):
+            raise ValueError("Choose an NPZ archive or NPY array.")
+        fields = ("fluence_rate", "absorbed_power_density")
+        units = {"fluence_rate": "W/m^2", "absorbed_power_density": "W/m^3"}
+        shape = (len(self.wavelengths_nm), *grid.shape) if all_bands else tuple(grid.shape)
+        out = {}
+        if path.suffix.lower() == ".npz":
+            for name in fields:
+                out[name] = np.empty(shape)
+                out[name + "_se"] = np.empty(shape)
+        else:
+            if quantity not in (*fields, "fluence_rate_se", "absorbed_power_density_se", "relative_error"):
+                raise ValueError("Unknown optical volume quantity.")
+            out[quantity] = np.empty(shape)
+        standard_error_fields = ["fluence_rate_se", "absorbed_power_density_se"]
+        units.update({key: units[key[:-3]] for key in standard_error_fields}, relative_error="1")
+        for ib in range(len(self.wavelengths_nm)) if all_bands else [band]:
+            for name in fields:
+                if not ({name, name + "_se"} & out.keys()
+                        or name == "fluence_rate" and "relative_error" in out):
+                    continue
+                mean, se = self.grid_values(name, ib)
+                values = {name: mean, name + "_se": se}
+                if name == "fluence_rate" and "relative_error" in out:
+                    values["relative_error"] = np.divide(se, np.abs(mean), where=mean != 0,
+                                                         out=np.full_like(mean, np.nan))
+                for key in values.keys() & out.keys():
+                    target = out[key][ib] if all_bands else out[key]
+                    target[:] = values[key].reshape(grid.shape)
+        metadata = {
+            "schema": 1, "representation": "direct-scored full-voxel cell averages",
+            "axis_order": ["band", "x", "y", "z"] if all_bands else ["x", "y", "z"],
+            "array_shape": list(shape), "voxel_counts": list(grid.shape), "origin_m": list(grid.origin),
+            "pitch_m": list(grid.spacing), "centre_coordinates": "origin_m + (index + 0.5) * pitch_m",
+            "wavelength_centres_nm": self.wavelengths_nm.tolist(),
+            "band_edges_nm": self.metadata["case"].get("metadata", {}).get("spectral_edges_nm"),
+            "bandwidths_nm": self.metadata["case"].get("bandwidths_nm"),
+            "spectral_selection": "all_bands" if all_bands else "integrated" if band is None else "one_band",
+            "band_index_zero_based": band, "units": {key: units[key] for key in out},
+            "run_id": self.metadata.get("run_id"), "case_index": self.metadata.get("case_index", 0),
+            "case_sha256": self.metadata.get("case_sha256"), "result_identity": self.identity(),
+            "preview": bool(self.metadata["case"].get("metadata", {}).get("preview")),
+            "partial": bool(self.metadata.get("cancelled")), "batches": len(self.grid_scores),
+            "uncertainty": "Sample standard deviation across independent batches divided by sqrt(batch count). "
+                           "For integrated values, bands are summed within each batch first. Undefined values "
+                           "are NaN. Does not include spectral, spatial or model error.",
+        }
+        if path.suffix.lower() == ".npz":
+            np.savez(path, metadata_json=np.asarray(json.dumps(metadata)), **out)
+        else:
+            np.save(path, out[quantity], allow_pickle=False)
+            path.with_suffix(".json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
     def export_grid(self, filename, band=None):
         import pyvista as pv
         description = self.metadata["case"].get("evaluation_grid")
@@ -1164,8 +1257,10 @@ class OpticalResult:
         if any(a is not None and not np.isfinite(a).all() for a in arrays):
             raise ValueError("Optical result contains nonfinite physical tallies.")
         emitted = self.balances[..., 0]
-        if np.any(emitted <= 0) or np.any(self.balances < 0):
-            raise ValueError("Optical result contains invalid powers.")
+        active = np.asarray(self.metadata.get("active_bands", np.ones(emitted.shape[-1], bool)), bool)
+        if (active.shape != (emitted.shape[-1],) or not active.any()
+                or np.any((emitted > 0) != active) or np.any(self.balances < 0)):
+            raise ValueError("Optical result contains invalid powers or an illuminated band with no emitted power.")
         if not np.allclose(emitted, self.balances[..., 1:].sum(axis=-1), rtol=1e-8, atol=0):
             raise ValueError("Optical result exceeds the power closure tolerance.")
 
@@ -1304,7 +1399,7 @@ class OpticalResult:
         poly = pv.PolyData(np.array(points), lines=np.array(lines))
         poly.point_data["photon_id"] = np.array(ids)
         poly.point_data["batch_packet_power_W"] = np.array(power)
-        poly.field_data["wavelength_nm"] = [self.wavelengths_nm[0]]
+        poly.field_data["wavelength_nm"] = [self.wavelengths_nm[self.metadata.get("display_ray_band", 0)]]
         return poly
 
     def save(self, filename):

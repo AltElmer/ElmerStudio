@@ -1946,7 +1946,7 @@ STUDY_TYPES = {
     "time": ("Time Dependent", "time_dependent"),
     "eigen": ("Eigenfrequency", "eigenfrequency"),
     "freq": ("Frequency Domain", "frequency_domain"),
-    "raytrace": ("Ray Tracing", "radiation"),
+    "raytrace": ("Ray Tracing", "optical_trace"),
 }
 
 from . import ray_optics as _ray_optics  # noqa: E402,F401  (registers Ray Optics; needs the above)

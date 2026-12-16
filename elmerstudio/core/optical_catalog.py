@@ -188,12 +188,15 @@ class NativeCatalog:
             return [Catalog(*r) for r in db.execute(
                 "SELECT DISTINCT kind,catalog,source_table FROM properties ORDER BY kind,catalog")]
 
-    def entries(self, catalog=None, *, search="", status="", wavelength=None):
+    def entries(self, catalog=None, *, search="", status="", wavelength=None, kind=None):
         where = ["1=1"]
         args = []
         if catalog is not None:
             args.extend([catalog.kind, catalog.name, catalog.table])
             where.append("kind=? AND catalog=? AND source_table=?")
+        if kind is not None:
+            where.append("kind=?")
+            args.append(kind)
         if search.strip():
             where.append("instr(search,?)>0")
             args.append(search.casefold().strip())
