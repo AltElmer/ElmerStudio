@@ -114,7 +114,8 @@ class CalibrationLibraryDialog(QDialog):
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
         row = QHBoxLayout()
-        for text, callback in (("New…", self.new), ("Edit revision…", self.edit), ("Import JSON…", self.load),
+        for text, callback in (("New…", self.new), ("Load Example…", self.example),
+                               ("Edit revision…", self.edit), ("Import JSON…", self.load),
                                ("Export JSON…", self.export), ("Close", self.accept)):
             button = QPushButton(text)
             button.clicked.connect(callback)
@@ -133,6 +134,7 @@ class CalibrationLibraryDialog(QDialog):
         model = self.models.currentData()
         for axis in self.axes:
             axis.clear()
+            axis.set_visible(model is not None)
         if model:
             x = np.linspace(*model.valid_dose, 200)
             lr = model.evaluate(x)
@@ -141,19 +143,27 @@ class CalibrationLibraryDialog(QDialog):
             self.axes[1].plot(x, lr)
             self.axes[1].set(xlabel=model.dose_unit, ylabel="Log reduction")
             self.detail.setText(f"{model.endpoint} · {model.conditions} · {model.reference}")
+        else:
+            self.detail.setText("Create or import a survival calibration for your endpoint, or inspect a synthetic example.")
         self.canvas.draw_idle()
 
-    def _edit(self, model):
+    def _edit(self, model, *, example=False):
         try:
             dialog = CalibrationEditor(self, model)
             if dialog.exec():
-                self.library.save(dialog.model, previous_revision=model.revision if model else None)
+                result = replace(dialog.model, revision=1) if example else dialog.model
+                self.library.save(result, previous_revision=model.revision if model and not example else None)
                 self.refresh()
         except (ValueError, OSError, sqlite3.Error) as exc:
             self.detail.setText(str(exc))
 
     def new(self):
         self._edit(None)
+
+    def example(self):
+        self._edit(SurvivalModel("Synthetic survival curve", "illustrative surviving fraction",
+                                 "Synthetic demonstration only", d10=10., valid_dose=(0., 40.),
+                                 reference="ElmerStudio example"), example=True)
 
     def edit(self):
         if (model := self.models.currentData()) is not None:
@@ -200,6 +210,8 @@ class ProcessDialog(QDialog):
         self.effective = QCheckBox("Use saved energy-weighted response for this exact dose")
         self.chem_confirmed = QCheckBox("Species absorption share applies throughout the selected field")
         self.species, self.reaction = QLineEdit(), QLineEdit()
+        compatible = (dose.metadata["request"]["quantity"] in ("fluence", "incident") if mode == "bio" else
+                      dose.metadata["request"]["quantity"] in ("absorbed_volume", "absorbed_surface"))
         if mode == "bio":
             form.addRow("Survival calibration", self.first)
             form.addRow("RED reference calibration", self.second)
@@ -218,6 +230,10 @@ class ProcessDialog(QDialog):
             form.addRow("Absorption attribution", self.second)
             form.addRow("Absorbing species", self.species)
             form.addRow("Event counted by yield", self.reaction)
+            guidance = QLabel("Use calibrated events per absorbed photon and an independently determined "
+                              "spectral share of absorption for the same species.")
+            guidance.setWordWrap(True)
+            layout.addWidget(guidance)
             library = QPushButton("Optical Property Library…")
             library.clicked.connect(lambda: self._open_profiles(window))
             layout.addWidget(library)
@@ -225,6 +241,11 @@ class ProcessDialog(QDialog):
             if dose.metadata["band_edges_nm"] is not None or dose.metadata["bandwidths_nm"] is not None:
                 layout.addWidget(self.centres)
         layout.addWidget(self.physical)
+        if not compatible:
+            reason = ("Compute a saved radiant exposure dose to apply a survival model." if mode == "bio" else
+                      "Compute absorbed volumetric or absorbed surface energy before estimating chemical response.")
+            notice = QLabel(reason, wordWrap=True)
+            layout.addWidget(notice)
         if previous:
             tools = QHBoxLayout()
             export = QPushButton("Export Saved Analysis…")
@@ -240,7 +261,16 @@ class ProcessDialog(QDialog):
                     tools.addWidget(log_map)
             layout.addLayout(tools)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Evaluate")
+        evaluate_button = buttons.button(QDialogButtonBox.Ok)
+        evaluate_button.setText("Evaluate")
+
+        def refresh_evaluate():
+            evaluate_button.setEnabled(compatible and self.first.currentData() is not None and
+                                       (mode == "bio" or self.second.currentData() is not None))
+
+        self.first.currentIndexChanged.connect(refresh_evaluate)
+        self.second.currentIndexChanged.connect(refresh_evaluate)
+        refresh_evaluate()
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

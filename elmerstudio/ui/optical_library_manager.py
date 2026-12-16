@@ -26,7 +26,7 @@ class OpticalLibraryManager(QDialog):
         tabs = QTabWidget()
         layout.addWidget(tabs)
         medium = target is not None and target.kind == "optics.medium"
-        bulk = MaterialBrowser(self, medium=medium)
+        bulk = MaterialBrowser(self, medium=medium, optical_only=True)
         tabs.addTab(bulk, "Bulk Materials")
         bulk.addRequested.connect(lambda name: (window.add_library_material(name), self.accept()))
         def use_optics(name):
@@ -83,7 +83,8 @@ class ProfileLibrary(QWidget):
         body.addWidget(self.list, 2)
         figure = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(figure)
-        self.axes = figure.add_subplot()
+        self.axes = figure.add_subplot(121 if kind == "source" else 111)
+        self.angular = figure.add_subplot(122, projection="polar") if kind == "source" else None
         body.addWidget(self.canvas, 3)
         self.info = QLabel()
         self.info.setWordWrap(True)
@@ -139,6 +140,13 @@ class ProfileLibrary(QWidget):
 
     def plot(self):
         self.axes.clear()
+        if self.angular is not None:
+            self.angular.clear()
+            self.angular.set_theta_zero_location("N")
+            self.angular.set_thetamin(-90)
+            self.angular.set_thetamax(90)
+            self.angular.set_ylim(0, 1.05)
+            self.angular.set_title("Relative angular intensity")
         notes = []
         mode_labels = set()
         selected = self.selected()
@@ -175,14 +183,30 @@ class ProfileLibrary(QWidget):
                 notes.append(f"Catalog · {record['catalog']}")
             if record.get("provenance"):
                 notes.append(record["provenance"])
+            if self.angular is not None:
+                model = data.get("angular", "normal")
+                if model in ("Lambertian", "isotropic"):
+                    theta = np.linspace(-np.pi/2, np.pi/2, 121)
+                    intensity = np.cos(theta) if model == "Lambertian" else np.ones_like(theta)
+                    self.angular.plot(theta, intensity, label=model)
+                elif model == "normal":
+                    self.angular.plot([0, 0], [0, 1], label="Normal ray")
+                else:
+                    notes.append("Collimated direction is set on the emitting geometry.")
         self.axes.set(xlabel="Wavelength (nm)", ylabel="Incident power fraction" if self.kind == "surface"
                       else "Stored relative source values")
+        if self.angular is not None and self.angular.lines:
+            self.angular.legend(fontsize=7, loc="lower center")
+            notes.append("Angles are measured from the emitting normal. Assign absolute radiant power on the source feature.")
         if len(mode_labels) > 1:
             notes.append("Line weights and density samples have different normalization conventions.")
         if len(selected) > 4:
             notes.append("Showing four selected records.")
         if self.axes.lines:
             self.axes.legend(fontsize=7)
+        if self.kind == "surface" and not self.axes.has_data() and selected:
+            notes.append("Inspect the interface law in Edit. Geometry and material properties determine its energy partition.")
+        self.axes.set_visible(self.axes.has_data())
         self.info.setText("\n".join(dict.fromkeys(notes)))
         self.canvas.draw_idle()
 

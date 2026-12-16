@@ -15,8 +15,9 @@ class MaterialBrowser(QWidget):
     applyOpticalRequested = Signal(str)
     opticalCatalogChanged = Signal()
 
-    def __init__(self, parent=None, *, medium=False):
+    def __init__(self, parent=None, *, medium=False, optical_only=False):
         super().__init__(parent)
+        self.optical_only = optical_only
         v = QVBoxLayout(self)
         v.setContentsMargins(6, 6, 6, 6)
         self.search = QLineEdit()
@@ -69,15 +70,22 @@ class MaterialBrowser(QWidget):
 
     def refresh(self):
         self.tree.clear()
+        optical_names = None
+        if self.optical_only:
+            from ..core.optical_library import builtin_names, user_library
+            optical_names = {*builtin_names(), *user_library()}
         for cat, names in library_categories().items():
             ci = QTreeWidgetItem([cat])
             ci.setIcon(0, icons.icon("materials"))
             for n in names:
+                if optical_names is not None and n not in optical_names:
+                    continue
                 it = QTreeWidgetItem([n])
                 it.setIcon(0, icons.icon("material"))
                 it.setData(0, Qt.UserRole, n)
                 ci.addChild(it)
-            self.tree.addTopLevelItem(ci)
+            if ci.childCount():
+                self.tree.addTopLevelItem(ci)
         self.tree.expandAll()
         self._filter(self.search.text())
 
@@ -114,23 +122,53 @@ class MaterialBrowser(QWidget):
         self.refresh()
 
     def _water(self):
-        from PySide6.QtWidgets import QInputDialog
-        from ..core.optical_library import save_user_material, water_uvt
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
+        from ..core.optical_library import parse_spectral, save_user_material, water_uvt
 
-        values = []
-        for label, default in (("Internal transmittance (%)", 90.0), ("Wavelength (nm)", 254.0),
-                               ("Optical path (mm)", 10.0)):
-            value, ok = QInputDialog.getDouble(self, "Water internal transmittance at one wavelength", label, default,
-                                                   0.000001, 100.0 if label.endswith("(%)") else 1e7, 6)
-            if not ok:
-                return
-            values.append(value)
-        name, ok = QInputDialog.getText(self, "Save water material", "Name")
-        if ok:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Water internal transmittance")
+        form = QFormLayout(dialog)
+        fields = []
+        for label, default, maximum in (("Internal transmittance (%)", 90., 100.), ("Wavelength (nm)", 254., 1.e7),
+                                         ("Optical path length (mm)", 10., 1.e7)):
+            field = QDoubleSpinBox()
+            field.setDecimals(6)
+            field.setRange(.000001, maximum)
+            field.setValue(default)
+            form.addRow(label, field)
+            fields.append(field)
+        name = QLineEdit()
+        form.addRow("Library name", name)
+        preview = QLabel()
+        preview.setWordWrap(True)
+        form.addRow(preview)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        form.addRow(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+
+        def refresh():
+            percent, wavelength, length = [field.value() for field in fields]
             try:
-                save_user_material(name, water_uvt(*values))
+                values = water_uvt(percent, wavelength, length)
+                index = float(parse_spectral(values["n"])["formula"])
+                absorption = float(parse_spectral(values["absorption"])["formula"])
+                preview.setText(f"Absorption {absorption:.6g} m⁻¹ · refractive index {index:.6g}\n"
+                                f"Valid at {wavelength:g} nm only. Internal transmittance excludes interface losses.")
+                buttons.button(QDialogButtonBox.Save).setEnabled(bool(name.text().strip()))
+            except ValueError as exc:
+                preview.setText(str(exc))
+                buttons.button(QDialogButtonBox.Save).setEnabled(False)
+
+        for field in fields:
+            field.valueChanged.connect(refresh)
+        name.textChanged.connect(refresh)
+        refresh()
+        if dialog.exec():
+            try:
+                save_user_material(name.text().strip(), water_uvt(*(field.value() for field in fields)))
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, "Invalid water material", str(exc))
+                QMessageBox.warning(self, "Cannot save water material", str(exc))
             self.refresh()
 
     def _interpolate_water(self):
@@ -312,14 +350,28 @@ class MaterialBrowser(QWidget):
         from ..core.optical_library import index_at, lookup, parse_spectral, user_library
         optical = lookup(name) or user_library().get(name)
         if optical:
-            rows = [(f"Refractive index n at {wl:g} nm", "outside valid range" if v is None else f"{v:.5f}", "1")
-                    for wl, v in zip((486.1, 589.3, 656.3), index_at(optical))]
             raw = parse_spectral(optical.get("n", "1"))
+            valid = raw.get("range_nm") if isinstance(raw, dict) else (
+                [raw[0][0], raw[-1][0]] if isinstance(raw, list) else None)
+            wavelengths = (486.1, 589.3, 656.3) if valid is None else tuple(dict.fromkeys(
+                [wl for wl in (486.1, 589.3, 656.3) if valid[0] <= wl <= valid[1]] or valid))
+            rows = [(f"Refractive index n at {wl:g} nm", "Unavailable" if v is None else f"{v:.5f}", "1")
+                    for wl, v in zip(wavelengths, index_at(optical, wavelengths))]
             if isinstance(raw, dict):
                 rows.append(("Index validity range", "–".join(f"{x:g}" for x in raw["range_nm"]), "nm"))
             elif isinstance(raw, list):
                 rows.append(("Index table range", f"{raw[0][0]:g}–{raw[-1][0]:g}", "nm"))
-            rows.append(("Absorption coefficient", str(optical.get("absorption", "0"))[:40], "1/m"))
+            for key, label, unit in (("absorption", "Absorption coefficient", "1/m"),
+                                      ("scattering", "Scattering coefficient", "1/m"), ("g", "Anisotropy", "1")):
+                prop = parse_spectral(optical.get(key, "0"))
+                if isinstance(prop, list):
+                    value = f"{len(prop)} samples · {prop[0][0]:g}–{prop[-1][0]:g} nm"
+                elif isinstance(prop, dict):
+                    lo, hi = prop["range_nm"]
+                    value = f"{prop['formula']} · {lo:g} nm" if lo == hi else f"Formula · {lo:g}–{hi:g} nm"
+                else:
+                    value = str(prop)
+                rows.append((label, value, unit))
             for label, value, unit in rows:
                 r = self.props.rowCount()
                 self.props.insertRow(r)

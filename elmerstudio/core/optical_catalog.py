@@ -201,8 +201,9 @@ class NativeCatalog:
             where.append("instr(search,?)>0")
             args.append(search.casefold().strip())
         if status:
-            where.append("status=?")
-            args.append(status)
+            statuses = (status,) if isinstance(status, str) else tuple(status)
+            where.append("status IN (" + ",".join("?" for _ in statuses) + ")")
+            args.extend(statuses)
         if wavelength is not None:
             where.append("lo<=? AND hi>=?")
             args.extend([wavelength, wavelength])

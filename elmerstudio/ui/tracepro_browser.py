@@ -29,7 +29,10 @@ class TraceProBrowser(QDialog):
         self.search = QLineEdit(placeholderText="Search this catalog")
         layout.addWidget(self.search)
         self.filter_status = QComboBox()
-        self.filter_status.addItems(["All statuses", "Conditional", "Qualified", "Reference only", "Invalid"])
+        self.filter_status.addItem("Available for conversion", ("Conditional", "Qualified"))
+        for title in ("Qualified", "Conditional", "Reference only", "Invalid"):
+            self.filter_status.addItem(title, title)
+        self.filter_status.addItem("All records and diagnostics", "")
         self.wavelength = QDoubleSpinBox()
         self.wavelength.setRange(0, 1e9)
         self.wavelength.setSuffix(" nm")
@@ -104,7 +107,7 @@ class TraceProBrowser(QDialog):
         if catalog is not None or self.native:
             query = self.search.text().casefold().strip()
             if self.native:
-                status = self.filter_status.currentText() if self.filter_status.currentIndex() else ""
+                status = self.filter_status.currentData()
                 for row in self.database.entries(catalog, search=query, status=status,
                                                  wavelength=self.wavelength.value() or None, kind=self.catalog_kind):
                     label = f"{row['catalog']} / " if catalog is None else ""
@@ -189,7 +192,10 @@ class TraceProBrowser(QDialog):
                     raw = json.loads(values[key])
                     if isinstance(raw, list):
                         wavelength, value = zip(*raw)
-                        axis.plot(wavelength, value, label=key)
+                        if kind == "source" and self.weighting.currentData() == "lines":
+                            axis.stem(wavelength, value, label=key)
+                        else:
+                            axis.plot(wavelength, value, label=key)
                         if wavelength[-1] / wavelength[0] > 100:
                             axis.set_xscale("log")
                     elif isinstance(raw, dict):
@@ -210,6 +216,14 @@ class TraceProBrowser(QDialog):
                 except (ValueError, TypeError, KeyError):
                     self.status.setText(str(exc) + " The raw values cannot be plotted on these axes.")
 
+        for axis in (self.index, self.loss):
+            axis.set_visible(axis.has_data())
+        if self.index.get_visible() and not self.loss.get_visible():
+            self.index.set_xlabel(self.loss.get_xlabel())
+            self.index.tick_params(labelbottom=True)
+        else:
+            self.index.set_xlabel("")
+            self.index.tick_params(labelbottom=False)
         self.canvas.draw_idle()
 
     def plot_raw_reference(self):

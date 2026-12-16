@@ -49,3 +49,7 @@ Raw records, activated exports and project archives may all contain local catalo
 == Move a local optical library between computers
 
 Close the application before copying the native library. Transfer the material and profile JSON files plus the native catalog and spectral response SQLite databases from the user configuration folder (the elmerstudio subfolder of XDG_CONFIG_HOME, or ~/.config by default). Keep a backup and preserve the provenance and licensing of each private record. The original TracePro database is unnecessary for an imported native library. Saved project snapshots travel with the project independently of this procedure.
+
+*Local optical catalog* opens with *Available for conversion*. Select *Reference only*, *Invalid* or *All records and diagnostics* to inspect other data. Conditional conversion still requires the assumptions shown for each property. Imported raw records are retained. The optical Bulk Materials tab lists materials with optical properties. Use the general Material Browser for mechanical, fluid and thermal assignment.
+
+Water transmittance inputs display the computed absorption, index and validity together. Single-wavelength Water UVT presets report their actual reference wavelength. Broadband optical work needs an independently supported spectral model.
