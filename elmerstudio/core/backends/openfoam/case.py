@@ -17,6 +17,7 @@ from ...builder import explicit_step_refusal, physics_nodes, step_components, st
 from ...model import Model, Node, is_axisymmetric
 from ...physics import COUPLINGS, FEATURES, physics_def
 from ...sif import SifContext, SifError, _entities, _features, parse_list, time_groups
+from .dialect import OPENCFD
 from . import dicts
 from .blocks import BlockLayout
 
@@ -349,7 +350,7 @@ def _bc(f: Node, ex: _Expr, pid: str):
 
 
 # --------------------------------------------------------------------------- dictionaries
-def _control(P: FoamPlan) -> str:
+def _control(P: FoamPlan, dialect=OPENCFD) -> str:
     if P.app == "simpleFoam":
         start, end, dt, wc, wi = 0, P.maxit, 1, "timeStep", P.maxit
     elif P.transient:
@@ -357,7 +358,8 @@ def _control(P: FoamPlan) -> str:
     else:                                           # laplacianFoam, steady: one solve
         start, end, dt, wc, wi = 0, 1, 1, "timeStep", 1
     return (dicts.header("dictionary", "controlDict", "system")
-            + f"application     {P.app};\nstartFrom       startTime;\nstartTime       {start:.15g};\n"
+            + dialect.control(P)
+            + f"startFrom       startTime;\nstartTime       {start:.15g};\n"
               f"stopAt          endTime;\nendTime         {end:.15g};\ndeltaT          {dt:.15g};\n"
               f"writeControl    {wc};\nwriteInterval   {wi};\npurgeWrite      0;\nwriteFormat     ascii;\n"
               "writePrecision  15;\nwriteCompression off;\ntimeFormat      general;\ntimePrecision   12;\n"
@@ -389,7 +391,7 @@ def _schemes(P: FoamPlan) -> str:
             + wall_dist)
 
 
-def _solution(P: FoamPlan) -> str:
+def _solution(P: FoamPlan, dialect=OPENCFD) -> str:
     tol, mi = f"{P.lin_tol:.6g}", P.lin_maxit
     if P.physics == "ht":
         return (dicts.header("dictionary", "fvSolution", "system")
@@ -397,6 +399,7 @@ def _solution(P: FoamPlan) -> str:
                   f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
                   "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n}\n")
     if P.app == "simpleFoam":
+        relax = dialect.steady_relaxation(P)
         tkey = "epsilon" if P.turbulence == "k_epsilon" else ("omega" if P.turbulence == "k_omega_sst" else None)
         tsol = ""
         tres = ""
@@ -410,8 +413,8 @@ def _solution(P: FoamPlan) -> str:
                     f"        tolerance       {tol};\n        relTol          0.1;\n        maxIter         {mi};\n    }}\n")
             tres = (f"        k               {P.tol:.6g};\n"
                     f"        {tkey}          {P.tol:.6g};\n")
-            trelax = (f"        k               0.9;\n"
-                      f"        {tkey}          0.9;\n")
+            trelax = (f"        k               {relax:g};\n"
+                      f"        {tkey}          {relax:g};\n")
         return (dicts.header("dictionary", "fvSolution", "system")
                 + f"solvers\n{{\n    p\n    {{\n        solver          GAMG;\n        smoother        GaussSeidel;\n"
                   f"        tolerance       {tol};\n        relTol          0.01;\n        maxIter         {mi};\n    }}\n"
@@ -421,8 +424,8 @@ def _solution(P: FoamPlan) -> str:
                   f"SIMPLE\n{{\n    nNonOrthogonalCorrectors 0;\n    consistent      yes;\n    pRefCell        0;\n"
                   f"    pRefValue       0;\n    residualControl\n    {{\n        p               {P.tol:.6g};\n"
                   f"        U               {P.tol:.6g};\n{tres}}}\n}}\n\n"
-                  "relaxationFactors\n{\n    equations\n    {\n        U               0.9;\n"
-                  f"{trelax}        \".*\"            0.9;\n"
+                  f"relaxationFactors\n{{\n    equations\n    {{\n        U               {relax:g};\n"
+                  f"{trelax}        \".*\"            {relax:g};\n"
                   "    }\n}\n")
     # PIMPLE solves every transported field twice (name and nameFinal); the RAS fields need entries as well
     tnames = ["U"] + (["k", "epsilon" if P.turbulence == "k_epsilon" else "omega"] if P.turbulence else [])
@@ -448,17 +451,22 @@ def _fv_options(P: FoamPlan) -> str | None:
     return dicts.header("dictionary", "fvOptions", "system") + body
 
 
-def write_case(P: FoamPlan, layout: BlockLayout, case: str):
+def write_case(P: FoamPlan, layout: BlockLayout, case: str, dialect=OPENCFD):
     """system/ and constant/ (the fields in 0/ need the mesh: write_fields after blockMesh)."""
     from .blocks import block_mesh_dict
     dicts.write(os.path.join(case, "system", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
-    dicts.write(os.path.join(case, "system", "controlDict"), _control(P))
+    dicts.write(os.path.join(case, "system", "controlDict"), _control(P, dialect))
     dicts.write(os.path.join(case, "system", "fvSchemes"), _schemes(P))
-    dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P))
-    fo = _fv_options(P)
-    if fo:
+    dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P, dialect))
+    if dialect.modular and P.physics == "ht":
+        if source := dialect.heat_source(P):
+            dicts.write(os.path.join(case, "constant", "fvModels"), source)
+    elif fo := _fv_options(P):
         dicts.write(os.path.join(case, "system", "fvOptions"), fo)
-    if P.physics == "spf":
+    if P.physics == "spf" and dialect.modular:
+        for name, content in dialect.transport(P).items():
+            dicts.write(os.path.join(case, "constant", name), content)
+    elif P.physics == "spf":
         dicts.write(os.path.join(case, "constant", "transportProperties"),
                     dicts.header("dictionary", "transportProperties", "constant")
                     + f"transportModel  Newtonian;\n\n// nu = mu/rho = {P.mu:.15g}/{P.rho:.15g}\n"
@@ -466,8 +474,9 @@ def write_case(P: FoamPlan, layout: BlockLayout, case: str):
         dicts.write(os.path.join(case, "constant", "turbulenceProperties"),
                     _turbulence_properties(P))
     else:
-        dicts.write(os.path.join(case, "constant", "transportProperties"),
-                    dicts.header("dictionary", "transportProperties", "constant")
+        thermal_properties = "physicalProperties" if dialect.modular else "transportProperties"
+        dicts.write(os.path.join(case, "constant", thermal_properties),
+                    dicts.header("dictionary", thermal_properties, "constant")
                     + f"// DT = k/(rho Cp) = {P.k:.15g}/({P.rho:.15g}*{P.cp:.15g})\n"
                       f"DT              DT [0 2 -1 0 0 0 0] {P.DT:.15g};\n")
     if P.nproc > 1:

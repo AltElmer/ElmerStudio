@@ -82,12 +82,12 @@ The OpenFOAM backend (see xref:user-guide:openfoam.adoc[OpenFOAM backend]) is de
 * blockMesh only: unions of axis-aligned rectangles (2D) or blocks (3D). No `gmshToFoam` or `snappyHexMesh` for other shapes, and no 2D axisymmetric wedge;
 * no nonisothermal (buoyant) flow, conjugate heat transfer between regions, multiphase or species transport;
 * no turbulent viscosity, ω or wall y^+^ among Studio's results: run OpenFOAM's `yPlus` function on the case in `foam/`;
-* parallel runs (`decomposePar`, `mpirun`, `reconstructPar`) are compared with the serial result in the test suite; like the rest of the backend they are verified under WSL only;
+* parallel runs (`decomposePar`, `mpirun`, `reconstructPar`) are compared with the serial result in the test suite; Linux checks also exercise the Foundation and OpenCFD paths;
 * one constant density and viscosity (or k, ρ, C~p~) for all domains;
 * the outlet sets p = p~0~ with a zero normal velocity gradient. It equals Studio's traction outlet only where the flow leaves parallel;
 * no conductive heat flux (`ht.tflux`) in the results;
 * equally spaced output times with a fixed time step;
-* verified with OpenFOAM v2606 under WSL. The Windows (msys) launcher for the ESI v2106 tree and a native Linux install are implemented but not verified.
+* Linux checks use Foundation 13, Foundation 14 and OpenCFD 2606. The Foundation changes have yet to be verified under WSL. The native Windows (msys) launcher for the OpenCFD v2106 tree remains unverified.
 
 
 == Per-physics limitations

@@ -19,6 +19,13 @@ OpenFOAM is found through `OPENFOAM_ROOT`, then `WM_PROJECT_DIR`, then the usual
 * a Linux OpenFOAM project folder (the one holding `etc/bashrc`);
 * `wsl:/usr/lib/openfoam/openfoam2606`, a Linux OpenFOAM in the default WSL distribution.
 
+On Linux, set `OPENFOAM_ROOT` before launching Studio or the headless CLI to select a particular installation.
+The Messages pane identifies the distribution, version and directory when a run starts.
+Foundation 13 and 14 use `foamRun` with the `incompressibleFluid` module. OpenCFD uses `simpleFoam` or `pimpleFoam`.
+Both paths use the same Studio material, boundary and study settings.
+Heat conduction uses `laplacianFoam` with distribution-specific property and source dictionaries.
+Case and result conversion use ASCII output from Studio-generated block meshes.
+
 With the OpenFOAM study selected, menu:Study[Show OpenFOAM Input Files] lists the generated dictionaries without running anything: `system/`, `constant/`, and a per-patch summary of the boundary conditions that go into `0/` once blockMesh has made the mesh.
 
 == What is supported
@@ -26,8 +33,8 @@ With the OpenFOAM study selected, menu:Study[Show OpenFOAM Input Files] lists th
 [cols="1,3",options="header"]
 |===
 |Model |OpenFOAM
-|*Laminar Flow*, stationary |`simpleFoam`, laminar, SIMPLEC, until the initial residuals of `U` and `p` fall below the tolerance
-|*Laminar Flow*, time dependent |`pimpleFoam`, laminar, fixed time step (output step / solver steps per output step), Euler (BDF order 1) or `backward` (BDF order 2)
+|*Laminar Flow*, stationary |`simpleFoam` (OpenCFD) or `foamRun` (Foundation), laminar, SIMPLEC, until the initial residuals of `U` and `p` fall below the tolerance
+|*Laminar Flow*, time dependent |`pimpleFoam` (OpenCFD) or `foamRun` (Foundation), laminar, fixed time step (output step / solver steps per output step), Euler (BDF order 1) or `backward` (BDF order 2)
 |*Heat Transfer in Solids*, stationary |`laplacianFoam` with the `steadyState` time derivative: one solve of the linear conduction equation
 |*Heat Transfer in Solids*, time dependent |`laplacianFoam`, fixed time step, Euler or `backward`
 |2D geometry |Rectangles and unions of axis-aligned rectangles; one cell thick in z with `empty` front and back
