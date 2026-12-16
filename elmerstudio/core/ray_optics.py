@@ -1168,16 +1168,32 @@ def production_runs(workdir, study):
     return runs
 
 
-def resolve_dataset(model, workdir, dataset):
+def dataset_location(model, workdir, dataset):
+    """Resolve production paths without loading quantitative arrays."""
     study = dataset_study(model, dataset)
     if study is None:
         raise ValueError("The Ray Tracing dataset names no study.")
     case = int(dataset.get("sweep_case") or 0)
     run_id = dataset.get("run_id") or ""
-    path = result_path(workdir, study, case, run_id)
+    root = result_folder(workdir, study.tag, run_id)
+    path = (root / f"sweep_{case:03d}" if case else root) / "result.npz"
     if not path.is_file():
         raise ValueError(f"{study.label}: the selected optical result or parameter case is unavailable.")
-    result = _load_result_path(model, study, path)
+    manifest = root / "meta.json"
+    state = json.loads(manifest.read_text(encoding="utf-8")).get("state") if manifest.is_file() else None
+    if state != "production" and (state is not None or run_id):
+        raise ValueError(f"{dataset.label}: select a verified production optical run.")
+    return study, run_id, case, path
+
+
+def resolve_dataset(model, workdir, dataset):
+    study, run_id, case, path = dataset_location(model, workdir, dataset)
+    # Latest follows the current inputs. A pinned run describes historical inputs.
+    result = _load_result_path(model, study, path, check=not run_id)
+    if run_id and result.metadata.get("run_id") != run_id:
+        raise ValueError("Archived optical run identity does not match the selected dataset.")
+    if case and result.metadata.get("case_index", None if run_id else case) != case:
+        raise ValueError("Archived optical sweep case does not match the selected dataset.")
     return result, path
 
 

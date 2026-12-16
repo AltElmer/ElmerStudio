@@ -178,3 +178,7 @@ def test_geometry_refresh_preserves_optical_and_exposure_identity(tmp_path):
     assert particle_signature(model, particle, None) != before
     with pytest.raises(ValueError, match="changed"):
         RO.resolve_dataset(model, tmp_path, ds)
+    ds.props["run_id"] = run.split("/")[0]
+    assert RO.resolve_dataset(model, tmp_path, ds)[0].identity() == run
+    assert ParticleTracing.optical_source(SimpleNamespace(w=SimpleNamespace(model=model, workdir=tmp_path)),
+                                          {"optical_result": ds.tag})[0].identity() == run

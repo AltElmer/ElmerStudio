@@ -269,7 +269,7 @@ class DoseWorkbench:
             a.set(xlabel=label, ylabel=f"Weighted density (1/{unit})")
             b.set(xlabel=label, ylabel="Cumulative fraction", ylim=(0, 1.02))
         fig.suptitle(f"{node.label} · {stats['population']} normalization")
-        fig.tight_layout()
+        fig.subplots_adjust(left=.16, right=.96, bottom=.17, top=.84, wspace=.42)
         self.w.plot1d.draw()
         self.w.central.setCurrentIndex(0)
         self.w.gstack.setCurrentIndex(1)

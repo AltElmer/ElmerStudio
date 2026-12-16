@@ -1,5 +1,4 @@
 """Project-facing Optical Dose Analysis schema and source resolution."""
-import json
 from pathlib import Path
 import re
 
@@ -123,20 +122,8 @@ def optical_source(model, workdir, node):
     dataset = model.by_tag(node.get("optical_result"))
     if dataset is None or dataset.kind != "dset.optical":
         raise ValueError("Select a Ray Tracing dataset.")
-    study = ro.dataset_study(model, dataset)
-    if study is None:
-        raise ValueError("The selected Ray Tracing dataset has no study.")
-    run = dataset.get("run_id") or ""
-    case = int(dataset.get("sweep_case") or 0)
-    root = ro.result_folder(workdir, study.tag, run)
-    manifest = root / "meta.json"
-    if manifest.is_file():
-        state = json.loads(manifest.read_text(encoding="utf-8")).get("state")
-        if state and state != "production":
-            raise ValueError(f"{dataset.label} points to a {state} run. Select a successful production result.")
-    if not ro.result_path(workdir, study, case, run).is_file():
-        raise ValueError(f"Compute a production Ray Tracing result or select an available run and case for {dataset.label}.")
-    return dataset, study, run, case
+    study, run, _case, _path = ro.dataset_location(model, workdir, dataset)
+    return dataset, study, run
 
 
 def particle_source(model, workdir, node):
@@ -164,12 +151,8 @@ def compute_analysis(model, workdir, node, **execution):
     from . import ray_optics as ro, units
     from .builder import dataset_component
 
-    (dataset, study, run, case), particles = analysis_sources(model, workdir, node)
-    optical = ro.load_result(model, workdir, study, case=case, run_id=run, check=not run)
-    if optical.metadata.get("run_id") and run and optical.metadata["run_id"] != run:
-        raise ValueError("Archived optical run identity does not match the selected dataset.")
-    if case and optical.metadata.get("case_index") != case:
-        raise ValueError("Archived optical sweep case does not match the selected dataset.")
+    (dataset, study, run), particles = analysis_sources(model, workdir, node)
+    optical, _path = ro.resolve_dataset(model, workdir, dataset)
     sources = dict(optical_dataset=dataset.tag, optical_label=dataset.label, optical_study=study.tag)
     mode = node.get("mode")
     trajectories = None
