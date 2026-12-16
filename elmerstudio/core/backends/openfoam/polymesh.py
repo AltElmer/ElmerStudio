@@ -61,6 +61,10 @@ class PolyMesh:
         dom = np.zeros(self.n_cells, np.int64)
         for name, cells in self.zones.items():
             if name.startswith("dom"):
+                if np.any((cells < 0) | (cells >= self.n_cells)):
+                    raise ValueError(f"OpenFOAM domain zone {name} contains an out-of-range cell label")
+                if np.unique(cells).size != cells.size or np.any(dom[cells]):
+                    raise ValueError(f"OpenFOAM domain zone {name} contains repeated or already assigned cells")
                 dom[cells] = int(name[3:])
         if np.any(dom == 0):
             raise ValueError("blockMesh left cells outside every domain zone")

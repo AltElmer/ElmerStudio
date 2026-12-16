@@ -22,6 +22,7 @@ from .blocks import analyse
 from .case import (STEADY_FLOW, FoamPlan, FoamRefusal, check_model, plan_case, time_name, write_case,
                    write_fields)
 from .convert import Converter
+from .dialect import OPENCFD
 from .install import FoamInstall, find_openfoam
 from .polymesh import PolyMesh, topology
 
@@ -77,7 +78,7 @@ class FoamRunState:
         m = RE_TIME.match(s)
         if m:
             self.steps += 1
-            self.time = m.group(1)
+            self.time = m.group(1).removesuffix("s")
             self._seen = set()
             return "step"
         m = RE_SOLVE.search(s)
@@ -206,7 +207,7 @@ def field_problems(P: FoamPlan, outputs: list) -> list[str]:
     return out
 
 
-def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str) -> tuple[str, list[str]]:
+def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str, *, executable=None) -> tuple[str, list[str]]:
     """('failed', [message]) when OpenFOAM stopped with an error, wrote no result or left an incomplete log;
     ('not converged', [problems]) when the log does not qualify: an expected equation was not solved, a residual
     is not finite or is above its tolerance, the planned time span was not covered, or a written field is not
@@ -215,19 +216,20 @@ def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str) -> tupl
     OpenFOAM normalizes a residual by the field's own variation, so for a field that is uniform or zero (the
     pressure with slip walls, v in a straight channel) the residual is noise and residual control is never met.
     Then the relative change of one more SIMPLE iteration decides, the measure Elmer's nonlinear tolerance uses."""
+    app = executable or P.app
     if rs.timed_out:
-        return "failed", [f"{label}: {P.app} did not finish within {TIMEOUT:g} s and was stopped"]
+        return "failed", [f"{label}: {app} did not finish within {TIMEOUT:g} s and was stopped"]
     if rs.returncode != 0 or rs.fatal:
-        msg = fatal_message(rs) or f"{P.app} exited with code {rs.returncode}"
-        return "failed", [f"{label}: {P.app}: {msg}"]
+        msg = fatal_message(rs) or f"{app} exited with code {rs.returncode}"
+        return "failed", [f"{label}: {app}: {msg}"]
     if not rs.ended:
-        return "failed", [f"{label}: {P.app}: the log ends without 'End' (the run did not finish)"]
+        return "failed", [f"{label}: {app}: the log ends without 'End' (the run did not finish)"]
     if not outputs:
-        return "failed", [f"{label}: {P.app} wrote no result"]
+        return "failed", [f"{label}: {app} wrote no result"]
     problems = []
     missing = missing_equations(rs, P)
     if missing:
-        problems.append(f"the log reports no solve for {', '.join(missing)} (the equation(s) {P.app} had to solve)")
+        problems.append(f"the log reports no solve for {', '.join(missing)} (the equation(s) {app} had to solve)")
     nf = nonfinite_solves(rs)
     if nf:
         st, fld, which, val, _it = nf[0]
@@ -275,7 +277,7 @@ def mpi_command(app: str, nproc: int) -> str:
     return f"mpirun {probe} -np {nproc} {app} -parallel"
 
 
-def preview_files(model, study) -> list[tuple[str, str]]:
+def preview_files(model, study, inst=None) -> list[tuple[str, str]]:
     """The dictionaries a Compute would write for the study's first step, without running anything:
     [(relative path, text)].  The fields in 0/ need the blockMesh mesh, so they are summarized per patch."""
     import tempfile
@@ -289,7 +291,7 @@ def preview_files(model, study) -> list[tuple[str, str]]:
     P = plan_case(model, study, steps[0], layout)
     out = []
     with tempfile.TemporaryDirectory(prefix="es_foam_preview_") as d:
-        write_case(P, layout, d)
+        write_case(P, layout, d, inst.dialect if inst else OPENCFD)
         for sub in ("system", "constant"):
             for fn in sorted(os.listdir(os.path.join(d, sub))):
                 with open(os.path.join(d, sub, fn)) as f:
@@ -397,7 +399,7 @@ class FoamStudy:
         case = os.path.join(folder, "foam")
         os.makedirs(case, exist_ok=True)
         P = plan_case(r.model, r.study, step, layout, overrides)
-        write_case(P, layout, case)
+        write_case(P, layout, case, self.inst.dialect)
         logs = []
         rs_mesh = self._run("blockMesh", case, logs, job, total, step)
         if rs_mesh.returncode != 0 or rs_mesh.fatal:
@@ -420,7 +422,8 @@ class FoamStudy:
         topo, pmap = topology(pm, layout)
         topo.comp_tag = comp.tag
         topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
-        solver_cmd = mpi_command(P.app, P.nproc)
+        executable = self.inst.dialect.command(P)
+        solver_cmd = mpi_command(executable, P.nproc)
         r.emit("message", f"blockMesh: {pm.n_cells} cells, {len(pm.points)} points; "
                           f"{step.label}: solving {solver_cmd} (case folder {case})")
         rs = self._run(solver_cmd, case, logs, job, total, step, P)
@@ -428,7 +431,7 @@ class FoamStudy:
             if rs.returncode != 0 or rs.fatal:      # report the solver's own failure, not reconstructPar's
                 with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                     f.write("\n".join(logs))
-                raise RuntimeError(f"{step.label}: {P.app}: {fatal_message(rs) or 'failed'}")
+                raise RuntimeError(f"{step.label}: {executable}: {fatal_message(rs) or 'failed'}")
             # a transient run needs every output time back; a steady one only its last iteration
             rs_rp = self._run("reconstructPar" if P.transient else "reconstructPar -latestTime",
                               case, logs, job, total, step)
@@ -443,7 +446,7 @@ class FoamStudy:
                 r.emit("message", f"{step.label}: SIMPLE reached its {P.maxit} iterations; one more "
                                   "iteration changed " + ", ".join(f"{k} by {v:.3g}" for k, v in rs.change.items()))
         outputs = output_dirs(case, P)
-        status, diagnostics = judge_foam(rs, P, outputs, step.label)
+        status, diagnostics = judge_foam(rs, P, outputs, step.label, executable=executable)
         if status != "failed":
             convs = [Converter(P, pm, specs, topo, pmap)]
             if P.heat is not None:
@@ -535,7 +538,7 @@ class FoamStudy:
         text = re.sub(r"writeInterval\s+[^;]+;", "writeInterval   1;", text)
         with open(ctl, "w", newline="\n") as f:
             f.write(text)
-        rs2 = self._run(P.app, case, logs, job, total, step, P)
+        rs2 = self._run(self.inst.dialect.command(P), case, logs, job, total, step, P)
         nxt = os.path.join(case, time_name(int(t) + 1))
         if rs2.returncode != 0 or rs2.fatal or not os.path.isdir(nxt):
             return None
@@ -559,7 +562,7 @@ class FoamStudy:
                 "physics": [ph.tag for ph in r.model.component.children
                             if ph.kind in [f"physics.{Q.physics}" for Q in (P, P.heat) if Q is not None]],
                 "axi": False, "catalog": [], "var_domains": {}, "backend": "openfoam",
-                "foam": {"app": P.app, "version": self.inst.version, "launcher": self.inst.kind, "cells": pm.n_cells,
+                "foam": {"app": P.app, "executable": self.inst.dialect.command(P), "family": self.inst.dialect.family, "version": self.inst.version, "launcher": self.inst.kind, "cells": pm.n_cells,
                          "rho": P.rho, "nu": P.mu / P.rho if P.physics == "spf" else None,
                          "DT": (P.heat or P).DT if P.physics == "ht" or P.heat is not None else None,
                          "iterations": rs.steps,

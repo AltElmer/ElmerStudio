@@ -106,8 +106,8 @@ def test_choose_openfoam_compute_plot(win, openfoam):
     # Show Input Files: the dictionaries of a dry run
     w.show_sif(st)
     assert {"system/blockMeshDict", "system/controlDict", "system/fvSchemes", "system/fvSolution",
-            "constant/transportProperties"} <= set(w._last_foam_files), w._last_foam_files
-    assert "simpleFoam" in w._last_sif and "bnd" in w._last_sif
+            ("constant/physicalProperties" if openfoam.dialect.modular else "constant/transportProperties")} <= set(w._last_foam_files), w._last_foam_files
+    assert ("foamRun" if openfoam.dialect.modular else "simpleFoam") in w._last_sif and "bnd" in w._last_sif
     # Compute: log, convergence plot, default plot, solved state
     w.compute(st)
     _wait(w, lambda: not w.busy(), 300)

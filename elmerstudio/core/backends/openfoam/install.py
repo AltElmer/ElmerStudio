@@ -18,9 +18,33 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
+
+from .dialect import FOUNDATION, OPENCFD
 
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _kill_linux_session(session: int):
+    """Open MPI ranks can have separate process groups within the launcher's session."""
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        pid = int(entry.name)
+        try:
+            if os.getsid(pid) != session:
+                continue
+            # A pidfd prevents signalling a recycled PID between validation and delivery.
+            fd = os.pidfd_open(pid)
+            try:
+                if os.getsid(pid) == session:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
 
 
 @dataclass
@@ -30,6 +54,11 @@ class FoamInstall:
     bashrc: str               # as the bash sees it
     kind: str                 # msys | linux | wsl
     version: str = ""
+
+    @property
+    def dialect(self):
+        # Foundation uses major releases. OpenCFD uses vYYMM.
+        return FOUNDATION if re.fullmatch(r"(?:1[3-9]|[2-9]\d)", self.version) else OPENCFD
 
     def env(self) -> dict:
         env = dict(os.environ)
@@ -82,9 +111,12 @@ class FoamInstall:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=_NOWIN)
         else:
             try:
+                # Stop the launcher first so it cannot create more ranks during cleanup.
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
                 pass
+        if sys.platform.startswith("linux") and hasattr(os, "pidfd_open") and Path("/proc").is_dir():
+            _kill_linux_session(proc.pid)
         try:
             proc.kill()
         except OSError:
@@ -92,7 +124,7 @@ class FoamInstall:
 
     def describe(self) -> str:
         where = {"msys": "Windows (bundled msys64)", "linux": "Linux", "wsl": "WSL"}[self.kind]
-        return f"OpenFOAM {self.version} ({where}) at {self.root}"
+        return f"OpenFOAM {self.dialect.family} {self.version} ({where}) at {self.root}"
 
 
 def _windows_tree(root: str) -> FoamInstall | None:
@@ -116,6 +148,15 @@ def _linux_tree(root: str) -> FoamInstall | None:
 
 
 def _version_of(root: str) -> str:
+    try:
+        rc = (Path(root) / "etc" / "bashrc").read_text(errors="replace")
+    except OSError:
+        rc = ""
+    version = re.search(r"(?m)^\s*export WM_PROJECT_VERSION=['\"]?(v?\d+)\b", rc)
+    if version:
+        return version[1]
+    if short := re.fullmatch(r"(?i)openfoam-?(\d{1,2})", os.path.basename(os.path.normpath(root))):
+        return short[1]
     m = re.search(r"(v?\d{4})", os.path.basename(os.path.normpath(root)))
     return ("v" + m.group(1).lstrip("v")) if m else os.path.basename(os.path.normpath(root))
 

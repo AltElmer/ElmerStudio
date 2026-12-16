@@ -49,7 +49,19 @@ def write(path: str, text: str):
 def _strip(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
-    return re.sub(r"FoamFile\s*\{.*?\}", "", text, count=1, flags=re.S)
+    text = text.lstrip()
+    header = re.match(r"FoamFile\s*\{", text)
+    if header is None:
+        return text
+    depth = 1
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}]', text[header.end():]):
+        depth += (token[0] == "{") - (token[0] == "}")
+        if depth == 0:
+            end = header.end() + token.end()
+            if re.search(r"\bformat\s+binary\s*;", text[:end]):
+                raise ValueError("OpenFOAM binary output is unsupported; use ASCII writeFormat")
+            return text[end:]
+    raise ValueError("Unclosed OpenFOAM FoamFile header")
 
 
 def read_text(path: str) -> str:
@@ -96,17 +108,35 @@ def read_cell_zones(path: str) -> dict:
     """polyMesh/cellZones: {zone name: cell labels}."""
     if not os.path.isfile(path):
         return {}
-    text = read_text(path)
+    text = read_text(path).strip()
+    outer = re.fullmatch(r"(\d+)\s*\((.*)\)\s*;?", text, re.S)
+    if outer is None:
+        raise ValueError(f"{path}: expected an ASCII cell zone list")
+    entry = re.compile(
+        r'\s*([\w.-]+)\s*\{\s*(?:type\s+cellZone\s*;\s*)?cellLabels\s+'
+        r'(?:List<label>\s*)?(\d+)\s*(?:\(([^()]*)\)|\{\s*(\d+)\s*\})\s*;?\s*\}')
+    entries = outer[2]
     out = {}
-    for m in re.finditer(r"(\w+)\s*\{\s*type\s+cellZone\s*;\s*cellLabels\s+(?:List<label>\s*)?(\d+)\s*([({])",
-                         text):
-        n = int(m.group(2))
-        if m.group(3) == "{":                         # n{value}: all equal
-            v = int(_NUM.match(text, m.end()).group(0))
-            out[m.group(1)] = np.full(n, v, np.int64)
-            continue
-        nums = _NUM.findall(text[m.end():m.end() + 24 * n + 64])
-        out[m.group(1)] = np.array(nums[:n], dtype=np.int64)
+    pos = 0
+    while entries[pos:].strip():
+        m = entry.match(entries, pos)
+        if m is None:
+            raise ValueError(f"{path}: invalid cell zone near {entries[pos:pos+60].strip()!r}")
+        name, count, labels, uniform = m.groups()
+        n = int(count)
+        if name in out:
+            raise ValueError(f"{path}: duplicate cell zone {name}")
+        if uniform is not None:
+            values = np.full(n, int(uniform), np.int64)
+        else:
+            tokens = labels.split()
+            if len(tokens) != n or any(not token.isascii() or not token.isdecimal() for token in tokens):
+                raise ValueError(f"{path}: zone {name} requires {n} nonnegative integer labels")
+            values = np.array(tokens, dtype=np.int64)
+        out[name] = values
+        pos = m.end()
+    if len(out) != int(outer[1]):
+        raise ValueError(f"{path}: expected {outer[1]} zones, found {len(out)}")
     return out
 
 

@@ -3628,7 +3628,7 @@ class MainWindow(QMainWindow):
         from ..core.backends.openfoam.runner import preview_files
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            files = preview_files(self.model, study)
+            files = preview_files(self.model, study, self.foam)
         except Exception as exc:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, APP_NAME, str(exc))

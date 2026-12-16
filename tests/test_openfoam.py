@@ -584,7 +584,8 @@ def test_a_solver_crash_is_failed(openfoam, monkeypatch):
         StudyRunner(m, st, wd, None).run()
     print("crash:", e.value)
     meta = Solution(os.path.join(wd, st.tag, "sol_0_0")).meta
-    assert meta["status"] == "failed" and "noSuchScheme" in str(e.value)
+    app = "foamRun" if openfoam.dialect.modular else "simpleFoam"
+    assert meta["status"] == "failed" and app in str(e.value) and "noSuchScheme" in str(e.value)
 
 
 # =========================================================================== heat transfer
