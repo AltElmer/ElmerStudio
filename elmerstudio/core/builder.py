@@ -16,7 +16,8 @@ from . import probes as _probes  # noqa: F401
 from . import particle_nodes as _particle_nodes  # noqa: F401
 from . import optical_nodes as _optical_nodes  # noqa: F401
 from .model import Model, Node, node_type
-from .physics import BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, physics_def
+from .physics import (BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, TURBULENT_FLOW_PRESET,
+                      physics_choice, physics_def)
 
 
 def _component_children(node):
@@ -42,7 +43,9 @@ def new_model(sdim: str | None = "3D", physics: list[str] | None = None, study: 
     m.create("results.tables", res, tag="tbls")
     m.create("results.export", res, tag="exps")
     if sdim and study:
-        add_study(m, study)
+        st = add_study(m, study)
+        if tuple(physics or ()) == (TURBULENT_FLOW_PRESET,) and sdim != "2Daxi" and study in ("stationary", "time"):
+            st.props["backend"] = "openfoam"
     return m
 
 
@@ -72,7 +75,7 @@ def _insert_index(comp: Node) -> int:
 
 def add_physics(m: Model, pid: str, comp: Node | None = None) -> Node:
     comp = comp or m.component
-    pd = PHYSICS[pid]
+    pd = physics_choice(pid)
     existing = [c for c in comp.children if c.kind == pd.kind]
     if existing and not pd.instance_var:
         # its Elmer variable is fixed: a second interface would solve (and overwrite) the same field
@@ -83,6 +86,8 @@ def add_physics(m: Model, pid: str, comp: Node | None = None) -> Node:
     others = [n for n in m.root.walk() if n.kind == pd.kind]
     label = pd.name if not others else f"{pd.name} {len(others) + 1}"
     ph = m.create(pd.kind, comp, index=_insert_index(comp), tag=tag, label=label)
+    if pid == TURBULENT_FLOW_PRESET:
+        ph.props["turbulence_model"] = "k_epsilon"
     if existing:                                     # its own dependent variable: c2, u2, ...
         prop, base = pd.instance_var
         taken = {str(c.get(prop, base)).strip() for c in existing}

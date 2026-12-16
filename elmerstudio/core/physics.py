@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from .model import NodeType, Prop, register
@@ -72,6 +72,25 @@ COUPLINGS: dict[str, dict] = {}
 def physics_def(kind_or_id: str) -> PhysicsDef:
     key = kind_or_id.split(".", 1)[1] if kind_or_id.startswith("physics.") else kind_or_id
     return PHYSICS[key]
+
+
+TURBULENT_FLOW_PRESET = "spf_turbulent"
+
+
+def physics_choice(pid: str) -> PhysicsDef:
+    """Creation choice. The flow presets share one persisted physics kind and velocity field."""
+    if pid == TURBULENT_FLOW_PRESET:
+        return replace(PHYSICS["spf"], name="Turbulent Flow",
+                       description="Incompressible Reynolds-averaged flow. OpenFOAM supports k-epsilon and "
+                                   "k-omega SST in stationary and time-dependent studies in 2D and 3D. "
+                                   "Elmer k-epsilon is available for stationary planar and axisymmetric 2D studies.")
+    if pid == "spf":
+        return replace(PHYSICS[pid], name="Laminar Flow")
+    return PHYSICS[pid]
+
+
+def flow_title(node):
+    return "Laminar Flow" if node.get("turbulence_model", "laminar") == "laminar" else "Turbulent Flow"
 
 
 def matprop_props(keys, section="Model Inputs"):
@@ -1211,7 +1230,8 @@ define_physics(PhysicsDef(
 # Launder and Spalding (1974), which are also KESolver's defaults.
 KE_CONSTANTS = {"KE SigmaK": 1.0, "KE SigmaE": 1.3, "KE C1": 1.44, "KE C2": 1.92, "KE Cmu": 0.09, "KE Clip": 1.0e-6}
 def SPF_TURBULENT(vis):
-    return (vis.get("__physics") or {}).get("turbulence_model", "laminar") == "k_epsilon"
+    properties = vis.get("__physics") or {}
+    return properties.get("turbulence_model") == "k_epsilon" and properties.get("__flow_backend") != "openfoam"
 
 
 def _spf_turbulent(node) -> bool:
@@ -1439,7 +1459,7 @@ def _spf_solvers(ph, ctx):
 
 
 define_physics(PhysicsDef(
-    "spf", "Laminar Flow", "physics_spf", "Fluid Flow", "Single-Phase Flow",
+    "spf", "Single-Phase Flow", "physics_spf", "Fluid Flow", "Single-Phase Flow",
     depvars={"u": ("Velocity 1", "Velocity field, x component", "m/s"),
              "v": ("Velocity 2", "Velocity field, y component", "m/s"),
              "w": ("Velocity 3", "Velocity field, z component", "m/s"),
@@ -1451,32 +1471,38 @@ define_physics(PhysicsDef(
     plots=lambda ph, sd, st: [
         {"label": "Velocity (spf)", "type": "slice" if sd == 3 else "surface", "expr": "U", "cmap": "RainbowLight", "dims": sd},
         {"label": "Pressure (spf)", "type": "surface" if sd == 3 else "contour", "expr": "p", "cmap": "RainbowLight", "dims": sd}],
-    description="Incompressible laminar Navier-Stokes flow (P1-P1 stabilized). Elmer FlowSolve.",
+    description="Incompressible single-phase Navier-Stokes flow. Starts with the laminar model. "
+                "OpenFOAM and Elmer use the same flow interface and study steps.",
     equation=r"$\rho\frac{\partial\mathbf{u}}{\partial t}+\rho(\mathbf{u}\cdot\nabla)\mathbf{u} = \nabla\cdot[-p\mathbf{I}+\mu(\nabla\mathbf{u}+\nabla\mathbf{u}^T)]+\mathbf{F},\ \ \nabla\cdot\mathbf{u}=0$"),
-    extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model"),
-                 Prop("turbulence_model", "Turbulence model:", "choice", "laminar",
+    extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "laminar" or p.get("stokes")),
+                 Prop("turbulence_model", "Flow model:", "choice", "laminar",
                       choices=[("laminar", "Laminar (none)"), ("k_epsilon", "RANS k-epsilon (kEpsilon)"),
                                ("k_omega_sst", "RANS k-omega SST (kOmegaSST)")],
-                      section="Turbulence Model",
+                      section="Physical Model",
                       tip="A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary "
                           "studies, 2D and 2D axisymmetric) and OpenFOAM. k-omega SST: OpenFOAM only."),
-                 Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="Turbulence Model",
+                 Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="OpenFOAM Turbulence",
                       symbol="I", tip="OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet "
                                       "k = 1.5 (U I)^2.",
-                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
-                 Prop("turb_length", "Turbulence length scale:", "expr", "", unit="m", section="Turbulence Model",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"
+                          and p.get("__flow_backend") != "elmer"),
+                 Prop("turb_length", "Turbulence length scale:", "expr", "", unit="m", section="OpenFOAM Turbulence",
                       symbol="L", tip="OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and "
                                       "omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length "
                                       "(the channel height in 2D, the hydraulic diameter in 3D).",
-                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
-                 Prop("turb_relax", "Under-relaxation factor:", default="0.75", section="Turbulence Model",
-                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"
+                          and p.get("__flow_backend") != "elmer"),
+                 Prop("turb_relax", "Under-relaxation factor:", default="0.75", section="Elmer Turbulence",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon"
+                          and p.get("__flow_backend") != "openfoam",
                       tip="Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. "
                           "k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.75 "
                           "is the value verified to converge the segregated channel at 1e-5 coupling tolerance; a "
                           "damping factor other than 1 in the study's Solver Configurations takes its place."),
-                 Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Turbulence Model",
-                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon",
+                 Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Elmer Turbulence",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon"
+                          and p.get("__flow_backend") != "openfoam",
                       tip="Elmer backend. Largest number of flow and turbulence solves in turn. Segregated k-epsilon "
                           "converges only tenths of a percent per iteration once wall functions are valid, so a "
                           "well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 "
@@ -1919,7 +1945,7 @@ coupling("mp.nitf", "Nonisothermal Flow", "nitf", ("spf", "ht"),
           "bodyforce": lambda n, ctx, d: ({"Boussinesq": True} if n.get("buoy", False) else {}),
           "material": lambda n, ctx, d: ({"Heat Expansion Coefficient": ctx.matval(n, "alpha", d),
                                           "Reference Temperature": ctx.value(n.get("Tref"))} if n.get("buoy", False) else {})},
-         "Convective heat transport by the Laminar Flow velocity, optionally Boussinesq buoyancy.",
+         "Convective heat transport by the single-phase flow velocity, optionally Boussinesq buoyancy.",
          r"$\rho C_p\mathbf{u}\cdot\nabla T,\quad \mathbf{F} = -\rho\alpha(T-T_{ref})\mathbf{g}$",
          props=[Prop("buoy", "Include buoyancy (Boussinesq)", "bool", False, section="Buoyancy"),
                 *matprop_props(["alpha"], "Buoyancy"),
@@ -1930,7 +1956,7 @@ WIZARD_TREE = [
     ("Acoustics", [("Pressure Acoustics", ["acpr"])]),
     ("Chemical Species Transport", [("", ["tds"])]),
     ("Electrochemistry", [("Primary and Secondary Current Distribution", ["cd"])]),
-    ("Fluid Flow", [("Single-Phase Flow", ["spf"])]),
+    ("Fluid Flow", [("Single-Phase Flow", ["spf", TURBULENT_FLOW_PRESET])]),
     ("Heat Transfer", [("", ["ht"]), ("Electromagnetic Heating", ["@jh"]), ("Thermal-Structure Interaction", ["@te"])]),
     ("Structural Mechanics", [("", ["solid", "plate"])]),
     ("Mathematics", [("PDE Interfaces", ["pde"])]),

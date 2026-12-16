@@ -30,7 +30,7 @@ from ..core.geometry import (WP_KINDS, GeometryError, GeometryResult, apply_name
 from ..core.materials import MATPROPS
 from ..core.meshing import SIZE_CHOICES, build_mesh
 from ..core.model import REGISTRY, Model, Node, is_axisymmetric, level_plural, space_dim, type_title
-from ..core.physics import COUPLINGS, PHYSICS, STUDY_TYPES, physics_def
+from ..core.physics import COUPLINGS, PHYSICS, STUDY_TYPES, physics_choice, physics_def
 from ..core.results import Solution, compatible_units
 from ..core.sif import SifError, build_sif
 from ..core.backends import study_backend
@@ -1705,6 +1705,8 @@ class MainWindow(QMainWindow):
             self.settings.refresh()
         if node.kind == "raytrace.plot" and key == "view":
             self.tree.update_node(node)
+        if node.kind == "physics.spf" and key == "turbulence_model":
+            self.tree.update_node(node)
         if node.kind.startswith(("plot.", "pg")) and self.current_plot is not None:
             pg = node if node.kind.startswith("pg") else node.ancestor("pg")
             if pg is self.current_plot or node.ancestor("pg") is self.current_plot:
@@ -2660,11 +2662,13 @@ class MainWindow(QMainWindow):
             sub = None
             for _s, pids in subs:
                 for pid in pids:
-                    if pid.startswith("@") or sd not in PHYSICS[pid].dims:
+                    if pid.startswith("@"):
+                        continue
+                    pd = physics_choice(pid)
+                    if sd not in pd.dims:
                         continue
                     if sub is None:
                         sub = menu.addMenu(cat)
-                    pd = PHYSICS[pid]
                     a = sub.addAction(icons.icon(pd.icon), f"{pd.name} ({pd.id})")
                     a.triggered.connect(lambda _=False, p=pid: self.add_physics(p))
 
@@ -2699,7 +2703,7 @@ class MainWindow(QMainWindow):
     def add_physics(self, pid):
         if self.model.component is None:
             self.add_component("3D")
-        pd = PHYSICS[pid]
+        pd = physics_choice(pid)
         if self.model.component.get("sdim") not in pd.dims:
             QMessageBox.information(self, APP_NAME, f"{pd.name} is not available in this space dimension.")
             return

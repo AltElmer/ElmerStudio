@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import re
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap, QPolygonF
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLineEdit, QToolB
                                QVBoxLayout, QWidget)
 
 from ..core.model import REGISTRY, Model, Node
+from ..core.physics import flow_title
 from . import icons
 
 TAG_SUFFIX_KINDS = ("component", "physics.", "material", "mp.")
@@ -18,6 +20,10 @@ def display_text(node: Node, file_name="Untitled.esm") -> str:
     if node.kind == "root":
         return f"{file_name} (root)"
     lbl = node.label or node.type.title
+    if node.kind == "physics.spf":
+        default = re.fullmatch(r"(?:Laminar|Turbulent|Single-Phase) Flow( \d+)?", lbl)
+        if default:
+            lbl = flow_title(node) + (default[1] or "")
     if node.kind.startswith("geom.") or node.kind.startswith(TAG_SUFFIX_KINDS):
         return f"{lbl} ({node.tag})"
     return lbl
@@ -168,7 +174,7 @@ class ModelBuilder(QWidget):
 
         def visit(it) -> bool:
             n = self.node_of(it)
-            hit = not text or (n is not None and (text in (n.label or "").lower() or text in n.tag.lower()
+            hit = not text or (n is not None and (text in display_text(n, self.file_name).lower() or text in n.tag.lower()
                                                   or text in it.text(0).lower()))
             child_hit = False
             for i in range(it.childCount()):

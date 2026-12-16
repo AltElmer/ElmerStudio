@@ -21,7 +21,7 @@ from .dialect import OPENCFD
 from . import dicts
 from .blocks import BlockLayout
 
-SUPPORTED_PHYSICS = {"spf": "Laminar Flow", "ht": "Heat Transfer in Solids"}
+SUPPORTED_PHYSICS = {"spf": "Single-Phase Flow", "ht": "Heat Transfer in Solids"}
 SUPPORTED_FEATURES = {
     "spf": {"spf.fp", "spf.init", "spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry"},
     "ht": {"ht.solid", "ht.init", "ht.source", "ht.temperature", "ht.heatflux", "ht.insulation", "ht.symmetry"}}
@@ -95,7 +95,7 @@ def _check_component(model: Model, study: Node, comp: Node):
         for ph in active:
             pid = physics_def(ph.kind).id
             if pid not in SUPPORTED_PHYSICS:
-                _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves Laminar Flow and "
+                _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves single-phase flow and "
                       "Heat Transfer in Solids only.")
             if pid == "spf" and ph.get("stokes", False):
                 _fail(f"{ph.label}: Stokes flow (neglected inertia) is not mapped to OpenFOAM.")

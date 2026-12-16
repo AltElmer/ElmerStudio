@@ -14,10 +14,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColo
                                QVBoxLayout, QWidget)
 
 from ..core import units
+from ..core.builder import study_steps
 from ..core.geometry import named_selections
 from ..core.materials import MATPROPS
 from ..core.model import REGISTRY, Node, Prop, level_plural, space_dim, type_title
-from ..core.physics import PHYSICS, physics_def
+from ..core.physics import PHYSICS, flow_title, physics_def
 from . import icons
 
 FIELD_SYMBOLS = {"T", "x", "y", "z", "t", "r", "V", "u", "v", "w", "p", "c", "Az"}
@@ -405,7 +406,8 @@ class SettingsWindow(QWidget):
             return
         nt = REGISTRY.get(node.kind)
         self.h_icon.setPixmap(icons.pixmap(icons.node_icon(node, nt.icon if nt else "info"), 20))
-        self.h_title.setText(type_title(node.kind, space_dim(self.ctx.model.component)) if nt else node.kind)
+        title = type_title(node.kind, space_dim(self.ctx.model.component)) if nt else node.kind
+        self.h_title.setText(flow_title(node) if node.kind == "physics.spf" else title)
         for name, icon_name, tip in self.ctx.header_actions(node):
             b = QPushButton(icons.icon(icon_name), name)
             b.setIconSize(QSize(16, 16))
@@ -485,6 +487,14 @@ class SettingsWindow(QWidget):
         d["__axi"] = self.ctx.is_axi()
         ph = node.ancestor("physics.")                 # a feature's fields may depend on its interface's settings
         d["__physics"] = dict(ph.props) if ph is not None else {}
+        flow = node if node.kind == "physics.spf" else ph
+        if flow is not None and flow.kind == "physics.spf":
+            backends = {st.get("backend", "elmer") for st in self.ctx.model.studies()
+                        if st.enabled and any(step.kind in ("study.stationary", "study.time")
+                                              and step.get("physics", {}).get(flow.tag, True)
+                                              for step in study_steps(st))}
+            d["__flow_backend"] = next(iter(backends)) if len(backends) == 1 else None
+            d["__physics"]["__flow_backend"] = d["__flow_backend"]
         return d
 
     def _build(self, node: Node, nt):

@@ -171,7 +171,7 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
                                     ("optical", "Ray Optics (Monte Carlo ray tracing)")],
                            section="Study Settings",
-                           tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned "
+                           tip="OpenFOAM solves laminar or RANS single-phase flow and Heat Transfer in Solids on unions of axis-aligned "
                                "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
                                "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); Ray "
