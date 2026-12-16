@@ -610,7 +610,12 @@ class TraceResult:
         percentiles = {str(q): float(t[idx[min(np.searchsorted(quant, q / 100), len(idx) - 1)]])
                        for q in (5, 10, 25, 50, 75, 90, 95, 99)}
         mean = float(np.average(t, weights=w))
-        hist, edges = np.histogram(t, bins=bins, weights=w)
+        lo, hi = float(t.min()), float(t.max())
+        # Nearly identical transit times can have fewer representable values
+        # than the requested bins. Collapse repeated edges without altering
+        # the samples, their weight, or any of the distribution moments.
+        edges = np.unique(np.linspace(lo, hi, bins + 1)) if hi > lo else bins
+        hist, edges = np.histogram(t, bins=edges, weights=w)
         out.update(mean=mean, median=percentiles["50"], std=float(np.sqrt(np.average((t - mean) ** 2, weights=w))),
                    min=float(t.min()), max=float(t.max()), percentiles=percentiles, bin_edges=edges.tolist(),
                    histogram_weight=hist.tolist(), pdf=(hist / total / np.diff(edges)).tolist(),

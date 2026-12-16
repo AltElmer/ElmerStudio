@@ -351,6 +351,22 @@ def _small_result():
                  TrackingSettings(max_time=0.5, max_step=0.1, outlets=(2,), walls=(3,)))
 
 
+def test_rtd_with_transit_times_one_ulp_apart():
+    from copy import deepcopy
+    from elmerstudio.core.particles import TraceResult
+
+    first = deepcopy(_small_result().trajectories[0])
+    second = deepcopy(first)
+    first.status = second.status = "outlet"
+    first.release_time = second.release_time = 0.0
+    first.time[-1] = 10.0
+    second.time[-1] = np.nextafter(10.0, np.inf)
+    stats = TraceResult([first, second], {}).statistics(bins=20)
+    assert stats["bin_edges"] == [10.0, second.time[-1]]
+    assert stats["cdf"] == [1.0]
+    assert np.isfinite(stats["pdf"]).all()
+
+
 def test_column_export_matches_csv(tmp_path):
     r = _small_result()
     columns = r.sample_columns()
