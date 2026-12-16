@@ -82,6 +82,20 @@ def test_linear_exposure_preserves_joint_batches_and_immutable_source(tmp_path):
     assert np.all(base.batches[:, 1] == 2*base.batches[:, 0])
 
 
+@pytest.mark.parametrize(("mode", "quantity"), [
+    ("lagrangian", "fluence"), ("volume", "fluence"), ("surface", "incident"),
+])
+def test_unity_energy_response_recovers_physical_exposure_in_all_modes(mode, quantity):
+    base = dose(mode=mode, quantity=quantity)
+    if mode == "lagrangian":
+        base.observations.update(termination=np.array(["outlet", "outlet"]),
+                                 coverage=np.array(["complete", "complete"]), outlet=np.array([1, 2]))
+    profile = ResponseProfile("Unit response", "relative_energy", "1", ((400, 1), (600, 1)))
+    result = evaluate_response(base, profile, physical_spectrum_confirmed=True)
+    np.testing.assert_array_equal(result.batches, base.batches)
+    assert result.statistics()["mean"] == pytest.approx(base.statistics()["mean"])
+
+
 def test_photon_conversion_and_rejection_of_incompatible_input():
     # Reference band values are constructed with energy of a single photon in each band.
     one_photon_j = np.array([4.966114642872321e-19, 3.3107430952482145e-19])
