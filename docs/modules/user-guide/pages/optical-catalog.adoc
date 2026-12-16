@@ -48,4 +48,4 @@ Raw records, activated exports and project archives may all contain local catalo
 
 == Move a local optical library between computers
 
-Close the application before copying the native library. Transfer the material and profile JSON files plus the native catalog SQLite database from the user configuration folder (the elmerstudio subfolder of XDG_CONFIG_HOME, or ~/.config by default). Keep a backup and preserve the provenance and licensing of each private record. The original TracePro database is unnecessary for an imported native library. Saved project snapshots travel with the project independently of this procedure.
+Close the application before copying the native library. Transfer the material and profile JSON files plus the native catalog and spectral response SQLite databases from the user configuration folder (the elmerstudio subfolder of XDG_CONFIG_HOME, or ~/.config by default). Keep a backup and preserve the provenance and licensing of each private record. The original TracePro database is unnecessary for an imported native library. Saved project snapshots travel with the project independently of this procedure.
