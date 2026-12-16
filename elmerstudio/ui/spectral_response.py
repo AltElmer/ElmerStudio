@@ -442,7 +442,8 @@ def show_spectral_comparison(window, node, dose, result):
             cdf.step([x[0], *x], [0, *y], where="post")
         if notice := distribution_notice(distribution):
             for ax in (density,) if distribution["bin_edges"] else (density, cdf):
-                ax.text(.5, .5, fill(notice, width=32), ha="center", va="center", transform=ax.transAxes)
+                annotation = ax.text(.5, .5, fill(notice, width=32), ha="center", va="center", transform=ax.transAxes)
+                annotation.set_in_layout(False)
         density.set(ylabel=f"Density (1/{unit})", xlabel=distribution["quantity"])
         cdf.set(ylabel="Cumulative fraction", xlabel=unit, ylim=(0, 1.02))
     fig.tight_layout()

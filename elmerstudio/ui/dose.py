@@ -263,7 +263,9 @@ class DoseWorkbench:
                 from textwrap import fill
 
                 for ax in (a,) if len(edges) else (a, b):
-                    ax.text(.5, .5, fill(notice, width=36), ha="center", va="center", transform=ax.transAxes)
+                    annotation = ax.text(.5, .5, fill(notice, width=36), ha="center", va="center",
+                                         transform=ax.transAxes)
+                    annotation.set_in_layout(False)
             a.set(xlabel=label, ylabel=f"Weighted density (1/{unit})")
             b.set(xlabel=label, ylabel="Cumulative fraction", ylim=(0, 1.02))
         fig.suptitle(f"{node.label} · {stats['population']} normalization")
