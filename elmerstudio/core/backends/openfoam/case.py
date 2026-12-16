@@ -15,7 +15,7 @@ import numpy as np
 from ... import units
 from ...builder import explicit_step_refusal, physics_nodes, step_components, study_steps
 from ...model import Model, Node, is_axisymmetric
-from ...physics import COUPLINGS, FEATURES, physics_def
+from ...physics import COUPLINGS, FEATURES, INLET_RATE_UNITS, inlet_rate_value, physics_def
 from ...sif import SifContext, SifError, _entities, _features, parse_list, time_groups
 from .dialect import OPENCFD
 from . import dicts
@@ -143,6 +143,7 @@ class FoamPlan:
     ddt: str = "steadyState"
     labels: dict = field(default_factory=dict)      # boundary -> feature label (for messages)
     sdim: int = 2
+    inlet_rates: dict = field(default_factory=dict)  # boundary -> (inlet group tag, total volumetric rate)
 
     @property
     def DT(self) -> float:
@@ -285,14 +286,31 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
     for f in _features(ph, "boundary"):
         if f.kind in FEATURES and FEATURES[f.kind].section == "post":
             continue
-        for b in _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb):
+        selected = _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb)
+        if f.kind == "spf.inlet" and f.get("type") in INLET_RATE_UNITS and not selected:
+            _fail(f"{f.label}: select at least one exterior inlet boundary.")
+        for b in selected:
+            earlier = per.get(b)
+            if earlier is not None and not earlier.meta.get("default") and (
+                    f.get("type") in INLET_RATE_UNITS or earlier.get("type") in INLET_RATE_UNITS):
+                _fail(f"{f.label} and {earlier.label} overlap at boundary {b}. Use disjoint flow boundary conditions.")
             per[b] = f
     for b, f in sorted(per.items()):
         if b not in exterior:
             _fail(f"{f.label} acts on interior boundary {b}; a condition between two domains would need a baffle, "
                   "which the OpenFOAM backend does not create.")
         P.labels[b] = f.label
-        P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
+        if f.kind == "spf.inlet" and f.get("type") in INLET_RATE_UNITS:
+            try:
+                rate = inlet_rate_value(f, ctx)
+            except SifError as exc:
+                raise FoamRefusal(str(exc)) from exc
+            if f.get("type") == "mass_rate":
+                rate /= P.rho
+            P.inlet_rates[b] = (f.tag, rate)
+            P.bcs[b], P.patch_types[b] = ("inlet_normal", {}), "patch"
+        else:
+            P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
     for b in exterior - set(per):
         P.bcs[b], P.patch_types[b] = (("wall", {}), "wall") if pid == "spf" else (("zero", {}), "patch")
 
@@ -594,6 +612,16 @@ def _normals(pm, fl) -> np.ndarray:
 def boundary_specs(P: FoamPlan, pm) -> dict:
     """Per patch: the face list, outward normals, centres (SI) and the evaluated boundary values (SI, not kinematic)."""
     out = {}
+    areas, group_areas = {}, {}
+    for b, (group, _) in P.inlet_rates.items():
+        points = pm.points[pm.faces[pm.patch_faces(f"bnd{b}")]]
+        # Polygon area vector, using local coordinates for translated geometry.
+        points = points - points[:, :1]
+        areas[b] = .5 * np.linalg.norm(np.cross(points, np.roll(points, -1, axis=1)).sum(axis=1), axis=1).sum()
+        if not np.isfinite(areas[b]) or areas[b] <= 0:
+            _fail(f"{P.labels[b]}: boundary {b} has no finite inlet area.")
+        group_areas[group] = group_areas.get(group, 0.) + areas[b]
+    depth = float(np.ptp(pm.points[:, 2])) if P.sdim == 2 and areas else 1.
     for b, (kind, ex) in P.bcs.items():
         fl = pm.patch_faces(f"bnd{b}")
         C = pm.face_centres[fl]
@@ -604,6 +632,13 @@ def boundary_specs(P: FoamPlan, pm) -> dict:
         pts = pm.points[np.unique(pm.faces[fl])]
         out[b] = {"kind": kind, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
                   "extent": np.ptp(pts, axis=0)}
+        if b in P.inlet_rates:
+            group, rate = P.inlet_rates[b]
+            speed = rate * depth / group_areas[group]
+            if not np.isfinite(speed) or speed <= 0:
+                _fail(f"{P.labels[b]}: the specified rate and area do not yield a positive finite speed.")
+            vals["U0"] = np.full(len(fl), speed)
+            out[b]["volume_flow_rate"] = speed * areas[b]
     return out
 
 
@@ -647,7 +682,10 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                 if P.sdim == 2:
                     val[:, 2] = 0.0
                 s["U"] = val
-                ub += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(val, nf)};")
+                condition = "type fixedValue;"
+                if "volume_flow_rate" in s:
+                    condition = f"type flowRateInletVelocity;\nvolumetricFlowRate {dicts.fmt(s['volume_flow_rate'])};"
+                ub += _entry(f"bnd{b}", f"{condition}\nvalue {dicts.field_value(val, nf)};")
             elif kind == "pressure":
                 ub += _entry(f"bnd{b}", "type zeroGradient;")
             elif kind == "pressure_normal":

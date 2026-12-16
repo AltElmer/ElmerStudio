@@ -14,7 +14,7 @@ import numpy as np
 
 from . import units
 from .gmsh_session import session
-from .model import Model, Node, NodeType, Prop, register, space_dim
+from .model import Model, Node, NodeType, Prop, is_axisymmetric, register, space_dim
 
 LENGTH_UNITS = [("m", "m"), ("mm", "mm"), ("cm", "cm"), ("um", "µm"), ("nm", "nm"), ("km", "km"),
                 ("in", "in"), ("ft", "ft")]
@@ -302,6 +302,7 @@ class GeometryResult:
     pairs: list = field(default_factory=list)          # assembly contacts: (object a|object b, [a's], [b's] boundaries)
     messages: list = field(default_factory=list)
     built_upto: str = ""
+    revolved_boundary_measure: dict = field(default_factory=dict)
 
     @property
     def diag(self) -> float:
@@ -462,6 +463,7 @@ class GeometryBuilder:
         self.geom = geom
         comp = geom.ancestor("component")
         self.sdim = space_dim(comp)
+        self.axi = is_axisymmetric(comp)
         self.unit = geom.get("unit", "m")
         self.ufac = units.unit_info(self.unit)[0]
         self.params = model.parameters(overrides)
@@ -1459,6 +1461,11 @@ class GeometryBuilder:
                         res.measure[level][i + 1] = gmsh.model.occ.getMass(dim, t) * self.ufac ** dim
                     except Exception:
                         res.measure[level][i + 1] = float("nan")
+            if level == "boundary" and dim == 1 and self.axi:
+                for i, (_, t) in enumerate(keys, 1):
+                    if boxes[t][0] >= -tol and math.isfinite(res.measure[level][i]):
+                        radius = gmsh.model.occ.getCenterOfMass(dim, t)[0] * self.ufac
+                        res.revolved_boundary_measure[i] = 2 * math.pi * radius * res.measure[level][i]
             res.numbers[level] = list(range(1, len(keys) + 1))
             res.tag_of[level] = {i + 1: t for i, (_, t) in enumerate(keys)}
             res.num_of[level] = {t: i + 1 for i, (_, t) in enumerate(keys)}

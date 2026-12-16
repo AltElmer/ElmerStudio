@@ -1310,13 +1310,85 @@ feature("spf.wall", "Wall", "wall", "default_feature", "boundary", "bc", _spf_wa
         equation=r"$\mathbf{u} = \mathbf{0}$")
 
 
-def _spf_inlet_turbulence(n, ctx):
+INLET_RATE_UNITS = {"volume_rate": "m^3/s", "mass_rate": "kg/s"}
+
+
+def inlet_rate_value(node, ctx):
+    """A positive rate for the entire inlet group, evaluated once per parameter case."""
+    from . import units
+    from .sif import SifError
+
+    key = node.get("type")
+    raw = str(node.get(key) or "")
+    expression = ctx._inline_funcs(ctx._expand(raw))
+    try:
+        dimension, pure, warnings = units.expr_dims(expression, units.parameter_dims(ctx.model.parameter_rows()))
+        if warnings:
+            raise ValueError("; ".join(warnings))
+        if dimension is not None and not pure and dimension != units.unit_dims(INLET_RATE_UNITS[key]):
+            raise ValueError(f"expected a rate in {INLET_RATE_UNITS[key]}")
+        value = float(units.evaluate(expression, ctx.params))
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("enter a positive finite rate into the fluid domain")
+    except (TypeError, ValueError) as exc:
+        raise SifError(f"{node.label}: {exc}.") from exc
+    return value
+
+
+def _spf_rate_speed(n, ctx):
+    from .sif import SifError, _entities, _features
+    from . import units
+
+    ph = n.parent
+    domains = set(_entities(ctx, ph, "domain"))
+    boundaries = set(_entities(ctx, n, "boundary"))
+    if not boundaries:
+        raise SifError(f"{n.label}: select at least one exterior inlet boundary.")
+    adjacency = ctx.geo.adj_up["boundary"]
+    adjacent = [domains.intersection(adjacency.get(b, ())) for b in boundaries]
+    if any(len(a) != 1 for a in adjacent):
+        raise SifError(f"{n.label}: select boundaries with exactly one adjacent flow domain.")
+    for other in _features(ph, "boundary"):
+        if other is not n and not other.meta.get("default") and boundaries.intersection(
+                _entities(ctx, other, "boundary")):
+            raise SifError(f"{n.label} overlaps {other.label}. Use disjoint flow boundary conditions.")
+    areas = ctx.geo.revolved_boundary_measure if ctx.axi else ctx.geo.measure["boundary"]
+    area = sum(areas.get(b, float("nan")) for b in boundaries)
+    if not math.isfinite(area) or area <= 0:
+        raise SifError(f"{n.label}: selected inlet area is invalid.")
+    rate = inlet_rate_value(n, ctx)
+    if n.get("type") == "mass_rate":
+        densities = []
+        for d in sorted(set.union(*adjacent)):
+            fp = next((f for f in reversed(ph.children) if f.enabled and f.kind == "spf.fp" and
+                       d in _entities(ctx, f, "domain")), None)
+            if fp is None:
+                raise SifError(f"{n.label}: domain {d} has no Fluid Properties.")
+            try:
+                expression = ctx._inline_funcs(ctx._expand(ctx._mat_expr(fp, "rho", d)))
+                densities.append(float(units.evaluate(expression, ctx.params)))
+            except (TypeError, ValueError) as exc:
+                raise SifError(f"{n.label}: mass flow requires constant density at the selected inlets.") from exc
+        density = densities[0]
+        if not math.isfinite(density) or density <= 0 or any(
+                not math.isclose(rho, density, rel_tol=1e-12) for rho in densities):
+            raise SifError(f"{n.label}: mass flow requires one positive constant density across the inlet group.")
+        rate /= density
+    speed = rate / area
+    if not math.isfinite(speed):
+        raise SifError(f"{n.label}: the specified flow and area do not yield a finite inlet velocity.")
+    ctx.warnings.append(f"{n.label}: prescribed normal speed {speed:.6g} m/s from the nominal inlet rate "
+                        f"and CAD area {area:.6g} m². Check the integrated mesh flux, especially at shared wall nodes.")
+    return repr(speed)
+
+
+def _spf_inlet_turbulence(n, ctx, normal_speed=None):
     """k and epsilon of an inlet from the turbulence intensity I and length scale L:
     k = 3/2 (U I)^2,  epsilon = C_mu^(3/4) k^(3/2) / L."""
     if n.get("type", "velocity") == "pressure":
         speed = _spf_need(n, "Uref", "a reference velocity at a pressure inlet")
-    elif n.get("spec", "normal") == "normal":
-        speed = n.get("U0", "0")
+    elif normal_speed is not None:
+        speed = normal_speed
     else:
         speed = "sqrt(" + "+".join(f"({n.get(f'u{c}', '0')})^2" for c in "xyz"[:ctx.sdim]) + ")"
     k = f"1.5*(({speed})*({_spf_need(n, 'turb_I', 'a turbulence intensity at the inlet')}))^2"
@@ -1326,20 +1398,29 @@ def _spf_inlet_turbulence(n, ctx):
 
 
 def _spf_inlet(n, ctx, d=None):
-    turb = _spf_inlet_turbulence(n, ctx) if _spf_turbulent(n) else {}
+    normal_speed = (_spf_rate_speed(n, ctx) if n.get("type") in INLET_RATE_UNITS else
+                    n.get("U0", "0") if n.get("spec", "normal") == "normal" else None)
+    turb = _spf_inlet_turbulence(n, ctx, normal_speed) if _spf_turbulent(n) else {}
     if n.get("type", "velocity") == "pressure":
         return {"External Pressure": ctx.value(n.get("p0")), **turb}
-    if n.get("spec", "normal") == "normal":
-        out = {"Normal-Tangential Velocity": True, "Velocity 1": ctx.value(f"-({n.get('U0', '0')})")}
+    if normal_speed is not None:
+        out = {"Normal-Tangential Velocity": True, "Velocity 1": ctx.value(f"-({normal_speed})")}
         for i in range(1, ctx.sdim):
             out[f"Velocity {i + 1}"] = 0.0
         return {**out, **turb}
     return {**{f"Velocity {i + 1}": ctx.value(n.get(f"u{c}", "0")) for i, c in enumerate("xyz"[:ctx.sdim])}, **turb}
 
 
-feature("spf.inlet", "Inlet", "inl", "feature_boundary", "boundary", "bc", _spf_inlet,
+feature("spf.inlet", "Inlet", "inl", "flow_inlet", "boundary", "bc", _spf_inlet,
         props=[Prop("type", "Boundary condition:", "choice", "velocity",
-                    choices=[("velocity", "Velocity"), ("pressure", "Pressure")], section="Boundary Condition"),
+                    choices=[("velocity", "Velocity"), ("pressure", "Pressure"),
+                             ("volume_rate", "Volumetric flow rate"), ("mass_rate", "Mass flow rate")],
+                    section="Boundary Condition"),
+               *[Prop(key, label, default="", unit=unit, section="Flow Rate",
+                      visible=lambda p, k=key: p.get("type") == k,
+                      tip="Total into this inlet group. In planar 2D the rate is for one metre of depth. "
+                          "Enter units in brackets, e.g. 60[L/min] or 360[kg/h].")
+                 for (key, unit), label in zip(INLET_RATE_UNITS.items(), ("Volumetric flow rate:", "Mass flow rate:"))],
                Prop("spec", "Specification:", "choice", "normal",
                     choices=[("normal", "Normal inflow velocity"), ("field", "Velocity field")], section="Velocity",
                     visible=lambda p: p.get("type", "velocity") == "velocity"),
@@ -1371,7 +1452,7 @@ def _spf_outlet(n, ctx, d=None):
     return out
 
 
-feature("spf.outlet", "Outlet", "out", "feature_boundary", "boundary", "bc", _spf_outlet,
+feature("spf.outlet", "Outlet", "out", "flow_outlet", "boundary", "bc", _spf_outlet,
         props=[Prop("p0", "Pressure:", default="0", unit="Pa", section="Pressure Conditions", symbol="p₀"),
                Prop("normal", "Normal flow", "bool", False, section="Pressure Conditions",
                     tip="The tangential velocity is zero at the outlet: a parallel outflow, which keeps a fully "

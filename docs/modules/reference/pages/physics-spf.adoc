@@ -147,7 +147,12 @@ latexmath:[\mathbf{u} = -U_0\mathbf{n}]
 |===
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Boundary Condition
-|Boundary condition | | |Velocity |Velocity, Pressure
+|Boundary condition | | |Velocity |Velocity, Pressure, Volumetric flow rate, Mass flow rate
+5+h|Flow Rate
+|Volumetric flow rate +
+_Total into this inlet group. In planar 2D the rate is for one metre of depth. Enter units in brackets, e.g. 60[L/min] or 360[kg/h]._ | |`+m^3/s+` | |Expression
+|Mass flow rate +
+_Total into this inlet group. In planar 2D the rate is for one metre of depth. Enter units in brackets, e.g. 60[L/min] or 360[kg/h]._ | |`+kg/s+` | |Expression
 5+h|Velocity
 |Specification | | |Normal inflow velocity |Normal inflow velocity, Velocity field
 |Normal inflow velocity |U₀ |`+m/s+` |`+0.1+` |Expression

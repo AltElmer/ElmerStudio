@@ -148,3 +148,11 @@ Each of these stops *Compute* before any file is written, with the reason:
 == Out of scope
 
 Unstructured meshes (`gmshToFoam`, `snappyHexMesh`), multiphase flow, conjugate heat transfer between regions, and RANS models other than k-epsilon and k-omega SST. Use Elmer for these, or run the exported case by hand.
+
+== Engineering inlet rates
+
+In an *Inlet* select *Volumetric flow rate* or *Mass flow rate* and enter a positive rate for the entire selected group. Examples include `0.6[L/min]`, `1[m^3/h]` and `36[kg/h]`. Rates may depend on study parameters. In planar 2D, enter the rate through the modeled cross-section for one metre of physical depth.
+
+OpenFOAM distributes the group rate among its patches in proportion to meshed face area and imposes an inward normal velocity using `flowRateInletVelocity`. The backend's validated constant density converts mass rate to volumetric rate. Use a separate pressure outlet. Overlapping rate and other explicit flow boundary conditions are refused. Axisymmetric OpenFOAM and specified outlet rates are outside this implementation.
+
+With Elmer, the same controls prescribe the equivalent constant normal speed from CAD length or area. Axisymmetry uses the revolved CAD boundary area. This is a nominal flux condition. Shared wall/inlet degrees of freedom and the representation of curved boundaries can change the integrated discrete flux. Check the solved flux and refine the inlet mesh as needed. Mass rate requires uniform, positive, constant density across the selected Elmer inlet group.

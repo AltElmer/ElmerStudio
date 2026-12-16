@@ -659,6 +659,8 @@ def _build() -> dict[str, str]:  # noqa: C901 - a flat catalogue of drawings
     iso = _iso(16, 16, 13)
     S["feature_domain"] = _doc(_cube(16, 16, 13, "#a5c3f5", "#6d9bea", BLUE, BLUE_D))
     S["feature_boundary"] = _doc(_fcube(right=BLUE))
+    S["flow_inlet"] = _doc(_cube(21.5, 16, 9.5) + _arrow(2.5, 16, 15.5, 16, GREEN_M, 3, 6, 9))
+    S["flow_outlet"] = _doc(_cube(10.5, 16, 9.5) + _arrow(16, 16, 30, 16, BLUE, 3, 6, 9))
     S["feature_edge"] = _doc(_fcube() + _line(*iso["C"], *iso["B"], BLUE, 3.6)
                              + _line(*iso["C"], *iso["UR"], BLUE, 3.6))
     S["feature_point"] = _doc(_fcube() + _circle(16, 16, 4, BLUE, WHITE, 1.3))
