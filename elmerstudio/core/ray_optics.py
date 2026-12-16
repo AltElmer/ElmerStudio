@@ -694,9 +694,10 @@ def case_from_physics(model, study, mesh, overrides=None):
     packets, batches, histories = int(step.get("packets")), int(step.get("batches")), int(step.get("histories"))
     if mode == "preview":
         packets, batches, histories = 2000, 4, 100
-    budget = (memory_budget(manual_mib=int(step.get("memory_limit_mb")))
-              if step.get("memory_mode", "manual") == "manual"
-              else memory_budget(reserve_mib=int(step.get("memory_reserve_mb", DEFAULT_RESERVE_MIB))))
+    manual = step.get("memory_mode", "manual") == "manual"
+    reserve = 0 if manual else int(step.get("memory_reserve_mb", DEFAULT_RESERVE_MIB))
+    budget = (memory_budget(manual_mib=int(step.get("memory_limit_mb"))) if manual
+              else memory_budget(reserve_mib=reserve))
     if budget.limit_mib == 0:
         raise ValueError(f"No automatic optical memory budget remains after reserving {budget.reserve_mib} MiB "
                          f"({budget.limiting_source}). Free memory or review the study's memory reserve.")
@@ -724,7 +725,8 @@ def case_from_physics(model, study, mesh, overrides=None):
             raise ValueError(f"{label}: detector response must be nonnegative.")
         detector_notes.append(dict(label=label, tag=detector.tag, boundaries=boundaries,
                                    measurement=measurement, axis=axis, response=response.tolist()))
-    case.metadata.update(memory_budget=budget.metadata(), spectral_edges_nm=edges.tolist() if edges is not None else None,
+    case.metadata.update(memory_budget=dict(budget.metadata(), minimum_reserve_mib=reserve),
+        spectral_edges_nm=edges.tolist() if edges is not None else None,
         allow_dark_bands=clip, spectral_mode=step.get("spectral_mode", "legacy"),
         preview=mode == "preview", study=study.tag, physics=ph.tag, component=comp.tag,
         detectors=detector_notes,

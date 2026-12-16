@@ -25,6 +25,7 @@ def main():
         print(json.dumps(CAPABILITIES, indent=2))
     else:
         case = Case.load(args.case)
+        case.refresh_memory_budget()
         case.validate()
         if args.command == "validate":
             print(json.dumps({"valid": True, "resources": case.estimate_resources(), "sha256": case.digest()}))

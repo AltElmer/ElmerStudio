@@ -123,7 +123,11 @@ def test_optical_worker_clamps_automatic_budget_without_relaxing_manual_cap(tmp_
                 settings=Settings(packets=64, memory_limit_mb=4096),
                 metadata={"memory_budget": {"mode": "automatic"}})
     case.save(tmp_path / "auto.npz")
-    monkeypatch.setattr(optical_jobs, "memory_budget", lambda: resources.MemoryBudget("automatic", 2048))
+    monkeypatch.setattr(resources, "memory_budget", lambda **kw: resources.MemoryBudget("automatic", 2048))
+    portable = Case.load(tmp_path / "auto.npz")
+    portable.refresh_memory_budget()
+    assert portable.settings.memory_limit_mb == 2048
+    assert portable.digest() == case.digest()
     jobs = optical_jobs.OpticalJobs(tmp_path, max_memory_mb=128)
     try:
         compiled = jobs.load_case("auto.npz")

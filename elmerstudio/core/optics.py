@@ -657,6 +657,24 @@ class Case:
     evaluation_grid: EvaluationGrid | None = None
     bandwidths_nm: list | None = None
 
+    def refresh_memory_budget(self, *, ceiling_mib=None):
+        """Resolve an automatic budget on this worker when a compiled case is submitted."""
+        from .resources import DEFAULT_RESERVE_MIB, memory_budget
+
+        previous = self.metadata.get("memory_budget", {})
+        if previous.get("mode") != "automatic":
+            return
+        minimum = previous.get("minimum_reserve_mib", DEFAULT_RESERVE_MIB)
+        budget = memory_budget(reserve_mib=minimum)
+        if budget.limit_mib == 0:
+            raise ValueError(f"No automatic optical memory budget remains ({budget.limiting_source}). "
+                             "Free memory or review the memory reserve.")
+        limit = min(budget.limit_mib, ceiling_mib) if ceiling_mib is not None else budget.limit_mib
+        self.settings.memory_limit_mb = limit
+        self.metadata["memory_budget"] = dict(
+            budget.metadata(), limit_mib=limit, minimum_reserve_mib=minimum,
+            limiting_source="Optical worker limit" if limit < budget.limit_mib else budget.limiting_source)
+
     def validate(self):
         self.settings.validate()
         w = _finite(self.wavelengths_nm, "wavelengths")

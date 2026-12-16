@@ -100,8 +100,8 @@ def memory_budget(*, manual_mib=None, reserve_mib=DEFAULT_RESERVE_MIB):
         if manual_mib < 1:
             raise ValueError("Manual memory limit must be at least 1 MiB.")
         return MemoryBudget("manual", manual_mib)
-    if reserve_mib < 0:
-        raise ValueError("Automatic memory reserve must be nonnegative.")
+    if type(reserve_mib) is not int or reserve_mib < 0:
+        raise ValueError("Automatic memory reserve must be a nonnegative integer in MiB.")
     try:
         ram = psutil.virtual_memory()
     except (OSError, NotImplementedError, psutil.Error) as exc:
