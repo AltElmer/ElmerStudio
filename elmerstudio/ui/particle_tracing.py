@@ -142,7 +142,8 @@ class ParticleTracing(QObject):
                 result = add_exposure(result, {"optical_fluence": OpticalExposure(optical_result)})
                 result.metadata["optical_run_identity"] = optical_result.identity()
                 result.metadata["optical_kernel_sha256"] = optical_result.metadata["kernel_sha256"]
-            result.metadata.update(input_signature=sig, source_digest=digest)
+            result.metadata.update(input_signature=sig, source_digest=digest,
+                                   source_component=comp.tag if comp is not None else None)
             folder.mkdir(parents=True, exist_ok=True)
             result.save(folder / "trace.npz.part")
             mesh.save(folder / "mesh.vtu")

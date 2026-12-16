@@ -6,6 +6,48 @@ from dataclasses import replace
 import numpy as np
 
 
+def chord_weights(mesh, start, end, duration, *, partial=False):
+    """Return {cell: seconds} for a straight physical-time segment; no extrapolation."""
+    m = mesh
+    p, end = np.asarray(start, float), np.asarray(end, float)
+    if not np.isfinite(duration) or duration < 0:
+        raise ValueError("Exposure segment duration must be nonnegative and finite.")
+    cell = int(m.locate(p[None, :])[0])
+    if cell < 0:
+        if partial:
+            return {}
+        raise ValueError("Particle segment begins outside the optical field.")
+    delta = end-p
+    length = float(np.linalg.norm(delta))
+    if length == 0:
+        return {cell: duration}
+    direction = delta/length
+    remaining, weights = length, {}
+    for _ in range(m.n_cells * 2 + 4):
+        plane = m.planes[cell]
+        denominators = plane[:, :3] @ direction
+        distances = np.divide(plane[:, 3] - plane[:, :3] @ p, denominators,
+                              out=np.full(4, np.inf), where=denominators > 1e-14)
+        distances[distances < -m.tolerance] = np.inf
+        side = int(distances.argmin())
+        distance = max(0.0, float(distances[side]))
+        if not np.isfinite(distance):
+            raise ValueError("Cannot resolve optical cell crossing on particle segment.")
+        step = min(remaining, distance)
+        weights[cell] = weights.get(cell, 0.0) + duration * step/length
+        remaining -= step
+        p = p + direction*step
+        if remaining <= m.length*1e-13:
+            weights[cell] += duration*remaining/length
+            return weights
+        cell = int(m.neighbours[cell, side])
+        if cell < 0:
+            if partial:
+                return weights
+            raise ValueError("Particle segment leaves the optical field; exposure cannot be extrapolated.")
+    raise ValueError("Optical segment traversal failed to converge; inspect optical mesh topology.")
+
+
 class OpticalExposure:
     """Stationary cell-average fluence; batches retain spatial correlations in dose uncertainty.
 
@@ -48,41 +90,7 @@ class OpticalExposure:
         return self.mean[ids]
 
     def segment_weights(self, start, end, duration):
-        """Return {cell: seconds} for a straight physical-time segment; no extrapolation."""
-        m = self.mesh
-        p, end = np.asarray(start, float), np.asarray(end, float)
-        if not np.isfinite(duration) or duration < 0:
-            raise ValueError("Exposure segment duration must be nonnegative and finite.")
-        cell = int(m.locate(p[None, :])[0])
-        if cell < 0:
-            raise ValueError("Particle segment begins outside the optical field.")
-        delta = end-p
-        length = float(np.linalg.norm(delta))
-        if length == 0:
-            return {cell: duration}
-        direction = delta/length
-        remaining, weights = length, {}
-        for _ in range(m.n_cells * 2 + 4):
-            plane = m.planes[cell]
-            denominators = plane[:, :3] @ direction
-            distances = np.divide(plane[:, 3] - plane[:, :3] @ p, denominators,
-                                  out=np.full(4, np.inf), where=denominators > 1e-14)
-            distances[distances < -m.tolerance] = np.inf
-            side = int(distances.argmin())
-            distance = max(0.0, float(distances[side]))
-            if not np.isfinite(distance):
-                raise ValueError("Cannot resolve optical cell crossing on particle segment.")
-            step = min(remaining, distance)
-            weights[cell] = weights.get(cell, 0.0) + duration * step/length
-            remaining -= step
-            p = p + direction*step
-            if remaining <= m.length*1e-13:
-                weights[cell] += duration*remaining/length
-                return weights
-            cell = int(m.neighbours[cell, side])
-            if cell < 0:
-                raise ValueError("Particle segment leaves the optical field; exposure cannot be extrapolated.")
-        raise ValueError("Optical segment traversal failed to converge; inspect optical mesh topology.")
+        return chord_weights(self.mesh, start, end, duration)
 
     def integrate(self, points, times):
         """Cumulative mean exposure at saved positions and final optical standard error."""

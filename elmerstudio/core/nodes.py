@@ -296,7 +296,7 @@ CMAPS = [(c, c) for c in ("RainbowLight", "Rainbow", "ThermalLight", "Thermal", 
 register(NodeType("results", "Results", "results", "results", label="Results", numbered=False, deletable=False,
                   can_disable=False, children=["pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets", "results.derived",
                                                "results.tables", "results.export", "results.particles",
-                                               "results.optical", "raytrace.plot", "raytrace.report"]))
+                                               "results.optical", "results.dose", "raytrace.plot", "raytrace.report"]))
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
                                                "dset.parext", "dset.revolution", "dset.mirror", "dset.grid3d",

@@ -13,6 +13,7 @@ from . import nodes as _nodes  # noqa: F401
 from . import geometry as _geometry  # noqa: F401
 from . import meshing as _meshing  # noqa: F401
 from . import probes as _probes  # noqa: F401
+from . import dose_nodes as _dose_nodes  # noqa: F401
 from . import particle_nodes as _particle_nodes  # noqa: F401
 from . import optical_nodes as _optical_nodes  # noqa: F401
 from .model import Model, Node, node_type

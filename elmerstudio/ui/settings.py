@@ -934,12 +934,14 @@ class SettingsWindow(QWidget):
             cb.setCurrentIndex(max(0, cb.findData(val)))
             cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
             sec.add_row(p.label, cb)
-        elif k == "optical_dataset":
+        elif k in ("optical_dataset", "raytrace_dataset", "particle_trace"):
             cb = QComboBox()
             cb.setProperty("prop_key", p.key)
             cb.addItem("None", "")
+            kinds = {"optical_dataset": ("dset.optical", "results.optical"),
+                     "raytrace_dataset": ("dset.optical",), "particle_trace": ("results.particles",)}[k]
             for optical in self.ctx.model.results.walk():
-                if optical.kind in ("dset.optical", "results.optical"):
+                if optical.kind in kinds:
                     case = int(optical.get("sweep_case") or 0)
                     suffix = f" · case {case}" if case else ""
                     if optical.get("run_id"):

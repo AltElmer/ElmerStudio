@@ -170,6 +170,8 @@ class MainWindow(QMainWindow):
         self.optical = OpticalTransport(self)
         from .ray_optics import RayOpticsResults
         self.rayoptics = RayOpticsResults(self)
+        from .dose import DoseWorkbench
+        self.dose = DoseWorkbench(self)
         geom = self.qs.value("window_geometry")
         if isinstance(geom, QByteArray):
             self.restoreGeometry(geom)
@@ -550,6 +552,8 @@ class MainWindow(QMainWindow):
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon, (lambda kk=k: self.add_plot(kk)))
                      for k in ("plot.selection", "plot.colorexpr")])
         g = t.add_group("Datasets")
+        g.add_large(self._a("dose_analysis", "Optical Dose\nAnalysis", "optical_report",
+                            lambda: self.create_node("results.dose", self.model.results)))
         g.add_large(self._a("particle_tracing", "Particle\nTracing", "streamline",
                             lambda: self.create_node("results.particles", self.model.results)))
         g.add_large(self._a("optical_transport", "Optical\nTransport", "radiation",
@@ -2110,6 +2114,8 @@ class MainWindow(QMainWindow):
             return self.optical.actions(node)
         if k == "results.particles":
             return self.particles.actions(node)
+        if k == "results.dose":
+            return self.dose.actions(node)
         if k.startswith("raytrace.") or k == "dset.optical":
             return self.rayoptics.actions(node)
         optical_profiles = {"optics.medium": "Select optical material", "optics.surfsrc": "Select source profile",
@@ -2142,6 +2148,8 @@ class MainWindow(QMainWindow):
             self.optical.action(name, node)
         elif node.kind == "results.particles":
             self.particles.action(name, node)
+        elif node.kind == "results.dose":
+            self.dose.action(name, node)
         elif name in ("Select optical material", "Select source profile", "Select surface property"):
             self.show_optical_library(node)
         elif (node.kind.startswith("raytrace.") or node.kind == "dset.optical"
@@ -2606,6 +2614,12 @@ class MainWindow(QMainWindow):
                 action = m.addAction(icons.icon(icon_name), name)
                 action.setToolTip(tip)
                 action.triggered.connect(lambda _=False, action_name=name: self.particles.action(action_name, node))
+        if k == "results.dose":
+            m.addSeparator()
+            for name, icon_name, tip in self.dose.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.dose.action(action_name, node))
         if node.parent is not None and k not in ("global", "results"):
             # the ribbon's own commands (same shortcut, availability and reason when unavailable); they act on the
             # current node, which the right-click made this node

@@ -60,21 +60,27 @@ def voxel_image(grid, values, label, *, at_centres=False):
 
 
 def plot_voxels(scene, node, result, band, add_mesh):
+    quantity = node.get("quantity")
+    grid, values = volume_field(result, quantity, band)
+    context = result.mesh.grid if node.get("optical_mesh_context") else None
+    return plot_grid(scene, node, grid, values, FIELDS[quantity], add_mesh, context)
+
+
+def plot_grid(scene, node, grid, values, label, add_mesh, context=None):
+    """Draw direct Cartesian scores with the shared optical display pipeline."""
     import pyvista as pv
     from matplotlib.colors import ListedColormap
     from ..core.optics import EvaluationGrid
     from ..core.results import colormap
 
-    view, quantity = node.get("view"), node.get("quantity")
-    label = FIELDS[quantity]
-    grid, values = volume_field(result, quantity, band)
+    view = node.get("view")
     lo = np.asarray(grid.origin)
     hi = lo + np.asarray(grid.shape) * grid.spacing
     clim = colour_limits(node, values, label)
     scene.items.append((pv.Box(bounds=np.column_stack((lo, hi)).ravel()),
                         dict(color="#718496", style="wireframe")))
-    if node.get("optical_mesh_context"):
-        scene.items.append((result.mesh.grid.extract_surface(algorithm="dataset_surface"),
+    if context is not None:
+        scene.items.append((context.extract_surface(algorithm="dataset_surface"),
                             dict(color="#90a7b8", opacity=0.13)))
     if view in ("grid", "orthogonal"):
         if view == "grid":

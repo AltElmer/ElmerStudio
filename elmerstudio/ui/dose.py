@@ -1,0 +1,249 @@
+"""Qt entry point for dose analysis on saved production results."""
+from pathlib import Path
+from threading import Event
+from uuid import uuid4
+
+import numpy as np
+from PySide6.QtWidgets import QFileDialog
+
+from ..core import dose_nodes as DN
+from ..core.dose import UNITS
+from ..core.study_runner import StudyCancelled
+
+
+class DoseWorkbench:
+    def __init__(self, window):
+        self.w = window
+
+    def actions(self, node):
+        return [("Compute Dose", "compute", "Evaluate exposure from existing results"),
+                ("Stop", "stop", "Keep the previous successful dose analysis"),
+                ("Plot Dose", "plot", "Show the selected plot and inspect its saved data"),
+                ("Export Dose", "export", "Export dose observations, statistics or all raw optical batches")]
+
+    def action(self, name, node):
+        try:
+            if name == "Compute Dose":
+                self.compute(node)
+            elif name == "Stop":
+                if self.w.job and self.w.job.postprocessing_job:
+                    self.w.stop_job()
+            elif name == "Export Dose":
+                filename, _ = QFileDialog.getSaveFileName(
+                    self.w, "Export Dose", node.tag + ".npz", "NumPy archive (*.npz);;CSV and report (*.csv);;JSON report (*.json)")
+                if filename:
+                    result = DN.load_analysis(self.w.workdir, node)
+                    result.export(filename, **self.options(node, result))
+            elif name == "Plot Dose":
+                choice = node.get("path_view") if node.get("mode") == "lagrangian" else node.get("field_view")
+                if choice == "Dose Field":
+                    self.field(node)
+                elif choice == "Dose Paths":
+                    self.paths(node)
+                else:
+                    self.report(node, choice)
+        except (ValueError, OSError, KeyError, FloatingPointError) as exc:
+            self.w.messages.add(f"{node.label}: {exc}", "error", node=node)
+            self.w.dock_msg.show()
+            self.w.dock_msg.raise_()
+
+    def compute(self, node):
+        w = self.w
+        if w.busy():
+            raise ValueError("Wait for the current job to finish before computing dose.")
+        original, workdir = w.model, w.workdir
+        model = w._snapshot()
+        snapshot = model.by_tag(node.tag)
+        folder = DN.folder(workdir, node)
+        staged = folder / (uuid4().hex + ".part")
+
+        class Cancellation(Event):
+            def stop(self):
+                self.set()
+
+        token = Cancellation()
+
+        def job(emit):
+            try:
+                result = DN.compute_analysis(model, workdir, snapshot, cancel=token,
+                                             progress=lambda n, total: emit("progress", (n/total, f"{n}/{total} paths")))
+                folder.mkdir(parents=True, exist_ok=True)
+                result.save(staged)
+                if token.is_set():
+                    raise InterruptedError
+                return result
+            except InterruptedError as exc:
+                staged.unlink(missing_ok=True)
+                raise StudyCancelled() from exc
+
+        def done(result):
+            try:
+                if token.is_set() or w.model is not original or w.model.by_tag(node.tag) is not node:
+                    return
+                # Project persistence recognizes solution directories by the marker.
+                (folder / "meta.json").write_text('{"kind":"optical_dose","schema":1}', encoding="utf-8")
+                staged.replace(folder / "dose.npz")
+            finally:
+                staged.unlink(missing_ok=True)
+            w.dirty = True
+            w._update_title()
+            w.messages.add(f"{node.label}: computed {result.batches.shape[-1]} observations using "
+                           f"optical result {result.metadata['optical_identity']}.", node=node)
+            if "coverage" in result.observations:
+                incomplete = np.count_nonzero(result.observations["coverage"] != "complete")
+                if incomplete:
+                    w.messages.add(f"{incomplete} trajectories have incomplete optical coverage. "
+                                   "Dose statistics exclude those observations.", "warning", node=node)
+                    w.dock_msg.show()
+            try:
+                self.report(node, "Dose Statistics", result)
+            except ValueError as exc:
+                self.w.messages.add(f"Saved dose result. Report settings need attention: {exc}", "warning", node=node)
+                self.w.dock_msg.show()
+
+        def progress(_kind, payload):
+            fraction, text = payload
+            w.pbar.setRange(0, 100)
+            w.pbar.setValue(round(100*fraction))
+            w.statusBar().showMessage(text)
+
+        w.messages.add(f"{node.label}: integrating stored results.", node=node)
+        w._start_job(job, "Optical Dose Analysis", done, progress, node=node)
+        w.job.runner = token
+        # The completion callback also clears staged output if Stop arrives
+        # after the worker has finished but before Qt dispatches the result.
+        w.job.keep_cancelled_result = True
+        w.job.postprocessing_job = True
+
+    def options(self, node, result):
+        band = str(node.get("band")).strip().lower()
+        limits = str(node.get("limits") or "").split()
+        if limits and len(limits) != 2:
+            raise ValueError("Enter both histogram limits or leave the field empty.")
+        lagrangian = result.metadata["request"]["mode"] == "lagrangian"
+        return dict(band=None if band in ("", "all") else int(band)-1,
+                    population=node.get("population") if lagrangian else "all",
+                    outlets=tuple(map(int, str(node.get("outlets") or "").split())),
+                    bins=node.get("bins"), limits=tuple(map(float, limits)) if limits else None,
+                    percentiles=tuple(map(float, str(node.get("percentiles")).split())),
+                    threshold=float(node.get("threshold")) if str(node.get("threshold") or "").strip() else None,
+                    unit=node.get("unit") if result.quantity[1] != "J/m^3" else "J/m^3")
+
+    def report(self, node, action, result=None):
+        result = result or DN.load_analysis(self.w.workdir, node)
+        options = self.options(node, result)
+        stats = result.statistics(**options)
+        unit = stats["unit"]
+        rows = [["Quantity", stats["quantity"]], ["Units", unit], ["Dose result", result.metadata["result_id"]],
+                ["Optical run/case", result.metadata["optical_identity"]],
+                ["Calculation wavelengths (nm)", ", ".join(map(str, result.metadata["wavelengths_nm"]))],
+                ["Statistics band", stats["band"] + 1 if stats["band"] is not None else "All"],
+                ["Stored analysis mode", result.metadata["request"]["mode"]],
+                ["Spatial representation", result.metadata["request"]["representation"]],
+                ["Selected optical IDs", result.metadata["request"]["entities"] or "Default population"],
+                ["Normalization", stats["population"]], ["Weighting", stats["weights"]],
+                ["Population weight", stats["population_weight"]], ["Denominator weight", stats["denominator_weight"]],
+                ["Irradiation time (s)", result.metadata["request"]["duration_s"]
+                 if result.metadata["request"]["mode"] != "lagrangian" else "Physical trajectory time"],
+                ["Uncertainty", result.metadata["uncertainty"]]]
+        rows += [[key.replace("_", " ").capitalize(), stats[key]] for key in (
+            "minimum", "maximum", "mean", "median", "std", "cv", "mean_optical_se", "threshold",
+            "fraction_below", "fraction_at_or_above", "underflow_weight", "overflow_weight")]
+        rows += list(stats["percentiles"].items()) + list(stats["populations"].items())
+        for outlet, summary in result.outlet_statistics(**options).items():
+            rows.append([f"Outlet {outlet} · conditional mean ({unit})", summary["mean"]])
+            rows.append([f"Outlet {outlet} · evaluable / recovered weight",
+                         f"{summary['population_weight']:g} / {summary['denominator_weight']:g}"])
+        rows += [[k.replace("_", " ").capitalize(), v] for k, v in result.metadata["source"].items() if v is not None]
+        self.w.table.show_table(node.label + " · Dose Analysis", ["Quantity", "Value"],
+                                [[k, "Unavailable" if v is None else str(v)] for k, v in rows])
+        self.w.dock_table.show()
+        self.w.dock_table.raise_()
+        fig = self.w.plot1d.fig
+        fig.clear()
+        label = f"{stats['quantity']} ({unit})"
+        if action == "Dose Spectrum":
+            ax = fig.subplots()
+            means = [result.statistics(**dict(options, band=i))["mean"] for i in range(result.batches.shape[1])]
+            centres = result.metadata["wavelengths_nm"]
+            ax.scatter(centres, [np.nan if x is None else x for x in means])
+            ax.set(xlabel="Calculation wavelength (nm)", ylabel=f"Weighted mean per band ({unit})")
+        elif action == "Dose vs. Residence":
+            ax = fig.subplots()
+            values, _ = result.values(options["band"])
+            o = result.observations
+            complete = o["coverage"] == "complete"
+            ax.scatter(o["residence_s"][complete], values[complete]*UNITS[unit], label="Complete exposure")
+            lower = o["coverage"] == "lower_bound"
+            ax.scatter(o["residence_s"][lower], values[lower]*UNITS[unit], marker="^", label="Lower bound")
+            ax.set(xlabel="Tracked time (s)", ylabel=label)
+            ax.legend()
+        else:
+            a, b = fig.subplots(1, 2)
+            edges = np.array(stats["bin_edges"])
+            if len(edges):
+                a.stairs(stats["pdf"], edges)
+                x = np.r_[stats["ecdf_dose"][0], stats["ecdf_dose"]]
+                b.step(x, np.r_[0., stats["ecdf"]], where="post")
+                b.scatter(stats["ecdf_dose"][-1:], stats["ecdf"][-1:], s=12)
+            a.set(xlabel=label, ylabel=f"Weighted density (1/{unit})")
+            b.set(xlabel=label, ylabel="Cumulative fraction", ylim=(0, 1.02))
+        fig.suptitle(f"{node.label} · {stats['population']} normalization")
+        fig.tight_layout()
+        self.w.plot1d.draw()
+        self.w.central.setCurrentIndex(0)
+        self.w.gstack.setCurrentIndex(1)
+
+    def field(self, node):
+        from .dose_field import show_field
+
+        result = DN.load_analysis(self.w.workdir, node)
+        return show_field(self.w, node, result, self.options(node, result))
+
+    def paths(self, node):
+        import pyvista as pv
+
+        from ..core.dose import load_saved_trajectories
+        from .graphics import Scene
+
+        result = DN.load_analysis(self.w.workdir, node)
+        source = result.metadata["source"]
+        tag = source.get("trajectory_node")
+        if not tag:
+            raise ValueError("This dose result has no saved trajectories.")
+        path = Path(self.w.workdir) / "particle_tracing" / DN._tag(tag) / "trace.npz"
+        trace, digest = load_saved_trajectories(path)
+        if digest != source["trajectory_sha256"]:
+            raise ValueError("The exact saved trajectories were replaced. Dose observations remain exportable.")
+        options = self.options(node, result)
+        values, _ = result.values(options["band"])
+        values *= UNITS[options["unit"]]
+        complete = result.observations["coverage"] == "complete"
+        band = str(node.get("path_population") or "all")
+        threshold = options["threshold"]
+        if band != "all" and threshold is None:
+            raise ValueError("Enter a threshold to show low- or high-dose trajectories.")
+        if band == "low":
+            complete &= values < threshold
+        if band == "high":
+            complete &= values >= threshold
+        index = np.flatnonzero(complete)
+        index = [i for i in index if len(trace.trajectories[i].position) >= 2]
+        if not index:
+            raise ValueError("No complete line trajectories in this dose selection.")
+        points, lines, dose = [], [], []
+        offset = 0
+        for i in index:
+            p = trace.trajectories[i].position
+            points.append(p)
+            lines.extend((len(p), *range(offset, offset+len(p))))
+            dose.extend([values[i]]*len(p))
+            offset += len(p)
+        field = pv.PolyData(np.vstack(points), lines=np.asarray(lines))
+        label = f"Final exposure ({options['unit']})"
+        values = np.asarray(dose)
+        field.point_data[label] = values
+        scene = Scene()
+        self.w.rayoptics._colour(scene, node, field, label, values, line_width=3)
+        scene.title = f"{node.label} · {len(points)} trajectories with complete exposure"
+        self.w.rayoptics._show(scene)
