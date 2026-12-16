@@ -671,7 +671,12 @@ class Case:
             self.evaluation_grid.validate()
         estimate = self.estimate_resources()
         if estimate["working_memory_bytes"] > self.settings.memory_limit_mb * 1024**2:
-            raise ValueError(f"Optical allocation exceeds memory limit: {estimate}")
+            budget = self.metadata.get("memory_budget", {})
+            source = budget.get("limiting_source", "Case memory limit")
+            working = estimate["working_memory_bytes"] / 2**20
+            raise ValueError(f"Optical allocation exceeds memory limit: estimated {working:.1f} MiB, "
+                             f"budget {self.settings.memory_limit_mb} MiB ({source}). "
+                             "Free memory, reduce the ray workload, or review the mesh, bands, grid and memory settings.")
         if set(self.mesh.domains) != set(self.materials):
             raise ValueError("Assign exactly one optical material to every mesh domain.")
         properties = np.empty((len(w), self.mesh.n_cells, 7))
@@ -863,7 +868,12 @@ class Case:
                 "settings": asdict(self.settings), "metadata": self.metadata}
 
     def digest(self):
-        h = hashlib.sha256(json.dumps(self.description(), sort_keys=True).encode())
+        description = self.description()
+        description["metadata"] = metadata = dict(description["metadata"])
+        budget = metadata.pop("memory_budget", {})
+        if budget.get("mode") == "automatic":
+            description["settings"].pop("memory_limit_mb")
+        h = hashlib.sha256(json.dumps(description, sort_keys=True).encode())
         for a in (self.mesh.points, self.mesh.tetrahedra, self.mesh.domains, self.mesh.face_labels):
             h.update(np.ascontiguousarray(a).tobytes())
         for source in self.sources:

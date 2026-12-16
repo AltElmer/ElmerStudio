@@ -24,6 +24,7 @@ from . import units
 from .model import Model, NodeType, Prop, REGISTRY, Selection, register, space_dim
 from .optical_library import parse_spectral
 from .optical_spectrum import automatic_edges, band_weights, window_weights
+from .resources import DEFAULT_RESERVE_MIB, memory_budget
 from .optics import (Case, EvaluationGrid, Material, OpticalMesh, OpticalResult, Settings, Source, Surface,
                      surface_emitters, solve, spectral)
 
@@ -239,7 +240,14 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "optical_trace", props
          tip="Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the "
              "power they deliver; see Optical Report > Path sort"),
     Prop("threads", "CPU threads:", "int", max(1, min(8, os.cpu_count() or 1)), section="Computation"),
-    Prop("memory_limit_mb", "Memory limit:", "int", 2048, unit="MiB", section="Computation"),
+    Prop("memory_mode", "Memory budget:", "choice", "automatic", legacy="manual", section="Computation",
+         choices=[("automatic", "Automatic (runtime headroom)"), ("manual", "Manual limit")],
+         tip="Estimate Resources reports the current budget. Preview and Compute measure it again."),
+    Prop("memory_reserve_mb", "Minimum memory reserve:", "int", DEFAULT_RESERVE_MIB, unit="MiB",
+         section="Computation", visible=lambda p: p.get("memory_mode") == "automatic",
+         tip="Leave at least this much available memory, or 10% of measured headroom when greater."),
+    Prop("memory_limit_mb", "Manual memory limit:", "int", 2048, unit="MiB", section="Computation",
+         visible=lambda p: p.get("memory_mode") == "manual"),
     Prop("mesh", "Optical mesh:", "choice", "preset", section="Optical Mesh",
          choices=[("preset", "Physics-controlled size"), ("component", "Component mesh sequence (linear)")]),
     Prop("mesh_size", "Element size (1 extremely fine – 9 extremely coarse):", "int", 5, section="Optical Mesh",
@@ -379,6 +387,11 @@ def input_signature(model, study, *, legacy=False):
         props = dict(n.props)
         if n is step:
             props.pop("mode", None)
+            props.pop("memory_reserve_mb", None)
+            if props.get("memory_mode", "manual") == "manual":
+                props.pop("memory_mode", None)  # match archived M4 signatures
+            else:
+                props.pop("memory_limit_mb", None)
             mode = props.get("spectral_mode", "legacy")
             active = {"legacy": {"wavelengths", "spectral_edges", "bandwidths"},
                       "centres": {"wavelengths", "bandwidths"}, "edges": {"spectral_edges"},
@@ -681,9 +694,15 @@ def case_from_physics(model, study, mesh, overrides=None):
     packets, batches, histories = int(step.get("packets")), int(step.get("batches")), int(step.get("histories"))
     if mode == "preview":
         packets, batches, histories = 2000, 4, 100
+    budget = (memory_budget(manual_mib=int(step.get("memory_limit_mb")))
+              if step.get("memory_mode", "manual") == "manual"
+              else memory_budget(reserve_mib=int(step.get("memory_reserve_mb", DEFAULT_RESERVE_MIB))))
+    if budget.limit_mib == 0:
+        raise ValueError(f"No automatic optical memory budget remains after reserving {budget.reserve_mib} MiB "
+                         f"({budget.limiting_source}). Free memory or review the study's memory reserve.")
     settings = Settings(packets=packets, batches=batches, seed=int(step.get("seed")), threads=int(step.get("threads")),
                         max_events=int(step.get("max_events")), histories=min(histories, packets),
-                        memory_limit_mb=int(step.get("memory_limit_mb")),
+                        memory_limit_mb=budget.limit_mib,
                         outside_index=v.number(ph.get("outside_index"), "Exterior refractive index"),
                         ambient=ph.get("exterior", "void") == "ambient",
                         path_depth=max(0, min(256, int(step.get("path_depth", 0)))))
@@ -705,7 +724,7 @@ def case_from_physics(model, study, mesh, overrides=None):
             raise ValueError(f"{label}: detector response must be nonnegative.")
         detector_notes.append(dict(label=label, tag=detector.tag, boundaries=boundaries,
                                    measurement=measurement, axis=axis, response=response.tolist()))
-    case.metadata.update(spectral_edges_nm=edges.tolist() if edges is not None else None,
+    case.metadata.update(memory_budget=budget.metadata(), spectral_edges_nm=edges.tolist() if edges is not None else None,
         allow_dark_bands=clip, spectral_mode=step.get("spectral_mode", "legacy"),
         preview=mode == "preview", study=study.tag, physics=ph.tag, component=comp.tag,
         detectors=detector_notes,
@@ -870,6 +889,7 @@ class OpticalStudy:
         if not quiet:
             r.emit("message", f"{study.label}: optical mesh {case.mesh.n_cells} tetrahedra, {len(case.mesh.faces)} "
                               f"faces; {est['launched_packets']} rays, ≈{est['working_memory_bytes']/2**20:.0f} MiB"
+                              f" of {case.settings.memory_limit_mb} MiB ({case.metadata['memory_budget']['mode']})"
                               + (" (PREVIEW)" if case.metadata.get("preview") else ""))
         a, b = span
         result = solve(case, cancel=r._stop.is_set, progress=lambda n, total: r.emit(
@@ -1234,7 +1254,7 @@ def convert_legacy(model, node, comp=None):
         f.enabled = child.enabled
     st = add_study(model, "raytrace", label=f"{node.label} (Ray Tracing)")
     step = raytrace_step(st)
-    step.props.update(mesh_size=node.get("mesh_size"), wavelengths=node.get("wavelengths"),
+    step.props.update(memory_mode="manual", mesh_size=node.get("mesh_size"), wavelengths=node.get("wavelengths"),
                       bandwidths=node.get("bandwidths"),
                       **{k: node.get(k) for k in ("packets", "batches", "threads", "seed", "max_events",
                                                   "histories", "memory_limit_mb")})

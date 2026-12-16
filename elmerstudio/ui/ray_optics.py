@@ -310,7 +310,10 @@ class RayOpticsResults:
                 return
             if draw:
                 self.inspect_setup(study, case)
-                message = "Setup OK — ready for preview. Convergence has not been assessed."
+                est = case.estimate_resources()["working_memory_bytes"] / 2**20
+                mode = case.metadata["memory_budget"]["mode"]
+                message = (f"Setup OK — ready for preview. Estimated {est:.1f} MiB of "
+                           f"{case.settings.memory_limit_mb} MiB ({mode}). Convergence has not been assessed.")
             else:
                 self.estimate(study, case)
                 message = "Resource estimate complete. See the Ray Tracing resources table."
@@ -334,6 +337,17 @@ class RayOpticsResults:
                 ["Launched rays", est["launched_packets"]], *[[k, v] for k, v in est.items()],
                 ["Sources", ", ".join(s["label"] for s in case.metadata.get("sources", []))],
                 ["Detectors", ", ".join(d["label"] for d in case.metadata.get("detectors", []))]]
+        budget = case.metadata.get("memory_budget", {})
+        rows += [["Memory budget mode", budget.get("mode", "manual").capitalize()],
+                 ["Memory limit determined by", budget.get("limiting_source", "Case memory limit")]]
+        if budget.get("mode") == "automatic":
+            rows.append(["Effective safety reserve (MiB)", budget["reserve_mib"]])
+            for name, key in (("Installed RAM", "physical_bytes"), ("Available system RAM", "available_bytes"),
+                              ("ElmerStudio resident memory", "process_rss_bytes")):
+                if budget[key] is not None:
+                    rows.append([f"{name} (MiB)", budget[key] / 2**20])
+            rows.extend([f"{name} headroom (MiB)", count / 2**20] for name, count in budget["constraints"]
+                        if name != "Available system RAM")
         edges = case.metadata.get("spectral_edges_nm")
         if edges:
             rows.append(["Selected study interval (nm)", f"{edges[0]:g} – {edges[-1]:g}"])

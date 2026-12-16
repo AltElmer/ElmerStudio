@@ -13,6 +13,7 @@ from uuid import uuid4
 import zipfile
 
 from .core.optics import CAPABILITIES, Case, OpticalResult, solve
+from .core.resources import memory_budget
 
 
 class OpticalJobs:
@@ -46,10 +47,25 @@ class OpticalJobs:
         case = Case.load(path)
         s = case.settings
         if (s.packets*len(case.wavelengths_nm) > self.max_packets or s.threads > self.max_threads
-                or s.memory_limit_mb > self.max_memory_mb or s.max_events > self.max_events):
+                or s.max_events > self.max_events):
             raise ValueError("Case exceeds configured agent packet/thread/memory/event limits.")
+        self._apply_memory_policy(case)
         case.validate()
         return case
+
+    def _apply_memory_policy(self, case):
+        if case.metadata.get("memory_budget", {}).get("mode") != "automatic":
+            if case.settings.memory_limit_mb > self.max_memory_mb:
+                raise ValueError("Case exceeds configured agent memory limit.")
+            return
+        budget = memory_budget()
+        if budget.limit_mib == 0:
+            raise ValueError("No automatic optical memory budget remains on the worker. Free memory and retry.")
+        limit = min(budget.limit_mib, self.max_memory_mb)
+        case.settings.memory_limit_mb = limit
+        case.metadata["memory_budget"] = dict(
+            budget.metadata(), limit_mib=limit, worker_cap_mib=self.max_memory_mb,
+            limiting_source="Optical worker limit" if limit < budget.limit_mib else budget.limiting_source)
 
     def validate_case(self, filename):
         case = self.load_case(filename)
@@ -84,6 +100,7 @@ class OpticalJobs:
         def work():
             self._record(job_id, state="running")
             try:
+                self._apply_memory_policy(case)
                 result = solve(case, cancel=stop.is_set,
                                progress=lambda n, total: self._record(job_id, completed_batches=n))
                 folder = self.path("jobs/" + job_id)
