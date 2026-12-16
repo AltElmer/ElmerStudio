@@ -53,7 +53,7 @@ def user_profiles():
     return data["properties"]
 
 
-def save_profile(kind, name, properties, *, provenance="User-defined in ElmerStudio", origin=None, catalog=""):
+def save_profile(kind, name, properties, *, provenance="User-defined in ElmerStudio", origin=None, catalog="", property_id=None):
     if not name.strip() or name in builtin_profiles(kind):
         raise ValueError("Choose a distinct name for the user property.")
     properties = {k: v for k, v in properties.items() if k in PROFILE_KEYS[kind]}
@@ -66,7 +66,7 @@ def save_profile(kind, name, properties, *, provenance="User-defined in ElmerStu
     data = user_profiles()
     prior = data[kind].get(name, {})
     data[kind][name] = {"properties": properties, "provenance": provenance, "origin": origin,
-                        "property_id": prior.get("property_id") or uuid.uuid4().hex,
+                        "property_id": prior.get("property_id") or property_id or uuid.uuid4().hex,
                         "catalog": catalog or prior.get("catalog", "")}
     _write_profiles(data)
 

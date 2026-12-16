@@ -14,9 +14,12 @@ CATALOGS = {
     "bulk": ("MaterialCatalogs", "MATL-"),
     "surface": ("SurfaceCatalogs", "SURF-"),
     "source": ("SurfaceSourceCatalogs", "SURFSRC-"),
-    "bulk scatter": ("BulkScatCatalogs", "BULKSCAT-"),
+    "bulk scatter": ("BulkScatCatalogs", "BULKS-"),
     "BSDF": ("BSDFCatalogs", "BSDF-"),
     "stack": ("StackCatalogs", "STACK-"),
+    "fluorescence": ("FluoresCatalogs", "FLUORES-"),
+    "GRIN": ("GrinCatalogs", "GRIN-"),
+    "microstructure": ("ReptileCatalogs", "REPTL-"),
 }
 
 
@@ -55,6 +58,11 @@ class TraceProCatalog:
             "SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE 'CREATE TABLE%'")}
 
     def catalogs(self):
+        if not hasattr(self, "_catalogs"):
+            self._catalogs = tuple(self._discover_catalogs())
+        return iter(self._catalogs)
+
+    def _discover_catalogs(self):
         for kind, (registry, prefix) in CATALOGS.items():
             if registry.casefold() not in self.tables:
                 continue
@@ -64,6 +72,15 @@ class TraceProCatalog:
                 table = self.tables.get(suffix.casefold()) or self.tables.get((prefix + suffix).casefold())
                 if table:
                     yield Catalog(kind, name, table)
+        for kind, title, table in (
+                ("reference surface", "Legacy surfaces", "SurfaceProperties"),
+                ("bulk scatter", "Legacy bulk scattering", "BulkScattering"),
+                ("stack", "Legacy stacks", "StackProperty"),
+                ("GRIN", "Legacy GRIN", "GrinProperties"),
+                ("microstructure", "Legacy PDS", "PDSProperty"),
+                ("external model", "External property metadata", "DllPropertyTable")):
+            if table.casefold() in self.tables:
+                yield Catalog(kind, title, self.tables[table.casefold()])
 
     def properties(self, catalog):
         return [str(r[0]) for r in self.connection.execute(
@@ -73,25 +90,85 @@ class TraceProCatalog:
         return [dict(row) for row in self.connection.execute(
             f"SELECT * FROM {_identifier(table)} WHERE Name COLLATE BINARY = ?", (name,))]
 
-    def read(self, catalog, name):
+    def _data_tables(self, catalog):
+        if not hasattr(self, "_children"):
+            self._children = {}
+        if catalog not in self._children:
+            prefix = catalog.table.casefold() + "-"
+            bases = {r.table.casefold() for r in self.catalogs()}
+            children = {}
+            for key, table in self.tables.items():
+                if key.startswith(prefix) and not any(
+                        base != catalog.table.casefold() and base.startswith(prefix)
+                        and (key == base or key.startswith(base + "-")) for base in bases):
+                    columns = self.connection.execute(f"PRAGMA table_info({_identifier(table)})")
+                    if any(r[1].casefold() == "name" for r in columns):
+                        children[key[len(prefix):]] = table
+            legacy = {
+                "surfaceproperties": {"data": "SurfacePropData", "tablebsdf": "SurfaceTableBSDFData",
+                                      "grating": "SurfaceGratingData"},
+                "bulkscattering": {"data": "BulkScatteringData"},
+                "stackproperty": {"data": "StackPropData"},
+                "grinproperties": {"data": "GrinPropData", "gradium": "GradiumPropData",
+                                   "gradium-sellmeier": "GradiumSellmeierPropData"},
+                "pdsproperty": {"data": "PDSPropData"},
+            }
+            children.update({key: self.tables[value.casefold()]
+                             for key, value in legacy.get(catalog.table.casefold(), {}).items()
+                             if value.casefold() in self.tables})
+            self._children[catalog] = children
+        return self._children[catalog]
+
+    def read(self, catalog, name, *, preserve_ambiguous=False):
         headers = self._rows(catalog.table, name)
-        if len(headers) != 1:
+        if not headers or (len(headers) != 1 and not preserve_ambiguous):
             raise ValueError("The selected name does not identify a unique property in this catalog.")
         tables = {}
-        prefix = catalog.table.casefold() + "-"
-        bases = {r.table.casefold() for r in self.catalogs()}
-        for key, table in self.tables.items():
-            if key.startswith(prefix) and not any(
-                    base != catalog.table.casefold() and base.startswith(prefix)
-                    and (key == base or key.startswith(base + "-")) for base in bases):
-                columns = self.connection.execute(f"PRAGMA table_info({_identifier(table)})")
-                if any(r[1].casefold() == "name" for r in columns):
-                    rows = self._rows(table, name)
-                    if rows:
-                        tables[key[len(prefix):]] = rows
-        return {"catalog": catalog.name, "kind": catalog.kind, "table": catalog.table,
-                "header": headers[0], "tables": tables}
+        for key, table in self._data_tables(catalog).items():
+            rows = self._rows(table, name)
+            if rows:
+                tables[key] = rows
+        record = {"catalog": catalog.name, "kind": catalog.kind, "table": catalog.table,
+                  "header": headers[0], "tables": tables}
+        if len(headers) > 1:
+            record["ambiguous_headers"] = headers
+        return record
 
+    def records(self, catalog, names):
+        """Scan each table once for bulk import, retaining ambiguous headers."""
+        from collections import Counter, defaultdict
+
+        names = set(names)
+        headers = defaultdict(list)
+        for row in self.connection.execute(f"SELECT * FROM {_identifier(catalog.table)}"):
+            if row["Name"] in names:
+                headers[row["Name"]].append(dict(row))
+        entries = defaultdict(dict)
+        duplicate_rows = Counter()
+        signature_by_name = {}
+        for key, table in self._data_tables(catalog).items():
+            rows = defaultdict(list)
+            for row in self.connection.execute(f"SELECT * FROM {_identifier(table)}"):
+                if row["Name"] in names or (catalog.kind == "surface" and key == "data"):
+                    rows[row["Name"]].append(dict(row))
+            for name, samples in rows.items():
+                if name in names:
+                    entries[name][key] = samples
+                if catalog.kind == "surface" and key == "data" and len(samples) == 1:
+                    signature = tuple(v for k, v in samples[0].items() if k.casefold() not in ("name", "id"))
+                    signature_by_name[name] = signature
+                    duplicate_rows[signature] += 1
+        for name in sorted(names):
+            hs = headers[name]
+            if not hs:
+                raise ValueError("A selected TracePro record has no matching header.")
+            record = {"catalog": catalog.name, "kind": catalog.kind, "table": catalog.table,
+                      "header": hs[0], "tables": entries[name]}
+            if len(hs) > 1:
+                record["ambiguous_headers"] = hs
+            if name in signature_by_name and duplicate_rows[signature_by_name[name]] > 1:
+                record["notes"] = ["Another property has an identical numerical row. Verify the source data."]
+            yield name, record
 
     def duplicate_surface_warning(self, catalog, record):
         """Recognize identical single-row definitions without catalog-specific identifiers."""
@@ -123,6 +200,8 @@ def temperatures(record):
 
 def material_values(record, temperature, *, assume_no_scattering=False):
     """Compile a reference-temperature snapshot of a qualified isotropic material."""
+    if record.get("ambiguous_headers"):
+        raise ValueError("Invalid: multiple headers share this catalog name.")
     from .optics import spectral
 
     header = record["header"]
@@ -188,6 +267,8 @@ def material_values(record, temperature, *, assume_no_scattering=False):
 
 def surface_profile(record, temperature, *, confirm_scalar=False):
     """Absolute passive R/A/T tables with matching s/p and no BSDF contribution."""
+    if record.get("ambiguous_headers"):
+        raise ValueError("Invalid: multiple headers share this catalog name.")
     h = record["header"]
     if (record["kind"] != "surface" or h.get("InteractionType") != 0 or h.get("AngleType") != 1
             or h.get("ScatterModel") != 0 or h.get("Polarization") != 0
@@ -208,9 +289,11 @@ def surface_profile(record, temperature, *, confirm_scalar=False):
     a = np.array([[float(row[k]) for k in keys] for row in rows])
     a = a[a[:, 0].argsort()]
     if (not np.isfinite(a).all() or np.any(a < 0) or np.any(a[:, 1:] > 1)
-            or np.any(np.diff(a[:, 0]) <= 0) or not np.allclose(a[:, 1:4], a[:, 4:], atol=1e-10, rtol=0)
+            or np.any(np.diff(a[:, 0]) <= 0)
             or not np.allclose(a[:, 1:4].sum(axis=1), 1, atol=1e-10, rtol=0)):
         raise ValueError("Surface data must have unique wavelengths and a complete, polarization-independent power partition.")
+    if not np.allclose(a[:, 1:4], a[:, 4:], atol=1e-10, rtol=0):
+        raise ValueError("Reference only: s and p power partitions differ.")
     wl = a[:, 0] * 1000
 
     def field(i):
@@ -228,6 +311,8 @@ def surface_profile(record, temperature, *, confirm_scalar=False):
 
 def source_profile(record, temperature, *, interpretation, angular, confirm_physical=False):
     """Explicit user mapping of a separable table. Absolute power stays in the project."""
+    if record.get("ambiguous_headers"):
+        raise ValueError("Invalid: multiple headers share this catalog name.")
     from .optical_spectrum import samples
 
     description = str(record["header"].get("Description") or "").lower().replace("responce", "response")

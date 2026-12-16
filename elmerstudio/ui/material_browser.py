@@ -13,6 +13,7 @@ from .settings import pretty_unit
 class MaterialBrowser(QWidget):
     addRequested = Signal(str)
     applyOpticalRequested = Signal(str)
+    opticalCatalogChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,7 +40,7 @@ class MaterialBrowser(QWidget):
         self.props.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         v.addWidget(self.props, 2)
         row = QHBoxLayout()
-        for caption, callback in (("Import TracePro…", self._import_database), ("Water UVT…", self._water),
+        for caption, callback in (("Import TracePro…", self._import_database), ("Local optical catalog…", self._browse_catalog), ("Water UVT…", self._water),
                                   ("Compare…", self._compare)):
             button = QPushButton(caption)
             button.clicked.connect(callback)
@@ -79,6 +80,22 @@ class MaterialBrowser(QWidget):
         self.tree.expandAll()
         self._filter(self.search.text())
 
+    def _browse_catalog(self):
+        import sqlite3
+
+        from ..core.optical_catalog import NativeCatalog
+        from .tracepro_browser import TraceProBrowser
+        catalog = NativeCatalog()
+        if not catalog.path.exists():
+            QMessageBox.information(self, "Local optical catalog", "Save records through Import TracePro first.")
+            return
+        try:
+            TraceProBrowser(catalog, self).exec()
+            self.refresh()
+            self.opticalCatalogChanged.emit()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Cannot open optical catalog", str(exc))
+
     def _import_database(self):
         import sqlite3
 
@@ -90,6 +107,7 @@ class MaterialBrowser(QWidget):
         try:
             with open_database(path) as catalog:
                 TraceProBrowser(catalog, self).exec()
+                self.opticalCatalogChanged.emit()
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Cannot open catalog", str(exc))
         self.refresh()

@@ -30,7 +30,9 @@ class OpticalLibraryManager(QDialog):
         bulk.addRequested.connect(lambda name: (window.add_library_material(name), self.accept()))
         bulk.applyOpticalRequested.connect(lambda name: (window.apply_library_optics(name), self.accept()))
         for kind, title in (("surface", "Surface Properties"), ("source", "Optical Sources")):
-            tabs.addTab(ProfileLibrary(kind, window, self, target), title)
+            panel = ProfileLibrary(kind, window, self, target)
+            tabs.addTab(panel, title)
+            bulk.opticalCatalogChanged.connect(panel.refresh)
         if target is not None:
             tabs.setCurrentIndex({"optics.finish": 1, "optics.surfsrc": 2}.get(target.kind, 0))
 
