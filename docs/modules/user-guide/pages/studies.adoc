@@ -116,3 +116,7 @@ On more than one process, two solver settings change, because they do not work i
 * menu:Study[Open Case Folder] opens the folder where the study ran: mesh, `.sif`, Elmer's log and the result files.
 
 See xref:elmer.adoc[Elmer under the hood] for how the files are made and what they contain.
+
+=== Sequential flow and optical work
+
+Use separate studies for flow and Ray Tracing. Each uses its own settings and mesh, and produces its own dataset. Compute them, then select the CFD dataset in Particle Tracing and the desired production optical run and saved trajectories in Optical Dose Analysis. Derived spectral or process responses read the saved dose. To compare another optical run, choose it in a separate Dose Analysis node and reuse the same trajectories. The application does not schedule different solver backends as steps within one study.

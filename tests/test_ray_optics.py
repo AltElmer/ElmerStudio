@@ -166,7 +166,10 @@ def test_user_optical_library(tmp_path, monkeypatch):
 
 def test_mixed_and_sweep_studies_are_refused(optical_backend, tmp_path):
     m, ph, st, faces = slab()
-    B.add_step(m, st, "stationary")
+    with pytest.raises(ValueError, match="own study"):
+        B.add_step(m, st, "stationary")
+    # A pre-existing project can still contain the invalid combination.
+    m.create("study.stationary", st)
     with pytest.raises(RuntimeError, match="own study"):
         StudyRunner(m, st, str(tmp_path), None).run()
 

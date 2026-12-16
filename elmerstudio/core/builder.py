@@ -177,6 +177,8 @@ def add_study(m: Model, step_kind: str = "stationary", label: str | None = None)
 
 def add_step(m: Model, st: Node, step_kind: str) -> Node:
     kind = step_kind if step_kind.startswith("study.") else f"study.{step_kind}"
+    if reason := study_step_conflict(st, kind):
+        raise ValueError(reason)
     idx = next((i for i, c in enumerate(st.children) if c.kind == "study.solvers"), len(st.children))
     step = m.create(kind, st, index=idx)
     step.label = f"Step {sum(1 for c in st.children if c.kind in _nodes.STEP_KINDS)}: {node_type(kind).title}"
@@ -184,6 +186,16 @@ def add_step(m: Model, st: Node, step_kind: str) -> Node:
     if kind == "study.raytrace":
         st.props["backend"] = "optical"
     return step
+
+
+def study_step_conflict(st: Node, kind=None) -> str | None:
+    kinds = [c.kind for c in st.children if c.enabled and c.kind in _nodes.STEP_KINDS]
+    if kind in _nodes.STEP_KINDS:
+        kinds.append(kind)
+    if "study.raytrace" in kinds and len(kinds) > 1:
+        return ("Ray Tracing needs its own study with one Ray Tracing step. "
+                "Create a separate study and select its production dataset in downstream Results.")
+    return None
 
 
 def study_steps(st: Node) -> list[Node]:

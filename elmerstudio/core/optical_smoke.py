@@ -8,9 +8,10 @@ from tempfile import TemporaryDirectory
 
 def run():
     from .dose import DoseRequest, DoseResult, analyse
-    from .optical_native import library_path
+    from .optical_native import library_path, prepare
     from .optics import Case, Material, OpticalMesh, Settings, Source, solve
 
+    prepare(allow_build=False)
     mesh = OpticalMesh.box(divisions=(2, 2, 2))
     source = Source(power=[.25, .75], angular="collimated", position=[.125, .34, .73])
     materials = {int(domain): Material(absorption=2.) for domain in set(mesh.domains)}

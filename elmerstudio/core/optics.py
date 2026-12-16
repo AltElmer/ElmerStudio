@@ -983,13 +983,15 @@ def _launch(case, band, batch):
     return out, cells
 
 
-def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None):
+def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None,
+          preparation=lambda message: None):
     """Independent equal-size Monte Carlo batches; cancellation occurs between native waves.
 
     Each batch estimates the FULL source power. Results average completed batches, with
     standard errors between them. No roulette or ray splitting is used in this backend.
     """
     properties, surfaces, phase_tables, surface_tables = case.validate()
+    library = optical_native.prepare(cancel=cancel, progress=preparation)
     started = time.perf_counter()
     s, m = case.settings, case.mesh
     ambient = ambient_grid(m) if s.ambient else None
@@ -1021,7 +1023,7 @@ def solve(case: Case, *, cancel=lambda: False, progress=lambda done, total: None
             count = min(s.histories-len(histories), len(launch)) if band == display_band else 0
             score, sf, eb, events, hist, grid_score, codes, depth, terminal = optical_native.run(
                 m, properties[band], surfaces[band], launch, cells, seeds, s, count, case.evaluation_grid,
-                phase_tables, surface_tables[band], ambient, s.path_depth)
+                phase_tables, surface_tables[band], ambient, s.path_depth, library=library)
             if paths is not None:
                 paths.add(codes, depth, terminal, batches, band)
             grids_w.append(grid_score)

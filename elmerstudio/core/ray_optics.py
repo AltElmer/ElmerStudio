@@ -819,12 +819,11 @@ class OpticalStudy:
         self.r = runner
 
     def run(self) -> list[str]:
+        from .builder import study_step_conflict
+
         r, study = self.r, self.r.study
-        others = [c for c in study.children if c.enabled and c.kind.startswith("study.")
-                  and c.kind not in ("study.raytrace", "study.solvers", "study.sweep", "study.opticopt")]
-        if others:
-            raise RuntimeError(f"{study.label}: {others[0].label} cannot be solved in a ray tracing study; put "
-                               "Elmer steps in their own study.")
+        if reason := study_step_conflict(study):
+            raise RuntimeError(f"{study.label}: {reason}")
         sweep = next((c for c in study.children if c.kind == "study.sweep" and c.enabled), None)
         opt = next((c for c in study.children if c.kind == "study.opticopt" and c.enabled), None)
         if sweep is not None and opt is not None:
@@ -910,8 +909,16 @@ class OpticalStudy:
                               f" of {case.settings.memory_limit_mb} MiB ({case.metadata['memory_budget']['mode']})"
                               + (" (PREVIEW)" if case.metadata.get("preview") else ""))
         a, b = span
-        result = solve(case, cancel=r._stop.is_set, progress=lambda n, total: r.emit(
-            "progress", (a + (b - a) * n / total, f"Ray tracing: {n}/{total} batches")))
+        def preparing(message):
+            r.emit("progress", (a, message))
+            r.emit("message", message)
+
+        try:
+            result = solve(case, cancel=r._stop.is_set, preparation=preparing, progress=lambda n, total: r.emit(
+                "progress", (a + (b - a) * n / total, f"Ray tracing: {n}/{total} batches")))
+        except InterruptedError as exc:
+            from .study_runner import StudyCancelled
+            raise StudyCancelled() from exc
         if not case.metadata.get("preview") and not result.metadata.get("cancelled"):
             if not result.diagnostics()["transport_resolved"]:
                 raise ValueError("Ray tracing left unresolved power. Increase the event limit or inspect the geometry.")

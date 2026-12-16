@@ -1,15 +1,19 @@
-"""Small, optional C++/OpenMP backend. Built explicitly; importing Studio never invokes a compiler."""
+"""C++/OpenMP transport, prepared on demand in source installations."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes as ct
+import errno
 import hashlib
 import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 
@@ -36,7 +40,8 @@ def library_path():
         # Never substitute the user's development cache for a release binary.
         return Path(__file__).with_name(name)
     source = Path(__file__).with_name("optical_kernel.cpp")
-    key = platform.machine().encode()
+    layout = ",".join(f"{name}:{kind.__name__}:{ct.sizeof(kind)}" for name, kind in Config._fields_)
+    key = f"{sys.platform}:{platform.machine()}:{layout}:{SURFACE_RECORD}:{SURFACE_CHANNELS}".encode()
     if os.name == "nt":
         key += f":windows-mingw64:{ct.sizeof(ct.c_void_p)}".encode()
     digest = hashlib.sha256(source.read_bytes() + key).hexdigest()[:20]
@@ -51,7 +56,7 @@ WINDOWS_RUNTIME = ("libgomp-1.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll",
 def compiler_path():
     compiler = shutil.which(os.environ.get("CXX", "g++"))
     if compiler is None:
-        raise RuntimeError("Optics needs a GCC/MinGW-w64 C++17 compiler with OpenMP. Set CXX to its executable.")
+        raise RuntimeError("No C++ compiler found. Use a complete ElmerStudio release, or install GCC with OpenMP (MinGW-w64 on Windows) and set CXX to its executable.")
     return Path(compiler).resolve()
 
 
@@ -64,16 +69,74 @@ def windows_runtime(compiler):
     return paths
 
 
-def build():
-    """Compile with GCC/MinGW C++17 and OpenMP. No downloaded code or optional GPU runtime."""
-    if getattr(sys, "frozen", False):
-        raise RuntimeError("Use a release with the optical CPU backend or build from source.")
-    target = library_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
+@contextmanager
+def _build_lock(path, cancel, progress):
+    """The operating system releases the lock even if its owner exits."""
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            def acquire():
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def acquire():
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        waiting = False
+        while not cancel():
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                    raise
+                if not waiting:
+                    progress("Waiting for another Ray Optics backend build…")
+                    waiting = True
+                time.sleep(.1)
+        else:
+            raise InterruptedError("Ray Optics backend preparation cancelled.")
+        yield
+
+
+def _command(command, cancel):
+    # Avoid blocking cancellation on a full compiler output pipe.
+    with tempfile.TemporaryFile() as diagnostics:
+        flags = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt"
+                 else {"start_new_session": True})
+        with subprocess.Popen(command, stdout=diagnostics, stderr=subprocess.STDOUT, **flags) as proc:
+            while proc.poll() is None:
+                if cancel():
+                    if os.name == "nt":
+                        try:
+                            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                                           creationflags=subprocess.CREATE_NO_WINDOW, timeout=5)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
+                        if proc.poll() is None:
+                            proc.kill()
+                    else:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    raise InterruptedError("Ray Optics backend preparation cancelled.")
+                time.sleep(.05)
+            diagnostics.seek(0)
+            output = diagnostics.read().decode(errors="replace").strip()
+            if proc.returncode:
+                raise RuntimeError(f"{Path(command[0]).name} exited with status {proc.returncode}:\n{output}")
+            return output
+
+
+def _compile(target, cancel, progress):
     compiler = compiler_path()
     runtime = []
     if os.name == "nt":
-        triplet = subprocess.check_output([str(compiler), "-dumpmachine"], text=True).strip()
+        triplet = _command([str(compiler), "-dumpmachine"], cancel)
         if not triplet.startswith("x86_64-") or "mingw" not in triplet or ct.sizeof(ct.c_void_p) != 8:
             raise RuntimeError("Use native x86-64 MinGW-w64 GCC and 64-bit Python for the Windows optical backend.")
         runtime = windows_runtime(compiler)
@@ -83,44 +146,85 @@ def build():
         if os.name != "nt":
             command.append("-fPIC")
         command += [str(Path(__file__).with_name("optical_kernel.cpp")), "-o", str(output)]
-        try:
-            subprocess.run(command, check=True, capture_output=True, text=True)
-        except FileNotFoundError as exc:
-            raise RuntimeError("Optics needs a GCC/MinGW C++17 compiler with OpenMP; set CXX to its executable.") from exc
-        except subprocess.CalledProcessError as exc:
-            raise RuntimeError(f"Optical backend compilation failed:\n{exc.stderr}") from exc
+        progress(f"Compiling local Ray Optics backend with {compiler.name}…")
+        _command(command, cancel)
         for path in runtime:
-            shutil.copy2(path, Path(tmp) / path.name)
-            os.replace(Path(tmp) / path.name, target.with_name(path.name))
+            shutil.copy2(path, output.with_name(path.name))
+        progress("Checking the compiled Ray Optics library…")
+        # A probe in a separate interpreter leaves the Windows DLL movable.
+        _command([sys.executable, "-c", "import sys; from pathlib import Path; "
+                  "from elmerstudio.core.optical_native import _load; _load(Path(sys.argv[1]))", str(output)], cancel)
+        if cancel():
+            raise InterruptedError("Ray Optics backend preparation cancelled.")
+        for path in runtime:
+            os.replace(output.with_name(path.name), target.with_name(path.name))
         os.replace(output, target)
-    return target
+        progress("Ray Optics backend is ready.")
 
 
-def _library():
-    path = library_path()
+def _load(path):
     if not path.is_file():
-        if getattr(sys, "frozen", False):
-            raise RuntimeError(f"No optical CPU backend in this build ({platform.system()} {platform.machine()}). "
-                               "Install a release with Ray Optics or run from source with GCC and OpenMP.")
-        raise RuntimeError("Build the optical CPU backend first: python -m elmerstudio.optical build")
+        raise RuntimeError(f"Missing optical library: {path}")
     try:
         if os.name == "nt":
             missing = [name for name in WINDOWS_RUNTIME if not path.with_name(name).is_file()]
             if missing:
-                raise RuntimeError(f"Optical runtime DLLs missing beside {path}: {', '.join(missing)}. "
-                                   "Rebuild from source or reinstall the complete release.")
+                raise RuntimeError(f"Missing optical runtime DLLs beside {path}: {', '.join(missing)}.")
             with os.add_dll_directory(str(path.parent.resolve())):
-                return ct.CDLL(str(path.resolve()))
-        return ct.CDLL(str(path))
-    except OSError as exc:
-        raise RuntimeError(f"Cannot load {path}. Check CPU architecture and OpenMP runtime dependencies: {exc}") from exc
+                lib = ct.CDLL(str(path.resolve()))
+        else:
+            lib = ct.CDLL(str(path))
+        for symbol in ("optical_run", "optical_phase_samples", "optical_abg_samples"):
+            getattr(lib, symbol)
+        return lib
+    except (OSError, AttributeError) as exc:
+        raise RuntimeError(f"Cannot load or verify {path}: {exc}") from exc
+
+
+def prepare(*, cancel=lambda: False, progress=lambda message: None, allow_build=True):
+    """Resolve a release library or prepare the source cache before numerical transport."""
+    path = library_path()
+    try:
+        return _load(path)
+    except RuntimeError as exc:
+        if getattr(sys, "frozen", False):
+            raise RuntimeError(f"Ray Optics package integrity check failed. Reinstall a complete release "
+                               f"for {platform.system()} {platform.machine()}. {exc}") from exc
+        if not allow_build:
+            raise RuntimeError(f"Ray Optics verification needs an existing backend. Compute a Ray Tracing study "
+                               f"or run python -m elmerstudio.optical build first. {exc}") from exc
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _build_lock(path.with_suffix(".lock"), cancel, progress):
+            try:
+                return _load(path)
+            except RuntimeError:
+                pass
+            _compile(path, cancel, progress)
+            return _load(path)
+    except InterruptedError:
+        raise
+    except (OSError, RuntimeError) as exc:
+        raise RuntimeError(f"Ray Optics backend preparation failed: {exc}") from exc
+
+
+def build():
+    """Explicit preparation for source users and the release build."""
+    if getattr(sys, "frozen", False):
+        raise RuntimeError("The installed release uses its bundled Ray Optics backend.")
+    prepare()
+    return library_path()
+
+
+def _library():
+    return _load(library_path())
 
 
 def run(mesh, properties, surfaces, launch, cells, seeds, settings, histories=0, evaluation_grid=None,
-        phase_tables=(), surface_tables=(), ambient=None, path_depth=0):
+        phase_tables=(), surface_tables=(), ambient=None, path_depth=0, *, library=None):
     """One native wave. *surfaces* is faces x SURFACE_RECORD; *ambient* the exterior acceleration grid
     (see :func:`optics.ambient_grid`) or None for a void exterior that absorbs nothing and returns nothing."""
-    lib = _library()
+    lib = _library() if library is None else library
     grid_shape = (0, 0, 0) if evaluation_grid is None else evaluation_grid.shape
     evaluation = np.zeros(6) if evaluation_grid is None else np.r_[evaluation_grid.origin, evaluation_grid.spacing]
     if ambient is None:
