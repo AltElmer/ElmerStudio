@@ -229,3 +229,5 @@ The engine batches RK stages and reuses locators, but very large/long traces nee
 Loading stored traces and checking source integrity currently run on the GUI thread; very large result archives can pause on access.
 Priorities for extensions are asynchronous reload/validation, compiled/batched cell evaluation, streaming sample storage, independently validated
 axisymmetric/ALE transport and physically justified turbulent dispersion using available turbulence quantities.
+
+Use xref:optical-dose.adoc[Optical Dose Analysis] to evaluate saved trajectories or stationary optical fields without rerunning their solvers.

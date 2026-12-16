@@ -19,6 +19,7 @@ import elmerstudio.core.meshing  # noqa: E402,F401
 import elmerstudio.core.nodes  # noqa: E402,F401
 import elmerstudio.core.probes  # noqa: E402,F401
 import elmerstudio.core.particle_nodes  # noqa: E402,F401
+import elmerstudio.core.dose_nodes  # noqa: E402,F401
 import elmerstudio.core.optical_nodes  # noqa: E402,F401
 import elmerstudio.core.ray_optics  # noqa: E402,F401
 from elmerstudio.core import physics as P  # noqa: E402
@@ -308,6 +309,11 @@ def main():
                 "See xref:user-guide:optical-transport.adoc[Optical transport] for the workflow, verified regimes "
                 "and limitations.",
                 ["raytrace", "results.optical", "optical"], "Results ribbon")
+    simple_page(out, nav, "optical-dose.adoc", "Optical Dose Analysis",
+                "Lagrangian, static volume and surface exposure from saved production optical results. "
+                "See xref:user-guide:optical-dose.adoc[Optical Dose workflow].",
+                ["results.dose"], "Results ribbon")
+    out["optical-dose.adoc"] = out["optical-dose.adoc"].rstrip() + "\n"
     simple_page(out, nav, "export.adoc", "Export", "Images, data, VTU files and HTML reports.", ["export"],
                 "Results ribbon › Export")
     variables_page(out, nav)

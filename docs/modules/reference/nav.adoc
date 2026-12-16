@@ -26,6 +26,7 @@
 ** xref:plots.adoc[Plot groups and plots]
 ** xref:particle-tracing.adoc[Particle tracing]
 ** xref:optical-transport.adoc[Optical transport and ray tracing results]
+** xref:optical-dose.adoc[Optical Dose Analysis]
 ** xref:export.adoc[Export]
 ** xref:result-variables.adoc[Result variables]
 ** xref:expressions.adoc[Expressions and units]

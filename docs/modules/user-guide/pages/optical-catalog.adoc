@@ -45,3 +45,7 @@ Source import supports an explicit mapping of suitable tables to discrete relati
 . To calculate exposure with a separate CFD study, compute Elmer or xref:openfoam.adoc[OpenFOAM] flow, then select its solution and the intended production Optical Solution run and sweep case on Particle Tracing. The resulting trajectory integral is in J/m². Verify field coverage, recovery and residence time. See xref:particle-tracing.adoc[particle tracing and residence time] and xref:optical-transport.adoc[Ray Optics, headless execution and the optional MCP API].
 
 Raw records, activated exports and project archives may all contain local catalog data. Review redistribution rights before sharing any of them.
+
+== Move a local optical library between computers
+
+Close the application before copying the native library. Transfer the material and profile JSON files plus the native catalog SQLite database from the user configuration folder (the elmerstudio subfolder of XDG_CONFIG_HOME, or ~/.config by default). Keep a backup and preserve the provenance and licensing of each private record. The original TracePro database is unnecessary for an imported native library. Saved project snapshots travel with the project independently of this procedure.

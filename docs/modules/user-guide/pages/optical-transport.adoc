@@ -555,3 +555,5 @@ does not include spectral or geometric discretization error.
 Select *Line Profile* on an optical dataset to sample cell-average fluence between two
 coordinates in metres. A second dataset can be overlaid at the same sample points and wavelength.
 Export preserves run identity and batch standard error.
+
+Use xref:optical-dose.adoc[Optical Dose Analysis] to evaluate saved trajectories or stationary optical fields without rerunning their solvers.
