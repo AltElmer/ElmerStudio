@@ -28,7 +28,9 @@ if sys.platform in ("win32", "linux") or os.environ.get("CXX"):
     if sys.platform == "win32":
         binaries += [(str(native.with_name(name)), core) for name in optical_native.WINDOWS_RUNTIME]
         notices = optical_native.compiler_path().parent.parent / "share" / "licenses"
-        for component, files in (("libgomp", ("COPYING3", "COPYING.RUNTIME")), ("libwinpthread", ("COPYING",))):
+        gpl_runtime = ("COPYING3", "COPYING.RUNTIME")
+        for component, files in (("libgomp", gpl_runtime), ("libgcc", gpl_runtime),
+                                 ("libstdc++", gpl_runtime), ("libwinpthread", ("COPYING",))):
             for name in files:
                 notice = notices / component / name
                 if not notice.is_file():

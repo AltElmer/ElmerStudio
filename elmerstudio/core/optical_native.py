@@ -105,6 +105,10 @@ def _library():
         raise RuntimeError("Build the optical CPU backend first: python -m elmerstudio.optical build")
     try:
         if os.name == "nt":
+            missing = [name for name in WINDOWS_RUNTIME if not path.with_name(name).is_file()]
+            if missing:
+                raise RuntimeError(f"Optical runtime DLLs missing beside {path}: {', '.join(missing)}. "
+                                   "Rebuild from source or reinstall the complete release.")
             with os.add_dll_directory(str(path.parent.resolve())):
                 return ct.CDLL(str(path.resolve()))
         return ct.CDLL(str(path))
