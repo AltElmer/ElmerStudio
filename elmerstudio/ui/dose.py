@@ -20,6 +20,7 @@ class DoseWorkbench:
                 ("Stop", "stop", "Keep the previous successful dose analysis"),
                 ("Plot Dose", "plot", "Show the selected plot and inspect its saved data"),
                 ("Spectral Response…", "optical_report", "Convert saved band exposure with a versioned response profile"),
+                ("Process Response…", "derived_values", "Evaluate saved optical dose with a calibrated survival or photochemical model"),
                 ("Export Dose", "export", "Export dose observations, statistics or all raw optical batches")]
 
     def action(self, name, node):
@@ -32,6 +33,9 @@ class DoseWorkbench:
             elif name == "Spectral Response…":
                 from .spectral_response import open_response
                 open_response(self, node)
+            elif name == "Process Response…":
+                from .process_response import open_process
+                open_process(self, node)
             elif name == "Export Dose":
                 filename, _ = QFileDialog.getSaveFileName(
                     self.w, "Export Dose", node.tag + ".npz", "NumPy archive (*.npz);;CSV and report (*.csv);;JSON report (*.json)")

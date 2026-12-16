@@ -18,7 +18,7 @@ from .spectral_editor import SpectralEditor
 
 
 class OpticalLibraryManager(QDialog):
-    def __init__(self, window, target=None):
+    def __init__(self, window, target=None, *, response_tab=False):
         super().__init__(window)
         self.setWindowTitle("Optical Property Library")
         self.resize(1050, 660)
@@ -58,7 +58,9 @@ class OpticalLibraryManager(QDialog):
             bulk.opticalCatalogChanged.connect(panel.refresh)
         from .spectral_response import ResponseLibraryPanel
         tabs.addTab(ResponseLibraryPanel(self), "Spectral Responses")
-        if target is not None:
+        if response_tab:
+            tabs.setCurrentIndex(tabs.count()-1)
+        elif target is not None:
             tabs.setCurrentIndex({"optics.finish": 1, "optics.surfsrc": 2}.get(target.kind, 0))
 
 

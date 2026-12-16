@@ -15,6 +15,7 @@
 ** xref:optical-transport.adoc[Optical and radiative transport]
 ** xref:optical-dose.adoc[Optical Dose Analysis]
 ** xref:spectral-response.adoc[Spectral response profiles]
+** xref:optical-process-response.adoc[Biological and photochemical response]
 ** xref:optical-spectral-workflow.adoc[Spectral studies and optical volumes]
 ** xref:optical-catalog.adoc[Optical catalog import and reuse]
 ** xref:magnetic-energy.adoc[Magnetic energy and inductance]
