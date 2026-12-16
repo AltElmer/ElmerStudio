@@ -7,7 +7,7 @@ import numpy as np
 from PySide6.QtWidgets import QFileDialog
 
 from ..core import dose_nodes as DN
-from ..core.dose import UNITS
+from ..core.dose import UNITS, distribution_notice
 from ..core.study_runner import StudyCancelled
 
 
@@ -16,17 +16,71 @@ class DoseWorkbench:
         self.w = window
 
     def actions(self, node):
-        return [("Compute Dose", "compute", "Evaluate exposure from existing results"),
+        actions = [("Compute Dose", "compute", "Evaluate exposure from existing results"),
                 ("Stop", "stop", "Keep the previous successful dose analysis"),
                 ("Plot Dose", "plot", "Show the selected plot and inspect its saved data"),
                 ("Spectral Response…", "optical_report", "Convert saved band exposure with a versioned response profile"),
                 ("Process Response…", "derived_values", "Evaluate saved optical dose with a calibrated survival or photochemical model"),
                 ("Export Dose", "export", "Export dose observations, statistics or all raw optical batches")]
+        if node.get("mode") == "lagrangian":
+            actions.insert(1, ("Particle Setup", "streamline", "Open or create a Particle Tracing result"))
+        return actions
+
+    def unavailable(self, name, node):
+        w = self.w
+        if name == "Stop":
+            return None if getattr(w.job, "dose_tag", None) == node.tag else "No dose analysis is running."
+        if name == "Particle Setup":
+            return "Wait for the current job." if w.busy() else None
+        if not w.workdir:
+            return "Open or create a project first."
+        if name == "Compute Dose":
+            if w.busy():
+                return "Wait for the current job."
+            try:
+                DN.analysis_sources(w.model, w.workdir, node)
+            except (ValueError, OSError, KeyError) as exc:
+                return str(exc)
+        elif not (DN.folder(w.workdir, node) / "dose.npz").is_file():
+            return "Compute Dose first. Static volume and surface dose require only optical results."
+        elif name in ("Spectral Response…", "Process Response…") and w.busy():
+            return "Wait for the current job."
+        return None
+
+    def defaults(self, node):
+        """Pick only unambiguous saved inputs for newly created nodes."""
+        w = self.w
+        trajectories = [n for n in w.model.results.children if n.kind == "results.particles" and
+                        (Path(w.workdir) / "particle_tracing" / n.tag / "trace.npz").is_file()]
+        node.props["mode"] = "lagrangian" if trajectories else "volume"
+        if len(trajectories) == 1:
+            node.props["trajectories"] = trajectories[0].tag
+        datasets = []
+        for dataset in w.datasets():
+            if dataset.kind != "dset.optical":
+                continue
+            node.props["optical_result"] = dataset.tag
+            try:
+                DN.optical_source(w.model, w.workdir, node)
+            except (ValueError, OSError, KeyError):
+                continue
+            datasets.append(dataset.tag)
+        node.props["optical_result"] = datasets[0] if len(datasets) == 1 else ""
 
     def action(self, name, node):
         try:
             if name == "Compute Dose":
                 self.compute(node)
+            elif name == "Particle Setup":
+                particle = self.w.model.by_tag(node.get("trajectories"))
+                if particle is None or particle.kind != "results.particles":
+                    candidates = [n for n in self.w.model.results.children if n.kind == "results.particles"]
+                    if len(candidates) > 1:
+                        raise ValueError("Select a Particle Tracing node in Model Builder and compute it, then choose it here.")
+                    particle = candidates[0] if candidates else self.w.create_node("results.particles", self.w.model.results)
+                    self.w._push_undo()
+                    node.props["trajectories"] = particle.tag
+                self.w.tree.select(particle)
             elif name == "Stop":
                 if getattr(self.w.job, "dose_tag", None) == node.tag:
                     self.w.stop_job()
@@ -60,8 +114,9 @@ class DoseWorkbench:
 
     def compute(self, node):
         w = self.w
-        if w.busy():
-            raise ValueError("Wait for the current job to finish before computing dose.")
+        reason = self.unavailable("Compute Dose", node)
+        if reason:
+            raise ValueError(reason)
         original, workdir = w.model, w.workdir
         model = w._snapshot()
         snapshot = model.by_tag(node.tag)
@@ -148,6 +203,7 @@ class DoseWorkbench:
         result = result or DN.load_analysis(self.w.workdir, node)
         options = self.options(node, result)
         stats = result.statistics(**options)
+        notice = distribution_notice(stats)
         unit = stats["unit"]
         rows = [["Quantity", stats["quantity"]], ["Units", unit], ["Dose result", result.metadata["result_id"]],
                 ["Optical run/case", result.metadata["optical_identity"]],
@@ -165,6 +221,8 @@ class DoseWorkbench:
             "minimum", "maximum", "mean", "median", "std", "cv", "mean_optical_se", "threshold",
             "fraction_below", "fraction_at_or_above", "underflow_weight", "overflow_weight")]
         rows += list(stats["percentiles"].items()) + list(stats["populations"].items())
+        if notice:
+            rows.insert(0, ["Population status", notice])
         for outlet, summary in result.outlet_statistics(**options).items():
             rows.append([f"Outlet {outlet} · conditional mean ({unit})", summary["mean"]])
             rows.append([f"Outlet {outlet} · evaluable / recovered weight",
@@ -201,6 +259,11 @@ class DoseWorkbench:
                 x = np.r_[stats["ecdf_dose"][0], stats["ecdf_dose"]]
                 b.step(x, np.r_[0., stats["ecdf"]], where="post")
                 b.scatter(stats["ecdf_dose"][-1:], stats["ecdf"][-1:], s=12)
+            if notice:
+                from textwrap import fill
+
+                for ax in (a,) if len(edges) else (a, b):
+                    ax.text(.5, .5, fill(notice, width=36), ha="center", va="center", transform=ax.transAxes)
             a.set(xlabel=label, ylabel=f"Weighted density (1/{unit})")
             b.set(xlabel=label, ylabel="Cumulative fraction", ylim=(0, 1.02))
         fig.suptitle(f"{node.label} · {stats['population']} normalization")

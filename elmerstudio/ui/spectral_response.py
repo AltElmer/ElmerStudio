@@ -5,6 +5,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import sqlite3
+from textwrap import fill
 from uuid import uuid4
 
 import numpy as np
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ..core import dose_nodes as DN
+from ..core.dose import distribution_notice
 from ..core.spectral_response import (QUANTITIES, RELATIVE, ResponseLibrary, ResponseProfile, ResponseResult,
                                       evaluate_response)
 from .spectral_editor import SpectralEditor
@@ -144,7 +146,7 @@ class ResponseLibraryPanel(QWidget):
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
         buttons = QHBoxLayout()
-        for name, slot in (("New…", self.new), ("Edit revision…", self.edit), ("Duplicate…", self.duplicate),
+        for name, slot in (("New…", self.new), ("Load Example…", self.example), ("Edit revision…", self.edit), ("Duplicate…", self.duplicate),
                            ("Import JSON…", self.import_record), ("Export revision…", self.export_record)):
             button = QPushButton(name)
             button.clicked.connect(slot)
@@ -171,13 +173,16 @@ class ResponseLibraryPanel(QWidget):
             if self.list.count():
                 self.list.setCurrentRow(0)
             else:
-                self.info.setText("No matching response profiles.")
+                self.info.setText("No profiles match the search." if records else
+                                  "Create a profile from a spectral table, import a revision, or load a synthetic example.")
+                self.axes.set_visible(False)
         except _ERRORS as exc:
             self.info.setText(str(exc))
 
     def preview(self):
         self.axes.clear()
         selected = self.selected()
+        self.axes.set_visible(bool(selected))
         if selected:
             first = selected[0]
             try:
@@ -225,6 +230,13 @@ class ResponseLibraryPanel(QWidget):
 
     def new(self):
         self._edit()
+
+    def example(self):
+        profile = ResponseProfile("Synthetic relative sensitivity", "relative_energy", "1",
+                                  ((200, .5), (300, 1.), (500, .25), (800, 0.)),
+                                  description="Illustrative curve for learning the spectral workflow.",
+                                  applicability="Synthetic demonstration only", source="ElmerStudio example")
+        self._edit(profile, duplicate=True)
 
     def edit(self):
         if (profile := self._single()) is not None:
@@ -401,6 +413,8 @@ def show_spectral_comparison(window, node, dose, result):
             ["Optical run/case", info["optical_identity"]], ["Evaluation", info["evaluation"]],
             ["Population weight", stats["population_weight"]], ["Population mean", stats["mean"]],
             ["Optical batch SE of mean", stats["mean_optical_se"]], ["Uncertainty scope", info["uncertainty"]]]
+    if notice := distribution_notice(stats):
+        rows.insert(0, ["Population status", notice])
     from ..core.dose import select_population
 
     selected, _, _ = select_population(result.observations, dose.metadata["request"]["mode"],
@@ -426,6 +440,9 @@ def show_spectral_comparison(window, node, dose, result):
             density.stairs(distribution["pdf"], distribution["bin_edges"])
             x, y = distribution["ecdf_dose"], distribution["ecdf"]
             cdf.step([x[0], *x], [0, *y], where="post")
+        if notice := distribution_notice(distribution):
+            for ax in (density,) if distribution["bin_edges"] else (density, cdf):
+                ax.text(.5, .5, fill(notice, width=32), ha="center", va="center", transform=ax.transAxes)
         density.set(ylabel=f"Density (1/{unit})", xlabel=distribution["quantity"])
         cdf.set(ylabel="Cumulative fraction", xlabel=unit, ylim=(0, 1.02))
     fig.tight_layout()

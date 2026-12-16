@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import glob
 import json
+import logging
 import os
 import re
 import time
@@ -50,6 +51,7 @@ from .particle_tracing import ParticleTracing
 from .optical_transport import OpticalTransport
 
 GEOM_LABELS = {k: REGISTRY[k].title for k in REGISTRY if k.startswith("geom.")}
+_LOG = logging.getLogger(__name__)
 
 
 class Job(QThread):
@@ -953,6 +955,7 @@ class MainWindow(QMainWindow):
             self._update_tabs()
             self.tree.update_marks()
             self._update_solution_dataset_validity()
+            self.settings.refresh_actions()
         except RuntimeError:            # the window is being destroyed
             pass
 
@@ -1133,6 +1136,8 @@ class MainWindow(QMainWindow):
             unavailable = self.opencourant_unavailable(st)
         elif st is not None and backend == "elmer" and self.inst is None:
             unavailable = _own_elmer_unavailable()
+        if st is not None:
+            unavailable = B.study_step_conflict(st) or unavailable
         for name in ("compute", "compute2"):
             sa(a[name], nostudy or unavailable)
         foam_st = backend == "openfoam"
@@ -1598,15 +1603,18 @@ class MainWindow(QMainWindow):
             self.schedule_update()
 
     def closeEvent(self, ev):
-        if self.job is not None and (self.job.particle_job or self.job.postprocessing_job):
+        if self.busy():
             self.stop_job()
-            self.messages.add("Postprocessing is stopping; close again after results have been saved.",
+            self.messages.add("Waiting for the active job to stop. Close again when it has finished.",
                               "warning")
+            self.dock_msg.show()
             ev.ignore()
             return
+        close_started = time.perf_counter()
         if not self._confirm_discard():
             ev.ignore()
             return
+        confirmed = time.perf_counter()
         self.particles.stop_animation()
         self.stop_job()
         if self._maximized_state is not None:
@@ -1614,13 +1622,19 @@ class MainWindow(QMainWindow):
         self.qs.setValue(f"window_state/{self.layout_mode}", self.saveState())
         self.qs.setValue("layout_mode", self.layout_mode)
         self.qs.setValue("window_geometry", self.saveGeometry())
+        settings_saved = time.perf_counter()
         try:
             if self.graphics.plotter is not None:
                 self.graphics.plotter.close()
         except Exception:
             pass
+        graphics_closed = time.perf_counter()
         project.discard_workdir(getattr(self, "workdir", None))
+        workdir_removed = time.perf_counter()
         self.recovery.discard()                       # closed on purpose: nothing to recover
+        _LOG.info("Shutdown seconds: save/discard %.3f, settings %.3f, graphics %.3f, scratch %.3f, recovery %.3f",
+                  confirmed - close_started, settings_saved - confirmed, graphics_closed - settings_saved,
+                  workdir_removed - graphics_closed, time.perf_counter() - workdir_removed)
         ev.accept()
 
     # ================================================================== undo / mutation
@@ -1884,11 +1898,15 @@ class MainWindow(QMainWindow):
 
     # -- tree operations
     def create_node(self, kind: str, parent: Node, index=None, select=True, **props) -> Node:
+        if parent.kind == "study" and (reason := B.study_step_conflict(parent, kind)):
+            raise ValueError(reason)
         self._push_undo()
         nt = REGISTRY[kind]
         if kind.startswith("geom.") and parent.kind == "geometry" and index is None:
             index = next((i for i, c in enumerate(parent.children) if c.kind == "geom.finalize"), len(parent.children))
         n = self.model.create(kind, parent, index=index, **props)
+        if kind == "results.dose" and self.workdir and not props:
+            self.dose.defaults(n)
         if n.selection is not None:
             if kind == "mesh.distribution":
                 n.selection.level = "edge" if self.sdim() == 3 else "boundary"
@@ -2490,6 +2508,10 @@ class MainWindow(QMainWindow):
             sd = self.sdim() if self.model.component else 3
             a = menu.addAction(icons.icon(t.icon), type_title(kind, sd))
             a.triggered.connect(lambda _=False: self.create_node(kind, parent))
+            reason = B.study_step_conflict(parent, kind) if parent.kind == "study" and kind in STEP_KINDS else None
+            if reason:
+                a.setToolTip(reason)
+                a.setEnabled(False)
             if sd not in t.dims and kind.startswith("geom.") and not node.kind == "geom.workplane":
                 a.setEnabled(False)
 
@@ -2571,7 +2593,11 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("clear"), "Clear Mesh", self.clear_mesh)
         if k == "study" or k.startswith("study."):
             m.addSeparator()
-            m.addAction(icons.icon("compute"), "Compute", lambda: self.compute(self._study_of(node)))
+            st = self._study_of(node)
+            compute = m.addAction(icons.icon("compute"), "Compute", lambda: self.compute(st))
+            if reason := B.study_step_conflict(st):
+                compute.setEnabled(False)
+                compute.setToolTip(reason)
             sb = study_backend(self._study_of(node))
             if sb == "optical":
                 for name, icon_name, tip in self.rayoptics.study_actions()[1:]:
@@ -2616,9 +2642,12 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(lambda _=False, action_name=name: self.particles.action(action_name, node))
         if k == "results.dose":
             m.addSeparator()
+            m.setToolTipsVisible(True)
             for name, icon_name, tip in self.dose.actions(node):
                 action = m.addAction(icons.icon(icon_name), name)
-                action.setToolTip(tip)
+                reason = self.dose.unavailable(name, node)
+                action.setEnabled(reason is None)
+                action.setToolTip(f"{tip}\nUnavailable: {reason}" if reason else tip)
                 action.triggered.connect(lambda _=False, action_name=name: self.dose.action(action_name, node))
         if node.parent is not None and k not in ("global", "results"):
             # the ribbon's own commands (same shortcut, availability and reason when unavailable); they act on the
@@ -3213,6 +3242,11 @@ class MainWindow(QMainWindow):
         study = study or self._study_of(self.tree.current())
         if study is None:
             QMessageBox.information(self, APP_NAME, "There is no study to compute. Add one from the Study tab.")
+            return
+        if reason := B.study_step_conflict(study):
+            self.messages.add(f"{study.label}: {reason}", "error", node=study)
+            self.dock_msg.show()
+            self.dock_msg.raise_()
             return
         backend = study_backend(study)
         if backend == "openfoam":

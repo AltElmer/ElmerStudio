@@ -375,6 +375,7 @@ class SettingsWindow(QWidget):
         v.addWidget(self.scroll, 1)
         self.body = None
         self._sel_widgets = []
+        self._action_notice = None
 
     # ------------------------------------------------------------------ public
     def show_node(self, node: Node | None, keep_scroll=False):
@@ -390,9 +391,12 @@ class SettingsWindow(QWidget):
         self.sections: list[Section] = []
         self._names_cache = None
         self._sel_widgets = []
+        self._action_buttons = []
+        self._action_notice = None
         while self.h_buttons.count():
             it = self.h_buttons.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         body = QWidget()
         body.setObjectName("SettingsBody")
@@ -414,7 +418,13 @@ class SettingsWindow(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, n=name: self.actionRequested.emit(n, self.node))
             self.h_buttons.addWidget(b)
+            self._action_buttons.append((name, b, tip))
         self.h_buttons.addStretch(1)
+        if node.kind == "results.dose":
+            self._action_notice = QLabel()
+            self._action_notice.setWordWrap(True)
+            self.form.addWidget(self._action_notice)
+        self.refresh_actions()
         self._build(node, nt)
         self.form.addStretch(1)
         self._swap_body(body)
@@ -439,6 +449,18 @@ class SettingsWindow(QWidget):
 
     def refresh(self):
         self.show_node(self.node, keep_scroll=True)
+
+    def refresh_actions(self):
+        if self._action_notice is None:
+            return
+        self._action_notice.clear()
+        for name, button, tip in self._action_buttons:
+            reason = self.ctx.dose.unavailable(name, self.node)
+            button.setEnabled(reason is None)
+            button.setToolTip(f"{tip}\nUnavailable: {reason}" if reason else tip)
+            if name == "Compute Dose":
+                self._action_notice.setText(reason or "")
+        self._action_notice.setVisible(bool(self._action_notice.text()))
 
     def editor(self, key: str) -> QWidget | None:
         """The editor of a setting (by its property key) in the form now shown."""

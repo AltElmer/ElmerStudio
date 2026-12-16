@@ -107,7 +107,8 @@ def select_population(o, mode, *, population="all", outlets=()):
     denom = float(w.sum())
     populations = {"represented_weight": denom}
     if mode == "lagrangian":
-        recovered = o["termination"] == "outlet"
+        all_recovered = o["termination"] == "outlet"
+        recovered = all_recovered
         covered = o["coverage"] == "complete"
         selected = recovered & covered
         if population == "outlet":
@@ -115,8 +116,12 @@ def select_population(o, mode, *, population="all", outlets=()):
                 raise ValueError("Select at least one outlet ID for conditional statistics.")
             recovered = recovered & np.isin(o["outlet"], outlets)
             selected &= recovered
-        populations.update(released_weight=denom, recovered_weight=float(w[o["termination"] == "outlet"].sum()),
-                           outlet_recovery_fraction=float(w[o["termination"] == "outlet"].sum()/denom) if denom else None,
+        recovered_weight = float(w[all_recovered].sum())
+        populations.update(released_count=len(w), recovered_count=int(all_recovered.sum()),
+                           complete_exposure_count=int(covered.sum()), incomplete_exposure_count=int((~covered).sum()),
+                           selected_recovered_count=int(recovered.sum()), excluded_count=int((~selected).sum()),
+                           released_weight=denom, recovered_weight=recovered_weight,
+                           outlet_recovery_fraction=recovered_weight/denom if denom else None,
                            complete_exposure_weight=float(w[covered].sum()),
                            selected_recovered_weight=float(w[recovered].sum()),
                            by_termination={k: float(w[o["termination"] == k].sum()) for k in np.unique(o["termination"])},
@@ -124,6 +129,24 @@ def select_population(o, mode, *, population="all", outlets=()):
         if population != "all":
             denom = float(w[recovered].sum())
     return selected, denom, populations
+
+
+def distribution_notice(stats):
+    """Explain a deliberately empty population or density range."""
+    p = stats["populations"]
+    if not stats["population_weight"]:
+        if "released_count" not in p:
+            return "No observations with positive weight."
+        if not p["recovered_count"]:
+            return "No particles reached an outlet. Inspect particle termination and outlet assignments."
+        if not p["selected_recovered_count"]:
+            return "No particles reached the selected outlets. Check the selected outlet IDs."
+        if p["excluded_count"] == p["released_count"]:
+            return "No recovered particles in this selection have complete optical coverage. Inspect the paths and optical domain."
+        return "No complete, recovered observations with positive weight. Inspect the release weights."
+    if stats["bin_weight"] and not any(stats["bin_weight"]):
+        return "All eligible observations are outside the histogram limits. Clear or expand the limits."
+    return ""
 
 
 def summarize_batches(samples, o, mode, *, population="all", outlets=(), bins=20, limits=None,

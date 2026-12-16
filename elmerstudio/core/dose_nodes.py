@@ -1,4 +1,5 @@
 """Project-facing Optical Dose Analysis schema and source resolution."""
+import json
 from pathlib import Path
 import re
 
@@ -116,11 +117,9 @@ def load_source_optical(model, workdir, result):
     return optical
 
 
-def compute_analysis(model, workdir, node, **execution):
-    """Resolve a production optical case and optional saved particles, then analyse in memory."""
-    from . import ray_optics as ro, units
-    from .builder import dataset_component
-
+def optical_source(model, workdir, node):
+    """Lightweight prerequisite check. Full field validation runs in the worker."""
+    from . import ray_optics as ro
     dataset = model.by_tag(node.get("optical_result"))
     if dataset is None or dataset.kind != "dset.optical":
         raise ValueError("Select a Ray Tracing dataset.")
@@ -128,23 +127,54 @@ def compute_analysis(model, workdir, node, **execution):
     if study is None:
         raise ValueError("The selected Ray Tracing dataset has no study.")
     run = dataset.get("run_id") or ""
-    optical = ro.load_result(model, workdir, study, case=int(dataset.get("sweep_case") or 0),
-                             run_id=run, check=not run)
+    case = int(dataset.get("sweep_case") or 0)
+    root = ro.result_folder(workdir, study.tag, run)
+    manifest = root / "meta.json"
+    if manifest.is_file():
+        state = json.loads(manifest.read_text(encoding="utf-8")).get("state")
+        if state and state != "production":
+            raise ValueError(f"{dataset.label} points to a {state} run. Select a successful production result.")
+    if not ro.result_path(workdir, study, case, run).is_file():
+        raise ValueError(f"Compute a production Ray Tracing result or select an available run and case for {dataset.label}.")
+    return dataset, study, run, case
+
+
+def particle_source(model, workdir, node):
+    tr = model.by_tag(node.get("trajectories"))
+    if tr is None or tr.kind != "results.particles":
+        raise ValueError("Select saved Particle Tracing trajectories for Lagrangian dose.")
+    path = Path(workdir) / "particle_tracing" / _tag(tr.tag) / "trace.npz"
+    if not path.is_file():
+        raise ValueError(f"Compute {tr.label} to save trajectories before evaluating Lagrangian dose.")
+    return tr, path
+
+
+def analysis_sources(model, workdir, node):
+    optical = optical_source(model, workdir, node)
+    mode = node.get("mode")
+    particles = particle_source(model, workdir, node) if mode == "lagrangian" else None
+    if mode == "surface" and not (str(node.get("entities") or "").strip() or
+                                  (node.selection and (node.selection.all or node.selection.entities))):
+        raise ValueError("Select CAD faces or enter optical boundary IDs for Surface Dose.")
+    return optical, particles
+
+
+def compute_analysis(model, workdir, node, **execution):
+    """Resolve a production optical case and optional saved particles, then analyse in memory."""
+    from . import ray_optics as ro, units
+    from .builder import dataset_component
+
+    (dataset, study, run, case), particles = analysis_sources(model, workdir, node)
+    optical = ro.load_result(model, workdir, study, case=case, run_id=run, check=not run)
     if optical.metadata.get("run_id") and run and optical.metadata["run_id"] != run:
         raise ValueError("Archived optical run identity does not match the selected dataset.")
-    case = int(dataset.get("sweep_case") or 0)
     if case and optical.metadata.get("case_index") != case:
         raise ValueError("Archived optical sweep case does not match the selected dataset.")
     sources = dict(optical_dataset=dataset.tag, optical_label=dataset.label, optical_study=study.tag)
     mode = node.get("mode")
     trajectories = None
-    if mode == "lagrangian":
-        tr = model.by_tag(node.get("trajectories"))
-        if tr is None or tr.kind != "results.particles":
-            raise ValueError("Select a saved Particle Tracing result.")
-        path = Path(workdir) / "particle_tracing" / _tag(tr.tag) / "trace.npz"
-        if not path.is_file():
-            raise ValueError("Compute Particle Tracing before evaluating dose.")
+    if particles is not None:
+        tr, path = particles
         trajectories, digest = load_saved_trajectories(path)
         component = trajectories.metadata.get("source_component")
         optical_component = optical.metadata["case"].get("metadata", {}).get("component")
