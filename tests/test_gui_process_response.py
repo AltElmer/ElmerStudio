@@ -29,7 +29,8 @@ def test_process_response_action_and_project_archive(win, tmp_path, monkeypatch)
     )
     nodes = []
     for title, quantity, filename, result_type in specifications:
-        node = model.create("results.dose", model.results, label=title)
+        node = model.create("results.dose", model.results, label=title, mode="volume",
+                            representation="voxels", volume_quantity=quantity)
         nodes.append(node)
         folder = dose_nodes.folder(work, node)
         folder.mkdir(parents=True)
