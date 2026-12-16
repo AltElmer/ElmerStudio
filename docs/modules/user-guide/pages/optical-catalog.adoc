@@ -1,0 +1,47 @@
+= Optical catalog import and reuse
+:description: Load, inspect and use private optical properties in Ray Optics.
+
+== Build a private catalog
+
+. Open *Materials → Optical Property Library* and choose *Import TracePro* from Bulk Materials. Select a local checkpointed SQLite database.
+. Browse a catalog and inspect a record. Use *Save to local catalog* to stage selected records, a complete catalog, or all available catalogs.
+. Review the dry-run counts. Save new records to retain any conflicting local versions. Choose replacement explicitly when updating source records. Import cancellation rolls back the record changes.
+. Open *Local optical catalog*. Search visible names, descriptions, manufacturer metadata when supplied, and catalog names across the library. Filter by qualification or a wavelength in the stored sample interval. These intervals describe available samples and may be wider than an active conversion's validity range.
+
+The batch operation records opaque IDs derived from a source namespace, catalog table and exact record name. All headers of an ambiguous name group remain available in the raw snapshot. Re-importing unchanged snapshots skips duplicates. CLI imports can use separate namespaces for independently maintained sources.
+
+[source,bash]
+----
+python -m tools.import_optical_catalog /path/to/catalog.db
+python -m tools.import_optical_catalog /path/to/catalog.db --save
+----
+
+The local SQLite store is `$XDG_CONFIG_HOME/elmerstudio/optical_catalog.sqlite3` or `~/.config/elmerstudio/optical_catalog.sqlite3` by default. Updates back up an existing store before writing. Existing `optical_materials.json` and `optical_profiles.json` remain the editable libraries in that directory. Each activated property is copied into an editable library and, when applied, into the project. Later catalog changes leave saved project snapshots intact. The project and native catalog remain usable without the original TracePro file.
+
+== Understand the qualification labels
+
+[cols="1,3",options="header"]
+|===
+|Label |Meaning
+|Qualified |Direct conversion with a verified physical interpretation. No TracePro record is promoted to this class automatically.
+|Conditional |A converter accepts at least one reference temperature under explicit assumptions. Review and confirm those assumptions before creating a usable snapshot.
+|Reference only |Browse raw data and metadata. The supported converter cannot represent the model or establish the interpretation.
+|Invalid |The import detected ambiguous headers or malformed data in the candidate conversion. The original record remains available for inspection.
+|===
+
+The import maps supported isotropic index tables and Sellmeier I with a separate absorption table. It converts wavelengths from µm to nm and the TracePro tabulated bulk attenuation coefficient from mm⁻¹ to m⁻¹. Intensity transmission through the bulk is exp(−μ~a~ L). A measured total transmission including interfaces cannot be used directly as a bulk absorption coefficient.
+
+Scalar surfaces require a complete passive incident-power partition with matching s and p power fractions. The user must accept applying the table on both sides over the relevant angles. A transmitting scalar table requires matched indices. This keeps a measured reflectance partition from being applied again as a Fresnel term.
+
+Source import supports an explicit mapping of suitable tables to discrete relative line weights or piecewise linear spectral density with an explicitly selected emission law. A source table does not establish electrical or absolute radiant power. Joint spectral–angular, germicidally weighted, advanced polarization, measured BSDF, GRIN, fluorescence and coating-stack records remain inspectable as reference data.
+
+== Build a spectral Ray Optics study
+
+. In *Model Wizard*, choose *3D → Ray Optics → Ray Tracing*. Build the geometry.
+. In *Local optical catalog*, inspect an eligible medium and its reference temperature. Confirm the zero-scattering assumption if appropriate, and create a reusable material. Use *Compare* in Bulk Materials to inspect index, absorption and transmission at your optical path length. Use *Manage → New* for your own measured or modeled values. Apply *Optical Data* to an existing assigned material to preserve its thermal and flow properties. The UVT presets give internal transmission at 254 nm over 10 mm and provide no broadband inference.
+. Create an eligible surface profile and apply it to a finish on the selected CAD faces. A synthetic example is an opaque 90% reflector with half its reflected power in the specular component. Its incident fractions are 0.45 specular, 0.45 diffuse and 0.10 absorbed.
+. For a mercury source, identify a physically emitted spectrum and declare whether the table describes discrete lines or a sampled density. A public synthetic two-line model can use 254 and 365 nm with weights 0.6 and 0.4. Choose the angular model that represents your source, apply the reusable profile to a Surface Source, and set the emitting face, side, and physical radiant power in watts. Check the emitted band powers and refine explicit band edges for continuous spectra whose medium or detector response changes rapidly.
+. Add a detector and independent fluence measurement grid. Run a production calculation after resolving preflight warnings. Inspect the energy balance, detector power in W, volumetric scalar fluence rate in W/m² and surface irradiance. Batch uncertainty covers packet sampling. Mesh, spectral and physical model uncertainties need their own checks.
+. To calculate exposure with a separate CFD study, compute Elmer or xref:openfoam.adoc[OpenFOAM] flow, then select its solution and the intended production Optical Solution run and sweep case on Particle Tracing. The resulting trajectory integral is in J/m². Verify field coverage, recovery and residence time. See xref:particle-tracing.adoc[particle tracing and residence time] and xref:optical-transport.adoc[Ray Optics, headless execution and the optional MCP API].
+
+Raw records, activated exports and project archives may all contain local catalog data. Review redistribution rights before sharing any of them.

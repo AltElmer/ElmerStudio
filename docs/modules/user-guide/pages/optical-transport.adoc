@@ -500,6 +500,8 @@ remain settings of the assigned feature.
 
 === TracePro catalogs
 
+xref:optical-catalog.adoc[Optical catalog import and reuse] describes the private bulk store, qualification labels and a complete spectral workflow.
+
 Choose *Import TracePro…* from *Add Material* and open a closed, checkpointed SQLite
 database. Browse catalogs, select properties and review their spectra. Supported
 material inputs are isotropic tables and a qualified Sellmeier 1 index with separate
