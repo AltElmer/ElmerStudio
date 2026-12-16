@@ -75,6 +75,13 @@ def test_optical_dose_gui_result_and_map(win, tmp_path, optical_backend, monkeyp
     scene = win.dose.field(node)
     assert len([style for _, style in scene.items if "scalars" in style]) == 3
     capture(win, "03-voxel-slices")
+    from elmerstudio.ui.optical_line_profile import OpticalLineProfile
+    with monkeypatch.context() as patch:
+        def inspect(dialog):
+            assert np.isfinite(dialog.records[0][2]).any()
+            assert "Radiant exposure" in dialog.axes.get_ylabel()
+        patch.setattr(OpticalLineProfile, "exec", inspect)
+        win.dose.profile(node)
     node.props.update(mode="surface", entities=str(faces["x+"]))
     win.on_settings_action("Compute Dose", node)
     settle(win)

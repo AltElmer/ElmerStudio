@@ -109,6 +109,8 @@ def test_static_surface_and_correlated_mean_batch_uncertainty():
     result = analyse(optical, DoseRequest("volume", "fluence", 2, "voxels"))
     assert result.statistics()["mean"] == pytest.approx(10)
     np.testing.assert_allclose(result.observations["x_m"], [.25, .75])
+    sampled, _ = result.sample_volume([[.25, .5, .5], [1., .5, .5], [1.1, .5, .5]], band=1)
+    np.testing.assert_allclose(sampled, [5., 5., np.nan])
     label = int(optical.mesh.face_labels.max())
     result = analyse(optical, DoseRequest("surface", "absorbed_surface", 2, entities=(label,)))
     assert result.statistics(unit="J/cm^2")["mean"] == pytest.approx(.001)

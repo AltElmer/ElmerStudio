@@ -1,7 +1,7 @@
 """Dose map adapter using the existing direct-field and interpolated optical views."""
 import numpy as np
 
-from ..core import ray_optics as RO
+from ..core import dose_nodes
 from ..core.dose import UNITS
 from ..core.optics import EvaluationGrid
 from .graphics import Scene
@@ -32,15 +32,7 @@ def show_field(window, node, result, options):
         grid = EvaluationGrid(**result.metadata["evaluation_grid"])
         title = plot_grid(scene, style, grid, values.reshape(grid.shape), label, add_mesh)
     else:
-        study = window.model.by_tag(result.metadata["source"]["optical_study"])
-        if study is None:
-            raise ValueError("The source optical study is unavailable. Saved dose rows remain exportable.")
-        optical = RO.load_result(window.model, window.workdir, study, check=False,
-                                 case=result.metadata["optical_case"] or 0,
-                                 run_id=result.metadata["optical_run"] or "")
-        if (optical.identity() != result.metadata["optical_identity"]
-                or optical.metadata["case_sha256"] != result.metadata["case_sha256"]):
-            raise ValueError("The exact archived optical source is missing.")
+        optical = dose_nodes.load_source_optical(window.model, window.workdir, result)
         indices = result.observations["index"]
         if mode == "volume":
             data = optical.mesh.grid.extract_cells(indices)

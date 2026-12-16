@@ -41,6 +41,7 @@ _Dose threshold in display units. Counts exact observations below and at or abov
 5+h|Plot
 |Plot output | | |Dose distribution and statistics |Dose distribution and statistics, Spectral exposure, Dose vs. residence time, Dose paths
 |Plot output | | |Spatial dose field |Spatial dose field, Dose distribution and statistics, Spectral exposure
+|Volume line profile | | |Off |Check box
 |Field view | | |Voxel slice |Voxel slice, Orthogonal slices, Volume rendering, Isosurfaces
 |Slice normal | | |Z |X, Y, Z
 |Iso-values in display units | | | |Text

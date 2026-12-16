@@ -26,7 +26,7 @@ class DoseWorkbench:
             if name == "Compute Dose":
                 self.compute(node)
             elif name == "Stop":
-                if self.w.job and self.w.job.postprocessing_job:
+                if getattr(self.w.job, "dose_tag", None) == node.tag:
                     self.w.stop_job()
             elif name == "Export Dose":
                 filename, _ = QFileDialog.getSaveFileName(
@@ -37,7 +37,10 @@ class DoseWorkbench:
             elif name == "Plot Dose":
                 choice = node.get("path_view") if node.get("mode") == "lagrangian" else node.get("field_view")
                 if choice == "Dose Field":
-                    self.field(node)
+                    if node.get("mode") == "volume" and node.get("profile"):
+                        self.profile(node)
+                    else:
+                        self.field(node)
                 elif choice == "Dose Paths":
                     self.paths(node)
                 else:
@@ -78,7 +81,10 @@ class DoseWorkbench:
 
         def done(result):
             try:
-                if token.is_set() or w.model is not original or w.model.by_tag(node.tag) is not node:
+                if token.is_set():
+                    w.messages.add(f"{node.label}: stopped before publication.", "warning", node=node)
+                    return
+                if w.model is not original or w.model.by_tag(node.tag) is not node:
                     return
                 # Project persistence recognizes solution directories by the marker.
                 (folder / "meta.json").write_text('{"kind":"optical_dose","schema":1}', encoding="utf-8")
@@ -114,6 +120,7 @@ class DoseWorkbench:
         # after the worker has finished but before Qt dispatches the result.
         w.job.keep_cancelled_result = True
         w.job.postprocessing_job = True
+        w.job.dose_tag = node.tag
 
     def options(self, node, result):
         band = str(node.get("band")).strip().lower()
@@ -156,7 +163,7 @@ class DoseWorkbench:
                          f"{summary['population_weight']:g} / {summary['denominator_weight']:g}"])
         rows += [[k.replace("_", " ").capitalize(), v] for k, v in result.metadata["source"].items() if v is not None]
         self.w.table.show_table(node.label + " · Dose Analysis", ["Quantity", "Value"],
-                                [[k, "Unavailable" if v is None else str(v)] for k, v in rows])
+                                [[k, "Unavailable" if v is None else v] for k, v in rows], compact=True)
         self.w.dock_table.show()
         self.w.dock_table.raise_()
         fig = self.w.plot1d.fig
@@ -197,8 +204,42 @@ class DoseWorkbench:
     def field(self, node):
         from .dose_field import show_field
 
-        result = DN.load_analysis(self.w.workdir, node)
+        result = self.result(node)
         return show_field(self.w, node, result, self.options(node, result))
+
+    def result(self, node):
+        return DN.load_analysis(self.w.workdir, node)
+
+    def profile(self, node):
+        from .optical_line_profile import OpticalLineProfile
+
+        baseline = self.result(node)
+        unit = self.options(node, baseline)["unit"]
+        grid = baseline.metadata.get("evaluation_grid")
+        if grid:
+            lo = np.asarray(grid["origin"])
+            hi = lo + np.asarray(grid["shape"])*grid["spacing"]
+        else:
+            points = DN.load_source_optical(self.w.model, self.w.workdir, baseline).mesh.points
+            lo, hi = points.min(axis=0), points.max(axis=0)
+
+        def sample(result, points, band):
+            fields = ("wavelengths_nm", "band_edges_nm", "bandwidths_nm")
+            if result.quantity != baseline.quantity or any(result.metadata[k] != baseline.metadata[k] for k in fields):
+                raise ValueError("Compare the same dose quantity and spectral representation.")
+            mesh = None
+            if result.metadata.get("evaluation_grid") is None:
+                mesh = DN.load_source_optical(self.w.model, self.w.workdir, result).mesh
+            values, se = result.sample_volume(points, band, mesh=mesh)
+            return values*UNITS[unit], se*UNITS[unit]
+
+        candidates = [n for n in self.w.model.results.children if n.kind == "results.dose" and
+                      n.get("mode") == "volume" and (DN.folder(self.w.workdir, n) / "dose.npz").is_file()]
+        dialog = OpticalLineProfile(self, node, sample=sample, bounds=(lo, hi), comparisons=candidates,
+                                    quantity=f"{baseline.quantity[0]} ({unit})",
+                                    value_columns=(f"dose ({unit})", f"optical batch SE ({unit})"),
+                                    identity_column="dose_id")
+        dialog.exec()
 
     def paths(self, node):
         import pyvista as pv

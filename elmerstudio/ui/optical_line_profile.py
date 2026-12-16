@@ -19,17 +19,23 @@ def sample_fluence(result, points, band=None):
 
 
 class OpticalLineProfile(QDialog):
-    def __init__(self, results, node):
+    def __init__(self, results, node, *, sample=sample_fluence, bounds=None, comparisons=None,
+                 quantity="Cell-average fluence rate (W/m²)", value_columns=("fluence_W_m2", "SE_W_m2"),
+                 identity_column="run_case"):
         super().__init__(results.w)
         self.results = results
         self.node = node
-        self.setWindowTitle("Optical fluence profile")
+        self.sample = sample
+        self.quantity = quantity
+        self.value_columns = value_columns
+        self.identity_column = identity_column
+        self.setWindowTitle(quantity + " profile")
         self.resize(900, 630)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         layout.addLayout(form)
         result = results.result(node)
-        lo, hi = result.mesh.points.min(axis=0), result.mesh.points.max(axis=0)
+        lo, hi = bounds if bounds is not None else (result.mesh.points.min(axis=0), result.mesh.points.max(axis=0))
         start, stop = (lo+hi)/2, (lo+hi)/2
         start[0], stop[0] = lo[0], hi[0]
         self.start = QLineEdit(" ".join(f"{v:.9g}" for v in start))
@@ -43,8 +49,10 @@ class OpticalLineProfile(QDialog):
             self.band.addItem(f"{wl:g} nm", float(wl))
         self.compare = QComboBox()
         self.compare.addItem("None", None)
-        for ds in results.w.datasets():
-            if ds.kind == "dset.optical" and ds is not node:
+        if comparisons is None:
+            comparisons = [d for d in results.w.datasets() if d.kind == "dset.optical"]
+        for ds in comparisons:
+            if ds is not node:
                 self.compare.addItem(ds.label, ds)
         form.addRow("Line start x y z (m)", self.start)
         form.addRow("Line end x y z (m)", self.stop)
@@ -90,30 +98,30 @@ class OpticalLineProfile(QDialog):
                 wavelength = self.band.currentData()
                 band = None
                 if wavelength is not None:
-                    hits = np.flatnonzero(result.wavelengths_nm == wavelength)
+                    hits = np.flatnonzero(np.asarray(result.wavelengths_nm) == wavelength)
                     if len(hits) != 1:
                         raise ValueError(f"{node.label} has no band at {wavelength:g} nm.")
                     band = int(hits[0])
-                fluence, error = sample_fluence(result, points, band)
+                fluence, error = self.sample(result, points, band)
                 label = f"{node.label} · {result.identity()[:8]}"
                 self.records.append((label, result.identity(), fluence, error))
                 self.axes.plot(self.distance, fluence, label=label)
                 self.axes.fill_between(self.distance, fluence-error, fluence+error, alpha=.2)
-            self.axes.set(xlabel="Distance along line (m)", ylabel="Cell-average fluence rate (W/m²)")
+            self.axes.set(xlabel="Distance along line (m)", ylabel=self.quantity)
             self.axes.legend(fontsize=8)
-            self.status.setText("Shading shows one batch standard error. Gaps indicate samples outside the optical mesh.")
+            self.status.setText("Shading shows one batch standard error. Gaps indicate an unavailable spatial sample.")
             self.export_button.setEnabled(True)
         except (OSError, ValueError) as exc:
             self.status.setText(str(exc))
         self.canvas.draw_idle()
 
     def export(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save fluence profile", "", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save profile", "", "CSV (*.csv)")
         if path:
             try:
                 with open(path, "w", newline="", encoding="utf-8") as file:
                     writer = csv.writer(file)
-                    writer.writerow(["distance_m", "dataset", "run_case", "wavelength_nm", "fluence_W_m2", "SE_W_m2"])
+                    writer.writerow(["distance_m", "dataset", self.identity_column, "wavelength_nm", *self.value_columns])
                     for label, identity, fluence, error in self.records:
                         writer.writerows([d, label, identity, self.band.currentData(), f, se]
                                          for d, f, se in zip(self.distance, fluence, error))

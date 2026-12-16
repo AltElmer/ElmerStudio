@@ -113,6 +113,13 @@ class DoseResult:
     batches: np.ndarray  # [independent optical batch, spectral band, observation]
     observations: dict[str, np.ndarray]
 
+    @property
+    def wavelengths_nm(self):
+        return np.asarray(self.metadata["wavelengths_nm"])
+
+    def identity(self):
+        return self.metadata["result_id"]
+
     def samples(self, band=None):
         if band is None:
             return self.batches.sum(axis=1)
@@ -128,6 +135,35 @@ class DoseResult:
         samples = self.samples(band)
         return samples.mean(axis=0), (samples.std(axis=0, ddof=1)/math.sqrt(len(samples))
                                       if len(samples) > 1 else np.full(samples.shape[1], np.nan))
+
+    def sample_volume(self, points, band=None, *, mesh=None):
+        """Sample direct volume averages in metres. Outside/unselected points are undefined."""
+        points = np.asarray(points, float)
+        if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
+            raise ValueError("Volume samples require finite N × 3 coordinates in metres.")
+        if self.metadata["request"]["mode"] != "volume":
+            raise ValueError("Select a static volume dose result.")
+        description = self.metadata.get("evaluation_grid")
+        if description is not None:
+            origin, pitch, shape = (np.asarray(description[k]) for k in ("origin", "spacing", "shape"))
+            xyz = (points-origin) / pitch
+            present = np.all((xyz >= 0) & (xyz <= shape), axis=1)
+            ijk = np.minimum(xyz[present].astype(int), shape - 1)
+            ids = np.full(len(points), -1)
+            ids[present] = np.ravel_multi_index(ijk.T, tuple(shape))
+        else:
+            if mesh is None:
+                raise ValueError("The exact source optical mesh is required for tetrahedral volume sampling.")
+            ids = mesh.locate(points)
+        available = self.observations["index"]
+        indices = np.searchsorted(available, ids)
+        found = indices < len(available)
+        found[found] = available[indices[found]] == ids[found]
+        mean, se = self.values(band)
+        values = np.full(len(points), np.nan)
+        errors = values.copy()
+        values[found], errors[found] = mean[indices[found]], se[indices[found]]
+        return values, errors
 
     def statistics(self, band=None, *, population="all", outlets=(), bins=20, limits=None,
                    percentiles=PERCENTILES, threshold=None, unit=None):
@@ -332,6 +368,11 @@ def analyse(optical, request: DoseRequest, *, trajectories=None, sources=None, c
 
 
 def _particle_dose(mesh, raw, particles, cancel, progress):
+    weights = np.array([p.statistical_weight for p in particles], dtype=float)
+    if not np.isfinite(weights).all() or np.any(weights < 0) or not 0 < weights.sum() < np.inf:
+        raise ValueError("Saved particle weights must be finite, nonnegative and have a positive total.")
+    if len({p.particle_id for p in particles}) != len(particles):
+        raise ValueError("Saved trajectories must have unique particle identifiers.")
     batches = np.full((*raw.shape[:2], len(particles)), np.nan)
     coverage, seconds = [], []
     for i, p in enumerate(particles):
@@ -367,7 +408,7 @@ def _particle_dose(mesh, raw, particles, cancel, progress):
         coverage.append("complete" if complete else "lower_bound" if known > 0 else "undefined")
         if progress is not None:
             progress(i+1, len(particles))
-    observations = dict(particle_id=[p.particle_id for p in particles], weight=[p.statistical_weight for p in particles],
+    observations = dict(particle_id=[p.particle_id for p in particles], weight=weights,
                         termination=[p.status for p in particles], outlet=[p.boundary if p.boundary is not None else -1
                                                                           for p in particles],
                         residence_s=[p.residence_time for p in particles], path_length_m=[p.path_length[-1] for p in particles],

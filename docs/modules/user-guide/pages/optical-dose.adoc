@@ -36,7 +36,7 @@ A segment starting inside contributes its covered prefix. A segment starting out
 
 For selected-domain volume statistics, use *Optical tetrahedra* and enter optical domain IDs. Measurement voxels use full voxel averages even where cells span several materials or include void. Material masks require occupancy information. Choose explicit current CAD faces or saved boundary IDs for a historical optical run. Incident and absorbed surface results use existing tallies. Internal faces count both sides and can include repeated incidence.
 
-Choose *Spatial dose field* and click *Plot Dose* for an optical cell or surface map, voxel slice, orthogonal slices, volume rendering or isosurfaces. Fixed display limits support comparability and the optical batch standard error is available as a field. Isosurfaces and volume rendering interpolate for display. Original averages are exported. Each static or surface result assumes a stationary optical field and one irradiation duration. A parameter sweep represents independent cases.
+Choose *Spatial dose field* and click *Plot Dose* for an optical cell or surface map, voxel slice, orthogonal slices, volume rendering or isosurfaces. Fixed display limits support comparability and the optical batch standard error is available as a field. Isosurfaces and volume rendering interpolate for display. Original averages are exported. For a volume line profile, enable *Volume line profile* and click *Plot Dose*. It samples direct cell or voxel averages in metres and can compare a second saved analysis of the same quantity and spectral representation. Each static or surface result assumes a stationary optical field and one irradiation duration. A parameter sweep represents independent cases.
 
 == Export, persistence and Python
 

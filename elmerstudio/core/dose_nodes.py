@@ -59,6 +59,8 @@ register(NodeType("results.dose", "Optical Dose Analysis", "dose", "optical_repo
         Prop("field_view", "Plot output:", "choice", "Dose Field", section="Plot", visible=lambda p: not is_particle(p),
              choices=[("Dose Field", "Spatial dose field"), ("Dose Statistics", "Dose distribution and statistics"),
                       ("Dose Spectrum", "Spectral exposure")]),
+        Prop("profile", "Volume line profile", "bool", False, section="Plot", visible=lambda p: is_volume(p) and
+             p.get("field_view") == "Dose Field"),
         Prop("view", "Field view:", "choice", "grid", section="Plot", visible=lambda p: is_volume(p) and p.get("field_view") == "Dose Field" and
              p.get("representation") == "voxels", choices=[("grid", "Voxel slice"), ("orthogonal", "Orthogonal slices"),
                                                             ("volume", "Volume rendering"), ("isosurfaces", "Isosurfaces")]),
@@ -97,6 +99,21 @@ def load_analysis(workdir, node):
     if not path.is_file():
         raise ValueError("No saved dose analysis. Choose input datasets and click Compute Dose.")
     return DoseResult.load(path)
+
+
+def load_source_optical(model, workdir, result):
+    """Return the original immutable optical field or explain its absence."""
+    from . import ray_optics as ro
+
+    study = model.by_tag(result.metadata["source"]["optical_study"])
+    if study is None:
+        raise ValueError("The source optical study is unavailable. Saved dose rows remain exportable.")
+    optical = ro.load_result(model, workdir, study, check=False, case=result.metadata["optical_case"] or 0,
+                             run_id=result.metadata["optical_run"] or "")
+    if (optical.identity() != result.metadata["optical_identity"]
+            or optical.metadata["case_sha256"] != result.metadata["case_sha256"]):
+        raise ValueError("The exact archived optical source is missing.")
+    return optical
 
 
 def compute_analysis(model, workdir, node, **execution):
