@@ -542,13 +542,9 @@ exposure rejects preview and unresolved results.
 
 === Spectral bands and convergence
 
-For an imported density spectrum, enter increasing *Band edges* in nm spanning its complete
-support. The solver integrates the linear density exactly over the intersection with each band
-and traces at band midpoints. Total power is conserved. Discrete lines can instead be traced
-at their exact wavelengths, or assigned to explicit bins when that approximation is suitable.
-Without binning, include every nonzero line in the study wavelengths. The input table remains
-intact in the project. With explicit edges, clear the legacy Band widths field. Legacy source
-spectra retain their sampling conventions.
+xref:optical-spectral-workflow.adoc[Spectral studies and optical volumes] covers automatic and explicit
+intervals, full-spectrum versus in-band normalization, and a runnable synthetic comparison.
+Existing legacy studies retain their original sampling or full-table integration behavior.
 
 Use *Estimate Resources* and the source property inspector to review actual solver band
 powers. Use finer bins where transmission, absorption or detector response changes rapidly,

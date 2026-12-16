@@ -79,6 +79,8 @@ Selection: Boundaries · Space dimensions: 3D · Physics ribbon › Boundaries, 
 |Spectral representation | | |Sample at study wavelengths |Sample at study wavelengths, Discrete line weights, Integrate tabulated density
 5+h|Power
 |Power specification | | |Total radiant flux |Total radiant flux, Radiant exitance (per emitting area), Band powers (one per study wavelength)
+|Power refers to +
+_For Automatic range or Explicit edges modes. Legacy studies retain their original normalization._ | | |Full source spectrum |Full source spectrum, Selected study interval
 |Total radiant flux | |`+W+` |`+1+` |Text
 |Radiant exitance | |`+W/m^2+` |`+1+` |Text
 |Band powers +
@@ -170,6 +172,8 @@ Space dimensions: 3D · Physics ribbon › Points, or right-click the interface 
 |Spectral representation | | |Sample at study wavelengths |Sample at study wavelengths, Discrete line weights, Integrate tabulated density
 5+h|Power
 |Power specification | | |Total radiant flux |Total radiant flux, Radiant exitance (per emitting area), Band powers (one per study wavelength)
+|Power refers to +
+_For Automatic range or Explicit edges modes. Legacy studies retain their original normalization._ | | |Full source spectrum |Full source spectrum, Selected study interval
 |Total radiant flux | |`+W+` |`+1+` |Text
 |Radiant exitance | |`+W/m^2+` |`+1+` |Text
 |Band powers +

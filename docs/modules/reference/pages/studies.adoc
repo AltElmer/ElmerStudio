@@ -191,12 +191,17 @@ Study ribbon
 |Trace +
 _Preview checks the model quickly; its fields are marked PREVIEW and are not converged_ | | |Production (all packets) |Production (all packets), Preview (2000 packets, 100 rays)
 5+h|Spectrum
-|Wavelengths +
-_Band centres, increasing, space separated. Explicit band edges replace these centres._ | |`+nm+` |`+550+` |Text
-|Band edges (optional) +
-_Explicit increasing edges. Rays use band midpoints. Imported density is integrated over each bin._ | |`+nm+` | |Text
-|Band widths (optional) +
-_One width per band. Legacy relative spectra use center samples weighted by these widths. Clear when using edges._ | |`+nm+` | |Text
+|Spectral mode | | |Legacy study spectrum |Legacy study spectrum, Monochromatic, Automatic wavelength range, Explicit band edges, Manual centres or exact lines
+|Monochromatic wavelength | |`+nm+` |`+550+` |Text
+|Minimum wavelength | |`+nm+` |`+200+` |Text
+|Maximum wavelength | |`+nm+` |`+310+` |Text
+|Maximum band width | |`+nm+` |`+5+` |Text
+|Wavelength centres +
+_Increasing, space separated. Include exact line wavelengths if you want each traced separately._ | |`+nm+` |`+550+` |Text
+|Band edges +
+_Increasing edges. The solver traces at bin midpoints and integrates source power over each bin._ | |`+nm+` | |Text
+|Manual band widths (optional) +
+_One width per centre. Applies to relative spectra sampled at the study centres._ | |`+nm+` | |Text
 5+h|Rays
 |Rays per wavelength | | |`+100000+` |Integer
 |Independent batches +

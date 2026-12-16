@@ -27,6 +27,7 @@ The **extended Linux build** also packages the CPU library for Ray Optics. The u
 - [Elmer FEM and OpenFOAM](docs/modules/user-guide/pages/openfoam.adoc) share Studio geometry, model settings, and result tools. Native Linux checks cover Foundation 13, selected Foundation 14 workflows, and OpenCFD 2606.
 - [Particle Tracing](docs/modules/user-guide/pages/particle-tracing.adoc) computes trajectories, residence-time distributions, and exposure from a selected CFD field.
 - [Ray Optics](docs/modules/user-guide/pages/optical-transport.adoc) supports spectral transport, independent fluence grids, surface and volume measurements, and particle exposure with run and case identity. The guide covers the CLI and optional local MCP interface.
+- [Spectral studies and optical volumes](docs/modules/user-guide/pages/optical-spectral-workflow.adoc) explains automatic band generation, power normalization, volume rendering, isosurfaces, fixed-scale comparison and NumPy exports.
 - [Optical catalog import and reuse](docs/modules/user-guide/pages/optical-catalog.adoc) explains local TracePro import, conditional activation, material comparison, CAD surface and source assignment, and portable project snapshots. Commercial catalog data are supplied locally by users.
 
 ## Run it from source

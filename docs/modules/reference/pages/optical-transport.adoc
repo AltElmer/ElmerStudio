@@ -128,14 +128,28 @@ Results ribbon
 |Dataset +
 _Tag of a Ray Tracing dataset_ | | | |Text
 5+h|Plot
-|Plot | | |Field slice (optical mesh cells) |Field slice (optical mesh cells), Voxel grid slice, Surface irradiance map, Ray paths
-|Field | | |Fluence rate (W/m²) |Fluence rate (W/m²), Absorbed power density (W/m³), Fluence rate standard error (W/m²), Fluence rate relative standard error
+|Plot | | |Field slice (optical mesh cells) |Field slice (optical mesh cells), Voxel grid slice, Orthogonal voxel slices, Volume rendering, Voxel isosurfaces, Surface irradiance map, Ray paths
+|Field | | |Fluence rate (W/m²) |Fluence rate (W/m²), Absorbed power density (W/m³), Fluence rate standard error (W/m²), Absorbed power density standard error (W/m³), Fluence rate relative standard error
 |Surface quantity | | |Incident irradiance (both sides) |Incident irradiance (both sides), Absorbed surface flux, Exitance leaving the model, Transmitted, low→high cell, Transmitted, high→low cell, Entering from the ambient
 |Wavelength band +
 _'all' sums the bands; otherwise the band index (1, 2, ...)_ | | |`+all+` |Text
 |Slice normal | | |z |x, y, z
 |Slice position (0–1 of bounds) | | |`+0.5+` |Text
+|Visible slice normals +
+_Any of x, y, z. For example, xz shows two planes._ | | |`+xyz+` |Text
+|Slice positions (x y z) +
+_Three fractions strictly between 0 and 1._ | | |`+0.5 0.5 0.5+` |Text
+|Iso-values (field units) +
+_Space separated. Blank selects the midpoint of the field._ | | | |Text
+|Opacity (0–1) | | |`+0.65+` |Text
+|Volume transfer function | | |Linear ramp |Linear ramp, Emphasize high values, Uniform opacity
+|Cutaway | | |None |None, Along x, Along y, Along z
+|Remove lower fraction | | |`+0.25+` |Text
+|Show translucent optical mesh outline | | |Off |Check box
 5+h|Coloring
+|Color limits | | |Automatic |Automatic, Fixed physical limits
+|Lower color limit (field units) | | |`+0+` |Text
+|Upper color limit (field units) | | |`+1+` |Text
 |Logarithmic colour scale | | |Off |Check box
 |Color table | | |viridis |viridis, plasma, inferno, magma, cividis, turbo, jet, gray
 |===

@@ -13,6 +13,7 @@
 ** xref:results.adoc[Results]
 ** xref:particle-tracing.adoc[Particle tracing and residence time]
 ** xref:optical-transport.adoc[Optical and radiative transport]
+** xref:optical-spectral-workflow.adoc[Spectral studies and optical volumes]
 ** xref:optical-catalog.adoc[Optical catalog import and reuse]
 ** xref:magnetic-energy.adoc[Magnetic energy and inductance]
 ** xref:elmer.adoc[Elmer under the hood]
