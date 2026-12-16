@@ -56,6 +56,8 @@ class OpticalLibraryManager(QDialog):
             panel = ProfileLibrary(kind, window, self, target)
             tabs.addTab(panel, title)
             bulk.opticalCatalogChanged.connect(panel.refresh)
+        from .spectral_response import ResponseLibraryPanel
+        tabs.addTab(ResponseLibraryPanel(self), "Spectral Responses")
         if target is not None:
             tabs.setCurrentIndex({"optics.finish": 1, "optics.surfsrc": 2}.get(target.kind, 0))
 

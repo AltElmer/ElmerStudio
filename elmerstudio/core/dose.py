@@ -98,6 +98,43 @@ def weighted_distribution(values, weights, denominator, *, bins=20, limits=None,
     return report
 
 
+def summarize_batches(samples, o, mode, *, population="all", outlets=(), bins=20, limits=None,
+                      percentiles=PERCENTILES, threshold=None, factor=1.):
+    """Common population selection and uncertainty for physical dose and its linear derivatives."""
+    if population not in ("all", "recovered", "outlet"):
+        raise ValueError("Choose all released, recovered, or selected outlets.")
+    w = o["weight"]
+    selected = np.ones(len(w), bool)
+    denom = float(w.sum())
+    populations = {"represented_weight": denom}
+    if mode == "lagrangian":
+        recovered = o["termination"] == "outlet"
+        covered = o["coverage"] == "complete"
+        selected = recovered & covered
+        if population == "outlet":
+            if not outlets:
+                raise ValueError("Select at least one outlet ID for conditional statistics.")
+            recovered = recovered & np.isin(o["outlet"], outlets)
+            selected &= recovered
+        populations.update(released_weight=denom, recovered_weight=float(w[o["termination"] == "outlet"].sum()),
+                           outlet_recovery_fraction=float(w[o["termination"] == "outlet"].sum()/denom) if denom else None,
+                           complete_exposure_weight=float(w[covered].sum()),
+                           selected_recovered_weight=float(w[recovered].sum()),
+                           by_termination={k: float(w[o["termination"] == k].sum()) for k in np.unique(o["termination"])},
+                           by_coverage={k: float(w[o["coverage"] == k].sum()) for k in np.unique(o["coverage"])})
+        if population != "all":
+            denom = float(w[recovered].sum())
+    sample = samples[:, selected] * factor
+    average = sample.mean(axis=0)
+    out = weighted_distribution(average, w[selected], denom, bins=bins, limits=limits,
+                                percentiles=percentiles, threshold=threshold)
+    weight = out["population_weight"]
+    aggregate = sample @ (w[selected]/weight) if weight > 0 else None
+    out["mean_optical_se"] = (float(aggregate.std(ddof=1)/math.sqrt(len(aggregate)))
+                               if aggregate is not None and len(aggregate) > 1 else None)
+    return out, populations
+
+
 @dataclass(frozen=True)
 class DoseRequest:
     mode: str = "lagrangian"
@@ -172,38 +209,9 @@ class DoseResult:
         if unit not in (("J/m^3",) if si == "J/m^3" else ("J/m^2", "J/cm^2", "mJ/cm^2")):
             raise ValueError(f"{name} must use units compatible with {si}.")
         factor = UNITS[unit]
-        if population not in ("all", "recovered", "outlet"):
-            raise ValueError("Choose all released, recovered, or selected outlets.")
-        o = self.observations
-        w = o["weight"]
-        selected = np.ones(len(w), bool)
-        denom = float(w.sum())
-        populations = {"represented_weight": denom}
-        if self.metadata["request"]["mode"] == "lagrangian":
-            recovered = o["termination"] == "outlet"
-            covered = o["coverage"] == "complete"
-            selected = recovered & covered
-            if population == "outlet":
-                if not outlets:
-                    raise ValueError("Select at least one outlet ID for conditional statistics.")
-                recovered = recovered & np.isin(o["outlet"], outlets)
-                selected &= recovered
-            populations.update(released_weight=denom, recovered_weight=float(w[o["termination"] == "outlet"].sum()),
-                               outlet_recovery_fraction=float(w[o["termination"] == "outlet"].sum()/denom) if denom else None,
-                               complete_exposure_weight=float(w[covered].sum()),
-                               selected_recovered_weight=float(w[recovered].sum()),
-                               by_termination={k: float(w[o["termination"] == k].sum()) for k in np.unique(o["termination"])},
-                               by_coverage={k: float(w[o["coverage"] == k].sum()) for k in np.unique(o["coverage"])})
-            if population != "all":
-                denom = float(w[recovered].sum())
-        sample = self.samples(band)[:, selected] * factor
-        average = sample.mean(axis=0)
-        out = weighted_distribution(average, w[selected], denom, bins=bins, limits=limits,
-                                    percentiles=percentiles, threshold=threshold)
-        weight = out["population_weight"]
-        aggregate = sample @ (w[selected]/weight) if weight > 0 else None
-        out["mean_optical_se"] = (float(aggregate.std(ddof=1)/math.sqrt(len(aggregate)))
-                                   if aggregate is not None and len(aggregate) > 1 else None)
+        out, populations = summarize_batches(self.samples(band), self.observations, self.metadata["request"]["mode"],
+                                              population=population, outlets=outlets, bins=bins, limits=limits,
+                                              percentiles=percentiles, threshold=threshold, factor=factor)
         out.update(quantity=name, unit=unit, density_unit=f"1/({unit})", threshold=threshold,
                    band=band, population=population, weights=self.metadata["weighting"], populations=populations)
         return out
@@ -233,11 +241,11 @@ class DoseResult:
             temporary.unlink(missing_ok=True)
 
     @classmethod
-    def load(cls, filename):
+    def load(cls, filename, *, algorithm="stationary-optical-dose/1"):
         with np.load(filename, allow_pickle=False) as archive:
             metadata = json.loads(archive["metadata"].item())
-            if metadata.get("schema") != 1:
-                raise ValueError("Unsupported dose data format.")
+            if metadata.get("schema") != 1 or metadata.get("algorithm") != algorithm:
+                raise ValueError("Unsupported dose or response data format.")
             batches = archive["batches"]
             observations = {key: archive[key] for key in archive.files if key not in ("batches", "metadata")}
         if (batches.ndim != 3 or not all(batches.shape)

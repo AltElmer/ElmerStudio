@@ -66,18 +66,19 @@ def read_table_file(path):
 class SpectralEditor(QDialog):
     """Edit one spectral property. ``value()`` is the stored text: a number/expression, JSON table or JSON formula."""
 
-    def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False):
+    def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False, table_only=False):
         super().__init__(parent)
         from .settings import PasteTable
         self.setWindowTitle(f"Spectral Data — {title}")
         self.unit = unit
+        self.table_only = table_only
         self.log_scale = False
         self.resize(1000, 540)
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(QLabel("Definition:"))
         self.mode = QComboBox()
-        self.mode.addItems(MODES)
+        self.mode.addItems(("Table",) if table_only else MODES)
         top.addWidget(self.mode)
         top.addStretch(1)
         log_button = QPushButton("Log scale")
@@ -173,7 +174,7 @@ class SpectralEditor(QDialog):
             mode = "Formula"
         else:
             self.const.setText(str(raw))
-            mode = "Constant"
+            mode = "Table" if self.table_only else "Constant"
         self.table.blockSignals(False)
         self.mode.setCurrentText(mode)
         self._mode_changed()
@@ -212,6 +213,8 @@ class SpectralEditor(QDialog):
             return np.array([380.0, 780.0]), np.array([c, c])
         raw = json.loads(self.value())
         if mode == "Table":
+            if self.table_only and (len(raw) < 2 or any(value < 0 for _, value in raw)):
+                raise ValueError("Use at least two wavelengths with nonnegative response values.")
             spectral(raw, [raw[0][0]] if raw else [550.0], "table")
             a = np.array(raw)
             return a[:, 0], a[:, 1]

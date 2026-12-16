@@ -1,0 +1,358 @@
+"""Optical library tab and a Results-level action for linear spectral response."""
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+import numpy as np
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+
+from ..core import dose_nodes as DN
+from ..core.spectral_response import (QUANTITIES, RELATIVE, ResponseLibrary, ResponseProfile, ResponseResult,
+                                      evaluate_response)
+from .spectral_editor import SpectralEditor
+
+_FIELDS = (
+    ("name", "Name"), ("category", "Category"), ("description", "Description"),
+    ("applicability", "Applicable substance, process or detector"),
+    ("source", "Data source"), ("reference", "Scientific reference"), ("conditions", "Calibration conditions"),
+    ("provenance", "Provenance"), ("license", "License or redistribution terms"), ("uncertainty", "Uncertainty"),
+)
+_ERRORS = (ValueError, TypeError, KeyError, OSError, sqlite3.Error)
+
+
+class ResponseEditor(QDialog):
+    def __init__(self, parent, profile=None):
+        super().__init__(parent)
+        self.setWindowTitle("Spectral Response Profile")
+        self.resize(600, 650)
+        self.profile = profile
+        self.samples = profile.samples if profile else ()
+        layout = QVBoxLayout(self)
+        content = QWidget()
+        form = QFormLayout(content)
+        scroller = QScrollArea()
+        scroller.setWidgetResizable(True)
+        scroller.setWidget(content)
+        layout.addWidget(scroller)
+        self.fields = {}
+        for key, label in _FIELDS:
+            value = getattr(profile, key) if profile else ""
+            self.fields[key] = QLineEdit(value)
+            form.addRow(label, self.fields[key])
+        self.kind = QComboBox()
+        for key, (name, _) in QUANTITIES.items():
+            self.kind.addItem(name, key)
+        if profile:
+            self.kind.setCurrentIndex(self.kind.findData(profile.quantity))
+        self.units = QComboBox()
+        self.kind.currentIndexChanged.connect(self._set_units)
+        self._set_units(self.kind.currentIndex())
+        if profile:
+            self.units.setCurrentText(profile.units)
+        form.addRow("Physical quantity", self.kind)
+        form.addRow("Ordinate units", self.units)
+        self.reference = QLineEdit(str(profile.reference_nm) if profile and profile.reference_nm is not None else "")
+        form.addRow("Reference wavelength (nm)", self.reference)
+        self.limits = QLineEdit(" ".join(map(str, profile.valid_nm)) if profile else "")
+        self.limits.setPlaceholderText("Defaults to the table interval")
+        form.addRow("Validity limits (nm)", self.limits)
+        self.normalization = QComboBox()
+        self.normalization.addItem("Use tabulated values", "tabulated")
+        self.normalization.addItem("Scale to unity at the reference wavelength", "unity_at_reference")
+        if profile:
+            self.normalization.setCurrentIndex(self.normalization.findData(profile.normalization))
+        form.addRow("Normalization", self.normalization)
+        form.addRow("Interpolation", QLabel("Linear within validity interval"))
+        self.table_button = QPushButton()
+        self._show_table_count()
+        self.table_button.clicked.connect(self.edit_table)
+        form.addRow("Wavelength, value", self.table_button)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        layout.addWidget(self.notice)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.validate_profile)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _set_units(self, _):
+        _, allowed = QUANTITIES[self.kind.currentData()]
+        self.units.clear()
+        self.units.setEditable(not allowed)
+        self.units.addItems(allowed)
+
+    def _show_table_count(self):
+        self.table_button.setText(f"Edit spectral table ({len(self.samples)} rows)…")
+
+    def edit_table(self):
+        editor = SpectralEditor("Response", json.dumps(self.samples), self.units.currentText(), self, table_only=True)
+        if editor.exec():
+            self.samples = json.loads(editor.value())
+            self._show_table_count()
+
+    def validate_profile(self):
+        try:
+            updates = {k: field.text().strip() for k, field in self.fields.items()}
+            updates.update(quantity=self.kind.currentData(), units=self.units.currentText().strip(),
+                           samples=self.samples, normalization=self.normalization.currentData(),
+                           reference_nm=float(self.reference.text()) if self.reference.text().strip() else None,
+                           valid_nm=tuple(map(float, self.limits.text().split())) if self.limits.text().strip() else None)
+            if self.profile:
+                self.profile = replace(self.profile, **updates, revision=self.profile.revision+1)
+            else:
+                self.profile = ResponseProfile(**updates)
+        except _ERRORS as exc:
+            self.notice.setText(str(exc))
+            return
+        self.accept()
+
+
+class ResponseLibraryPanel(QWidget):
+    def __init__(self, parent=None, library=None):
+        super().__init__(parent)
+        self.library = library if library is not None else ResponseLibrary()
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit(placeholderText="Search names, categories or applicability")
+        layout.addWidget(self.search)
+        content = QHBoxLayout()
+        self.list = QListWidget()
+        self.list.setSelectionMode(QListWidget.ExtendedSelection)
+        content.addWidget(self.list, 2)
+        self.figure = Figure(layout="constrained")
+        self.axes = self.figure.add_subplot()
+        self.canvas = FigureCanvasQTAgg(self.figure)
+        content.addWidget(self.canvas, 3)
+        layout.addLayout(content, 1)
+        self.info = QLabel()
+        self.info.setTextFormat(Qt.PlainText)
+        self.info.setWordWrap(True)
+        layout.addWidget(self.info)
+        buttons = QHBoxLayout()
+        for name, slot in (("New…", self.new), ("Edit revision…", self.edit), ("Duplicate…", self.duplicate),
+                           ("Import JSON…", self.import_record), ("Export revision…", self.export_record)):
+            button = QPushButton(name)
+            button.clicked.connect(slot)
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        self.search.textChanged.connect(self.refresh)
+        self.list.itemSelectionChanged.connect(self.preview)
+        self.refresh()
+
+    def selected(self):
+        return [item.data(Qt.UserRole) for item in self.list.selectedItems()]
+
+    def refresh(self):
+        try:
+            records = self.library.records()
+            self.list.clear()
+            for profile in sorted(records, key=lambda p: (p.name.casefold(), -p.revision)):
+                if self.search.text().casefold() not in (
+                        f"{profile.name} {profile.category} {profile.applicability} {profile.description}".casefold()):
+                    continue
+                item = QListWidgetItem(f"{profile.name} · rev {profile.revision}")
+                item.setData(Qt.UserRole, profile)
+                self.list.addItem(item)
+            if self.list.count():
+                self.list.setCurrentRow(0)
+            else:
+                self.info.setText("No matching response profiles.")
+        except _ERRORS as exc:
+            self.info.setText(str(exc))
+
+    def preview(self):
+        self.axes.clear()
+        selected = self.selected()
+        if selected:
+            first = selected[0]
+            try:
+                for p in selected[:6]:
+                    if (p.quantity, p.units, p.normalization) != (first.quantity, first.units, first.normalization):
+                        raise ValueError("Compare compatible physical quantities, units and normalization conventions.")
+                    if p.normalization == "unity_at_reference" and p.reference_nm != first.reference_nm:
+                        raise ValueError("Compare unity-normalized profiles at the same reference wavelength.")
+                    lo, hi = p.valid_nm
+                    wl = np.unique(np.r_[lo, [x for x, _ in p.samples if lo < x < hi], hi])
+                    self.axes.plot(wl, p.evaluate(wl), label=f"{p.name} · rev {p.revision}")
+                self.axes.set(xlabel="Wavelength (nm)", ylabel=f"{QUANTITIES[first.quantity][0]} ({first.units})")
+                self.axes.legend(fontsize=8)
+                notes = [first.category, first.description, first.applicability, first.conditions, first.source,
+                         first.reference, first.provenance, first.license, first.uncertainty]
+                if first.quantity not in RELATIVE:
+                    notes.insert(0, "Reference profile. Requires a physical response model for evaluation.")
+                self.info.setText(" · ".join(n for n in notes if n))
+            except ValueError as exc:
+                self.info.setText(str(exc))
+        self.canvas.draw_idle()
+
+    def _single(self):
+        records = self.selected()
+        if len(records) != 1:
+            self.info.setText("Select one profile revision.")
+            return None
+        return records[0]
+
+    def _edit(self, profile=None, *, duplicate=False):
+        try:
+            editor = ResponseEditor(self, profile)
+            if duplicate:
+                editor.fields["name"].setText(profile.name + " (copy)")
+            if editor.exec():
+                if duplicate:
+                    self.library.save(replace(editor.profile, profile_id="", revision=1))
+                else:
+                    self.library.save(editor.profile, previous_revision=profile.revision if profile else None)
+                self.search.clear()
+                self.refresh()
+        except _ERRORS as exc:
+            self.info.setText(str(exc))
+
+    def new(self):
+        self._edit()
+
+    def edit(self):
+        if (profile := self._single()) is not None:
+            self._edit(profile)
+
+    def duplicate(self):
+        if (profile := self._single()) is not None:
+            self._edit(profile, duplicate=True)
+
+    def import_record(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import Response Profile", "", "Profile JSON (*.json)")
+        if path:
+            try:
+                self.library.import_profile(path)
+                self.search.clear()
+                self.refresh()
+            except _ERRORS as exc:
+                self.info.setText(str(exc))
+
+    def export_record(self):
+        if (profile := self._single()) is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Response Profile", "response-profile.json", "Profile JSON (*.json)")
+        if path:
+            try:
+                Path(path).write_text(json.dumps(profile.snapshot(), ensure_ascii=False, indent=2), encoding="utf-8")
+            except OSError as exc:
+                self.info.setText(str(exc))
+
+
+class ResponseDialog(QDialog):
+    def __init__(self, parent, dose, previous=None):
+        super().__init__(parent)
+        self.setWindowTitle("Apply Spectral Response")
+        layout = QVBoxLayout(self)
+        summary = QLabel(f"Physical dose {dose.identity()[:8]} · {len(dose.wavelengths_nm)} calculation wavelengths")
+        layout.addWidget(summary)
+        form = QFormLayout()
+        self.profile = QComboBox()
+        self.profile.addItem("Unweighted conversion to photon count", None)
+        for p in sorted(ResponseLibrary().records(), key=lambda r: (r.name.casefold(), -r.revision)):
+            if p.quantity in RELATIVE:
+                self.profile.addItem(f"{p.name} · rev {p.revision}", p)
+        form.addRow("Response profile", self.profile)
+        layout.addLayout(form)
+        if self.profile.count() == 1:
+            layout.addWidget(QLabel("Create relative profiles in Optical Property Library → Spectral Responses."))
+        self.physical = QCheckBox("Input spectrum represents physical radiation without prior response weighting")
+        self.approximate = QCheckBox("Use calculation wavelengths to approximate finite bands")
+        self.approximate.setVisible(dose.metadata.get("band_edges_nm") is not None
+                                    or dose.metadata.get("bandwidths_nm") is not None)
+        layout.addWidget(self.physical)
+        layout.addWidget(self.approximate)
+        if previous:
+            saved = QLabel(f"Saved response · {previous.metadata['quantity']} ({previous.metadata['unit']})"
+                           f" · source dose {previous.metadata['source_dose'][:8]}")
+            saved.setWordWrap(True)
+            layout.addWidget(saved)
+            export = QPushButton("Export Saved Response…")
+            export.clicked.connect(lambda: export_response(self, previous))
+            layout.addWidget(export)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        ok = buttons.button(QDialogButtonBox.Ok)
+        ok.setText("Evaluate")
+        ok.setEnabled(False)
+
+        def update():
+            ok.setEnabled(self.physical.isChecked() and (self.approximate.isHidden() or self.approximate.isChecked()))
+
+        self.physical.toggled.connect(update)
+        self.approximate.toggled.connect(update)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
+def export_response(parent, result):
+    name, _ = QFileDialog.getSaveFileName(parent, "Export Spectral Response", "response.npz",
+                                         "Batch array (*.npz);;CSV and report (*.csv);;JSON report (*.json)")
+    if name:
+        try:
+            result.export(name)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(parent, "Export Spectral Response", str(exc))
+
+
+def open_response(workbench, node):
+    """Evaluate on a worker and publish a separate, project-portable response."""
+    window = workbench.w
+    if window.busy():
+        raise ValueError("Wait for the current job before evaluating spectral response.")
+    dose = workbench.result(node)
+    folder = DN.folder(window.workdir, node)
+    path = folder / "response.npz"
+    previous = ResponseResult.load(path) if path.is_file() else None
+    try:
+        dialog = ResponseDialog(window, dose, previous)
+    except sqlite3.Error as exc:
+        raise ValueError(f"Cannot read the spectral response library: {exc}") from exc
+    if not dialog.exec():
+        return
+    original = window.model
+    profile, centres = dialog.profile.currentData(), dialog.approximate.isChecked()
+    temporary = folder / (uuid4().hex + ".part")
+
+    def work(_emit):
+        result = evaluate_response(dose, profile, physical_spectrum_confirmed=True, use_band_centres=centres)
+        result.save(temporary)
+        return result
+
+    def done(result):
+        try:
+            if worker.cancelled or window.model is not original or window.model.by_tag(node.tag) is not node:
+                return
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        window.dirty = True
+        window._update_title()
+        info = result.metadata
+        stats = result.statistics()
+        rows = [["Quantity", info["quantity"]], ["Unit", info["unit"]], ["Source dose", info["source_dose"]],
+                ["Optical run/case", info["optical_identity"]], ["Evaluation", info["evaluation"]],
+                ["Population weight", stats["population_weight"]], ["Population mean", stats["mean"]],
+                ["Optical batch SE of mean", stats["mean_optical_se"]],
+                ["Uncertainty scope", info["uncertainty"]]]
+        rows += [[f"{wl:g} nm · conversion factor", weight]
+                 for wl, weight in zip(info["wavelengths_nm"], info["factors"])]
+        window.table.show_table("Spectral Response", ["Quantity", "Value"],
+                                [[k, "Unavailable" if v is None else v] for k, v in rows], compact=True)
+        window.dock_table.show()
+        window.dock_table.raise_()
+        window.messages.add(f"{node.label}: published response {info['response_id'][:8]} for the saved dose.", node=node)
+
+    window._start_job(work, "Spectral Response", done, node=node)
+    worker = window.job
+    worker.dose_tag = node.tag
+    worker.postprocessing_job = True
+    worker.keep_cancelled_result = True
