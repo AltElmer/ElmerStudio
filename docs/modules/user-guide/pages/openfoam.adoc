@@ -1,5 +1,5 @@
 = OpenFOAM backend
-:description: Solving Laminar Flow and Heat Transfer in Solids with OpenFOAM and blockMesh instead of ElmerSolver, what is supported, what is refused and why.
+:description: Solving single-phase flow and Heat Transfer in Solids with OpenFOAM and blockMesh instead of ElmerSolver, what is supported, what is refused and why.
 
 A study can be solved by *OpenFOAM* (finite volumes, with a *blockMesh* hexahedral mesh) instead of ElmerSolver. You build the model exactly as for Elmer: geometry, materials, physics features, mesh settings, study. Only the study's *Solver backend* setting changes. The results come back into the same Results machinery, with the same variable names and SI units as an Elmer solution, so plots, derived values, selections and export work unchanged.
 
@@ -35,6 +35,7 @@ With the OpenFOAM study selected, menu:Study[Show OpenFOAM Input Files] lists th
 |Model |OpenFOAM
 |*Laminar Flow*, stationary |`simpleFoam` (OpenCFD) or `foamRun` (Foundation), laminar, SIMPLEC, until the initial residuals of `U` and `p` fall below the tolerance
 |*Laminar Flow*, time dependent |`pimpleFoam` (OpenCFD) or `foamRun` (Foundation), laminar, fixed time step (output step / solver steps per output step), Euler (BDF order 1) or `backward` (BDF order 2)
+|*Turbulent Flow*, stationary or time dependent |Incompressible RANS k-epsilon or k-omega SST using the corresponding flow solver above. The previous numerical qualification applies to stationary channels.
 |*Heat Transfer in Solids*, stationary |`laplacianFoam` with the `steadyState` time derivative: one solve of the linear conduction equation
 |*Heat Transfer in Solids*, time dependent |`laplacianFoam`, fixed time step, Euler or `backward`
 |2D geometry |Rectangles and unions of axis-aligned rectangles; one cell thick in z with `empty` front and back
@@ -67,7 +68,7 @@ The Outlet and the pressure Inlet set the pressure on the boundary and a zero no
 [#Turbulence]
 === Turbulence
 
-The Laminar Flow interface has a *Turbulence model* setting: laminar (default), RANS k-epsilon or RANS k-omega SST. OpenFOAM solves both models. Elmer solves k-epsilon with its KESolver (see xref:ROOT:known-limitations.adoc[Known limitations]) and refuses k-omega SST with an error, so a model is never solved as laminar without notice. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
+Choose *Turbulent Flow* in the Model Wizard or *Add Physics* to start with RANS k-epsilon. *Laminar Flow* starts with the laminar model. On either node, use *Physical Model → Flow model* to select laminar, k-epsilon or k-omega SST. Both choices share the single-phase flow interface and the same conditions, variables and dataset mapping. OpenFOAM solves both models. Elmer solves k-epsilon with its KESolver (see xref:ROOT:known-limitations.adoc[Known limitations]) and refuses k-omega SST with an error, so a model is never solved as laminar without notice. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
 
 [cols="2,2,2,2",options="header"]
 |===
@@ -113,7 +114,7 @@ OpenFOAM stores cell averages; Studio's plots and integrals work on node values.
 
 An integral of a node field differs from OpenFOAM's own face fluxes by O(h²). In a channel with 20 cells across, the flow through the outlet integrated by Derived Values is 0.75 % below the inflow while the face fluxes balance to 1e-10; with 40 cells it is 0.19 %.
 
-Variables: `u`, `v`, `w`, `spf.U`, `p` (Pa) for Laminar Flow; `T` (K) for heat transfer. The conductive heat flux (`ht.tflux`) is not provided by this backend.
+Variables: `u`, `v`, `w`, `spf.U`, `p` (Pa) for single-phase flow; `T` (K) for heat transfer. The conductive heat flux (`ht.tflux`) is not provided by this backend.
 
 === Convergence
 
@@ -131,12 +132,12 @@ The tolerance and the maximum number of iterations come from the study's *Solver
 
 Each of these stops *Compute* before any file is written, with the reason:
 
-* physics other than Laminar Flow and Heat Transfer in Solids, and more than one physics interface in a study step;
+* physics other than single-phase flow and Heat Transfer in Solids, and more than one physics interface in a study step;
 * multiphysics couplings;
 * eigenfrequency and frequency-domain studies;
 * 2D axisymmetric components;
 * geometry that is not a union of axis-aligned rectangles or blocks (circles, arcs, rotated or imported shapes, curved faces);
-* Laminar Flow: Volume Force, Gravity, Open Boundary, Stokes flow, density or viscosity that is not constant or differs between domains;
+* Single-phase flow: Volume Force, Gravity, Open Boundary, Stokes flow, density or viscosity that is not constant or differs between domains;
 * Heat Transfer: Fluid (convection), Surface-to-Ambient Radiation, properties that are not constant or differ between domains;
 * a boundary condition on an interior boundary (it would need a baffle);
 * a physics interface that does not cover every domain of the component;

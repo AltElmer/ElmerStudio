@@ -33,6 +33,16 @@ Use *Select optical material*, *Select source profile* or *Select surface proper
 
 *Inspect Setup* checks optical geometry, receiving domains, emission direction, input coverage and resource bounds. It draws emission axes and the independent measurement box and reveals Messages. *Setup OK* confirms preflight checks. It does not establish model validity or convergence. *Estimate Resources* opens a table with optical mesh counts, actual wavelengths, band powers, proposed ray and batch counts, voxel pitch, working memory estimate and memory limit.
 
+=== Working memory budget
+
+New Ray Tracing studies use *Automatic (runtime headroom)* in *Computation → Memory budget*. The budget uses the smallest observable headroom from available physical RAM, Linux cgroup memory limits, and the process address-space limit where supported. It excludes swap and holds back the greater of the selected reserve (512 MiB by default) and 10% of that headroom. The resource table shows installed and available RAM, the application’s resident memory, the limiting constraint, and the selected budget. Preview and Compute sample current headroom when preparing their cases.
+
+Earlier saved studies keep their previous numerical cap as a *Manual limit*. Choose Automatic to migrate the study, or specify an explicit cap. From Python, set `memory_mode="manual"` and `memory_limit_mb` together on a new Ray Tracing step. An optical worker also enforces its configured service cap and rechecks its own automatic budget when starting a queued job.
+
+The budget screens estimated optical working allocations after mesh preparation. It is an estimate taken at one point in time. Mesher, renderer, archival compression, unusually diverse path sorting, competing jobs that grow during a run and platform-specific limits unavailable to the application can change peak memory use. If the estimate exceeds the budget, review grid, band and ray settings before increasing the cap.
+
+=== Ambient exterior
+
 Set *Exterior* to *Ambient medium* for a transparent unmeshed gap between separate meshed objects. Set the exterior refractive index and assign receiving domain 0 when emitting outward into the ambient. Use an explicit modeled volume for absorption or scattering in the gap.
 
 == Visualize and compare the measurement volume

@@ -15,7 +15,7 @@ Study ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
 |Solver backend +
-_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), Ray Optics (Monte Carlo ray tracing)
+_OpenFOAM solves laminar or RANS single-phase flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), Ray Optics (Monte Carlo ray tracing)
 |Generate default plots | | |On |Check box
 |Generate convergence plots | | |On |Check box
 5+h|Parallel Computing
@@ -213,7 +213,11 @@ _Statistical batches; the standard error comes from their spread_ | | |`+16+` |I
 _Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the power they deliver; see Optical Report > Path sort_ | | |`+16+` |Integer
 5+h|Computation
 |CPU threads | | |`+4+` |Integer
-|Memory limit | |`+MiB+` |`+2048+` |Integer
+|Memory budget +
+_Estimate Resources reports the current budget. Preview and Compute measure it again._ | | |Automatic (runtime headroom) |Automatic (runtime headroom), Manual limit
+|Minimum memory reserve +
+_Leave at least this much available memory, or 10% of measured headroom when greater._ | |`+MiB+` |`+512+` |Integer
+|Manual memory limit | |`+MiB+` |`+2048+` |Integer
 5+h|Optical Mesh
 |Optical mesh | | |Physics-controlled size |Physics-controlled size, Component mesh sequence (linear)
 |Element size (1 extremely fine – 9 extremely coarse) | | |`+5+` |Integer

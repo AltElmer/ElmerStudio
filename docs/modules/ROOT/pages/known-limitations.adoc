@@ -78,7 +78,7 @@ MPI runs need an MPI-enabled Elmer. The Windows `-nompi` builds of Elmer run ser
 
 The OpenFOAM backend (see xref:user-guide:openfoam.adoc[OpenFOAM backend]) is deliberately narrow:
 
-* Laminar Flow (with RANS k-epsilon or k-omega SST turbulence and wall functions) and Heat Transfer in Solids only, one physics per study step, stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
+* Single-phase flow (laminar or RANS k-epsilon or k-omega SST with wall functions) and Heat Transfer in Solids only, one physics per study step, stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
 * blockMesh only: unions of axis-aligned rectangles (2D) or blocks (3D). No `gmshToFoam` or `snappyHexMesh` for other shapes, and no 2D axisymmetric wedge;
 * no nonisothermal (buoyant) flow, conjugate heat transfer between regions, multiphase or species transport;
 * no turbulent viscosity, ω or wall y^+^ among Studio's results: run OpenFOAM's `yPlus` function on the case in `foam/`;
