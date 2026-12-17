@@ -92,6 +92,24 @@ LIBRARY = {
                  (230, 230, 200), "Glycerol at 20 degC."),
 }
 
+_GLASS = "Typical room-temperature values; optical data with provenance under Optical Properties."
+LIBRARY.update({
+    "Vacuum": ("Optical", {}, (240, 240, 250), "Vacuum: refractive index 1 (optics only)."),
+    "Fused silica": ("Optical", {"rho": "2203", "k": "1.38", "Cp": "740", "E": "72.7e9", "nu": "0.165",
+                                 "alpha": "0.55e-6", "epsr": "3.8", "mur": "1", "sigma": "0"},
+                     (215, 235, 245), "Fused silica (amorphous SiO2). " + _GLASS),
+    "N-BK7": ("Optical", {"rho": "2510", "k": "1.114", "Cp": "858", "E": "82e9", "nu": "0.206", "alpha": "7.1e-6",
+                          "mur": "1", "sigma": "0"}, (205, 230, 240), "SCHOTT N-BK7 borosilicate crown. " + _GLASS),
+    "Sapphire (ordinary ray)": ("Optical", {"rho": "3980", "k": "35", "Cp": "761", "E": "345e9", "nu": "0.29",
+                                            "alpha": "5.3e-6", "mur": "1", "sigma": "0"},
+                                (200, 215, 235), "Single-crystal Al2O3, ordinary-ray index. " + _GLASS),
+    "PMMA": ("Optical", {"rho": "1190", "k": "0.19", "Cp": "1420", "E": "3.2e9", "nu": "0.37", "alpha": "70e-6",
+                         "mur": "1", "sigma": "0"}, (225, 240, 235), "Poly(methyl methacrylate), acrylic. " + _GLASS),
+    "Polycarbonate": ("Optical", {"rho": "1200", "k": "0.2", "Cp": "1200", "E": "2.4e9", "nu": "0.37",
+                                  "alpha": "65e-6", "mur": "1", "sigma": "0"},
+                      (230, 235, 225), "Bisphenol-A polycarbonate. " + _GLASS),
+})
+
 register(NodeType("materials", "Materials", "materials", "materials", label="Materials", numbered=False,
                   deletable=False, can_disable=False, children=["material"]))
 
@@ -99,23 +117,68 @@ register(NodeType("material", "Material", "mat", "material", selection="domain",
     Prop("values", "", "matprops", {}, section="Material Contents"),
     Prop("libname", "Library material:", "info", "", section="Material Properties"),
     Prop("color", "Color:", "color", [190, 190, 190], section="Appearance"),
+    # Ray Optics reads these when an Optical Medium is "From material"; blank refractive index = no optical data
+    Prop("opt_n", "Refractive index:", "spectral", "", section="Optical Properties",
+         tip="Used by Ray Optics. Constant, [[nm, n], ...] table or dispersion formula; Table… to edit"),
+    Prop("opt_absorption", "Absorption coefficient:", "spectral", "0", unit="1/m", section="Optical Properties"),
+    Prop("opt_scattering", "Scattering coefficient:", "spectral", "0", unit="1/m", section="Optical Properties"),
+    Prop("opt_g", "Scattering anisotropy g:", "spectral", "0", section="Optical Properties"),
+    Prop("opt_provenance", "Optical data source:", "text", "", section="Optical Properties"),
 ]))
 
 
-def library_categories():
+def library_categories(*, imported_optics=False):
     cats: dict[str, list[str]] = {}
     for name, (cat, *_rest) in LIBRARY.items():
         cats.setdefault(cat, []).append(name)
+    from .optical_library import builtin_names, user_library
+    builtins = set(builtin_names())
+    cats["Water UVT presets"] = [n for n in builtin_names() if n not in LIBRARY and n.startswith("Water UVT")]
+    for name, values in user_library().items():
+        if name not in LIBRARY and name not in builtins:
+            cats.setdefault(values.get("catalog") or "User Optical Library", []).append(name)
+    if imported_optics:
+        from .property_repository import imported_names
+        present = {name.casefold() for names in cats.values() for name in names}
+        for name, family in imported_names("bulk"):
+            if name.casefold() not in present:
+                cats.setdefault(family, []).append(name)
     return cats
 
 
+def library_entry(name: str):
+    """(category, values, colour, note) of a built-in or user material."""
+    if name in LIBRARY:
+        return LIBRARY[name]
+    from .optical_library import lookup
+    entry = lookup(name)
+    if entry is None:
+        raise KeyError(name)
+    return (entry.get("catalog", "User Optical Library"), {}, (220, 230, 240), entry.get("provenance", ""))
+
+
+def apply_optical_material(node, optical):
+    """Copy optical properties into an existing material while preserving engineering properties."""
+    from copy import deepcopy
+
+    for key in ("n", "absorption", "scattering", "g", "provenance"):
+        node.props[f"opt_{key}"] = str(optical.get(key, ""))
+    node.meta["optical_origin"] = deepcopy(optical.get("optical_origin", {}))
+    if "property_id" in optical:
+        node.meta["optical_origin"]["property_id"] = optical["property_id"]
+
+
 def make_material(model, parent, name: str, domains=None, all_domains=False):
-    cat, vals, color, note = LIBRARY[name]
+    cat, vals, color, note = library_entry(name)
     n = model.create("material", parent, label=name)
     n.props["values"] = dict(vals)
     n.props["libname"] = name
     n.props["color"] = list(color)
     n.meta["note"] = note
+    from .optical_library import lookup
+    optical = lookup(name)
+    if optical is not None:
+        apply_optical_material(n, optical)
     if domains is not None:
         n.selection.entities = list(domains)
     n.selection.all = all_domains

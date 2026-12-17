@@ -15,12 +15,13 @@ import numpy as np
 from ... import units
 from ...builder import explicit_step_refusal, physics_nodes, step_components, study_steps
 from ...model import Model, Node, is_axisymmetric
-from ...physics import COUPLINGS, FEATURES, physics_def
+from ...physics import COUPLINGS, FEATURES, INLET_RATE_UNITS, inlet_rate_value, physics_def
 from ...sif import SifContext, SifError, _entities, _features, parse_list, time_groups
+from .dialect import OPENCFD
 from . import dicts
 from .blocks import BlockLayout
 
-SUPPORTED_PHYSICS = {"spf": "Laminar Flow", "ht": "Heat Transfer in Solids"}
+SUPPORTED_PHYSICS = {"spf": "Single-Phase Flow", "ht": "Heat Transfer in Solids"}
 SUPPORTED_FEATURES = {
     "spf": {"spf.fp", "spf.init", "spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry"},
     "ht": {"ht.solid", "ht.init", "ht.source", "ht.temperature", "ht.heatflux", "ht.insulation", "ht.symmetry"}}
@@ -94,7 +95,7 @@ def _check_component(model: Model, study: Node, comp: Node):
         for ph in active:
             pid = physics_def(ph.kind).id
             if pid not in SUPPORTED_PHYSICS:
-                _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves Laminar Flow and "
+                _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves single-phase flow and "
                       "Heat Transfer in Solids only.")
             if pid == "spf" and ph.get("stokes", False):
                 _fail(f"{ph.label}: Stokes flow (neglected inertia) is not mapped to OpenFOAM.")
@@ -142,6 +143,7 @@ class FoamPlan:
     ddt: str = "steadyState"
     labels: dict = field(default_factory=dict)      # boundary -> feature label (for messages)
     sdim: int = 2
+    inlet_rates: dict = field(default_factory=dict)  # boundary -> (inlet group tag, total volumetric rate)
 
     @property
     def DT(self) -> float:
@@ -284,14 +286,31 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
     for f in _features(ph, "boundary"):
         if f.kind in FEATURES and FEATURES[f.kind].section == "post":
             continue
-        for b in _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb):
+        selected = _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb)
+        if f.kind == "spf.inlet" and f.get("type") in INLET_RATE_UNITS and not selected:
+            _fail(f"{f.label}: select at least one exterior inlet boundary.")
+        for b in selected:
+            earlier = per.get(b)
+            if earlier is not None and not earlier.meta.get("default") and (
+                    f.get("type") in INLET_RATE_UNITS or earlier.get("type") in INLET_RATE_UNITS):
+                _fail(f"{f.label} and {earlier.label} overlap at boundary {b}. Use disjoint flow boundary conditions.")
             per[b] = f
     for b, f in sorted(per.items()):
         if b not in exterior:
             _fail(f"{f.label} acts on interior boundary {b}; a condition between two domains would need a baffle, "
                   "which the OpenFOAM backend does not create.")
         P.labels[b] = f.label
-        P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
+        if f.kind == "spf.inlet" and f.get("type") in INLET_RATE_UNITS:
+            try:
+                rate = inlet_rate_value(f, ctx)
+            except SifError as exc:
+                raise FoamRefusal(str(exc)) from exc
+            if f.get("type") == "mass_rate":
+                rate /= P.rho
+            P.inlet_rates[b] = (f.tag, rate)
+            P.bcs[b], P.patch_types[b] = ("inlet_normal", {}), "patch"
+        else:
+            P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
     for b in exterior - set(per):
         P.bcs[b], P.patch_types[b] = (("wall", {}), "wall") if pid == "spf" else (("zero", {}), "patch")
 
@@ -349,7 +368,7 @@ def _bc(f: Node, ex: _Expr, pid: str):
 
 
 # --------------------------------------------------------------------------- dictionaries
-def _control(P: FoamPlan) -> str:
+def _control(P: FoamPlan, dialect=OPENCFD) -> str:
     if P.app == "simpleFoam":
         start, end, dt, wc, wi = 0, P.maxit, 1, "timeStep", P.maxit
     elif P.transient:
@@ -357,7 +376,8 @@ def _control(P: FoamPlan) -> str:
     else:                                           # laplacianFoam, steady: one solve
         start, end, dt, wc, wi = 0, 1, 1, "timeStep", 1
     return (dicts.header("dictionary", "controlDict", "system")
-            + f"application     {P.app};\nstartFrom       startTime;\nstartTime       {start:.15g};\n"
+            + dialect.control(P)
+            + f"startFrom       startTime;\nstartTime       {start:.15g};\n"
               f"stopAt          endTime;\nendTime         {end:.15g};\ndeltaT          {dt:.15g};\n"
               f"writeControl    {wc};\nwriteInterval   {wi};\npurgeWrite      0;\nwriteFormat     ascii;\n"
               "writePrecision  15;\nwriteCompression off;\ntimeFormat      general;\ntimePrecision   12;\n"
@@ -389,7 +409,7 @@ def _schemes(P: FoamPlan) -> str:
             + wall_dist)
 
 
-def _solution(P: FoamPlan) -> str:
+def _solution(P: FoamPlan, dialect=OPENCFD) -> str:
     tol, mi = f"{P.lin_tol:.6g}", P.lin_maxit
     if P.physics == "ht":
         return (dicts.header("dictionary", "fvSolution", "system")
@@ -397,6 +417,7 @@ def _solution(P: FoamPlan) -> str:
                   f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
                   "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n}\n")
     if P.app == "simpleFoam":
+        relax = dialect.steady_relaxation(P)
         tkey = "epsilon" if P.turbulence == "k_epsilon" else ("omega" if P.turbulence == "k_omega_sst" else None)
         tsol = ""
         tres = ""
@@ -410,8 +431,8 @@ def _solution(P: FoamPlan) -> str:
                     f"        tolerance       {tol};\n        relTol          0.1;\n        maxIter         {mi};\n    }}\n")
             tres = (f"        k               {P.tol:.6g};\n"
                     f"        {tkey}          {P.tol:.6g};\n")
-            trelax = (f"        k               0.9;\n"
-                      f"        {tkey}          0.9;\n")
+            trelax = (f"        k               {relax:g};\n"
+                      f"        {tkey}          {relax:g};\n")
         return (dicts.header("dictionary", "fvSolution", "system")
                 + f"solvers\n{{\n    p\n    {{\n        solver          GAMG;\n        smoother        GaussSeidel;\n"
                   f"        tolerance       {tol};\n        relTol          0.01;\n        maxIter         {mi};\n    }}\n"
@@ -421,8 +442,8 @@ def _solution(P: FoamPlan) -> str:
                   f"SIMPLE\n{{\n    nNonOrthogonalCorrectors 0;\n    consistent      yes;\n    pRefCell        0;\n"
                   f"    pRefValue       0;\n    residualControl\n    {{\n        p               {P.tol:.6g};\n"
                   f"        U               {P.tol:.6g};\n{tres}}}\n}}\n\n"
-                  "relaxationFactors\n{\n    equations\n    {\n        U               0.9;\n"
-                  f"{trelax}        \".*\"            0.9;\n"
+                  f"relaxationFactors\n{{\n    equations\n    {{\n        U               {relax:g};\n"
+                  f"{trelax}        \".*\"            {relax:g};\n"
                   "    }\n}\n")
     # PIMPLE solves every transported field twice (name and nameFinal); the RAS fields need entries as well
     tnames = ["U"] + (["k", "epsilon" if P.turbulence == "k_epsilon" else "omega"] if P.turbulence else [])
@@ -448,17 +469,22 @@ def _fv_options(P: FoamPlan) -> str | None:
     return dicts.header("dictionary", "fvOptions", "system") + body
 
 
-def write_case(P: FoamPlan, layout: BlockLayout, case: str):
+def write_case(P: FoamPlan, layout: BlockLayout, case: str, dialect=OPENCFD):
     """system/ and constant/ (the fields in 0/ need the mesh: write_fields after blockMesh)."""
     from .blocks import block_mesh_dict
     dicts.write(os.path.join(case, "system", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
-    dicts.write(os.path.join(case, "system", "controlDict"), _control(P))
+    dicts.write(os.path.join(case, "system", "controlDict"), _control(P, dialect))
     dicts.write(os.path.join(case, "system", "fvSchemes"), _schemes(P))
-    dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P))
-    fo = _fv_options(P)
-    if fo:
+    dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P, dialect))
+    if dialect.modular and P.physics == "ht":
+        if source := dialect.heat_source(P):
+            dicts.write(os.path.join(case, "constant", "fvModels"), source)
+    elif fo := _fv_options(P):
         dicts.write(os.path.join(case, "system", "fvOptions"), fo)
-    if P.physics == "spf":
+    if P.physics == "spf" and dialect.modular:
+        for name, content in dialect.transport(P).items():
+            dicts.write(os.path.join(case, "constant", name), content)
+    elif P.physics == "spf":
         dicts.write(os.path.join(case, "constant", "transportProperties"),
                     dicts.header("dictionary", "transportProperties", "constant")
                     + f"transportModel  Newtonian;\n\n// nu = mu/rho = {P.mu:.15g}/{P.rho:.15g}\n"
@@ -466,8 +492,9 @@ def write_case(P: FoamPlan, layout: BlockLayout, case: str):
         dicts.write(os.path.join(case, "constant", "turbulenceProperties"),
                     _turbulence_properties(P))
     else:
-        dicts.write(os.path.join(case, "constant", "transportProperties"),
-                    dicts.header("dictionary", "transportProperties", "constant")
+        thermal_properties = "physicalProperties" if dialect.modular else "transportProperties"
+        dicts.write(os.path.join(case, "constant", thermal_properties),
+                    dicts.header("dictionary", thermal_properties, "constant")
                     + f"// DT = k/(rho Cp) = {P.k:.15g}/({P.rho:.15g}*{P.cp:.15g})\n"
                       f"DT              DT [0 2 -1 0 0 0 0] {P.DT:.15g};\n")
     if P.nproc > 1:
@@ -585,6 +612,16 @@ def _normals(pm, fl) -> np.ndarray:
 def boundary_specs(P: FoamPlan, pm) -> dict:
     """Per patch: the face list, outward normals, centres (SI) and the evaluated boundary values (SI, not kinematic)."""
     out = {}
+    areas, group_areas = {}, {}
+    for b, (group, _) in P.inlet_rates.items():
+        points = pm.points[pm.faces[pm.patch_faces(f"bnd{b}")]]
+        # Polygon area vector, using local coordinates for translated geometry.
+        points = points - points[:, :1]
+        areas[b] = .5 * np.linalg.norm(np.cross(points, np.roll(points, -1, axis=1)).sum(axis=1), axis=1).sum()
+        if not np.isfinite(areas[b]) or areas[b] <= 0:
+            _fail(f"{P.labels[b]}: boundary {b} has no finite inlet area.")
+        group_areas[group] = group_areas.get(group, 0.) + areas[b]
+    depth = float(np.ptp(pm.points[:, 2])) if P.sdim == 2 and areas else 1.
     for b, (kind, ex) in P.bcs.items():
         fl = pm.patch_faces(f"bnd{b}")
         C = pm.face_centres[fl]
@@ -595,6 +632,13 @@ def boundary_specs(P: FoamPlan, pm) -> dict:
         pts = pm.points[np.unique(pm.faces[fl])]
         out[b] = {"kind": kind, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
                   "extent": np.ptp(pts, axis=0)}
+        if b in P.inlet_rates:
+            group, rate = P.inlet_rates[b]
+            speed = rate * depth / group_areas[group]
+            if not np.isfinite(speed) or speed <= 0:
+                _fail(f"{P.labels[b]}: the specified rate and area do not yield a positive finite speed.")
+            vals["U0"] = np.full(len(fl), speed)
+            out[b]["volume_flow_rate"] = speed * areas[b]
     return out
 
 
@@ -638,7 +682,10 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                 if P.sdim == 2:
                     val[:, 2] = 0.0
                 s["U"] = val
-                ub += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(val, nf)};")
+                condition = "type fixedValue;"
+                if "volume_flow_rate" in s:
+                    condition = f"type flowRateInletVelocity;\nvolumetricFlowRate {dicts.fmt(s['volume_flow_rate'])};"
+                ub += _entry(f"bnd{b}", f"{condition}\nvalue {dicts.field_value(val, nf)};")
             elif kind == "pressure":
                 ub += _entry(f"bnd{b}", "type zeroGradient;")
             elif kind == "pressure_normal":

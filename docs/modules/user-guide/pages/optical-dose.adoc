@@ -1,0 +1,53 @@
+= Optical Dose Analysis
+:description: Accumulated exposure from saved optical and particle results, with weighted statistics and quantitative export.
+
+Choose *Optical Dose Analysis* on the Results ribbon or under Results. Select a production *Ray Tracing dataset*. A dataset can follow the latest valid production result or select a historical run and parameter case. Compute Dose records the resolved identity. Changing a dataset later leaves the saved dose attached to its original computation. Keep separate analysis nodes to compare cases.
+
+[cols="1,2,2",options="header"]
+|===
+|Mode |Accumulation |Quantity and weighting
+|Lagrangian dose |Integrate optical fluence rate over physical time along saved particle trajectories. |Radiant exposure (J/m²). Uses particle sampling weights.
+|Static volume dose |Multiply stationary tetrahedral or independent voxel scores by irradiation time. |Radiant exposure (J/m²) or absorbed volumetric energy density (J/m³). Uses physical volumes.
+|Surface dose |Multiply stationary per-face irradiance by irradiation time on selected optical boundaries. |Incident radiant exposure or absorbed surface energy per area (J/m²). Uses physical face areas.
+|===
+
+1 J/m² equals 0.0001 J/cm² or 0.1 mJ/cm². Volumetric absorption measures energy per volume. Absorbed dose in Gy is energy per mass, a different quantity. Sum transported band exposures for physical broadband exposure. The scored bands already include integrated band powers.
+
+== Recalculate on saved trajectories
+
+. Solve flow and compute Particle Tracing, with or without exposure attached. Solve a production Ray Tracing study.
+. Add a Dose Analysis, choose *Lagrangian dose*, and select the saved trajectories and optical dataset. Click *Compute Dose*.
+. To compare optical conditions at fixed hydraulics, trace the new optical configuration. Evaluate another Dose Analysis using the same trajectory result. The CFD and particle solvers are independent of this operation.
+. Choose a distribution, spectrum, dose versus residence time, or dose paths under *Plot output* and click *Plot Dose*. A threshold can show complete paths below or at or above the requested value. This path view requires the exact stored trajectory file.
+
+The calculation splits straight trajectory chords at optical tetrahedron faces. Stationary segments contribute during elapsed physical time. Refine the particle time step separately from optical spatial and spectral discretization. Deterministic RANS trajectories follow the modeled mean velocity field.
+
+A segment starting inside contributes its covered prefix. A segment starting outside cannot establish coverage and is skipped until a later saved segment starts inside. Such exposures remain undefined or are labeled *lower bounds* on the tracked interval. Their weights and termination statuses remain visible. A canceled trajectory with complete coverage over its tracked interval still lacks a completed outlet passage.
+
+== Interpret the dose distribution
+
+* All-release normalization divides the contribution of fully evaluated outlet trajectories by all released weight. Its empirical CDF ends at the fraction with both outlet recovery and complete optical coverage. When all recovered paths have complete coverage, this is the recovery fraction.
+* Recovered and selected-outlet normalization use the corresponding recovered weight. Coverage gaps can leave these CDFs below one. Moments and lower-tail percentiles describe evaluable observations in the selected population.
+* Inward-flux sampling can represent flow-proportional weights for appropriate releases. Uniform spatial sampling has a different weighting basis. Verify time-dependent injection weights when comparing a release sequence.
+* D10 is the lower 10th percentile. Threshold fractions use original observations. Histogram limits only restrict plotted bins. Underflow and overflow retain their omitted weights. The empirical CDF remains exact over the full population.
+* The optical standard error of the population mean applies each joint optical batch to all selected observations. This preserves shared spatial and spectral uncertainty. Particle sampling, geometry, trajectory, spectral and CFD errors require separate assessment.
+
+== Static volume and surface dose
+
+For selected-domain volume statistics, use *Optical tetrahedra* and enter optical domain IDs. Measurement voxels use full voxel averages even where cells span several materials or include void. Material masks require occupancy information. Choose explicit current CAD faces or saved boundary IDs for a historical optical run. Incident and absorbed surface results use existing tallies. Internal faces count both sides and can include repeated incidence.
+
+Choose *Spatial dose field* and click *Plot Dose* for an optical cell or surface map, voxel slice, orthogonal slices, volume rendering or isosurfaces. Fixed display limits support comparability and the optical batch standard error is available as a field. Isosurfaces and volume rendering interpolate for display. Original averages are exported. For a volume line profile, enable *Volume line profile* and click *Plot Dose*. It samples direct cell or voxel averages in metres and can compare a second saved analysis of the same quantity and spectral representation. Each static or surface result assumes a stationary optical field and one irradiation duration. A parameter sweep represents independent cases.
+
+== Export, persistence and Python
+
+*Export Dose* writes NPZ, CSV with a JSON sidecar, or JSON report. NPZ contains SI batch arrays in [optical_batch, integrated_band, observation] order, with weights, coordinates where applicable, source references and metadata. Read it with NumPy and allow_pickle=False. CSV gives identified observations, the selected value and optical batch standard error, and all spectral contributions in the selected unit. JSON contains histogram, empirical CDF, threshold and per-outlet statistics. The project archive includes dose results when saved with solutions. Reading a stored dose archive requires no native transport binary.
+
+Call elmerstudio.core.dose.analyse with a DoseRequest and resolved OpticalResult, plus a TraceResult for Lagrangian dose. The project adapter is elmerstudio.core.dose_nodes.compute_analysis(model, workdir, node). DoseResult exposes statistics, outlet_statistics, samples, values, save, load and export. Python uses zero-based band indexing and the GUI uses one-based band numbering. The existing standalone optical CLI and MCP interfaces are available independently of the new Python dose API.
+
+Run +python -m tools.optical_dose_demo /path/to/new-directory+ after compiling the optical backend. The output contains a synthetic-dose.esm with all three analyses and their exports. Its prescribed tracks have known travel times and weights without a CFD dependency. See xref:reference:optical-dose.adoc[Optical Dose settings reference]. Use xref:spectral-response.adoc[Spectral response profiles] to derive photon exposure or apply a relative sensitivity curve to the saved band results.
+
+Use xref:optical-process-response.adoc[Biological and photochemical response] to evaluate user-provided survival calibrations or a fixed-field photochemical amount from the saved quantitative dose.
+
+New analyses prefer Static Volume Dose when there are no saved trajectories. Lagrangian Dose requires saved Particle Tracing and a production optical result. *Particle Setup* opens or creates the trajectory node for configuration. It does not launch tracing. Surface Dose requires a production optical result with selected faces or archived boundary IDs.
+
+An empty distribution reports whether particles failed to reach outlets, the selected outlets recovered none, coverage was incomplete, or counts had no positive weight. Adjusting histogram limits leaves the empirical cumulative distribution and observation statistics intact.

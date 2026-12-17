@@ -154,3 +154,15 @@ def test_offline_never_downloads(fake, monkeypatch):
     root, why = S.ensure("fake", allow_download=True)
     assert root is None and "not installed" in why
     assert "ELMERSTUDIO_OFFLINE" in S.obtainable(S.pin("fake"))
+
+
+def test_explicit_preference_validation_does_not_accept_fallback(monkeypatch, tmp_path):
+    """An invalid edit must not save a different solver as the user's chosen path."""
+    other = tmp_path / "other" / "bin"
+    other.mkdir(parents=True)
+    (other / ("ElmerSolver" + EXE)).write_bytes(b"x")
+    monkeypatch.setenv("ELMER_HOME", str(other.parent))
+    missing = str(tmp_path / "missing")
+    assert E.find_elmer(missing).source == "ELMER_HOME"
+    assert E.find_elmer(missing, fallback=False) is None
+    assert E.find_elmer(str(other.parent), fallback=False).source == "setting"

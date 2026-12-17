@@ -6,6 +6,7 @@ fixture, which skips when OpenFOAM is not installed.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 
@@ -231,7 +232,7 @@ def test_plan_case_writes_decompose_par_dict(tmp_path):
 def test_ras_channel_converges(openfoam):
     m, _g, st = _channel_model(turbulence="k_epsilon")
     (folder,) = _run_folders(m, st)
-    assert "RASModel        kEpsilon;" in _solver_log(folder) and "Solving for epsilon" in _solver_log(folder), \
+    assert re.search(r"(?:RASModel|Selecting RAS turbulence model)\s+kEpsilon\b", _solver_log(folder)) and "Solving for epsilon" in _solver_log(folder), \
         "the solver did not run kEpsilon (laminar flow also converges and would pass the checks below)"
     sol = Solution(folder)
     assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
@@ -333,7 +334,7 @@ def test_k_omega_sst_channel_runs_the_sst_model(openfoam):
     m, _g, st = _channel_model(turbulence="k_omega_sst")
     (folder,) = _run_folders(m, st)
     log = _solver_log(folder)
-    assert "RASModel        kOmegaSST;" in log and "Solving for omega" in log     # RANS really ran, not laminar
+    assert re.search(r"(?:RASModel|Selecting RAS turbulence model)\s+kOmegaSST\b", log) and "Solving for omega" in log     # RANS really ran, not laminar
     assert Solution(folder).meta["status"] == "converged"
 
 
@@ -346,7 +347,7 @@ def test_transient_ras_solves_turbulence_fields(openfoam):
     step.props.update({"times": "range(0,0.01,0.05)", "substeps": 2})
     (folder,) = _run_folders(m, st)
     log = _solver_log(folder)
-    assert "pimpleFoam" in log and "Solving for epsilon" in log
+    assert ("foamRun" if openfoam.dialect.modular else "pimpleFoam") in log and "Solving for epsilon" in log
     assert Solution(folder).meta["status"] == "converged"
 
 
@@ -377,7 +378,7 @@ def test_parallel_solver_failure_is_reported_as_the_solvers(openfoam, monkeypatc
     m, _g, st = _channel_model(nproc=2)
     with pytest.raises(RuntimeError) as e:
         _run_folders(m, st)
-    assert "reconstructPar" not in str(e.value) and "simpleFoam" in str(e.value), str(e.value)
+    assert "reconstructPar" not in str(e.value) and ("foamRun" if openfoam.dialect.modular else "simpleFoam") in str(e.value), str(e.value)
 
 
 def test_parallel_transient_returns_every_output_time(openfoam):

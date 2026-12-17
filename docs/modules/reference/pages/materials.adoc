@@ -52,6 +52,12 @@ Properties at 20 °C. Any value can be replaced by an expression, for example a 
 |Polyethylene (HDPE) |Polymers |`+950+` |`+0.48+` |`+1900+` |`+1.1e9+` |`+0.42+` |`+150e-6+` |`+1e-15+` |`+2.3+` |`+1+` | | |`+0.9+`
 |Engine oil |Fluids and Gases |`+888+` |`+0.145+` |`+1880+` | | |`+7e-4+` |`+1e-12+` |`+2.2+` |`+1+` |`+0.799+` |`+1450+` |
 |Glycerol |Fluids and Gases |`+1261+` |`+0.286+` |`+2427+` | | |`+5e-4+` |`+6.4e-6+` |`+42.5+` |`+1+` |`+1.412+` |`+1904+` |
+|Vacuum |Optical | | | | | | | | | | | |
+|Fused silica |Optical |`+2203+` |`+1.38+` |`+740+` |`+72.7e9+` |`+0.165+` |`+0.55e-6+` |`+0+` |`+3.8+` |`+1+` | | |
+|N-BK7 |Optical |`+2510+` |`+1.114+` |`+858+` |`+82e9+` |`+0.206+` |`+7.1e-6+` |`+0+` | |`+1+` | | |
+|Sapphire (ordinary ray) |Optical |`+3980+` |`+35+` |`+761+` |`+345e9+` |`+0.29+` |`+5.3e-6+` |`+0+` | |`+1+` | | |
+|PMMA |Optical |`+1190+` |`+0.19+` |`+1420+` |`+3.2e9+` |`+0.37+` |`+70e-6+` |`+0+` | |`+1+` | | |
+|Polycarbonate |Optical |`+1200+` |`+0.2+` |`+1200+` |`+2.4e9+` |`+0.37+` |`+65e-6+` |`+0+` | |`+1+` | | |
 |===
 
 [#materials]
@@ -71,5 +77,12 @@ Selection: Domains
 |values | | | |Material properties
 5+h|Appearance
 |Color | | |`+190, 190, 190+` |Color
+5+h|Optical Properties
+|Refractive index +
+_Used by Ray Optics. Constant, [[nm, n], ...] table or dispersion formula; Table… to edit_ | | | |Spectral (constant, wavelength table or formula)
+|Absorption coefficient | |`+1/m+` |`+0+` |Spectral (constant, wavelength table or formula)
+|Scattering coefficient | |`+1/m+` |`+0+` |Spectral (constant, wavelength table or formula)
+|Scattering anisotropy g | | |`+0+` |Spectral (constant, wavelength table or formula)
+|Optical data source | | | |Text (multi-line)
 |===
 

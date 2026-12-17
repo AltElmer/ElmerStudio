@@ -1,12 +1,8 @@
-"""Issue #6: Stop (cancel) must end every MPI rank of a parallel OpenFOAM run, not only mpirun (live OpenFOAM).
-
-Audit result (OpenFOAM v2606 in WSL, Open MPI): `kill -9` of mpirun's pid, followed by taskkill /T of wsl.exe, leaves no
-simpleFoam rank behind (pgrep after 3 s: none), and the ranks also exit by themselves when only mpirun is killed, so no
-code change was needed; this test keeps it that way."""
+"""A parallel Linux cancellation must stop the solver ranks spawned for this case."""
 from __future__ import annotations
 
-import subprocess
-import tempfile
+import os
+from pathlib import Path
 import threading
 import time
 
@@ -17,50 +13,70 @@ from elmerstudio.core.study_runner import StudyCancelled, StudyRunner
 from test_openfoam_complete import _channel_model
 
 
-def _solver_pids(inst) -> set:
-    argv = ["pgrep", "-x", "simpleFoam"]
-    if inst.kind == "wsl":
-        argv = [inst.bash, "-e"] + argv
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-    return {int(x) for x in r.stdout.split()}
+def _ranks(session, executable, case):
+    ranks = set()
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            pid = int(proc.name)
+            if (os.getsid(pid) == session and (proc / "comm").read_text().strip() == executable
+                    and (proc / "cwd").resolve(strict=True) == case):
+                ranks.add(pid)
+        except (OSError, RuntimeError):
+            continue
+    return ranks
 
 
-def _pkill(inst):
-    argv = ["pkill", "-9", "-x", "simpleFoam"]
-    subprocess.run(([inst.bash, "-e"] + argv) if inst.kind == "wsl" else argv, capture_output=True, timeout=30)
+def test_cancelling_a_parallel_run_leaves_no_orphaned_ranks(openfoam, tmp_path, monkeypatch):
+    if openfoam.kind != "linux" or not Path("/proc/self/comm").exists():
+        pytest.skip("rank ownership is checked via Linux procfs")
+    import subprocess
 
+    launched = {}
+    real_popen = subprocess.Popen
 
-def test_cancelling_a_parallel_run_leaves_no_orphaned_ranks(openfoam):
-    if openfoam.kind == "msys":
-        pytest.skip("pgrep is not available in the bundled msys64")
-    before = _solver_pids(openfoam)
+    def popen(argv, *args, **kwargs):
+        proc = real_popen(argv, *args, **kwargs)
+        if argv[:2] == [openfoam.bash, "-lc"] and "exec mpirun " in argv[-1]:
+            launched.update(proc=proc, case=Path(kwargs["cwd"]).resolve())
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
     m, _g, st = _channel_model(nproc=2)
     sols = B.ensure_solver_configs(m, st)
-    sols.children[0].props.update({"nl_maxit": 1000000, "nl_tol": "1e-30"})     # a run that never finishes by itself
-    st.props["nonconv"] = "keep"
-    runner = StudyRunner(m, st, tempfile.mkdtemp(prefix="es_foam6_cancel_"), None)
+    sols.children[0].props.update({"nl_maxit": 1000000, "nl_tol": "1e-30"})
+    runner = StudyRunner(m, st, str(tmp_path), None)
     out = {}
 
     def go():
         try:
             runner.run()
-        except BaseException as exc:                                              # noqa: BLE001
+        except BaseException as exc:
             out["exc"] = exc
+
     th = threading.Thread(target=go, daemon=True)
     th.start()
+    executable = "foamRun" if openfoam.dialect.modular else "simpleFoam"
     try:
-        deadline = time.time() + 120
+        deadline = time.monotonic() + 60
         ranks = set()
-        while time.time() < deadline and len(ranks) < 2:
-            time.sleep(1)
-            ranks = _solver_pids(openfoam) - before
-        assert len(ranks) == 2, f"expected two simpleFoam ranks, saw {ranks}"
+        while th.is_alive() and time.monotonic() < deadline:
+            if launched:
+                ranks = _ranks(launched["proc"].pid, executable, launched["case"])
+                if len(ranks) == 2:
+                    break
+            time.sleep(0.05)
+        assert len(ranks) == 2, (ranks, out)
         runner.stop()
-        th.join(60)
+        th.join(30)
         assert not th.is_alive() and isinstance(out.get("exc"), StudyCancelled), out
-        time.sleep(3)                                                              # a rank may need a moment to die
-        left = _solver_pids(openfoam) - before
-        assert not left, f"simpleFoam ranks {sorted(left)} survived the cancel"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and _ranks(launched["proc"].pid, executable, launched["case"]):
+            time.sleep(0.05)
+        assert not _ranks(launched["proc"].pid, executable, launched["case"])
     finally:
-        _pkill(openfoam)                                                           # never leave a runaway solver behind
-
+        runner.stop()
+        th.join(30)
+        if launched and _ranks(launched["proc"].pid, executable, launched["case"]):
+            openfoam.kill(launched["proc"], str(launched["case"]))

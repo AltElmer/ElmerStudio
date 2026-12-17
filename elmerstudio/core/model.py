@@ -39,6 +39,7 @@ class Prop:
     readonly: bool = False
     columns: list = field(default_factory=list)  # table columns
     legacy: Any = None              # value for a saved node without this key (a new default that changes results)
+    enabled_if: Callable[[dict], bool] | None = None  # keep inactive values visible without allowing edits
 
 
 @dataclass

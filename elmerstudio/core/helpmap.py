@@ -15,6 +15,8 @@ REFERENCE_PAGES = [
     ("datasets", ["dset"]),
     ("derived-values", ["eval", "table"]),
     ("plots", ["pg3d", "pg2d", "pg1d", "pgpolar", "plot"]),
+    ("particle-tracing", ["results.particles", "particle"]),
+    ("optical-transport", ["results.optical", "optical", "raytrace"]),
     ("export", ["export"]),
     ("multiphysics", ["multiphysics", "mp"]),
 ]

@@ -1,0 +1,236 @@
+= Lagrangian particle tracing
+:description: Physical-time passive pathlines, scalar exposure, quantitative export and residence time distributions.
+
+*Particle Tracing* follows massless passive tracers, dr/dt = u(r,t), through a previously computed CFD solution.
+It never reruns ElmerSolver. A stationary field produces physical-time trajectories in that fixed field.
+A transient field produces *pathlines*, not instantaneous streamlines.
+All tracing coordinates, velocities and times are *SI*: metres, metres per second and seconds, even when the geometry uses millimetres or the study displays minutes.
+
+== Results workflow
+
+. Compute a Cartesian 2D or 3D CFD study, or open a model containing its solution.
+. Choose menu:Results[Particle Tracing], or right-click *Results* and add *Particle Tracing*.
+. Select an original *Solution* dataset and velocity expression (normally `spf.u_vec`).
+  Use the variable picker for available vector fields, or enter comma-separated component expressions.
+. Choose the release mode. For boundary/surface release, use the normal boundary selection list or graphical picking.
+  Add *Outlet* and *Wall* subnodes and select their boundaries using the same picking mechanism.
+  *Unclassified exterior boundaries are open*, including a release inlet with reverse flow.
+. Set count, distribution, release time and maximum tracking time.
+  Count means *particles per pulse*. Duration zero releases once; a positive duration releases pulses at the specified frequency (Hz), including a pulse at the end when it lies on the schedule.
+  A coordinate CSV has a header `x,y` or `x,y,z`, in metres; every row is used at every pulse, regardless of the count setting.
+. Optionally add scalar-expression rows, each with a unique export name.
+  An optional SI field-unit label documents expressions whose unit cannot be inferred; it does not rescale values.
+. Click *Compute*. The normal progress indicator and *Stop* control remain available.
+  Stop keeps all planned particle records, including partially tracked and not-yet-released particles, with status `cancelled` and their original weights.
+  Injection preparation completes before cancellation is applied to integration.
+  Wait for postprocessing to finish before replacing the model; closing during tracking requests cancellation and waits for partial results to be saved.
+. Choose *Trajectories*, *Statistics*, *Animate*, *Export* or *Movie*.
+
+Point, line, box-region, selected-boundary/surface and imported-coordinate releases are supported.
+Box regions reject points outside the mesh.
+Uniform boundary injection uses stratified area samples; random injection uses random area samples.
+Flow-weighted injection samples only positive inward flux, proportional to max(0, u.n_in).
+Equal particle weights then represent equal parcels of inward volumetric flow, not equal areas.
+The random seed and actual initial positions are retained for reproducibility.
+Boundary seeds are projected onto the original FE face and moved slightly towards its adjacent cell interior.
+Curved-face seeding uses tessellated area/normal quadrature; refine the release mesh to assess seeding sensitivity.
+
+IMPORTANT: Uniform/random spatial injection with equal weights measures a *spatially sampled* residence-time distribution.
+It is not a volumetric-flow RTD for a nonuniform inlet profile. Use inward-flux injection for that interpretation,
+or supply physically appropriate weights through the Python API.
+For time-varying inlet flow, equal pulse weights represent equal pulses, not automatically the varying volume injected between pulses.
+
+
+Use *Flow Study* in Particle Tracing settings to open the study behind the selected CFD Solution dataset. In Dose Analysis, *Optical Setup* opens the selected Ray Tracing dataset's study and *Particle Setup* opens or creates the trajectory configuration. These navigation actions leave execution to the user. Setup can be edited before the result exists; Compute shows a reason when a required solution or selected case is unavailable.
+
+== Numerical model and termination
+
+The engine caches the bulk and exterior-boundary spatial locators.
+It evaluates existing result expressions at mesh nodes and samples them with the containing VTK cell's FE shape functions,
+including supported quadratic triangles, quadrilaterals and tetrahedra.
+Expressions are evaluated *at nodes*, then interpolated; this differs from evaluating an arbitrary nonlinear analytic expression exactly at each particle position.
+Transient nodal fields are linearly interpolated between stored *physical* times.
+Integration steps stop at frame times; values are never extrapolated before the first or after the last stored frame.
+Elmer generally does not save the requested initial state: choose a release time at or after the first *available* output.
+
+Adaptive Bogacki-Shampine RK3(2) integrates position, arc length and scalar exposure together.
+Set maximum/minimum step, relative tolerance, absolute tolerance (in the corresponding SI state units),
+maximum attempts and steady stagnation threshold.
+Every RK stage chord and final step is tested against exterior FE faces, including internal obstacles.
+Two exact shortcuts skip that geometric query: a chord whose ends lie in the same linear simplex (convex) cell,
+and a chord shorter than its start cell's precomputed lower bound on the distance to any exterior face.
+Points are first located by a vectorised barycentric test in the particle's previous linear simplex, falling back to the VTK locator.
+Suspected crossings cause step reduction; intersections are localised to the spatial tolerance.
+The final very short event interval uses a local linear correction.
+Internal material interfaces are not domain exits.
+For the default CFD velocity, solution metadata restricting velocity to fluid domains is honoured:
+the fluid/solid interface then becomes an exterior tracing boundary, without tracing through the solid.
+Reduce the maximum step and tolerances and refine the CFD mesh/time outputs to assess convergence of the quantities of interest.
+
+[cols="1,3",options="header"]
+|===
+|Exported status |Meaning
+|`outlet` |Intersected a selected outlet; counted as recovered.
+|`open_boundary` |Intersected another exterior boundary.
+|`max_time` |Reached the configured elapsed-time limit; may include recirculating particles.
+|`end_of_data` |Reached the last available transient output.
+|`wall` |Intersected a selected wall.
+|`stagnated` |Steady velocity was below the configured threshold.
+|`numerical_failure` |Invalid location/field, unresolved step, time-resolution problem or exhausted attempts; diagnostic retained.
+|`cancelled` |Stopped by the user; partial samples and original weights retained.
+|===
+
+A recirculating particle is not declared trapped merely because it revisits a point.
+It remains trackable until its time/attempt limit or another termination event.
+Transient zero velocity is not immediately declared stagnation: the flow may accelerate later.
+A detected wall encounter is reported, not reflected or clipped into an apparently successful outlet path.
+
+== Exposure and dose
+
+For every selected scalar or supported expression F, the engine integrates A = integral F(r(t),t) dt.
+The generic mechanism applies to temperature exposure, chemical exposure, fluence and other engineering quantities.
+For example, add an export name `dose`, expression `E0*(1+x/0.22[m])` and field-unit label `W/m^2`,
+with parameter `E0 = 100[W/m^2]`. The dose values have units J/m^2.
+Selecting temperature `T` gives K.s.
+The expression `1` gives elapsed time; `spf.U` integrates to path length.
+Add the same names to the trajectory colour setting as `integral_dose`, `integral_age`, etc.
+
+Scalar values must be finite throughout the traced fluid region.
+No arbitrary random displacement, turbulent dispersion, Brownian motion, inertia or particle feedback is added.
+In stationary RANS solutions these are trajectories in the *mean velocity field*, not predictions of turbulent residence/dose distributions.
+
+== Trajectories, motion and export
+
+Trajectories overlay the computational mesh and a scalar-field snapshot at the last saved solution frame.
+Choose a background scalar expression and colour paths by `particle_id`, `speed`, `time`, `elapsed_time`,
+`residence_time`, `path_length` or `integral_<name>`.
+Green/red points mark release/termination locations.
+Limit the displayed count or specify particle IDs; this changes *only the view*, never statistics or exported data.
+*Animate* displays moving points with a physical-time annotation; press it again or *Stop* to stop playback.
+*Movie* uses the existing snapshot/theme and GIF infrastructure, rendering frames through GUI timer events and encoding in a worker.
+The background is a labelled fixed-frame snapshot, not an animation of the transient fluid field.
+
+*Export* writes *all* particles, including unsuccessful/incomplete ones:
+
+* CSV: the selected filename holds samples; companion `_particles.csv`, `_metadata.json` and `_rtd.json` files hold summaries, provenance and statistics.
+* VTP: polyline/point geometry with sample arrays, velocity, termination codes/boundaries and metadata (status names in field data).
+* NPZ: compressed, pickle-free arrays, summaries and metadata, reloadable with `TraceResult.load`.
+* Parquet (optional, only when the `pyarrow` package is installed): columnar samples with the CSV columns,
+  a companion `_particles.parquet` summary table, metadata in the Parquet schema and the same JSON companions.
+  Without `pyarrow`, the export reports a clear error; ElmerStudio does not require it.
+
+Sample columns are `particle_id`, `sample_index`, `release_time`, `time`, `elapsed_time`,
+`x,y,z`, `vx,vy,vz`, `speed`, `path_length`, `statistical_weight` and any `integral_<name>` columns.
+Each particle summary contains initial/final coordinates, release/termination times, elapsed residence time,
+length, status, boundary ID, diagnostic, weight and final integrated quantities.
+Metadata retains source solution metadata, field expressions/units, exact releases, seed, settings and timing.
+GUI computations also store a content digest of the source solution to detect overwritten CFD results.
+Stored trajectories and their mesh are packaged with the model when *Save solutions* is enabled.
+Changing numerical inputs requires recomputation; changing colours/subsets does not.
+
+== Residence time distributions
+
+Select the *Particle Tracing* node and click *Statistics* in its settings header (or its context menu).
+The plots replace the Graphics view and the table opens in the *Table* window; there is no separate Statistics tree node.
+It displays a weighted histogram/PDF, cumulative recovery, mean, median, standard deviation, percentiles,
+minimum/maximum, status fractions and outlet recovery. Exposure plots show the first selected integrated quantity at recovered outlets.
+Moments and percentiles are explicitly *conditional on recovered outlet particles*.
+Histogram, PDF and CDF use *all released statistical weight* as denominator:
+the CDF ends at the recovery fraction, not necessarily one.
+Wall encounters, open-boundary exits, end-of-data, cancellation, failure, maximum-time and stagnation records remain visible.
+No survival-analysis correction is inferred from censored particles.
+For stationary flow with selected outlets, the statistics table also reports the nominal hydraulic residence time V/Q:
+V is the traced fluid area (2D, per unit depth) or volume (3D) and Q the outflow through the selected outlets,
+integrated from the FE velocity with the face-midpoint rule. For flux-weighted injection into a domain without dead zones,
+the recovered mean residence time should approach V/Q; a markedly smaller mean indicates stagnant or bypassed volume,
+a larger one usually indicates incomplete recovery or insufficient particle numbers. It is stored as `hydraulic_residence`
+in the metadata and `hydraulic_residence_time` in the `_rtd.json` statistics.
+
+== Reproducible cylinder demonstration
+
+The Application Libraries example *Particle transport - cylinder residence time and scalar exposure*
+(`--example particle_cylinder`) reuses the existing `flow_past_cylinder` geometry/physics.
+Compute its study, select its Particle Tracing node and click *Compute*.
+The `age` integral should equal residence time; `distance` should equal path length.
+
+[source,bash]
+----
+.venv/bin/python tools/particle_demo.py --output /tmp/particle-demo
+.venv/bin/python tools/particle_demo.py --transient --output /tmp/particle-transient
+# Reuse a computed cylinder solution, without running a solver:
+.venv/bin/python tools/particle_demo.py --solution /path/to/sol_0_0 --output /tmp/particle-reuse
+.venv/bin/python -m elmerstudio /tmp/particle-demo/particle_cylinder.esm
+----
+
+Use fresh output directories. The script writes an openable `.esm`, trajectory CSV/VTP and JSON statistics.
+The short transient demonstration verifies start-up and end-of-data handling; it does *not* claim resolved vortex shedding.
+
+== Python API
+
+[source,python]
+----
+from elmerstudio.core import builder as B
+from elmerstudio.core.nodes import bind_results
+from elmerstudio.core.particles import MeshField, TrackingSettings, make_release, trace
+from elmerstudio.core.results import Solution
+
+model = B.new_model("2D", ["spf"], "stationary")
+solution = bind_results(model, Solution("/path/to/sol_0_0"))
+field = MeshField.from_solution(solution, scalars={"age": "1"})
+release = make_release(field, mode="line", count=100,
+                       point=(0.001, 0.001, 0), end=(0.001, 0.04, 0), seed=3)
+result = trace(field, release, TrackingSettings(max_time=400, max_step=0.5))
+result.export_csv("trajectories.csv")
+result.polydata().save("trajectories.vtp")
+print(result.statistics())
+----
+
+Select actual outlet/wall boundary IDs in `TrackingSettings` for classified exits and RTD recovery.
+For external fields, the low-level `MeshField(grid, loader, times=..., boundary=..., scalars=...)` API
+accepts explicitly aligned nodal velocity/scalar arrays in SI.
+It is the caller's responsibility to perform and verify any spatial/temporal registration of those arrays.
+There is no GUI import of unregistered external scalar volumes.
+
+== Verification and performance
+
+Run `.venv/bin/python -m pytest tests/test_particles.py tests/test_particle_integration.py tests/test_gui_particles.py -q -s`.
+The integration tests require ElmerSolver; GUI tests require the desktop's normal Qt/OpenGL display.
+Tests assert numerical tolerances rather than relying on pictures.
+The GUI checks real worker/event-loop responsiveness, rendered scenes/screenshots, animated GIF frames, cancellation, exports and reopening a saved model.
+
+Initial Linux/Python 3.12 measurements (single process; timings are indicative, not a platform-independent limit):
+
+[cols="2,3",options="header"]
+|===
+|Case |Measured result
+|1,000 uniform-flow particles, 5,000 samples |0.19 s integration; maximum endpoint error 5.55e-17 m.
+|10,000 uniform-flow particles, 50,000 samples |1.87 s integration; maximum endpoint error 5.55e-17 m; all 10,000 retained at the time limit.
+|Solid rotation, one revolution, radius 0.2 m |Endpoint error 4.96e-3 m at relative tolerance 1e-3; 5.09e-7 m at 1e-7.
+|Hydraulic residence time, parabolic-plus-plug channel profile |V/Q 0.857449 s vs analytic 0.857143 s (discrete-face error 3.6e-4 relative); flux-weighted mean RTD of 1,500 particles 0.850693 s (0.8% below V/Q).
+|Steady cylinder, 948 linear triangles, 32 flux-seeded particles |1.57 s tracking; 32 outlet exits, 100% recovery, no numerical failures.
+|Transient cylinder start-up, same mesh, 32 particles |0.26 s tracking; all retained as end-of-data, no numerical failures.
+|Steady reproducible demonstration, 1,000 particles, 268,304 samples |9.9 s tracking (54 s before the barycentric/clearance fast path); 983 outlet exits, 12 time-limited, 5 stagnated; recovery 0.983, conditional mean residence time 118.32 s.
+|===
+
+Additional assertions cover uniform exit/residence time and constant exposure (1e-8--1e-7 absolute),
+spatially varying exposure (2e-8 absolute), quadratic Poiseuille velocity interpolation (1e-12),
+analytical transient displacement, obstacle interception despite oversized proposed steps,
+3D transport/quadratic tetrahedral interpolation, fluid/solid domain restriction, weighted/censored RTD,
+reproducible flux sampling and sample/summary export round trips.
+The tests print fresh timings/errors where measured.
+
+== Current limits and next extensions
+
+Supported: fixed Cartesian meshes, deterministic stationary/transient pathlines, adaptive integration,
+spatial/flux injection, scalar exposure, classified termination, weighted recovery, model persistence and quantitative export.
+Axisymmetry, ALE/moving/remeshed meshes, derived/mirrored datasets, stochastic dispersion, reaction-specific dose-response/RED,
+and unregistered external-field GUI import are not implemented (Parquet export is optional and needs `pyarrow`).
+These cases are rejected or unavailable, not silently approximated.
+Higher-order interpolation is limited by the FE cell support in VTK; curved-face *seeding* uses approximate area quadrature.
+Point location uses cached barycentric inverses with a VTK `FindCell` fallback; boundary-hit queries are skipped only when a chord is provably inside one convex cell or shorter than the cell's boundary clearance. Some per-step Python overhead remains, and output memory grows with the number of accepted samples.
+The engine batches RK stages and reuses locators, but very large/long traces need application-specific benchmarking.
+Loading stored traces and checking source integrity currently run on the GUI thread; very large result archives can pause on access.
+Priorities for extensions are asynchronous reload/validation, compiled/batched cell evaluation, streaming sample storage, independently validated
+axisymmetric/ALE transport and physically justified turbulent dispersion using available turbulence quantities.
+
+Use xref:optical-dose.adoc[Optical Dose Analysis] to evaluate saved trajectories or stationary optical fields without rerunning their solvers.

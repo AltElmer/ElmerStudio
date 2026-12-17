@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import glob
 import json
+import logging
 import os
 import re
 import time
@@ -30,7 +31,7 @@ from ..core.geometry import (WP_KINDS, GeometryError, GeometryResult, apply_name
 from ..core.materials import MATPROPS
 from ..core.meshing import SIZE_CHOICES, build_mesh
 from ..core.model import REGISTRY, Model, Node, is_axisymmetric, level_plural, space_dim, type_title
-from ..core.physics import COUPLINGS, PHYSICS, STUDY_TYPES, physics_def
+from ..core.physics import COUPLINGS, PHYSICS, STUDY_TYPES, physics_choice, physics_def
 from ..core.results import Solution, compatible_units
 from ..core.sif import SifError, build_sif
 from ..core.backends import study_backend
@@ -46,8 +47,11 @@ from .plots import build_scene, click_values, default_expr, draw_1d, evaluate_de
 from .ribbon import Ribbon
 from .settings import SettingsWindow, pretty_unit
 from .wizard import ModelWizard, NewDialog
+from .particle_tracing import ParticleTracing
+from .optical_transport import OpticalTransport
 
 GEOM_LABELS = {k: REGISTRY[k].title for k in REGISTRY if k.startswith("geom.")}
+_LOG = logging.getLogger(__name__)
 
 
 class Job(QThread):
@@ -60,6 +64,9 @@ class Job(QThread):
         self.fn = fn
         self.runner = None
         self.cancelled = False          # Stop: the result of a job that cannot be killed is discarded
+        self.keep_cancelled_result = False
+        self.particle_job = False
+        self.postprocessing_job = False
 
     def run(self):
         try:
@@ -96,12 +103,30 @@ def _inputs(model: Model, solvers=True) -> str:
     """What a solution depends on: the model without Results, labels and bookkeeping (to tell an out-of-date
     solution from a current one). *solvers* False leaves out Solver Configurations: the run adds the default ones to
     its copy when the study has none, which is not an edit."""
+    optical_tags = {node.tag for node in model.root.walk() if node.kind == "physics.optics"}
+
+    def is_fem_input(child):
+        kind = child.get("kind")
+        if kind in ("results", "physics.optics"):
+            return False
+        if kind == "study":
+            return child.get("props", {}).get("backend") != "optical" and not any(
+                n.get("kind") == "study.raytrace" and n.get("enabled", True)
+                for n in child.get("children", []))
+        return solvers or kind != "study.solvers"
+
     def strip(d):
         out = {k: v for k, v in d.items() if k not in ("label", "meta", "children")}
-        if isinstance(out.get("selection"), dict):                # entity signatures are bookkeeping
+        if isinstance(out.get("selection"), dict):
             out["selection"] = {k: v for k, v in out["selection"].items() if k != "sig"}
-        kids = [strip(c) for c in d.get("children", []) if c.get("kind") != "results"
-                and (solvers or c.get("kind") != "study.solvers")]
+        props = out.get("props")
+        if isinstance(props, dict):
+            if d.get("kind") == "material":
+                out["props"] = {k: v for k, v in props.items() if not k.startswith("opt_")}
+            if isinstance(props.get("physics"), dict):
+                out["props"] = {**props, "physics": {k: v for k, v in props["physics"].items()
+                                                     if k not in optical_tags}}
+        kids = [strip(c) for c in d.get("children", []) if is_fem_input(c)]
         if kids:
             out["children"] = kids
         return out
@@ -109,10 +134,10 @@ def _inputs(model: Model, solvers=True) -> str:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, open_path: str | None = None, show_new=True):
+    def __init__(self, open_path: str | None = None, show_new=True, elmer_home=None):
         super().__init__()
         self.qs = QSettings("ElmerStudio", "ElmerStudio")
-        self.inst = find_elmer(self.qs.value("elmer_home") or None)
+        self.inst = find_elmer(elmer_home or self.qs.value("elmer_home") or None)
         self.model: Model = B.new_model(None)
         self.workdir = project.new_workdir()
         self.file_path: str | None = None
@@ -143,6 +168,12 @@ class MainWindow(QMainWindow):
         self._build_ribbon()
         self._build_panes()
         self._build_statusbar()
+        self.particles = ParticleTracing(self)
+        self.optical = OpticalTransport(self)
+        from .ray_optics import RayOpticsResults
+        self.rayoptics = RayOpticsResults(self)
+        from .dose import DoseWorkbench
+        self.dose = DoseWorkbench(self)
         geom = self.qs.value("window_geometry")
         if isinstance(geom, QByteArray):
             self.restoreGeometry(geom)
@@ -171,8 +202,8 @@ class MainWindow(QMainWindow):
         else:
             from ..core import elmer as _elmer
             why = f" ({_elmer.OWN_PROBLEM})" if _elmer.OWN_PROBLEM else ""
-            self.messages.add(f"Elmer is not installed yet{why}: Compute downloads Elmer Studio's own Elmer, or set "
-                              f"an installation folder in File > Preferences.", "warning")
+            self.messages.add(f"Elmer FEM is unavailable{why}. FEM studies can use a configured installation "
+                              "or install the pinned solver on Compute. Ray Tracing runs independently.")
         self._startup = (open_path, show_new)
         QTimer.singleShot(0, self._after_start)
 
@@ -443,6 +474,7 @@ class MainWindow(QMainWindow):
         g = t.add_group("Materials")
         g.add_large(self._a("add_mat2", "Add\nMaterial", "materials", self.show_material_browser))
         g.add_large(self._a("blank_mat", "Blank\nMaterial", "material", self.add_blank_material))
+        g.add_large(self._a("optical_library", "Optical\nLibrary", "optical_library", self.show_optical_library))
 
         # --- Physics (contextual)
         t = r.add_tab("Physics")
@@ -488,6 +520,7 @@ class MainWindow(QMainWindow):
         g.add_large(self._a("steps", "Study\nSteps", "stationary", menu=self._menu(
             [(STUDY_TYPES[k][0], STUDY_TYPES[k][1], (lambda kk=k: self.add_step(kk))) for k in STUDY_TYPES])))
         g.add_large(self._a("sweep", "Parametric\nSweep", "parametric_sweep", self.add_sweep))
+        g.add_large(self._a("opticopt", "Optical\nOptimization", "parametric_sweep", self.add_optical_optimization))
         g = t.add_group("Study")
         g.add_large(self._a("add_study2", "Add\nStudy", "study", menu=self.m_add_study))
         g.add_large(self._a("show_solver", "Show Default\nSolver", "solver_config", self.show_default_solver))
@@ -521,6 +554,12 @@ class MainWindow(QMainWindow):
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon, (lambda kk=k: self.add_plot(kk)))
                      for k in ("plot.selection", "plot.colorexpr")])
         g = t.add_group("Datasets")
+        g.add_large(self._a("dose_analysis", "Optical Dose\nAnalysis", "optical_report",
+                            lambda: self.create_node("results.dose", self.model.results)))
+        g.add_large(self._a("particle_tracing", "Particle\nTracing", "streamline",
+                            lambda: self.create_node("results.particles", self.model.results)))
+        g.add_large(self._a("optical_transport", "Optical\nTransport", "radiation",
+                            lambda: self.create_node("results.optical", self.model.results)))
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
                              (lambda kk=k: self.add_results_child("results.datasets", kk)))
                      for k in ("dset.cutline", "dset.cutpoint", "dset.cutplane")])
@@ -592,6 +631,8 @@ class MainWindow(QMainWindow):
         self.tree.activated.connect(lambda n: self.build_all_context())
         self.tree.move_cb = self.move_node
         self.tree.issues = self.node_issues
+        self.tree.result_shortcuts = self.saved_result_shortcuts
+        self.tree.resultShortcutRequested.connect(self.open_saved_result)
         self.dock_tree = self._dock("Model Builder", "model_builder", self.tree, Qt.LeftDockWidgetArea)
         self.settings = SettingsWindow(self, self)
         self.settings.actionRequested.connect(self.on_settings_action)
@@ -626,6 +667,7 @@ class MainWindow(QMainWindow):
         self.dock_table = self._dock("Table", "table", self.table, Qt.BottomDockWidgetArea)
         self.matbrowser = MaterialBrowser(self)
         self.matbrowser.addRequested.connect(self.add_library_material)
+        self.matbrowser.applyOpticalRequested.connect(self.apply_library_optics)
         self.dock_mat = self._dock("Add Material", "materials", self.matbrowser, Qt.RightDockWidgetArea)
         self.dock_mat.hide()
 
@@ -654,13 +696,14 @@ class MainWindow(QMainWindow):
             d.show()
         self.dock_mat.hide()
         self.dock_msg.raise_()
+        width, height = self.width(), self.height()
         if mode == "widescreen":
-            self.resizeDocks([self.dock_tree, self.dock_settings], [300, 380], Qt.Horizontal)
+            self.resizeDocks([self.dock_tree, self.dock_settings], [round(width*.17), round(width*.22)], Qt.Horizontal)
         else:
-            self.resizeDocks([self.dock_tree], [380], Qt.Horizontal)
-            self.resizeDocks([self.dock_tree, self.dock_settings], [300, 520], Qt.Vertical)
-        self.resizeDocks([self.dock_msg], [190], Qt.Vertical)
-        self.resizeDocks([self.dock_mat], [300], Qt.Horizontal)
+            self.resizeDocks([self.dock_tree], [round(width*.30)], Qt.Horizontal)
+            self.resizeDocks([self.dock_tree, self.dock_settings], [round(height*.24), round(height*.42)], Qt.Vertical)
+        self.resizeDocks([self.dock_msg], [round(height*.20)], Qt.Vertical)
+        self.resizeDocks([self.dock_mat], [round(width*.23)], Qt.Horizontal)
 
     def apply_layout(self, mode: str, restore=True):
         """Switch to a layout. Each layout keeps its own window arrangement (saved when you leave it); *restore*
@@ -682,6 +725,9 @@ class MainWindow(QMainWindow):
         self.qs.setValue("layout_mode", mode)
 
     def reset_desktop(self):
+        self.qs.remove(f"window_state/{self.layout_mode}")
+        if self.layout_mode == "widescreen":
+            self.qs.remove("window_state")
         self.apply_layout(self.layout_mode, restore=False)
 
     def toggle_maximize(self):
@@ -745,6 +791,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================== model lifecycle
     def _set_model(self, model: Model, path: str | None, workdir: str | None = None):
+        self.particles.reset()
         self.model = model
         self.file_path = path
         if workdir:
@@ -914,6 +961,7 @@ class MainWindow(QMainWindow):
             self._update_tabs()
             self.tree.update_marks()
             self._update_solution_dataset_validity()
+            self.settings.refresh_actions()
         except RuntimeError:            # the window is being destroyed
             pass
 
@@ -1083,19 +1131,12 @@ class MainWindow(QMainWindow):
             sa(a[name], nophys or (None if any_mp else "No multiphysics coupling applies to these physics interfaces"))
         has_study = bool(self.model.studies())
         nostudy = None if has_study else "Add a study first (Home > Add Study)"
-        noelmer = None if self.inst is not None else _own_elmer_unavailable()
-        st = self._study_of(cur) if cur is not None else None
-        st = st or (self.model.studies()[0] if has_study else None)
-        if st is not None and study_backend(st) == "openfoam":
-            noelmer = self.foam_unavailable(st)
-        elif st is not None and study_backend(st) == "nastran":
-            noelmer = self.nastran_unavailable(st)
-        elif st is not None and study_backend(st) == "opencourant":
-            noelmer = self.opencourant_unavailable(st)
+        st = self._study_of(cur)
+        backend = study_backend(st)
         for name in ("compute", "compute2"):
-            sa(a[name], nostudy or noelmer)
-        foam_st = st is not None and study_backend(st) == "openfoam"
-        nastran_st = st is not None and study_backend(st) == "nastran"
+            sa(a[name], nostudy or self.study_unavailable(st))
+        foam_st = backend == "openfoam"
+        nastran_st = backend == "nastran"
         for name in ("show_sif", "show_sif2"):
             if foam_st:
                 text = "Show OpenFOAM\nInput Files"
@@ -1106,7 +1147,12 @@ class MainWindow(QMainWindow):
             if a[name].text() != text:
                 a[name].setText(text)
         for name in ("show_sif", "show_sif2", "export_case", "export_case2", "sweep", "show_solver", "clear_sol"):
-            sa(a[name], nocomp or nostudy)
+            reason = ("Ray Tracing uses the optical engine, without an Elmer case or solver configuration"
+                      if backend == "optical" and name not in ("sweep", "clear_sol") else None)
+            sa(a[name], nocomp or nostudy or reason)
+        opt_st = self._study_of(cur)
+        sa(a["opticopt"], nocomp or nostudy or (None if opt_st is not None and any(
+            c.kind == "study.raytrace" for c in opt_st.children) else "Select a Ray Tracing study"))
         sa(a["stop"], None if self.busy() else "Nothing is running")
         sa(a["mesh_clear"], nocomp or (None if self.mesh is not None else "There is no mesh"))
         pl = cur if cur is not None and cur.kind.startswith("plot.") else None
@@ -1185,6 +1231,15 @@ class MainWindow(QMainWindow):
     def _solution_state(self, st: Node | None):
         if st is None:
             return ("Study: none", "", "Add a study: Home > Add Study")
+        if study_backend(st) == "optical":
+            from ..core.ray_optics import result_path
+            try:
+                stored = result_path(self.workdir, st).is_file()
+            except (OSError, ValueError, KeyError):
+                return (f"{st.label}: output unavailable", "error", "Review the optical result files.")
+            if stored:
+                return (f"{st.label}: optical result stored", "ok", "Open the optical dataset to inspect its validity.")
+            return (f"{st.label}: no production run", "", "Compute the Ray Tracing study.")
         folders = sorted(glob.glob(os.path.join(self.workdir, st.tag, "**", "sol_*_*", "meta.json"), recursive=True),
                          key=os.path.getmtime)
         if not folders:
@@ -1395,7 +1450,16 @@ class MainWindow(QMainWindow):
             self.build_geometry()
         return True
 
+    def _can_replace_model(self) -> bool:
+        if self.job is not None and (self.job.particle_job or self.job.postprocessing_job):
+            self.messages.add("Finish or stop postprocessing before replacing the current model.",
+                              "warning")
+            return False
+        return True
+
     def _confirm_discard(self) -> bool:
+        if not self._can_replace_model():
+            return False
         if not self.dirty:
             return True
         r = QMessageBox.question(self, APP_NAME, f"Save changes to {self._file_name()}?",
@@ -1426,6 +1490,8 @@ class MainWindow(QMainWindow):
                 self.tree.select(g)
 
     def open_example(self, key):
+        if not self._can_replace_model():
+            return
         title, fn = EXAMPLES[key]
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -1447,6 +1513,8 @@ class MainWindow(QMainWindow):
             self.open_file(fn)
 
     def open_file(self, fn):
+        if not self._can_replace_model():
+            return
         try:
             m, work = project.load(fn)
         except Exception as exc:
@@ -1480,14 +1548,21 @@ class MainWindow(QMainWindow):
         label = self.model.root.label
         if relabel:
             self.model.root.label = os.path.splitext(os.path.basename(fn))[0]
+        self.statusBar().showMessage(f"Saving {os.path.basename(fn)}…")
+        self.statusBar().repaint()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             project.save(self.model, fn, self.workdir, include_solutions=self.qs.value("save_solutions", True, bool))
         except Exception as exc:
             self.model.root.label = label
+            self.statusBar().showMessage("Save failed. See Messages.", 5000)
             self.messages.add(f"Save failed: {exc}", "error")
-            if not self.no_modal:
-                QMessageBox.critical(self, APP_NAME, f"Save failed: {exc}")
+            self.dock_msg.show()
+            self.dock_msg.raise_()
             return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.statusBar().showMessage(f"Saved {os.path.basename(fn)}", 4000)
         self.file_path = fn
         self.dirty = False
         self.tree.file_name = self._file_name()
@@ -1530,22 +1605,38 @@ class MainWindow(QMainWindow):
             self.schedule_update()
 
     def closeEvent(self, ev):
+        if self.busy():
+            self.stop_job()
+            self.messages.add("Waiting for the active job to stop. Close again when it has finished.",
+                              "warning")
+            self.dock_msg.show()
+            ev.ignore()
+            return
+        close_started = time.perf_counter()
         if not self._confirm_discard():
             ev.ignore()
             return
+        confirmed = time.perf_counter()
+        self.particles.stop_animation()
         self.stop_job()
         if self._maximized_state is not None:
             self.toggle_maximize()
         self.qs.setValue(f"window_state/{self.layout_mode}", self.saveState())
         self.qs.setValue("layout_mode", self.layout_mode)
         self.qs.setValue("window_geometry", self.saveGeometry())
+        settings_saved = time.perf_counter()
         try:
             if self.graphics.plotter is not None:
                 self.graphics.plotter.close()
         except Exception:
             pass
+        graphics_closed = time.perf_counter()
         project.discard_workdir(getattr(self, "workdir", None))
+        workdir_removed = time.perf_counter()
         self.recovery.discard()                       # closed on purpose: nothing to recover
+        _LOG.info("Shutdown seconds: save/discard %.3f, settings %.3f, graphics %.3f, scratch %.3f, recovery %.3f",
+                  confirmed - close_started, settings_saved - confirmed, graphics_closed - settings_saved,
+                  workdir_removed - graphics_closed, time.perf_counter() - workdir_removed)
         ev.accept()
 
     # ================================================================== undo / mutation
@@ -1609,6 +1700,17 @@ class MainWindow(QMainWindow):
             return
         self._push_undo()
         node.props[key] = value
+        if node.kind == "results.particles" and key == "data":
+            dataset = self._dataset_for(node)
+            if dataset is not None:
+                self.model.set_active(B.dataset_component(self.model, dataset))
+            for selected in (node, *node.children):
+                if selected.selection is not None:
+                    selected.selection.entities = []
+                    selected.selection.all = False
+                    selected.selection.named = ""
+                    selected.selection.sig = {}
+            self.messages.add("Particle dataset changed; reselect release, outlet and wall boundaries.", "warning")
         if (node.kind.startswith("cpl.") or node.kind == "plot.selection") and key == "level" and node.selection is not None:
             node.selection.level = value
             node.selection.entities = []
@@ -1621,6 +1723,10 @@ class MainWindow(QMainWindow):
             self._show_geometry_for(node)
         if rebuild:
             self.settings.refresh()
+        if node.kind == "raytrace.plot" and key in ("view", "quantity", "surface_quantity"):
+            self.tree.refresh(select=node)
+        if node.kind == "physics.spf" and key == "turbulence_model":
+            self.tree.update_node(node)
         if node.kind.startswith(("plot.", "pg")) and self.current_plot is not None:
             pg = node if node.kind.startswith("pg") else node.ancestor("pg")
             if pg is self.current_plot or node.ancestor("pg") is self.current_plot:
@@ -1794,11 +1900,15 @@ class MainWindow(QMainWindow):
 
     # -- tree operations
     def create_node(self, kind: str, parent: Node, index=None, select=True, **props) -> Node:
+        if parent.kind == "study" and (reason := B.study_step_conflict(parent, kind)):
+            raise ValueError(reason)
         self._push_undo()
         nt = REGISTRY[kind]
         if kind.startswith("geom.") and parent.kind == "geometry" and index is None:
             index = next((i for i, c in enumerate(parent.children) if c.kind == "geom.finalize"), len(parent.children))
         n = self.model.create(kind, parent, index=index, **props)
+        if kind == "results.dose" and self.workdir and not props:
+            self.dose.defaults(n)
         if n.selection is not None:
             if kind == "mesh.distribution":
                 n.selection.level = "edge" if self.sdim() == 3 else "boundary"
@@ -1811,7 +1921,8 @@ class MainWindow(QMainWindow):
                 n.selection.all = not mats
         if kind.startswith("plot.") and "data" in n.props:
             n.props["data"] = "fromparent"
-        if (kind in ("pg3d", "pg2d", "pg1d", "pgpolar", "plot.polar") or kind.startswith(("eval.", "export.", "dset."))) \
+        if (kind in ("pg3d", "pg2d", "pg1d", "pgpolar", "plot.polar", "results.particles")
+                or kind.startswith(("eval.", "export.", "dset."))) \
                 and kind != "dset.solution":
             ds = [d for d in self.datasets() if d.kind == "dset.solution" and d is not n]
             if ds and "data" in n.props:
@@ -1848,7 +1959,9 @@ class MainWindow(QMainWindow):
             n.props.update({"x0": f"{b[0]:.6g}", "y0": f"{(b[1] + b[4]) / 2:.6g}", "z0": f"{(b[2] + b[5]) / 2:.6g}",
                             "x1": f"{b[3]:.6g}", "y1": f"{(b[1] + b[4]) / 2:.6g}", "z1": f"{(b[2] + b[5]) / 2:.6g}"})
         if kind.startswith("study.") and "physics" in n.props:
-            n.props["physics"] = {ph.tag: True for ph in B.all_physics(self.model)}
+            n.props["physics"] = {ph.tag: B.step_solves(n, ph) for ph in B.all_physics(self.model)}
+            if kind == "study.raytrace":
+                parent.props["backend"] = "optical"
         if kind in STEP_KINDS:
             steps = [c for c in parent.children if c.kind in STEP_KINDS]
             n.label = f"Step {len(steps)}: {nt.title}"
@@ -2015,8 +2128,84 @@ class MainWindow(QMainWindow):
                     req.append(k)
         return req
 
+    def study_unavailable(self, study):
+        if study is None:
+            return "Add a study first."
+        if self.busy():
+            return "Wait for the current job."
+        if conflict := B.study_step_conflict(study):
+            return conflict
+        backend = study_backend(study)
+        checks = {"openfoam": self.foam_unavailable, "nastran": self.nastran_unavailable,
+                  "opencourant": self.opencourant_unavailable}
+        if backend in checks:
+            return checks[backend](study)
+        if backend == "optical":
+            from ..core.ray_optics import optics_physics, raytrace_step
+
+            try:
+                step = raytrace_step(study)
+            except ValueError as exc:
+                return str(exc)
+            if not optics_physics(self.model, step):
+                return "Enable a Ray Optics interface in the Ray Tracing step."
+        if backend == "elmer" and self.inst is None:
+            return _own_elmer_unavailable()
+        return None
+
+    def action_unavailable(self, node, action):
+        if node.kind == "results.dose":
+            return self.dose.unavailable(action, node)
+        if node.kind == "results.particles":
+            return self.particles.unavailable(action, node)
+        if node.kind == "study" or node.kind.startswith("study."):
+            return self.study_unavailable(self._study_of(node))
+        if node.kind.startswith("raytrace.") or node.kind == "dset.optical":
+            return self.rayoptics.unavailable(node)
+        return None
+
+    def saved_result_shortcuts(self, node):
+        from ..core import dose_nodes
+
+        if node.kind != "results.dose" or not self.workdir:
+            return ()
+        folder = dose_nodes.folder(self.workdir, node)
+        if not (folder / "dose.npz").is_file():
+            return ()
+        return [
+            (("Dose Analysis", "dose_analysis"), "dose-distribution", "Distribution and CDF", "dose_ddf"),
+            *((category, file, title, icon) for category, file, title, icon in (
+                (("Spectral Response", "spectral_response"), "response", "Saved spectral response", "spectrum"),
+                (("Biological Response", "survival_response"), "biological", "Saved survival response", "survival_response"),
+                (("Photochemical Response", "photochemical_response"), "photochemical", "Saved photochemical response",
+                 "photochemical_response"),
+            ) if (folder / f"{file}.npz").is_file()),
+        ]
+
+    def open_saved_result(self, node, view):
+        try:
+            self.dose.open_saved(node, view)
+        except (OSError, ValueError, KeyError) as exc:
+            self.messages.add(f"{node.label}: {exc}", "error", node=node)
+            self.dock_msg.show()
+            self.dock_msg.raise_()
+
     def header_actions(self, node: Node):
         k = node.kind
+        if k == "results.optical":
+            return self.optical.actions(node)
+        if k == "results.particles":
+            return self.particles.actions(node)
+        if k == "results.dose":
+            return self.dose.actions(node)
+        if k.startswith("raytrace.") or k == "dset.optical":
+            return self.rayoptics.actions(node)
+        optical_profiles = {"optics.medium": "Select optical material", "optics.surfsrc": "Select source profile",
+                            "optics.finish": "Select surface property"}
+        if k in optical_profiles:
+            return [(optical_profiles[k], "optical_library", "Open the relevant optical library section")]
+        if (k == "study" or k.startswith("study.")) and study_backend(self._study_of(node)) == "optical":
+            return self.rayoptics.study_actions()
         if k == "geometry" or k == "geom.finalize":
             return [("Build All Objects", "build_all", "Build the whole geometry sequence (F8)")]
         if k.startswith("geom."):
@@ -2037,7 +2226,18 @@ class MainWindow(QMainWindow):
         return []
 
     def on_settings_action(self, name, node):
-        if name in ("Build Selected",):
+        if node.kind == "results.optical":
+            self.optical.action(name, node)
+        elif node.kind == "results.particles":
+            self.particles.action(name, node)
+        elif node.kind == "results.dose":
+            self.dose.action(name, node)
+        elif name in ("Select optical material", "Select source profile", "Select surface property"):
+            self.show_optical_library(node)
+        elif (node.kind.startswith("raytrace.") or node.kind == "dset.optical"
+              or name in ("Preview", "Estimate Resources", "Inspect Setup")):
+            self.rayoptics.action(name, node)
+        elif name in ("Build Selected",):
             self.build_selected()
         elif name in ("Build All Objects",):
             self.build_geometry()
@@ -2066,15 +2266,15 @@ class MainWindow(QMainWindow):
         return [c for c in (res.children if res else []) if c.kind.startswith("pg")]
 
     def _dataset_for(self, node: Node) -> Node | None:
+        if node.kind.startswith("particle."):
+            node = node.ancestor("results.particles")
         tag = node.props.get("data", "")
         if tag == "fromparent" or not tag:
             pg = node.ancestor("pg") if not node.kind.startswith("pg") else node
             tag = pg.props.get("data", "") if pg is not None else ""
-        d = self.model.by_tag(tag) if tag else None
-        if d is None:
-            ds = [x for x in self.datasets() if x.kind == "dset.solution"]
-            d = ds[0] if ds else None
-        return d
+        if tag:
+            return self.model.by_tag(tag)
+        return next((d for d in self.datasets() if d.kind == "dset.solution"), None)
 
     def tables(self):
         res = self.model.results
@@ -2117,10 +2317,16 @@ class MainWindow(QMainWindow):
                          key=lambda p: tuple(int(x) for x in re.findall(r"\d+", os.path.basename(p))))
         if not folders:
             return None
-        sweep = int(dset.get("sweepidx", -1) if dset.get("sweepidx", -1) not in ("", None) else -1)
+        try:
+            value = dset.get("sweepidx", -1)
+            sweep = int(value) if value not in ("", None) else -1
+        except (ValueError, TypeError):
+            return None
         if sweep < 0:   # COMSOL default: the last parameter value of a sweep
             sweep = max(int(re.findall(r"\d+", os.path.basename(f))[-2]) for f in folders)
-        chosen = [f for f in folders if os.path.basename(f).startswith(f"sol_{sweep}_")] or folders
+        chosen = [f for f in folders if os.path.basename(f).startswith(f"sol_{sweep}_")]
+        if not chosen:
+            return None
         folder = chosen[-1]
         with self.model.scoped(comp):
             return self._load_solution(folder)
@@ -2236,6 +2442,12 @@ class MainWindow(QMainWindow):
 
     def extra_sections(self, node: Node):
         out = []
+        if node.kind == "results.particles":
+            out.extend(self.particles.extra(node))
+        if node.kind == "results.optical":
+            out.extend(self.optical.extra(node))
+        if node.kind in ("physics.optics", "study.raytrace"):
+            out.extend(self.rayoptics.extra(node))
         if node.kind == "mesh" and self.mesh is not None and not self.mesh_stale:
             st = self.mesh.stats
             txt = (f"Number of elements: {st['elements']}\nBoundary elements: {st['boundary_elements']}\n"
@@ -2263,7 +2475,14 @@ class MainWindow(QMainWindow):
 
     # ================================================================== selection / graphics updates
     def on_node_selected(self, node: Node):
+        self.particles.stop_animation()
         comp = self.model.component_of(node)            # the active component: the selected node's (COMSOL)
+        if node.kind == "results.optical" or node.kind.startswith("optical."):
+            optical = node if node.kind == "results.optical" else node.ancestor("results.optical")
+            comp = self.model.by_tag(optical.get("component"))
+        if node.kind == "results.particles" or node.kind.startswith("particle."):
+            dataset = self._dataset_for(node)
+            comp = B.dataset_component(self.model, dataset) if dataset is not None else self.model.component
         if comp is not None and comp is not self.model.component:
             self.model.set_active(comp)
         self.active_sel = None
@@ -2273,6 +2492,11 @@ class MainWindow(QMainWindow):
         k = node.kind
         if k.startswith("pg"):
             self.plot(node)
+        elif k == "raytrace.plot":
+            try:
+                self.rayoptics.plot(node)
+            except Exception as exc:
+                self.statusBar().showMessage(f"{node.label}: {exc}", 6000)
         elif k == "plot.selection":           # pick the entities on the geometry, then Plot
             self._show_geometry_for(node)
         elif k.startswith("plot."):
@@ -2352,6 +2576,10 @@ class MainWindow(QMainWindow):
             sd = self.sdim() if self.model.component else 3
             a = menu.addAction(icons.icon(t.icon), type_title(kind, sd))
             a.triggered.connect(lambda _=False: self.create_node(kind, parent))
+            reason = B.study_step_conflict(parent, kind) if parent.kind == "study" and kind in STEP_KINDS else None
+            if reason:
+                a.setToolTip(reason)
+                a.setEnabled(False)
             if sd not in t.dims and kind.startswith("geom.") and not node.kind == "geom.workplane":
                 a.setEnabled(False)
 
@@ -2371,11 +2599,16 @@ class MainWindow(QMainWindow):
             sub = m.addMenu(icons.icon("multiphysics"), "Multiphysics Couplings")
             self._fill_multiphysics(sub)
         elif k.startswith("physics."):
+            kinds = nt.child_kinds(node)
             dm = m.addMenu(icons.icon("feature_domain"), "Domains")
             bm = m.addMenu(icons.icon("feature_boundary"), "Boundaries")
-            for kind in nt.child_kinds(node):
+            gm = m.addMenu(icons.icon("global_defs"), "Global") if any(
+                REGISTRY[kind].selection is None for kind in kinds) else None
+            for kind in kinds:
                 if REGISTRY[kind].selection == "domain":
                     add_kind(dm, kind)
+                elif REGISTRY[kind].selection is None and gm is not None:
+                    add_kind(gm, kind)
                 else:
                     add_kind(bm, kind)
         elif k == "geometry" or k == "geom.workplane":
@@ -2404,6 +2637,19 @@ class MainWindow(QMainWindow):
         if k.startswith("geom.") and k not in ("geom.workplane",):
             m.addAction(self.act["build_selected"])
             m.addAction(icons.icon("build_all"), "Build All Objects", self.build_geometry)
+        if k == "physics.optics":
+            m.addAction("Optical Property Library…", lambda: self.show_optical_library(node))
+        if k in ("optics.finish", "optics.surfsrc"):
+            m.addAction("Apply Optical Library Property…", lambda: self.choose_optical_profile(node))
+            m.addAction("Save Optical Library Property…", lambda: self.save_optical_profile(node))
+            m.addAction("Inspect Optical Property…", lambda: self.inspect_optical_profile(node))
+        if k == "material":
+            m.addSeparator()
+            act = m.addAction(icons.icon("materials"), "Save Optical Properties to User Library",
+                              lambda: self.save_optical_material(node))
+            act.setEnabled(bool(str(node.get("opt_n") or "").strip()))
+            act.setToolTip("Store refractive index, absorption, scattering and anisotropy spectra for reuse "
+                           "(Add Material › User Optical Library)")
         if k == "materials":
             m.addSeparator()
             m.addAction(icons.icon("materials"), "Add Material from Library", self.show_material_browser)
@@ -2415,13 +2661,23 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("clear"), "Clear Mesh", self.clear_mesh)
         if k == "study" or k.startswith("study."):
             m.addSeparator()
-            m.addAction(icons.icon("compute"), "Compute", lambda: self.compute(self._study_of(node)))
+            st = self._study_of(node)
+            compute = m.addAction(icons.icon("compute"), "Compute", lambda: self.compute(st))
+            if reason := B.study_step_conflict(st):
+                compute.setEnabled(False)
+                compute.setToolTip(reason)
             sb = study_backend(self._study_of(node))
-            sif_text = ("Show NASTRAN Input Deck" if sb == "nastran"
-                        else ("Show OpenFOAM Input Files" if sb == "openfoam" else "Show Elmer Input File"))
-            m.addAction(icons.icon("sif"), sif_text, lambda: self.show_sif(self._study_of(node)))
-            if k == "study":
-                m.addAction(icons.icon("solver_config"), "Show Default Solver", self.show_default_solver)
+            if sb == "optical":
+                for name, icon_name, tip in self.rayoptics.study_actions()[1:]:
+                    action = m.addAction(icons.icon(icon_name), name)
+                    action.setToolTip(tip)
+                    action.triggered.connect(lambda _=False, nm=name: self.rayoptics.action(nm, self._study_of(node)))
+            else:
+                sif_text = ("Show NASTRAN Input Deck" if sb == "nastran"
+                            else ("Show OpenFOAM Input Files" if sb == "openfoam" else "Show Elmer Input File"))
+                m.addAction(icons.icon("sif"), sif_text, lambda: self.show_sif(self._study_of(node)))
+                if k == "study":
+                    m.addAction(icons.icon("solver_config"), "Show Default Solver", self.show_default_solver)
         if k.startswith("pg"):
             m.addSeparator()
             m.addAction(icons.icon("plot"), "Plot", lambda: self.plot(node))
@@ -2430,6 +2686,37 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("compute"), "Evaluate", lambda: self.evaluate_node(node))
         if k == "results":
             m.addSeparator()
+        if k == "results.optical":
+            m.addSeparator()
+            for name, icon_name, tip in self.optical.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.optical.action(action_name, node))
+        if k.startswith("raytrace.") or k == "dset.optical":
+            m.addSeparator()
+            for name, icon_name, tip in self.rayoptics.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.rayoptics.action(action_name, node))
+        if k == "results.optical":
+            action = m.addAction(icons.icon("physics"), "Convert to Ray Optics Physics and Study")
+            action.setToolTip("Create an equivalent Ray Optics interface and Ray Tracing study (TracePro-style workflow)")
+            action.triggered.connect(lambda _=False: self.convert_optical_legacy(node))
+        if k == "results.particles":
+            m.addSeparator()
+            for name, icon_name, tip in self.particles.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                action.setToolTip(tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.particles.action(action_name, node))
+        if k == "results.dose":
+            m.addSeparator()
+            m.setToolTipsVisible(True)
+            for name, icon_name, tip in self.dose.actions(node):
+                action = m.addAction(icons.icon(icon_name), name)
+                reason = self.dose.unavailable(name, node)
+                action.setEnabled(reason is None)
+                action.setToolTip(f"{tip}\nUnavailable: {reason}" if reason else tip)
+                action.triggered.connect(lambda _=False, action_name=name: self.dose.action(action_name, node))
         if node.parent is not None and k not in ("global", "results"):
             # the ribbon's own commands (same shortcut, availability and reason when unavailable); they act on the
             # current node, which the right-click made this node
@@ -2486,11 +2773,13 @@ class MainWindow(QMainWindow):
             sub = None
             for _s, pids in subs:
                 for pid in pids:
-                    if pid.startswith("@") or sd not in PHYSICS[pid].dims:
+                    if pid.startswith("@"):
+                        continue
+                    pd = physics_choice(pid)
+                    if sd not in pd.dims:
                         continue
                     if sub is None:
                         sub = menu.addMenu(cat)
-                    pd = PHYSICS[pid]
                     a = sub.addAction(icons.icon(pd.icon), f"{pd.name} ({pd.id})")
                     a.triggered.connect(lambda _=False, p=pid: self.add_physics(p))
 
@@ -2525,7 +2814,7 @@ class MainWindow(QMainWindow):
     def add_physics(self, pid):
         if self.model.component is None:
             self.add_component("3D")
-        pd = PHYSICS[pid]
+        pd = physics_choice(pid)
         if self.model.component.get("sdim") not in pd.dims:
             QMessageBox.information(self, APP_NAME, f"{pd.name} is not available in this space dimension.")
             return
@@ -2632,6 +2921,22 @@ class MainWindow(QMainWindow):
         rows = self.model.parameter_rows()
         self.create_node("study.sweep", st, index=0, pname=rows[0][0] if rows else "")
 
+    def add_optical_optimization(self):
+        st = self._study_of(self.tree.current())
+        if st is None or not any(c.kind == "study.raytrace" for c in st.children):
+            self.messages.add("Optical Optimization needs a Ray Tracing study; select one first.", "warning")
+            return
+        if st.child("study.opticopt"):
+            self.tree.select(st.child("study.opticopt"))
+            return
+        rows = self.model.parameter_rows()
+        dets = [f for ph in B.all_physics(self.model) if ph.kind == "physics.optics"
+                for f in ph.children if f.kind == "optics.detector"]
+        n = self.create_node("study.opticopt", st, index=0, detector=dets[0].label if dets else "")
+        if rows:
+            n.props["params"] = [{"name": rows[0][0], "lower": "", "upper": ""}]
+            self.tree.refresh(select=n)
+
     def show_default_solver(self):
         st = self._study_of(self.tree.current())
         if st is None:
@@ -2715,6 +3020,21 @@ class MainWindow(QMainWindow):
         self.dock_mat.show()
         self.dock_mat.raise_()
 
+    def apply_library_optics(self, name):
+        from ..core.materials import apply_optical_material
+        from ..core.optical_library import lookup
+
+        node = self.tree.current()
+        optical = lookup(name)
+        if node is None or node.kind != "material" or optical is None:
+            self.messages.add("Select a project material in the model tree and an optical library entry.", "warning")
+            return
+        self._push_undo()
+        apply_optical_material(node, optical)
+        self.tree.refresh(select=node)
+        self.on_node_selected(node)
+        self.messages.add(f"Applied optical properties from {name} to {node.label}.")
+
     def add_library_material(self, name):
         comp = self.model.component
         if comp is None:
@@ -2765,7 +3085,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _on_job_done(self, r):
-        if self.job is not None and self.job.cancelled:      # stopped while it ran: drop the result
+        if self.job is not None and self.job.cancelled and not self.job.keep_cancelled_result:
             self._job_failed(self._job_cb[0], "stopped by the user", "", self._job_cb[3])
         else:
             self._job_done(r, self._job_cb[1])
@@ -2814,6 +3134,10 @@ class MainWindow(QMainWindow):
         self.job = None
         self._pending_after_geo = None
         self.messages.add(f"{title} failed: {msg}", "error", node=node)
+        self.dock_msg.show()
+        self.dock_msg.raise_()
+        if title.endswith(("· Inspect Setup", "· Estimate Resources")):
+            self.table.show_table("Optical resource estimate unavailable", ["Status"], [[msg]])
         if tb:
             self.logpane.add(tb)
         self.statusBar().showMessage(f"{title} failed", 6000)
@@ -2890,6 +3214,12 @@ class MainWindow(QMainWindow):
             self.build_mesh()
         elif cur.kind.startswith("study"):
             self.compute(self._study_of(cur))
+        elif cur.kind == "results.particles" or cur.kind.startswith("particle."):
+            self.particles.action("Compute", cur)
+        elif cur.kind == "results.optical" or cur.kind.startswith("optical."):
+            self.optical.action("Compute", cur if cur.kind == "results.optical" else cur.ancestor("results.optical"))
+        elif cur.kind == "raytrace.plot":
+            self.rayoptics.action("Plot", cur)
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         else:
@@ -2903,6 +3233,12 @@ class MainWindow(QMainWindow):
             self.build_mesh()
         elif cur.kind.startswith("study"):
             self.compute(self._study_of(cur))
+        elif cur.kind == "results.particles" or cur.kind.startswith("particle."):
+            self.particles.action("Compute", cur)
+        elif cur.kind == "results.optical" or cur.kind.startswith("optical."):
+            self.optical.action("Compute", cur if cur.kind == "results.optical" else cur.ancestor("results.optical"))
+        elif cur.kind == "raytrace.plot":
+            self.rayoptics.action("Plot", cur)
         elif cur.kind.startswith(("pg", "plot.")):
             self.plot(cur if cur.kind.startswith("pg") else cur.ancestor("pg"))
         elif cur.kind.startswith("eval."):
@@ -2970,35 +3306,45 @@ class MainWindow(QMainWindow):
         self.show_mesh(quality=True)
 
     # -- compute
-    def compute(self, study: Node | None = None):
+    def compute(self, study: Node | None = None, preview: bool = False):
         study = study or self._study_of(self.tree.current())
         if study is None:
             QMessageBox.information(self, APP_NAME, "There is no study to compute. Add one from the Study tab.")
             return
-        if study_backend(study) == "openfoam":
+        if reason := B.study_step_conflict(study):
+            self.messages.add(f"{study.label}: {reason}", "error", node=study)
+            self.dock_msg.show()
+            self.dock_msg.raise_()
+            return
+        backend = study_backend(study)
+        if backend == "openfoam":
             why = self.foam_unavailable(study)
             if why:
                 self.messages.add(f"{study.label}: OpenFOAM backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenFOAM:\n\n{why}")
                 return
-        elif study_backend(study) == "nastran":
+        elif backend == "nastran":
             why = self.nastran_unavailable(study)
             if why:
                 self.messages.add(f"{study.label}: NASTRAN-95 backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with NASTRAN-95:\n\n{why}")
                 return
-        elif study_backend(study) == "opencourant":
+        elif backend == "opencourant":
             why = self.opencourant_unavailable(study)
             if why:
                 self.messages.add(f"{study.label}: OpenCourant backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenCourant:\n\n{why}")
                 return
-        elif self.inst is None and not self.install_own_elmer():
+        elif backend == "elmer" and self.inst is None and not self.install_own_elmer():
             return
         self.dock_mat.hide()
         model_snapshot = Model.from_dict(json.loads(json.dumps(self.model.to_dict())))
         rev = self.rev
         st_snap = model_snapshot.by_tag(study.tag)
+        optical = backend == "optical"
+        if optical and preview:
+            from ..core.ray_optics import raytrace_step
+            raytrace_step(st_snap).props["mode"] = "preview"
         mesh_cache = {t: sl["mesh"] for t, sl in self._slots.items() if sl["mesh"] is not None and not sl["mesh_stale"]}
         self.conv.reset()
         if study.get("convplot", True) and self.central.indexOf(self.conv) < 0:
@@ -3055,6 +3401,25 @@ class MainWindow(QMainWindow):
             self._flush_log()
             self.sol_cache = {k: v for k, v in self.sol_cache.items() if not k.startswith(os.path.join(self.workdir, study.tag))}
             self._stale_studies.pop(study.tag, None)          # computed again from this model: current
+            if optical:
+                for n in self.model.root.walk():
+                    n.meta.pop("needs_update", None)
+                self.dirty = True
+                self._update_title()
+                self.progress.set(f"{study.label}: Compute", 1.0, "Done")
+                self.progress.finish_all()
+                try:
+                    from pathlib import Path
+                    folder = Path(folders[-1])
+                    state = json.loads((folder / "meta.json").read_text()).get("state")
+                    if state in ("preview", "partial"):
+                        self.rayoptics.show_transient_result(study, folder / "result.npz")
+                    else:
+                        self.rayoptics.finished(study)
+                except Exception as exc:
+                    self.messages.add(f"{study.label}: {exc}", "error", node=study)
+                self.central.setCurrentIndex(0)
+                return
             ds = B.solution_dataset(self.model, study)
             steps = B.study_steps(study)
             step_kind = steps[-1].kind.split(".", 1)[1] if steps else "stationary"
@@ -3081,7 +3446,89 @@ class MainWindow(QMainWindow):
                 self.conv.redraw()
             self.central.setCurrentIndex(0)
 
-        self._start_job(work, f"Computing {study.label}", done, on_event, node=study)
+        self._start_job(work, f"{'Previewing' if preview else 'Computing'} {study.label}", done, on_event, node=study)
+        if optical and self.job is not None:
+            self.job.keep_cancelled_result = True       # a stopped trace keeps its completed batches (marked PARTIAL)
+
+    def inspect_optical_profile(self, node):
+        from .optical_profile_preview import preview_profile
+
+        try:
+            preview_profile(self, node)
+        except (OSError, ValueError) as exc:
+            self.messages.add(str(exc), "error", node=node)
+
+    def show_optical_library(self, node=None):
+        from .optical_library_manager import OpticalLibraryManager
+
+        try:
+            OpticalLibraryManager(self, node if isinstance(node, Node) else None).exec()
+            self.matbrowser.refresh()
+        except (OSError, ValueError, KeyError) as exc:
+            self.messages.add(str(exc), "error")
+
+    def choose_optical_profile(self, node):
+        self.show_optical_library(node)
+
+    def apply_optical_profile(self, node, name, record):
+        from ..core.optical_profiles import PROFILE_KEYS
+
+        kind = "surface" if node.kind == "optics.finish" else "source"
+        if kind == "source" and node.get("power_kind") == "bands":
+            raise ValueError("Use total power or radiant exitance before applying a reusable spectral profile.")
+        self._push_undo()
+        defaults = {prop.key: prop.default for prop in REGISTRY[node.kind].props if prop.key in PROFILE_KEYS[kind]}
+        node.props.update(defaults)
+        node.props.update({key: val for key, val in record["properties"].items() if key in defaults})
+        from copy import deepcopy
+        node.meta["optical_profile"] = deepcopy({"schema": 1, "name": name, "origin": record.get("origin"),
+                                                 "provenance": record.get("provenance"),
+                                                 "property_id": record.get("property_id"), "catalog": record.get("catalog")})
+        self.tree.refresh(select=node)
+        self.on_node_selected(node)
+
+    def save_optical_profile(self, node):
+        from PySide6.QtWidgets import QInputDialog
+        from ..core.optical_profiles import PROFILE_KEYS, save_profile
+
+        kind = "surface" if node.kind == "optics.finish" else "source"
+        if kind == "source" and node.get("power_kind") == "bands":
+            self.messages.add("Set a relative spectrum before saving a reusable source profile.", "warning", node=node)
+            return
+        name, ok = QInputDialog.getText(self, "Save Optical Property", "Name", text=node.label)
+        if ok:
+            try:
+                save_profile(kind, name, {key: node.get(key) for key in PROFILE_KEYS[kind]},
+                             origin=node.meta.get("optical_profile", {}).get("origin"))
+                self.messages.add(f"Saved optical library property {name}.")
+            except (OSError, ValueError, KeyError) as exc:
+                self.messages.add(str(exc), "error", node=node)
+
+    def save_optical_material(self, node):
+        from ..core.optical_library import save_user_material
+        try:
+            path = save_user_material(node.label, {"n": node.get("opt_n"), "absorption": node.get("opt_absorption"),
+                                                   "scattering": node.get("opt_scattering"), "g": node.get("opt_g"),
+                                                   "provenance": node.get("opt_provenance"),
+                                                   "optical_origin": node.meta.get("optical_origin", {})})
+        except Exception as exc:
+            self.messages.add(f"{node.label}: {exc}", "error", node=node)
+            return
+        self.matbrowser.refresh()
+        self.messages.add(f"Saved '{node.label}' to the user optical library ({path}).")
+
+    def convert_optical_legacy(self, node):
+        from ..core.ray_optics import convert_legacy
+        self._push_undo()
+        try:
+            ph, study = convert_legacy(self.model, node)
+        except Exception as exc:
+            self.messages.add(f"{node.label}: {exc}", "error", node=node)
+            return
+        self.messages.add(f"{node.label} converted to {ph.label} and {study.label}; the legacy node is kept unchanged.")
+        self.dirty = True
+        self._update_title()
+        self.tree.refresh(select=ph)
 
     def show_capacitance_matrix(self, sol, label: str = "") -> bool:
         """Show the capacitance matrix of a solution with Capacitance Body terminals in the Table window (as the
@@ -3487,7 +3934,7 @@ class MainWindow(QMainWindow):
         from ..core.backends.openfoam.runner import preview_files
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            files = preview_files(self.model, study)
+            files = preview_files(self.model, study, self.foam)
         except Exception as exc:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, APP_NAME, str(exc))
@@ -3633,8 +4080,10 @@ class MainWindow(QMainWindow):
         f = QFormLayout(dlg)
         row = QHBoxLayout()
         own = self.inst is not None and self.inst.source == "own"
-        le = QLineEdit("" if own else (self.inst.home if self.inst else (self.qs.value("elmer_home") or "")))
-        le.setPlaceholderText("empty: Elmer Studio's own Elmer (installed with it)")
+        # Keep automatic discovery and command-line overrides out of the persisted preference.
+        saved_home = self.qs.value("elmer_home") or ""
+        le = QLineEdit(saved_home)
+        le.setPlaceholderText("empty: automatic discovery, including the bundled solver")
         b = QPushButton("Browse...")
         b.clicked.connect(lambda: (lambda d: d and le.setText(d))(QFileDialog.getExistingDirectory(dlg, "Elmer installation folder")))
         det = QPushButton("Detect")
@@ -3642,7 +4091,8 @@ class MainWindow(QMainWindow):
                       if self.inst else "")
 
         def detect():
-            inst = find_elmer(le.text().strip() or None)
+            path = le.text().strip()
+            inst = find_elmer(path or None, fallback=not path)
             if inst:
                 le.setText("" if inst.source == "own" else inst.home)
                 info.setText((elmer_version(inst) or inst.solver) + "\n" + _caps_text(inst)
@@ -3733,16 +4183,18 @@ class MainWindow(QMainWindow):
             else:
                 self.autosave_timer.stop()
             self.qs.setValue("offer_recovery", rec.isChecked())
-            inst = find_elmer(le.text().strip() or None)
-            if inst:
-                self.inst = inst
-                # Elmer Studio's own Elmer is not pinned by its folder: a later release brings a newer pinned build
-                self.qs.setValue("elmer_home", inst.home if le.text().strip() else "")
-                self.messages.add(f"Elmer: {inst.solver} {elmer_version(inst)}; {_caps_text(inst)}")
-            elif le.text().strip():
-                QMessageBox.warning(self, APP_NAME, "ElmerSolver was not found in that folder.")
-            else:
-                self.qs.setValue("elmer_home", "")      # Compute installs Elmer Studio's own Elmer
+            path = le.text().strip()
+            if path != saved_home:
+                inst = find_elmer(path or None, fallback=not path)
+                if path and inst is None:
+                    QMessageBox.warning(self, APP_NAME, "ElmerSolver was not found in that folder. "
+                                        "The previous preference is unchanged.")
+                else:
+                    self.inst = inst
+                    self.qs.setValue("elmer_home", path)
+                    if inst:
+                        self.messages.add(f"Elmer: {inst.solver} {elmer_version(inst)}; {_caps_text(inst)}")
+                    self.update_actions()
             from ..core.backends.nastran.install import find_nastran
             nas = find_nastran(le_nas.text().strip() or None)
             if nas:

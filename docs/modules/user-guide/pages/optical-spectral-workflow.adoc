@@ -1,0 +1,74 @@
+= Spectral studies and optical volumes
+:description: Select a spectral interval, account for radiant power, and compare direct-scored optical fields.
+
+== Select calculation wavelengths
+
+[cols="1,3",options="header"]
+|===
+|Spectral mode |Calculation
+|Monochromatic |Trace at exactly the requested wavelength. A source defined as a line must match it.
+|Automatic wavelength range |Set the minimum, maximum and maximum band width. From 200 to 310 nm at 5 nm gives 22 bands. If needed, the final interval is shorter to reach the specified maximum.
+|Explicit band edges |Specify increasing edges, including finer bins near rapid material or detector response changes.
+|Manual centres or exact lines |Enter the actual wavelengths. Include every nonzero source line to trace the lines at their exact wavelengths. Optional widths apply to legacy sampled-at-centre spectra.
+|Legacy study spectrum |Preserves existing study behavior. Edges override centres and must cover a complete density table.
+|===
+
+Automatic range and explicit edges integrate the piecewise-linear density over the intersection of the source support and each bin. Integration accounts for endpoints between source samples. Transport and response properties are evaluated at midpoints. Binned discrete lines contribute their full weights to their containing bins, with interior edges assigned to the upper bin and outer endpoints included. Use manual centres to avoid shifting an exact line to a bin midpoint. Dark bins remain in the results with zero launched rays and zero tallies. The study must contain some launched power.
+
+*Effective spectrum* lists band count and centres. Inactive values are preserved when switching modes and have no effect on calculation in the other modes. The solver checks all calculation wavelengths against property validity ranges. An out-of-range diagnostic identifies the affected property. Adjust the requested wavelengths or provide data covering them. ElmerStudio does not extrapolate optical tables or silently narrow the study interval.
+
+=== Power in the spectral interval
+
+In either interval mode select *Power refers to* on each source.
+
+* *Full source spectrum* multiplies the specified radiant flux by the retained spectral fraction. Radiant exitance is first multiplied by emitting area to obtain flux.
+* *Selected study interval* normalizes the retained distribution to the specified in-band flux or exitance. If a full-spectrum integral is defined, the displayed excluded power is inferred using that normalization. Centre-sampled relative spectra do not define a full integral and require the in-band convention for interval studies.
+* *Band powers* specify one absolute power per calculation wavelength. The program does not reweight them. Ray files retain absolute per-ray powers and exact wavelength matching.
+
+The source profile and its provenance are preserved. The report includes the spectral interval, actual band powers, full tabulated range, retained fraction, launched power and excluded power where defined. Only launched power enters the transport energy balance. To assess quadrature accuracy, refine the interval bins and compare the observable. Batch standard error quantifies sample variability and excludes spectral discretization and geometry error.
+
+== Inspect and estimate before tracing
+
+Use *Select optical material*, *Select source profile* or *Select surface property* directly from the corresponding feature. The material can be copied into the Optical Medium. The surface and source libraries open their relevant local catalogs. Eligible records still require explicit activation. The assigned source feature controls emitting faces, medium and radiant power.
+
+*Inspect Setup* checks optical geometry, receiving domains, emission direction, input coverage and resource bounds. It draws emission axes and the independent measurement box and reveals Messages. *Setup OK* confirms preflight checks. It does not establish model validity or convergence. *Estimate Resources* opens a table with optical mesh counts, actual wavelengths, band powers, proposed ray and batch counts, voxel pitch, working memory estimate and memory limit.
+
+=== Working memory budget
+
+New Ray Tracing studies use *Automatic (runtime headroom)* in *Computation → Memory budget*. The budget uses the smallest observable headroom from available physical RAM, Linux cgroup memory limits, and the process address-space limit where supported. It excludes swap and holds back the greater of the selected reserve (512 MiB by default) and 10% of that headroom. The resource table shows installed and available RAM, the application’s resident memory, the limiting constraint, and the selected budget. Preview and Compute sample current headroom when preparing their cases.
+
+Earlier saved studies keep their previous numerical cap as a *Manual limit*. Choose Automatic to migrate the study, or specify an explicit cap. From Python, set `memory_mode="manual"` and `memory_limit_mb` together on a new Ray Tracing step. The standalone optical CLI measures the current headroom when it loads an automatic case bundle. The MCP worker also enforces its configured service cap and rechecks its budget when starting a queued job.
+
+The budget screens estimated optical working allocations after mesh preparation. It is an estimate taken at one point in time. Mesher, renderer, archival compression, unusually diverse path sorting, competing jobs that grow during a run and platform-specific limits unavailable to the application can change peak memory use. If the estimate exceeds the budget, review grid, band and ray settings before increasing the cap.
+
+=== Ambient exterior
+
+Set *Exterior* to *Ambient medium* for a transparent unmeshed gap between separate meshed objects. Set the exterior refractive index and assign receiving domain 0 when emitting outward into the ambient. Use an explicit modeled volume for absorption or scattering in the gap.
+
+== Visualize and compare the measurement volume
+
+In *Optical Plot*, choose a voxel slice, orthogonal slices, volume rendering or voxel isosurfaces. These views require a previously scored independent Cartesian measurement grid. They can display integrated or single-band fluence rate (W/m²), absorbed power density (W/m³), or available uncertainty.
+
+* Orthogonal slices accept a subset of x, y and z and independent fractional positions.
+* Volume rendering provides opacity ramps and a cutaway that removes lower-index voxel planes. Enable the translucent optical mesh boundary to see the geometry in context.
+* Isosurfaces accept one or more levels in physical field units.
+* Select *Fixed physical limits* with the same values, color map and scale when comparing runs. Zero and negative values are excluded from logarithmic coloring. Relative error is undefined where the mean tally is zero.
+
+Optical transport tetrahedra and the independent measurement voxels serve different purposes. Voxel slices preserve directly scored full-voxel averages. Isosurfaces interpolate between voxel centres for display. Volume rendering uses samples at voxel centres with display interpolation. The displayed extent runs from the first centre to the last. The outline shows full grid bounds. A zero tally does not define a geometry mask. No display interpolation affects numerical export or Particle Tracing.
+
+== Export numerical volumes
+
+From a voxel view choose *Export* and select an NPZ archive, a complete spectral NPZ, an individual NPY field, or VTI. NPZ includes both means and standard errors with a JSON metadata string. NPY exports the selected field or uncertainty with a JSON sidecar. The arrays can be opened with NumPy and allow_pickle=False. Integrated and individual-band axes are [x,y,z]. Complete spectral archives use [band,x,y,z]. Voxel centres are origin plus (index + 0.5) times pitch, in metres.
+
+Metadata records grid geometry, axis order, array shape, field units, wavelengths and edges where defined, run identity, sweep case, preview or partial status, and uncertainty convention. Standard errors for integrated results use the per-batch sum across wavelengths. Undefined uncertainties remain NaN.
+
+== Synthetic polychromatic irradiation cell
+
+Build the native kernel, then run:
+
+[source,bash]
+----
+python -m tools.optical_spectral_demo /path/to/new-output-directory
+----
+
+Open spectral-cell.esm in the output directory. The project uses a 100 × 20 × 20 mm planar reactor cell, a synthetic triangular spectrum, a 22-band study and four sweep cases. The matched-index medium has gray absorption corresponding to 100%, 90%, 80% or 60% internal transmittance at 1 cm. These scenarios assume wavelength-independent loss over the calculation interval. A single measured transmittance at one wavelength cannot determine a complete spectrum. Compare the four volume plots on the shared scale. Export an NPZ and inspect the field shape. The reference report checks escaped power against the independently integrated spectrum and Beer–Lambert propagation over the cell length.

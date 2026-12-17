@@ -13,8 +13,12 @@ from . import nodes as _nodes  # noqa: F401
 from . import geometry as _geometry  # noqa: F401
 from . import meshing as _meshing  # noqa: F401
 from . import probes as _probes  # noqa: F401
+from . import dose_nodes as _dose_nodes  # noqa: F401
+from . import particle_nodes as _particle_nodes  # noqa: F401
+from . import optical_nodes as _optical_nodes  # noqa: F401
 from .model import Model, Node, node_type
-from .physics import BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, physics_def
+from .physics import (BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, TURBULENT_FLOW_PRESET,
+                      physics_choice, physics_def)
 
 
 def _component_children(node):
@@ -40,7 +44,9 @@ def new_model(sdim: str | None = "3D", physics: list[str] | None = None, study: 
     m.create("results.tables", res, tag="tbls")
     m.create("results.export", res, tag="exps")
     if sdim and study:
-        add_study(m, study)
+        st = add_study(m, study)
+        if tuple(physics or ()) == (TURBULENT_FLOW_PRESET,) and sdim != "2Daxi" and study in ("stationary", "time"):
+            st.props["backend"] = "openfoam"
     return m
 
 
@@ -70,7 +76,7 @@ def _insert_index(comp: Node) -> int:
 
 def add_physics(m: Model, pid: str, comp: Node | None = None) -> Node:
     comp = comp or m.component
-    pd = PHYSICS[pid]
+    pd = physics_choice(pid)
     existing = [c for c in comp.children if c.kind == pd.kind]
     if existing and not pd.instance_var:
         # its Elmer variable is fixed: a second interface would solve (and overwrite) the same field
@@ -81,6 +87,8 @@ def add_physics(m: Model, pid: str, comp: Node | None = None) -> Node:
     others = [n for n in m.root.walk() if n.kind == pd.kind]
     label = pd.name if not others else f"{pd.name} {len(others) + 1}"
     ph = m.create(pd.kind, comp, index=_insert_index(comp), tag=tag, label=label)
+    if pid == TURBULENT_FLOW_PRESET:
+        ph.props["turbulence_model"] = "k_epsilon"
     if existing:                                     # its own dependent variable: c2, u2, ...
         prop, base = pd.instance_var
         taken = {str(c.get(prop, base)).strip() for c in existing}
@@ -90,12 +98,18 @@ def add_physics(m: Model, pid: str, comp: Node | None = None) -> Node:
         f.meta["default"] = True
         if f.selection is not None:
             f.selection.all = True
-    # physics table entries in existing studies
+    # physics table entries in existing studies (only the steps that can solve it)
     for st in m.studies():
         for step in st.children:
             if step.kind.startswith("study.") and "physics" in step.props:
-                step.props["physics"][ph.tag] = True
+                step.props["physics"][ph.tag] = step_solves(step, ph)
     return ph
+
+
+def step_solves(step: Node, ph: Node) -> bool:
+    """Whether study step *step* can solve physics interface *ph*: Ray Tracing steps trace Ray Optics only, and the
+    Elmer/NASTRAN/OpenFOAM/OpenCourant steps never do."""
+    return (step.kind == "study.raytrace") == (not physics_def(ph.kind).elmer)
 
 
 def add_feature(m: Model, ph: Node, kind: str, entities=None, **props) -> Node:
@@ -149,7 +163,8 @@ def all_physics(m: Model) -> list[Node]:
 def step_components(m: Model, step: Node) -> list[Node]:
     """Components with a physics interface that *step* solves."""
     sel = step.props.get("physics", {}) or {}
-    return [c for c in m.components() if any(ph.enabled and sel.get(ph.tag, True) for ph in physics_nodes(m, c))]
+    return [c for c in m.components() if any(ph.enabled and sel.get(ph.tag, True) and step_solves(step, ph)
+                                             for ph in physics_nodes(m, c))]
 
 
 def add_study(m: Model, step_kind: str = "stationary", label: str | None = None) -> Node:
@@ -162,11 +177,25 @@ def add_study(m: Model, step_kind: str = "stationary", label: str | None = None)
 
 def add_step(m: Model, st: Node, step_kind: str) -> Node:
     kind = step_kind if step_kind.startswith("study.") else f"study.{step_kind}"
+    if reason := study_step_conflict(st, kind):
+        raise ValueError(reason)
     idx = next((i for i, c in enumerate(st.children) if c.kind == "study.solvers"), len(st.children))
     step = m.create(kind, st, index=idx)
     step.label = f"Step {sum(1 for c in st.children if c.kind in _nodes.STEP_KINDS)}: {node_type(kind).title}"
-    step.props["physics"] = {ph.tag: True for ph in all_physics(m)}
+    step.props["physics"] = {ph.tag: step_solves(step, ph) for ph in all_physics(m)}
+    if kind == "study.raytrace":
+        st.props["backend"] = "optical"
     return step
+
+
+def study_step_conflict(st: Node, kind=None) -> str | None:
+    kinds = [c.kind for c in st.children if c.enabled and c.kind in _nodes.STEP_KINDS]
+    if kind in _nodes.STEP_KINDS:
+        kinds.append(kind)
+    if "study.raytrace" in kinds and len(kinds) > 1:
+        return ("Ray Tracing needs its own study with one Ray Tracing step. "
+                "Create a separate study and select its production dataset in downstream Results.")
+    return None
 
 
 def study_steps(st: Node) -> list[Node]:
@@ -202,7 +231,7 @@ def ensure_solver_configs(m: Model, st: Node) -> Node:
         sols = m.create("study.solvers", st, tag=m.new_tag("sols"))
     have = {c.props.get("physics") for c in sols.children}
     for ph in all_physics(m):
-        if ph.tag not in have:
+        if ph.tag not in have and physics_def(ph.kind).elmer:
             s = m.create("study.solver", sols)
             s.props["physics"] = ph.tag
             s.label = f"Solver: {ph.label} ({ph.tag})"

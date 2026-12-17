@@ -111,6 +111,7 @@ class GraphicsView(QWidget):
         self.export_theme = "white"
         self._last_show = None          # (method, args, kwargs) of the shown scene, to redraw it in another theme
         self._scene = None              # the result scene shown, and its actors a click evaluates
+        self._volume_scene = False
         self._result_actors: dict = {}  # item index -> actor
         self._build_toolbar()
         if self._ok:
@@ -679,12 +680,17 @@ class GraphicsView(QWidget):
         self._clear()
         bounds = None
         self._scene = scene
+        self._volume_scene = any(kw.get("draw_volume") for _, kw in scene.items)
+        if self._volume_scene:
+            # VTK's SSAA render pass omits the volume on some Qt/OpenGL
+            # configurations. Use native volume compositing for this scene.
+            p.disable_anti_aliasing()
         for i, (ds, kw) in enumerate(scene.items):
             kw = dict(kw)
             kw.setdefault("show_scalar_bar", False)
             kw.setdefault("pickable", i in scene.evals)     # edges and meshes let a click through to the plots
             try:
-                act = p.add_mesh(ds, **kw)
+                act = (p.add_volume if kw.pop("draw_volume", False) else p.add_mesh)(ds, **kw)
             except Exception as exc:
                 self.status.emit(f"Plot error: {exc}")
                 continue
@@ -696,7 +702,7 @@ class GraphicsView(QWidget):
                                                    max(bounds[3], b[3]), min(bounds[4], b[4]), max(bounds[5], b[5]))
         for i, lg in enumerate(scene.legends[:3]):
             self._legend(lg["cmap"], lg["clim"], lg.get("title", ""), index=i, n_labels=lg.get("n_labels", 6),
-                         maxmin=lg.get("maxmin", True), bins=lg.get("bins"))
+                         maxmin=lg.get("maxmin", True), bins=lg.get("bins"), log=lg.get("log", False))
         pts = [t for t in scene.texts if len(t) >= 2]
         if pts:      # annotations / contour level labels: (xyz, text[, show point])
             import pyvista as pv
@@ -724,7 +730,7 @@ class GraphicsView(QWidget):
         self._update_grid()
         p.render()
 
-    def _legend(self, cmap, clim, title, index=0, n_labels=6, maxmin=True, bins=None):
+    def _legend(self, cmap, clim, title, index=0, n_labels=6, maxmin=True, bins=None, log=False):
         """COMSOL-style color legend: bar with nice ticks, x10^n multiplier, max/min markers."""
         import math
 
@@ -743,6 +749,8 @@ class GraphicsView(QWidget):
         nt = int(bins) if bins else 256              # discrete blocks for contour/isosurface level legends
         lut.SetNumberOfTableValues(nt)
         lut.SetRange(lo * sc, hi * sc)
+        if log:
+            lut.SetScaleToLog10()
         for i in range(nt):
             r, g, b, _a = cmap(i / max(nt - 1, 1))
             lut.SetTableValue(i, r, g, b, 1.0)
@@ -750,7 +758,7 @@ class GraphicsView(QWidget):
         sb = vtk.vtkScalarBarActor()
         sb.SetLookupTable(lut)
         sb.SetOrientationToVertical()
-        ticks = _nice_ticks(lo * sc, hi * sc, n_labels)
+        ticks = np.geomspace(lo * sc, hi * sc, n_labels) if log else _nice_ticks(lo * sc, hi * sc, n_labels)
         if hasattr(sb, "SetUseCustomLabels") and len(ticks) >= 2:
             arr = vtk.vtkDoubleArray()
             for t in ticks:
@@ -762,8 +770,8 @@ class GraphicsView(QWidget):
             sb.SetNumberOfLabels(n_labels)
         step = (ticks[1] - ticks[0]) if len(ticks) > 1 else (hi - lo) * sc
         dec = max(0, -int(math.floor(math.log10(abs(step)))) if step else 0)
-        sb.SetLabelFormat(f"%.{min(dec, 6)}f" if dec < 7 else "%.3g")
-        x0 = 0.905 - 0.09 * index
+        sb.SetLabelFormat("%.3g" if log or dec >= 7 else f"%.{min(dec, 6)}f")
+        x0 = (0.87 if log else 0.905) - 0.09 * index
         sb.SetBarRatio(0.3)
         sb.SetPosition(x0, 0.12)
         sb.SetWidth(0.085)
@@ -792,6 +800,9 @@ class GraphicsView(QWidget):
     def _clear(self):
         p = self.plotter
         p.clear_actors()
+        if self._volume_scene:
+            self._volume_scene = False
+            p.enable_anti_aliasing("ssaa")
         for nm in list(getattr(p, "_scalar_bars", {}).keys() if hasattr(p, "_scalar_bars") else []):
             try:
                 p.remove_scalar_bar(nm)

@@ -172,7 +172,7 @@ class TablePane(QWidget):
         self.table.verticalHeader().setVisible(False)
         v.addWidget(self.table, 1)
 
-    def show_table(self, title, cols, rows):
+    def show_table(self, title, cols, rows, *, compact=False):
         self.title.setText(title)
         self.table.clear()
         self.table.setColumnCount(len(cols))
@@ -182,9 +182,15 @@ class TablePane(QWidget):
             for j, v in enumerate(r):
                 txt = f"{v:.6g}" if isinstance(v, float) else str(v)
                 it = QTableWidgetItem(txt)
-                it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                alignment = Qt.AlignLeft if compact else Qt.AlignRight
+                it.setTextAlignment(alignment | Qt.AlignVCenter)
+                if compact:
+                    it.setToolTip(txt)
                 self.table.setItem(i, j, it)
         self.table.resizeColumnsToContents()
+        if compact:
+            for j in range(len(cols)):
+                self.table.setColumnWidth(j, min(self.table.columnWidth(j), 320 if j else 220))
 
     def copy(self):
         out = ["\t".join(self.table.horizontalHeaderItem(j).text() for j in range(self.table.columnCount()))]
@@ -246,9 +252,9 @@ class ConvergencePlot(MplCanvas):
         ax.set_xlabel("Iteration")
         ax.set_ylabel("Relative change")
         ax.set_title("Convergence Plot", fontsize=theme.plot_pt("plot_legend"))
-        ax.grid(True, which="both", color="#e1e4e8", lw=0.7)
-        for sp in ax.spines.values():
-            sp.set_color("#8a9099")
+        from .scientific_plot import scientific_axes
+
+        scientific_axes(ax)
 
     def add(self, point):
         idx, eq, kind, relc, it = point
