@@ -12,14 +12,15 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                               QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
 from ..core import dose_nodes as DN
 from ..core.dose import distribution_notice
 from ..core.spectral_response import (QUANTITIES, RELATIVE, ResponseLibrary, ResponseProfile, ResponseResult,
                                       evaluate_response)
 from .spectral_editor import SpectralEditor
+from .property_tree import PropertyEntry, PropertyTree, property_import_button
 
 _FIELDS = (
     ("name", "Name"), ("category", "Category"), ("description", "Description"),
@@ -132,56 +133,48 @@ class ResponseLibraryPanel(QWidget):
         layout = QVBoxLayout(self)
         self.search = QLineEdit(placeholderText="Search names, categories or applicability")
         layout.addWidget(self.search)
-        content = QHBoxLayout()
-        self.list = QListWidget()
-        self.list.setSelectionMode(QListWidget.ExtendedSelection)
-        content.addWidget(self.list, 2)
+        content = QSplitter()
+        self.list = PropertyTree()
+        self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        content.addWidget(self.list)
         self.figure = Figure(layout="constrained")
         self.axes = self.figure.add_subplot()
         self.canvas = FigureCanvasQTAgg(self.figure)
-        content.addWidget(self.canvas, 3)
-        layout.addLayout(content, 1)
+        content.addWidget(self.canvas)
+        content.setStretchFactor(1, 2)
+        layout.addWidget(content, 1)
         self.info = QLabel()
         self.info.setTextFormat(Qt.PlainText)
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
         buttons = QHBoxLayout()
         for name, slot in (("New…", self.new), ("Load Example…", self.example), ("Edit revision…", self.edit), ("Duplicate…", self.duplicate),
-                           ("Import JSON…", self.import_record), ("Export revision…", self.export_record)):
+                           ("Export revision…", self.export_record)):
             button = QPushButton(name)
             button.clicked.connect(slot)
             buttons.addWidget(button)
+        formats = [("Response revision (JSON)…", self.import_record)]
         if quantities is None:
-            cie = QPushButton("Import CIE V(λ)…")
-            cie.clicked.connect(self.import_cie)
-            buttons.addWidget(cie)
+            formats.extend((("CIE photopic response (CSV)…", self.import_cie),
+                            ("CIE scotopic response (CSV)…", lambda: self.import_cie(scotopic=True))))
+        buttons.addWidget(property_import_button(self, formats))
         layout.addLayout(buttons)
-        self.search.textChanged.connect(self.refresh)
+        self.search.textChanged.connect(self.list.filter)
         self.list.itemSelectionChanged.connect(self.preview)
         self.refresh()
 
     def selected(self):
-        return [item.data(Qt.UserRole) for item in self.list.selectedItems()]
+        return [self.records[item.data(0, Qt.UserRole)] for item in self.list.selectedItems()]
 
     def refresh(self):
         try:
-            records = self.library.records()
-            self.list.clear()
-            for profile in sorted(records, key=lambda p: (p.name.casefold(), -p.revision)):
-                if self.quantities is not None and profile.quantity not in self.quantities:
-                    continue
-                if self.search.text().casefold() not in (
-                        f"{profile.name} {profile.category} {profile.applicability} {profile.description}".casefold()):
-                    continue
-                item = QListWidgetItem(f"{profile.name} · rev {profile.revision}")
-                item.setData(Qt.UserRole, profile)
-                self.list.addItem(item)
-            if self.list.count():
-                self.list.setCurrentRow(0)
-            else:
-                self.info.setText("No profiles match the search." if self.search.text() else
-                                  "Create a profile from a spectral table, import a revision, or load a synthetic example.")
-                self.axes.set_visible(False)
+            self.records = {f"{p.profile_id}:{p.revision}": p for p in self.library.records()
+                            if self.quantities is None or p.quantity in self.quantities}
+            self.list.rebuild(
+                [PropertyEntry(key, f"{p.name} · rev {p.revision}",
+                               (p.category or QUANTITIES[p.quantity][0],),
+                               f"{p.applicability} {p.description}")
+                 for key, p in self.records.items()], self.search.text())
         except _ERRORS as exc:
             self.info.setText(str(exc))
 
@@ -202,7 +195,8 @@ class ResponseLibraryPanel(QWidget):
                     wl = np.union1d(wl, np.linspace(lo, hi, 200)) if p.interpolation == "log_linear" else wl
                     self.axes.plot(wl, p.evaluate(wl), label=f"{p.name} · rev {p.revision}")
                 self.axes.set(xlabel="Wavelength (nm)", ylabel=f"{QUANTITIES[first.quantity][0]} ({first.units})")
-                self.axes.legend(fontsize=8)
+                if len(selected) > 1:
+                    self.axes.legend(fontsize=8)
                 notes = [first.category, first.description, first.applicability, first.conditions, first.source,
                          first.reference, first.provenance, first.license, first.uncertainty]
                 if first.quantity not in RELATIVE:
@@ -210,6 +204,9 @@ class ResponseLibraryPanel(QWidget):
                 self.info.setText(" · ".join(n for n in notes if n))
             except ValueError as exc:
                 self.info.setText(str(exc))
+        else:
+            self.info.setText("Select a response profile to inspect it." if self.records else
+                              "Create a profile, import a revision, or load a synthetic example.")
         self.canvas.draw_idle()
 
     def _single(self):
@@ -228,11 +225,14 @@ class ResponseLibraryPanel(QWidget):
                 editor.fields["name"].setText(profile.name + " (copy)")
             if editor.exec():
                 if duplicate:
-                    self.library.save(replace(editor.profile, profile_id="", revision=1))
+                    saved = self.library.save(replace(editor.profile, profile_id="", revision=1))
                 else:
-                    self.library.save(editor.profile, previous_revision=profile.revision if profile else None)
+                    saved = self.library.save(editor.profile, previous_revision=profile.revision if profile else None)
                 self.search.clear()
                 self.refresh()
+                key = f"{saved.profile_id}:{saved.revision}"
+                if key in self.list.items:
+                    self.list.select_key(key)
         except _ERRORS as exc:
             self.info.setText(str(exc))
 
@@ -252,15 +252,18 @@ class ResponseLibraryPanel(QWidget):
                                       applicability="Synthetic demonstration only", source="ElmerStudio example")
         self._edit(profile, duplicate=True)
 
-    def import_cie(self):
-        from ..core.response_import import cie_photopic
+    def import_cie(self, *, scotopic=False):
+        from ..core.response_import import cie_photopic, cie_scotopic
 
-        path, _ = QFileDialog.getOpenFileName(self, "Import official CIE photopic CSV", "", "CSV (*.csv)")
+        variant = "scotopic" if scotopic else "photopic"
+        path, _ = QFileDialog.getOpenFileName(self, f"Import official CIE {variant} CSV", "", "CSV (*.csv)")
         if path:
             try:
-                self.library.save(cie_photopic(path))
-                self.search.setText("CIE photopic")
+                profile = (cie_scotopic if scotopic else cie_photopic)(path)
+                self.library.save(profile)
+                self.search.setText(f"CIE {variant}")
                 self.refresh()
+                self.list.select_key(f"{profile.profile_id}:{profile.revision}")
             except _ERRORS as exc:
                 self.info.setText(str(exc))
 
@@ -276,9 +279,14 @@ class ResponseLibraryPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Import Response Profile", "", "Profile JSON (*.json)")
         if path:
             try:
-                self.library.import_profile(path)
+                saved = self.library.import_profile(path)
                 self.search.clear()
                 self.refresh()
+                key = f"{saved.profile_id}:{saved.revision}"
+                if key in self.list.items:
+                    self.list.select_key(key)
+                else:
+                    self.info.setText("Profile saved. Inspect it in its property family.")
             except _ERRORS as exc:
                 self.info.setText(str(exc))
 

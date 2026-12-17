@@ -44,8 +44,9 @@ class SourceProfileEditor(SpectralEditor):
 
     def update_preview(self):
         self.discrete = bool(self.line.text().strip()) or self.representation.currentData() == "lines"
-        self.stack.setEnabled(not self.line.text().strip())
+        self.stack.setVisible(not self.line.text().strip())
         self.mode.setEnabled(not self.line.text().strip())
+        self.representation.setEnabled(not self.line.text().strip())
         self.cone.setEnabled(self.angular.currentData() in ("Lambertian", "isotropic"))
         self._changed()
 

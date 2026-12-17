@@ -2,7 +2,8 @@
 import json
 
 import pytest
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QTabWidget, QVBoxLayout
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton, QTabWidget, QVBoxLayout
 
 from elmerstudio.core import builder, optical_catalog, tracepro_import
 from elmerstudio.core.property_repository import ConversionPolicy, imported_names, rebuild_conversions
@@ -34,11 +35,16 @@ def test_unified_manager_renders_copies_and_assigns_generated_material(win, sour
     label = imported_names("bulk")[0][0]
     bulk = tabs.widget(0)
     bulk.search.setText(label.rstrip().split(" / ")[-1].split(" · ")[0])
-    category = next(bulk.tree.topLevelItem(i) for i in range(bulk.tree.topLevelItemCount())
-                    if bulk.tree.topLevelItem(i).text(0).startswith("TracePro"))
-    bulk.tree.setCurrentItem(category.child(0))
+    assert not bulk.tree.items[label].isHidden()
+    bulk.tree.select_key(label)
     capture(manager, "01-unified-native-library")
-    bulk.applyOpticalRequested.emit(label)
+    bulk.search.setText("no such material")
+    assert bulk._selected_name() is None
+    bulk._apply_optical()
+    assert "optical_origin" not in medium.meta
+    bulk.search.clear()
+    bulk.tree.select_key(label)
+    bulk._apply_optical()
     assert json.loads(medium.get("n")) == [[250., 1.4], [260., 1.41]]
     assert medium.meta["optical_origin"]["raw_sha256"]
 
@@ -104,3 +110,78 @@ def test_settings_select_engineering_units_without_reinterpreting_expressions(wi
     mass.editingFinished.emit()
     assert float(inlet.get("mass_rate")) == pytest.approx(.01)
     capture(win, "05-mass-inlet-engineering-units")
+
+
+def test_protected_source_editor_opens_and_saves_without_nested_event_loop(win, tmp_path, monkeypatch):
+    from elmerstudio.core import optical_profiles
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    model = builder.new_model("3D", ["optics"], "raytrace")
+    feature = builder.add_feature(model, model.component.child("physics.optics"), "optics.surfsrc", [1])
+    win._set_model(model, None, str(tmp_path / "work"))
+    manager = OpticalLibraryManager(win, feature)
+    manager.show()
+    panel = manager.findChild(QTabWidget).currentWidget()
+    original = "Built-in / Ideal 275 nm · Lambertian"
+    assert not panel.list.topLevelItem(0).isExpanded()
+    panel.search.setText("275 mono")
+    assert not panel.list.items[original].isHidden()
+    panel.list.select_key(original)
+    action = next(b for b in panel.findChildren(QPushButton) if b.text() == "Edit…")
+    timed_out = []
+    watchdog = QTimer(panel)
+    watchdog.setSingleShot(True)
+
+    def close_stalled_editor():
+        timed_out.append(True)
+        modal = QApplication.activeModalWidget()
+        if modal is not None and modal is not manager:
+            modal.reject()
+
+    watchdog.timeout.connect(close_stalled_editor)
+    watchdog.start(2000)
+    action.click()
+    watchdog.stop()
+    assert not timed_out, "Edit entered a blocking modal loop"
+    editor = panel._editor
+    assert editor.isVisible() and editor.properties()["line_nm"] == "275"
+    capture(editor, "s1c-ideal-275-copy-draft")
+    editor.buttons.button(QDialogButtonBox.Cancel).click()
+    assert not optical_profiles.profile_path().exists()
+    action.click()
+    editor = panel._editor
+    editor.findChild(QLineEdit, "profileName").setText("Test emitter")
+    editor.line.setText("277")
+    editor.buttons.button(QDialogButtonBox.Ok).click()
+    assert panel.selected() == ["User / Test emitter"]
+    stored = optical_profiles.user_profiles()["source"]["Test emitter"]
+    assert stored["properties"]["line_nm"] == "277"
+    action.click()
+    assert panel._editor.properties()["line_nm"] == "277"
+    panel._editor.reject()
+    panel.apply()
+    assert feature.get("line_nm") == "277"
+    assert feature.meta["optical_profile"]["property_id"] == stored["property_id"]
+
+
+def test_optical_medium_from_internal_transmission_editor(win, tmp_path, monkeypatch):
+    from elmerstudio.core.optical_library import lookup
+    from elmerstudio.ui.optical_medium_editor import OpticalMediumEditor
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    editor = OpticalMediumEditor(win)
+    editor.show()
+    editor.name.setText("Synthetic liquid")
+    editor.index.setText("1.34")
+    editor.path.setText("10")
+    editor.table.setCurrentCell(0, 0)
+    editor.table.paste("250\t90\n260\t80")
+    save = editor.buttons.button(QDialogButtonBox.Ok)
+    assert not save.isEnabled()
+    editor.assumption.setChecked(True)
+    assert save.isEnabled()
+    capture(editor, "s1c-liquid-transmission-editor")
+    save.click()
+    values = lookup("Synthetic liquid")
+    assert values["optical_origin"]["path_m"] == .01
+    assert [row[1] for row in json.loads(values["absorption"])] == pytest.approx([10.5360515658, 22.3143551314])

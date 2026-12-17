@@ -117,14 +117,14 @@ def test_optical_material_single_wavelength_and_source_preview(win):  # noqa: F8
     source_index = next(i for i in range(tabs.count()) if tabs.tabText(i) == "Optical Sources")
     tabs.setCurrentIndex(source_index)
     source = tabs.currentWidget()
-    source.list.setCurrentRow(0)
+    source.list.select_key("Built-in / Ideal 275 nm · Lambertian")
     assert source.axes.has_data()
     assert source.angular.has_data()
     capture(manager, "05-source-profile")
     manager.close()
 
 
-def test_desktop_flow_optics_particle_and_dose_reuse(win, openfoam, tmp_path):  # noqa: F811
+def test_desktop_flow_optics_particle_and_dose_reuse(win, openfoam, tmp_path, monkeypatch):  # noqa: F811
     import pytest
 
     model, optics, rays, faces = slab(absorption="0")
@@ -181,10 +181,33 @@ def test_desktop_flow_optics_particle_and_dose_reuse(win, openfoam, tmp_path):  
     assert trace_path.read_bytes() == trace_bytes
     assert dose_nodes.load_analysis(work, dose).identity() == first.identity()
     assert win.rayoptics.result(prior).identity() == first_optical.identity()
+    from PySide6.QtWidgets import QDialog
+
+    from elmerstudio.core.spectral_response import ResponseLibrary, ResponseProfile, ResponseResult
+    from elmerstudio.ui.spectral_response import ResponseDialog
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "response-config"))
+    profile = ResponseLibrary().save(ResponseProfile("Synthetic unity check", "relative_energy", "1",
+                                                     ((440., 1.), (660., 1.))))
+
+    def choose(dialog):
+        dialog.profile.setCurrentIndex(1)
+        dialog.physical.setChecked(True)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(ResponseDialog, "exec", choose)
+    win.on_settings_action("Spectral Response…", second_dose)
+    settle(win)
+    response_path = dose_nodes.folder(work, second_dose) / "response.npz"
+    response = ResponseResult.load(response_path)
+    assert response.metadata["profile_sha256"] == profile.digest()
+    capture(win, "s1c-coupled-spectral-response")
     path = str(tmp_path / "coupled.esm")
     project.save(model, path, work)
     reopened, restored = project.load(path)
     try:
-        assert dose_nodes.load_analysis(restored, reopened.by_tag(second_dose.tag)).identity() == second.identity()
+        reopened_dose = reopened.by_tag(second_dose.tag)
+        assert dose_nodes.load_analysis(restored, reopened_dose).identity() == second.identity()
+        assert ResponseResult.load(dose_nodes.folder(restored, reopened_dose) / "response.npz").metadata == response.metadata
     finally:
         project.discard_workdir(restored)

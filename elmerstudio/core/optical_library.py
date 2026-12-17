@@ -262,3 +262,112 @@ def interpolate_water(first_name, second_name, target_uvt, *, wavelength_nm=254.
                                   "reference_wavelength_nm": wavelength_nm, "path_mm": path_mm,
                                   "reference_UVT_percent": target_uvt, "shared_range_nm": [lo, hi]})
     return values
+
+
+def medium_from_measurements(rows, index, quantity, *, path_m=None):
+    """Build an isotropic medium from vacuum-wavelength samples without extrapolation."""
+    import numpy as np
+
+    from .optics import absorption_from_transmittance
+
+    samples = np.asarray(rows, dtype=float)
+    if samples.ndim != 2 or samples.shape[1] != 2 or not len(samples) or not np.isfinite(samples).all():
+        raise ValueError("Enter at least one finite wavelength and value pair.")
+    wavelength, entered = samples.T
+    if np.any(wavelength <= 0) or np.any(np.diff(wavelength) <= 0):
+        raise ValueError("Use positive, strictly increasing vacuum wavelengths.")
+    if np.any(entered < 0):
+        raise ValueError("Use nonnegative optical values.")
+    index = float(index)
+    if not np.isfinite(index) or index <= 0:
+        raise ValueError("Enter a positive finite real refractive index.")
+    if quantity in {"internal_percent", "optical_density"}:
+        if path_m is None or not np.isfinite(path_m) or path_m <= 0:
+            raise ValueError("Enter a positive optical path length.")
+        if quantity == "optical_density":
+            absorption = np.log(10.) * entered / path_m
+        else:
+            absorption = [absorption_from_transmittance(x / 100, path_m, nonscattering=True) for x in entered]
+    elif quantity == "extinction_index":
+        absorption = 4 * np.pi * entered / (wavelength * 1e-9)
+    elif quantity == "absorption":
+        absorption = entered
+    else:
+        raise ValueError("Select a supported optical quantity.")
+    if not np.isfinite(absorption).all():
+        raise ValueError("The derived absorption coefficient must be finite.")
+    validity = [float(wavelength[0]), float(wavelength[-1])]
+    mu = json.dumps(
+        np.column_stack((wavelength, absorption)).tolist() if len(wavelength) > 1
+        else {"formula": str(absorption[0]), "range_nm": validity}, allow_nan=False)
+    return {
+        "n": json.dumps({"formula": str(index), "range_nm": validity}),
+        "absorption": mu, "scattering": "0", "g": "0",
+        "provenance": "User-entered optical data. Constant index and zero scattering assumed within the entered range. "
+                      "Derived absorption is linear between wavelength samples.",
+        "optical_origin": {"schema": 1, "type": "user_measurements", "quantity": quantity,
+                           "samples_nm": samples.tolist(), "path_m": path_m, "range_nm": validity},
+    }
+
+
+def interpolate_medium_family(first_name, second_name, parameter, unit, first_value, second_value, target):
+    """Interpolate compatible non-scattering models on their shared spectral knots."""
+    import numpy as np
+
+    from .optics import spectral
+
+    first, second = lookup(first_name), lookup(second_name)
+    if not first or not second or first_name == second_name:
+        raise ValueError("Select two distinct optical properties.")
+    if not parameter.strip() or not np.isfinite([first_value, second_value, target]).all():
+        raise ValueError("Specify a controlling parameter and finite endpoint values.")
+    if first_value == second_value or not min(first_value, second_value) <= target <= max(first_value, second_value):
+        raise ValueError("Use a target within the two distinct parameter endpoints.")
+    fraction = (target - first_value) / (second_value - first_value)
+    origins = [record.get("optical_origin", {}) for record in (first, second)]
+    temperatures = [origin.get("temperature_K") for origin in origins]
+    if all(t is not None for t in temperatures) and temperatures[0] != temperatures[1]:
+        raise ValueError("The recorded temperatures differ. Use comparable measurement conditions.")
+    if any(float(record.get("scattering", 0)) != 0 for record in (first, second)):
+        raise ValueError("This method requires two non-scattering materials.")
+
+    fields = {key: [validate_spectral(record[key], key) for record in (first, second)]
+              for key in ("n", "absorption")}
+    grids = []
+    for values in fields.values():
+        for i, raw in enumerate(values):
+            if isinstance(raw, list):
+                grids.append(np.asarray(raw)[:, 0])
+            elif isinstance(raw, dict):
+                try:
+                    values[i] = float(raw["formula"])
+                except (KeyError, ValueError, TypeError):
+                    raise ValueError("Use tabulated properties or bounded constants for this interpolation.") from None
+                grids.append(np.asarray(raw["range_nm"], dtype=float))
+            else:
+                values[i] = float(raw)
+    if not grids:
+        raise ValueError("Provide bounded spectral inputs.")
+    lo, hi = max(grid[0] for grid in grids), min(grid[-1] for grid in grids)
+    if lo > hi:
+        raise ValueError("The input optical properties do not share a wavelength interval.")
+    knots = np.unique(np.concatenate(([lo, hi], *[g[(g > lo) & (g < hi)] for g in grids])))
+    result = {}
+    for key, values in fields.items():
+        a, b = (spectral(raw, knots, key) for raw in values)
+        ordinate = (1 - fraction) * a + fraction * b
+        result[key] = json.dumps(np.column_stack((knots, ordinate)).tolist() if len(knots) > 1 else
+                                 {"formula": str(ordinate[0]), "range_nm": [lo, hi]})
+    result.update(
+        scattering="0", g="0",
+        catalog="Derived media",
+        provenance=f"Linear engineering interpolation of absorption and real index versus {parameter}. "
+                   "Compatibility and linear dependence confirmed by the user.",
+        optical_origin={"schema": 1, "type": "interpolated-medium", "parameter": parameter, "unit": unit,
+                        "target": target, "shared_range_nm": [lo, hi], "fraction_second": fraction,
+                        "parents": [{"name": name, "parameter_value": v, "property_id": record.get("property_id"),
+                                     "snapshot": {k: record[k] for k in OPTICAL_KEYS if k in record}}
+                                    for name, v, record in ((first_name, first_value, first),
+                                                            (second_name, second_value, second))]},
+    )
+    return result

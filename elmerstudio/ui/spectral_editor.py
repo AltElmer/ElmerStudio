@@ -5,6 +5,7 @@ import csv
 import json
 
 import numpy as np
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSplitter, QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -103,10 +104,14 @@ class SpectralEditor(QDialog):
         # table
         w = QWidget()
         v = QVBoxLayout(w)
-        self.table = PasteTable(0, 2, self._changed)
+        self.table_preview = QTimer(self)
+        self.table_preview.setSingleShot(True)
+        self.table_preview.setInterval(90)
+        self.table_preview.timeout.connect(self._changed)
+        self.table = PasteTable(0, 2, self.table_preview.start)
         self.table.setHorizontalHeaderLabels(["Wavelength (nm)", f"Value{f' ({unit})' if unit else ''}"])
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.itemChanged.connect(lambda _i: self._changed())
+        self.table.itemChanged.connect(lambda _i: self.table_preview.start())
         v.addWidget(self.table, 1)
         for controls in ((("Add Row", self._add_row), ("Insert", self._insert_row), ("Delete Rows", self._delete_rows)),
                          (("Import…", self._import), ("Export…", self._export), ("Sort", self._sort))):
@@ -144,7 +149,7 @@ class SpectralEditor(QDialog):
         # plot
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
         from matplotlib.figure import Figure
-        self.fig = Figure(figsize=(3.4, 3.0), tight_layout=True)
+        self.fig = Figure(figsize=(3.4, 3.0), layout="constrained")
         self.ax = self.fig.add_subplot(111)
         self.canvas = FigureCanvasQTAgg(self.fig)
         body.addWidget(self.canvas)
@@ -243,10 +248,12 @@ class SpectralEditor(QDialog):
         return wl, spectral(raw, wl, "formula")
 
     def _changed(self):
+        self.table_preview.stop()
         try:
             wl, val = self.check()
             ok, msg = True, ("Expression: evaluated when the study is computed." if wl is None else
-                             f"Valid: {len(wl)} points, {wl.min():g}–{wl.max():g} nm, value {np.min(val):.6g}–{np.max(val):.6g}.")
+                             f"{wl[0]:g} nm · {val[0]:.6g}" if len(wl) == 1 else
+                             f"{len(wl)} points · {wl.min():g}–{wl.max():g} nm · {np.min(val):.6g}–{np.max(val):.6g}")
         except Exception as exc:   # noqa: BLE001  any parse/validation error is shown, not raised
             wl, val, ok, msg = None, None, False, str(exc)
         self.status.setText(msg)
@@ -260,10 +267,16 @@ class SpectralEditor(QDialog):
                 self.ax.plot(wl, val, "-o" if len(wl) == 1 or self.mode.currentText() == "Table" else "-", ms=3)
             if self.log_scale and np.any(val > 0):
                 self.ax.set_yscale("log", nonpositive="mask")
-        self.ax.set_xlabel("Wavelength (nm)")
-        self.ax.set_ylabel(self.unit or "value")
+        self.ax.tick_params(labelsize=9)
+        self.ax.set_xlabel("Wavelength (nm)", fontsize=10)
+        self.ax.set_ylabel(self.unit or "Value", fontsize=10)
         self.ax.grid(True, alpha=0.3)
         self.canvas.draw_idle()
+
+    def accept(self):
+        self._changed()
+        if self.buttons.button(QDialogButtonBox.Ok).isEnabled():
+            super().accept()
 
     def _mode_changed(self, *_):
         self.stack.setCurrentIndex(MODES.index(self.mode.currentText()))

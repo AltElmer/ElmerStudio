@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout)
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout)
 
 from ..core import dose_nodes as DN
 from ..core.biological_response import BiologicalResult, SurvivalLibrary, SurvivalModel, evaluate_biological
@@ -19,6 +19,7 @@ from ..core.dose import UNITS
 from ..core.photochemistry import PhotochemicalResult, evaluate_photochemistry
 from ..core.spectral_response import ResponseLibrary, ResponseResult
 from .dose_field import draw_field
+from .property_tree import PropertyEntry, PropertyTree, property_import_button
 from .spectral_response import analysis_population, export_response, publish_analysis
 
 _FIELDS = (("name", "Calibration name"), ("endpoint", "Endpoint identifier"), ("conditions", "Calibration conditions"),
@@ -107,49 +108,67 @@ class CalibrationLibraryDialog(QDialog):
         self.resize(760, 560)
         self.library = SurvivalLibrary()
         layout = QVBoxLayout(self)
-        self.models = QComboBox()
-        layout.addWidget(self.models)
+        self.search = QLineEdit(placeholderText="Search calibrated endpoints or conditions")
+        layout.addWidget(self.search)
+        body = QSplitter()
+        layout.addWidget(body, 1)
+        self.models = PropertyTree()
+        body.addWidget(self.models)
         figure = Figure(layout="constrained")
-        self.axes = figure.subplots(1, 2)
+        self.axes = figure.add_subplot()
         self.canvas = FigureCanvasQTAgg(figure)
-        layout.addWidget(self.canvas, 1)
+        body.addWidget(self.canvas)
+        body.setStretchFactor(1, 2)
+        self.view = QComboBox()
+        self.view.addItems(["Survival fraction", "Log reduction"])
+        layout.addWidget(self.view)
         self.detail = QLabel()
+        self.detail.setTextFormat(Qt.PlainText)
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
         row = QHBoxLayout()
         for text, callback in (("New…", self.new), ("Load Example…", self.example),
-                               ("Edit revision…", self.edit), ("Import JSON…", self.load),
-                               ("Export JSON…", self.export), ("Close", self.accept)):
+                               ("Edit revision…", self.edit), ("Export JSON…", self.export), ("Close", self.accept)):
             if embedded and text == "Close":
                 continue
             button = QPushButton(text)
             button.clicked.connect(callback)
             row.addWidget(button)
+        row.addWidget(property_import_button(self, (("Survival calibration (JSON)…", self.load),)))
         layout.addLayout(row)
-        self.models.currentIndexChanged.connect(self.preview)
+        self.models.itemSelectionChanged.connect(self.preview)
+        self.view.currentIndexChanged.connect(self.preview)
+        self.search.textChanged.connect(self.models.filter)
         self.refresh()
 
-    def refresh(self):
-        self.models.clear()
-        for model in self.library.records():
-            self.models.addItem(f"{model.name} · revision {model.revision}", model)
-        self.preview()
+    def selected(self):
+        items = self.models.selectedItems()
+        return self.records[items[0].data(0, Qt.UserRole)] if items else None
+
+    def refresh(self, select=None):
+        self.records = {f"{model.profile_id}:{model.revision}": model for model in self.library.records()}
+        self.models.rebuild(
+            [PropertyEntry(key, f"{model.name} · rev {model.revision}", (model.endpoint,),
+                           f"{model.conditions} {model.reference}")
+             for key, model in self.records.items()], self.search.text(), select=select)
 
     def preview(self):
-        model = self.models.currentData()
-        for axis in self.axes:
-            axis.clear()
-            axis.set_visible(model is not None)
+        model = self.selected()
+        self.axes.clear()
+        self.axes.set_visible(model is not None)
+        self.view.setEnabled(model is not None)
         if model:
-            x = np.linspace(*model.valid_dose, 200)
-            lr = model.evaluate(x)
-            self.axes[0].plot(x, 10**(-lr))
-            self.axes[0].set(xlabel=model.dose_unit, ylabel="Survival fraction", ylim=(0, 1.02))
-            self.axes[1].plot(x, lr)
-            self.axes[1].set(xlabel=model.dose_unit, ylabel="Log reduction")
+            exposure = np.linspace(*model.valid_dose, 200)
+            reduction = model.evaluate(exposure)
+            survival = self.view.currentIndex() == 0
+            self.axes.plot(exposure, 10**(-reduction) if survival else reduction)
+            self.axes.set(xlabel=f"Exposure ({model.dose_unit})", ylabel=self.view.currentText())
+            if survival:
+                self.axes.set_ylim(0, 1.02)
             self.detail.setText(f"{model.endpoint} · {model.conditions} · {model.reference}")
         else:
-            self.detail.setText("Create or import a survival calibration for your endpoint, or inspect a synthetic example.")
+            self.detail.setText("Select a calibration to inspect it." if self.records else
+                                "Create or import a survival calibration, or inspect a synthetic example.")
         self.canvas.draw_idle()
 
     def _edit(self, model, *, example=False):
@@ -158,7 +177,8 @@ class CalibrationLibraryDialog(QDialog):
             if dialog.exec():
                 result = replace(dialog.model, revision=1) if example else dialog.model
                 self.library.save(result, previous_revision=model.revision if model and not example else None)
-                self.refresh()
+                self.search.clear()
+                self.refresh(f"{result.profile_id}:{result.revision}")
         except (ValueError, OSError, sqlite3.Error) as exc:
             self.detail.setText(str(exc))
 
@@ -171,20 +191,21 @@ class CalibrationLibraryDialog(QDialog):
                                  reference="ElmerStudio example"), example=True)
 
     def edit(self):
-        if (model := self.models.currentData()) is not None:
+        if (model := self.selected()) is not None:
             self._edit(model)
 
     def load(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import Survival Calibration", "", "Calibration JSON (*.json)")
         if path:
             try:
-                self.library.import_profile(path)
-                self.refresh()
+                result = self.library.import_profile(path)
+                self.search.clear()
+                self.refresh(f"{result.profile_id}:{result.revision}")
             except (ValueError, OSError, sqlite3.Error, TypeError) as exc:
                 self.detail.setText(str(exc))
 
     def export(self):
-        if (model := self.models.currentData()) is None:
+        if (model := self.selected()) is None:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export Survival Calibration", "calibration.json", "JSON (*.json)")
         if path:

@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSplitter, QTableWidget,
                                QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.materials import MATPROPS, library_categories, library_entry
 from . import icons
 from .settings import pretty_unit
+from .property_tree import PropertyEntry, PropertyTree, optical_group, property_import_button
 
 
 class MaterialBrowser(QWidget):
@@ -24,25 +25,39 @@ class MaterialBrowser(QWidget):
         self.search.setPlaceholderText("Search")
         self.search.textChanged.connect(self._filter)
         v.addWidget(self.search)
-        self.tree = QTreeWidget()
+        self.tree = PropertyTree() if optical_only else QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setIconSize(QSize(16, 16))
         self.refresh()
         self.tree.currentItemChanged.connect(self._show)
         self.tree.itemDoubleClicked.connect(lambda it, c: it.data(0, Qt.UserRole) and self.addRequested.emit(it.data(0, Qt.UserRole)))
-        v.addWidget(self.tree, 3)
-        self.note = QLabel("")
+        if optical_only:
+            body = QSplitter()
+            v.addWidget(body, 1)
+            body.addWidget(self.tree)
+            details = QWidget()
+            body.addWidget(details)
+            body.setStretchFactor(1, 2)
+            detail_layout = QVBoxLayout(details)
+            detail_layout.setContentsMargins(4, 0, 0, 0)
+        else:
+            v.addWidget(self.tree, 3)
+            detail_layout = v
+        self.note = QLabel("Select an optical material to inspect its properties." if optical_only else "")
         self.note.setWordWrap(True)
         self.note.setTextFormat(Qt.PlainText)
-        v.addWidget(self.note)
+        detail_layout.addWidget(self.note)
         self.props = QTableWidget(0, 3)
         self.props.setHorizontalHeaderLabels(["Property", "Value", "Unit"])
         self.props.verticalHeader().setVisible(False)
         self.props.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        v.addWidget(self.props, 2)
+        detail_layout.addWidget(self.props, 2)
+        self.props.setHidden(optical_only)
         row = QHBoxLayout()
-        for caption, callback in (("Import TracePro…", self._import_database), ("Import Management…", self._browse_catalog), ("Water transmittance…", self._water),
-                                  ("Compare…", self._compare)):
+        row.addWidget(property_import_button(self, (("TracePro database…", self._import_database),
+                                                     ("Native bulk properties (JSON)…", self._import_native)),
+                                             diagnostics=self._browse_catalog))
+        for caption, callback in (("Compare…", self._compare),):
             button = QPushButton(caption)
             button.clicked.connect(callback)
             row.addWidget(button)
@@ -58,8 +73,10 @@ class MaterialBrowser(QWidget):
         for title, action in (("New…", lambda: self._edit_material()), ("Edit…", lambda: self._edit_material("edit")),
                               ("Duplicate…", lambda: self._edit_material("copy")), ("Rename…", self._rename),
                               ("Delete…", self._delete), ("Export selected…", self._export),
-                              ("Export catalog…", lambda: self._export(catalog=True)), ("Import native…", self._import_native),
-                              ("Interpolate Water-UV…", self._interpolate_water)):
+                              ("Export catalog…", lambda: self._export(catalog=True)),
+                              ("Define from Optical Measurements…", self._define_medium),
+                              ("Interpolate Material Family…", self._interpolate_family),
+                              ("Interpolate by Reference Transmittance (Water-UV)…", self._interpolate_water)):
             menu.addAction(title, action)
         manage.setMenu(menu)
         row.addWidget(manage)
@@ -70,17 +87,27 @@ class MaterialBrowser(QWidget):
 
     def refresh(self):
         self.tree.clear()
-        optical_names = None
         if self.optical_only:
             from ..core.optical_library import builtin_names, user_library
             from ..core.property_repository import imported_names
-            optical_names = {*builtin_names(), *user_library(), *(n for n, _ in imported_names("bulk"))}
-        for cat, names in library_categories(imported_optics=self.optical_only).items():
+
+            entries = {}
+            for name, catalog in imported_names("bulk"):
+                catalog = catalog.removeprefix("TracePro / ")
+                entries[name] = PropertyEntry(name, name.removeprefix(catalog + " / "),
+                                              (optical_group("bulk", name, catalog), catalog))
+            for name in builtin_names():
+                entries[name] = PropertyEntry(name, name, (optical_group("bulk", name),))
+            for name, record in user_library().items():
+                catalog = record.get("catalog") or ""
+                group = optical_group("bulk", name, catalog)
+                entries[name] = PropertyEntry(name, name, (group, catalog) if catalog else (group,))
+            self.tree.rebuild(entries.values(), self.search.text())
+            return
+        for cat, names in library_categories().items():
             ci = QTreeWidgetItem([cat])
             ci.setIcon(0, icons.icon("materials"))
             for n in names:
-                if optical_names is not None and n not in optical_names:
-                    continue
                 it = QTreeWidgetItem([n])
                 it.setIcon(0, icons.icon("material"))
                 it.setData(0, Qt.UserRole, n)
@@ -122,69 +149,27 @@ class MaterialBrowser(QWidget):
             QMessageBox.warning(self, "Cannot open catalog", str(exc))
         self.refresh()
 
-    def _water(self):
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-        from matplotlib.figure import Figure
-        import numpy as np
-        from ..core.optical_library import parse_spectral, save_user_material, water_uvt
+    def _define_medium(self):
+        from .optical_medium_editor import OpticalMediumEditor
 
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Water internal transmittance")
-        form = QFormLayout(dialog)
-        fields = []
-        for label, default, maximum in (("Internal transmittance (%)", 90., 100.), ("Wavelength (nm)", 254., 1.e7),
-                                         ("Optical path length (mm)", 10., 1.e7)):
-            field = QDoubleSpinBox()
-            field.setDecimals(6)
-            field.setRange(.000001, maximum)
-            field.setValue(default)
-            form.addRow(label, field)
-            fields.append(field)
-        name = QLineEdit()
-        form.addRow("Library name", name)
-        preview = QLabel()
-        preview.setWordWrap(True)
-        form.addRow(preview)
-        figure = Figure(figsize=(4.4, 2.4), layout="constrained")
-        canvas = FigureCanvasQTAgg(figure)
-        axis = figure.add_subplot()
-        form.addRow(canvas)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        form.addRow(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-
-        def refresh():
-            percent, wavelength, length = [field.value() for field in fields]
-            axis.clear()
-            try:
-                values = water_uvt(percent, wavelength, length)
-                index = float(parse_spectral(values["n"])["formula"])
-                absorption = float(parse_spectral(values["absorption"])["formula"])
-                preview.setText(f"Absorption {absorption:.6g} m⁻¹ · refractive index {index:.6g}\n"
-                                f"Valid at {wavelength:g} nm only. Internal transmittance excludes interface losses.")
-                paths = np.linspace(0, 2*length, 128)
-                axis.plot(paths, 100*np.exp(-absorption*paths/1000))
-                axis.scatter([length], [percent], s=18)
-                axis.set(xlabel="Optical path (mm)", ylabel="Internal transmittance (%)", ylim=(0, 105))
-                buttons.button(QDialogButtonBox.Save).setEnabled(bool(name.text().strip()))
-            except ValueError as exc:
-                preview.setText(str(exc))
-                buttons.button(QDialogButtonBox.Save).setEnabled(False)
-            axis.set_visible(axis.has_data())
-            canvas.draw_idle()
-
-        for field in fields:
-            field.valueChanged.connect(refresh)
-        name.textChanged.connect(refresh)
-        refresh()
-        if dialog.exec():
-            try:
-                save_user_material(name.text().strip(), water_uvt(*(field.value() for field in fields)))
-            except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, "Cannot save water material", str(exc))
+        editor = OpticalMediumEditor(self)
+        if editor.exec():
             self.refresh()
+            if self.optical_only:
+                self.search.clear()
+                self.tree.select_key(editor.name.text().strip())
+
+    def _interpolate_family(self):
+        from ..core.optical_library import builtin_names, user_library
+        from ..core.property_repository import imported_names
+        from .optical_medium_editor import interpolate_family
+
+        names = sorted({*builtin_names(), *user_library(), *(n for n, _ in imported_names("bulk"))}, key=str.casefold)
+        if name := interpolate_family(self, names):
+            self.refresh()
+            if self.optical_only:
+                self.search.clear()
+                self.tree.select_key(name)
 
     def _interpolate_water(self):
         from PySide6.QtWidgets import QInputDialog
@@ -273,7 +258,14 @@ class MaterialBrowser(QWidget):
             return
         if catalog:
             group = item.parent() or item
-            names = [group.child(i).data(0, Qt.UserRole) for i in range(group.childCount())]
+            names = []
+            pending = [group]
+            while pending:
+                entry = pending.pop()
+                if key := entry.data(0, Qt.UserRole):
+                    names.append(key)
+                else:
+                    pending.extend(entry.child(i) for i in range(entry.childCount() - 1, -1, -1))
         else:
             names = [self._selected_name()]
         entries = {name: lookup(name) for name in names if name and lookup(name)}
@@ -339,6 +331,9 @@ class MaterialBrowser(QWidget):
             self.applyOpticalRequested.emit(name)
 
     def _filter(self, text):
+        if self.optical_only:
+            self.tree.filter(text)
+            return
         t = text.lower()
         for i in range(self.tree.topLevelItemCount()):
             ci = self.tree.topLevelItem(i)
@@ -353,8 +348,10 @@ class MaterialBrowser(QWidget):
     def _show(self, cur, prev):
         name = cur.data(0, Qt.UserRole) if cur else None
         self.props.setRowCount(0)
+        if self.optical_only:
+            self.props.setVisible(bool(name))
         if not name:
-            self.note.setText("")
+            self.note.setText("Select an optical material to inspect its properties." if self.optical_only else "")
             return
         cat, vals, _rgb, note = library_entry(name)
         self.note.setText(f"{name} · {note}")

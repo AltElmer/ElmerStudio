@@ -30,6 +30,7 @@ def test_response_library_and_saved_dose_action(win, tmp_path, monkeypatch):  # 
     index = next(i for i in range(tabs.count()) if tabs.tabText(i) == "Spectral Responses")
     tabs.setCurrentIndex(index)
     panel = tabs.currentWidget()
+    panel.list.select_key(f"{profile.profile_id}:{profile.revision}")
     assert panel.selected()[0].digest() == profile.digest()
     assert len(panel.axes.lines) == 1
     capture(manager, "01-response-library")

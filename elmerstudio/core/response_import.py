@@ -8,6 +8,8 @@ from pathlib import Path
 from .spectral_response import ResponseProfile
 
 CIE_PAGE = "https://www.cie.co.at/datatable/cie-spectral-luminous-efficiency-photopic-vision"
+SCOTOPIC_PAGE = "https://cie.co.at/datatable/cie-spectral-luminous-efficiency-scotopic-vision"
+SCOTOPIC_SHA256 = "6a75d3fdbcbf5e9e9a07478511933eefeda953f3e2cc14b74459e5a099ec3759"
 CIE_SHA256 = "ee5d5d17922ae645d4af52cacf6a50bdb9385749f9d2181ca312eb2b08febac2"
 
 
@@ -23,17 +25,28 @@ def standard_air_to_vacuum(air_nm):
 
 def cie_photopic(path):
     """Return CIE 018:2019 Table 1 as a relative energy response revision."""
+    return _cie_table(path, "photopic", "V(λ)", CIE_SHA256, CIE_PAGE,
+                      "Table 1 · DOI 10.25039/CIE.DS.dktna2s3", "f02d0a5cd68253998682d5614e9b8bd4")
+
+
+def cie_scotopic(path):
+    """Return CIE 018:2019 Table 2 as a relative energy response revision."""
+    return _cie_table(path, "scotopic", "V′(λ)", SCOTOPIC_SHA256, SCOTOPIC_PAGE,
+                      "Table 2 · DOI 10.25039/CIE.DS.gr6w4b5g", "215540d2a52d5908aeb87b5d85ce92dd")
+
+
+def _cie_table(path, adaptation, symbol, sha256, url, reference, profile_id):
     data = Path(path).read_bytes()
-    if hashlib.sha256(data).hexdigest() != CIE_SHA256:
-        raise ValueError("Select the official CIE_sle_photopic.csv file matching the CIE dataset checksum.")
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f"Select the official CIE_sle_{adaptation}.csv file matching the CIE dataset checksum.")
     samples = tuple((standard_air_to_vacuum(float(air)), float(v)) for air, v in
                     csv.reader(data.decode("ascii").splitlines()))
-    return ResponseProfile("CIE photopic luminous efficiency V(λ)", "relative_energy", "1", samples,
-                           category="Photometry", applicability="Standard photopic observer",
-                           description="Relative radiant-energy weighting for human photopic vision.",
+    return ResponseProfile(f"CIE {adaptation} luminous efficiency {symbol}", "relative_energy", "1", samples,
+                           category="Photometry", applicability=f"Standard {adaptation} observer",
+                           description=f"Relative radiant-energy weighting for human {adaptation} vision.",
                            conditions="Edlén standard dry air, 15 °C and 101325 Pa. No extrapolation.",
-                           provenance=f"Verified CSV SHA-256 {CIE_SHA256}. Converted the standard-air wavelengths "
+                           provenance=f"Verified CSV SHA-256 {sha256}. Converted the standard-air wavelengths "
                                       "to vacuum using the Edlén (1966) relation. Ordinates unchanged.",
-                           source=CIE_PAGE, reference="CIE 018:2019 Table 1 · DOI 10.25039/CIE.DS.dktna2s3",
+                           source=url, reference=f"CIE 018:2019 {reference}",
                            license="CC BY-SA 4.0 (CIE, Vienna, 2019) · https://creativecommons.org/licenses/by-sa/4.0/",
-                           profile_id="f02d0a5cd68253998682d5614e9b8bd4")
+                           profile_id=profile_id)
