@@ -5,7 +5,7 @@ import io
 import re
 from functools import lru_cache
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QCompleter,
                                QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -338,12 +338,73 @@ class PasteTable(QTableWidget):
                     c += 1
                 if c >= self.columnCount():
                     break
-                it = self.item(r, c) or QTableWidgetItem()
-                it.setText(txt.strip())
-                self.setItem(r, c, it)
+                it = self.item(r, c)
+                if it is None:
+                    self.setItem(r, c, QTableWidgetItem(txt.strip()))
+                else:
+                    it.setText(txt.strip())
                 c += 1
         self.blockSignals(False)
         self.on_bulk()
+
+
+class RevisionTable(PasteTable):
+    """An editable table with bounded, dialog-local undo for complete spreadsheet operations."""
+
+    historyChanged = Signal()
+
+    def __init__(self, cols, on_change, parent=None):
+        super().__init__(0, cols, self.record, parent=parent)
+        self.on_change = on_change
+        self.history = [()]
+        self.index = 0
+        self.itemChanged.connect(lambda _item: self.record())
+
+    def snapshot(self):
+        return tuple(tuple(item.text() if (item := self.item(r, c)) else ""
+                           for c in range(self.columnCount())) for r in range(self.rowCount()))
+
+    def reset_history(self):
+        self.history = [self.snapshot()]
+        self.index = 0
+        self.historyChanged.emit()
+
+    def record(self):
+        state = self.snapshot()
+        if state != self.history[self.index]:
+            self.history = (self.history[:self.index + 1] + [state])[-32:]
+            self.index = len(self.history) - 1
+            self.historyChanged.emit()
+        self.on_change()
+
+    def step(self, offset):
+        target = self.index + offset
+        if not 0 <= target < len(self.history):
+            return
+        self.index = target
+        row, col = self.currentRow(), self.currentColumn()
+        state = self.history[target]
+        with QSignalBlocker(self):
+            self.clearContents()
+            self.setRowCount(len(state))
+            for r, values in enumerate(state):
+                for c, text in enumerate(values):
+                    if text:
+                        self.setItem(r, c, QTableWidgetItem(text))
+            if state and row >= 0 and col >= 0:
+                self.setCurrentCell(min(row, len(state) - 1), col)
+        self.historyChanged.emit()
+        self.on_change()
+
+    def keyPressEvent(self, event):
+        if self.state() != QAbstractItemView.EditingState:
+            if event.matches(QKeySequence.Undo):
+                self.step(-1)
+                return
+            if event.matches(QKeySequence.Redo):
+                self.step(1)
+                return
+        super().keyPressEvent(event)
 
 
 class SettingsWindow(QWidget):
@@ -432,7 +493,7 @@ class SettingsWindow(QWidget):
             b.clicked.connect(lambda _=False, n=name: self.actionRequested.emit(n, self.node))
             self._action_buttons.append((name, b, tip))
         self._layout_actions()
-        if node.kind == "results.dose":
+        if self._action_buttons:
             self._action_notice = QLabel()
             self._action_notice.setWordWrap(True)
             self.form.addWidget(self._action_notice)
@@ -482,12 +543,14 @@ class SettingsWindow(QWidget):
         if self._action_notice is None:
             return
         self._action_notice.clear()
+        reasons = []
         for name, button, tip in self._action_buttons:
-            reason = self.ctx.dose.unavailable(name, self.node)
+            reason = self.ctx.action_unavailable(self.node, name)
             button.setEnabled(reason is None)
             button.setToolTip(f"{tip}\nUnavailable: {reason}" if reason else tip)
-            if name == "Compute Dose":
-                self._action_notice.setText(reason or "")
+            if reason and name not in ("Stop", "Flow Study", "Optical Setup", "Particle Setup") and reason not in reasons:
+                reasons.append(reason)
+        self._action_notice.setText("\n".join(reasons))
         self._action_notice.setVisible(bool(self._action_notice.text()))
 
     def editor(self, key: str) -> QWidget | None:
@@ -806,10 +869,17 @@ class SettingsWindow(QWidget):
     def _quantity_editor(self, sec, node, p, value, commit):
         from ..core import quantity_units
 
-        display_units = getattr(self, "_display_units", {})
-        self._display_units = display_units
-        preference = (node.kind, p.key)
-        selected = display_units.get(preference, p.unit)
+        family = "m" if p.unit == "LEN" else p.unit
+        canonical = self.ctx.length_unit() if p.unit == "LEN" else p.unit
+        choices = quantity_units.CHOICES[family]
+        if canonical not in dict((code, label) for label, code in choices):
+            choices = (*choices, (pretty_unit(canonical), canonical))
+        # A per-family preference is independent of the project and of its geometry unit.
+        preference = f"quantity_display/{family.replace('/', '_per_')}"
+        preferences = getattr(self.ctx, "qs", None)
+        selected = preferences.value(preference, canonical) if preferences is not None else canonical
+        if selected not in {code for _, code in choices}:
+            selected = canonical
         box = QWidget()
         layout = QVBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -819,13 +889,13 @@ class SettingsWindow(QWidget):
         picker.setAccessibleName(f"{p.label.rstrip(':')} display unit")
         picker.setProperty("quantity_unit_for", p.key)
         picker.setToolTip("Sets units for bare numbers. Expressions and explicit bracketed units retain their meaning.")
-        for label, code in quantity_units.CHOICES[p.unit]:
+        for label, code in choices:
             picker.addItem(label, code)
         picker.setCurrentIndex(picker.findData(selected))
         validate = self._validator(node, p)
 
         def stored(text):
-            return quantity_units.convert_literal(text, selected, p.unit)
+            return quantity_units.convert_literal(text, selected, canonical)
 
         def check(text):
             try:
@@ -836,7 +906,7 @@ class SettingsWindow(QWidget):
             except (ValueError, OverflowError) as exc:
                 return False, str(exc)
 
-        e = ExprEdit(quantity_units.convert_literal(value, p.unit, selected), check, names=self._names())
+        e = ExprEdit(quantity_units.convert_literal(value, canonical, selected), check, names=self._names())
         e.setProperty("prop_key", p.key)
         e.setAccessibleName(p.label.rstrip(": ") or p.key)
         row.addWidget(e, 1)
@@ -847,7 +917,8 @@ class SettingsWindow(QWidget):
             nonlocal selected
             old = selected
             selected = picker.currentData()
-            display_units[preference] = selected
+            if preferences is not None:
+                preferences.setValue(preference, selected)
             try:
                 e.committed = quantity_units.convert_literal(e.committed, old, selected)
                 e.setText(quantity_units.convert_literal(e.text(), old, selected))
@@ -870,8 +941,13 @@ class SettingsWindow(QWidget):
         unit = pretty_unit(p.unit, lu)
         commit = lambda v, key=p.key, rebuild=False: self.ctx.set_prop(node, key, v, rebuild)  # noqa: E731
         from ..core.quantity_units import CHOICES
-        if (k in ("expr", "string") and p.unit in CHOICES and
-                node.kind in ("spf.inlet", "spf.outlet", "optics.surfsrc", "optics.regsrc", "results.dose")):
+        scalar_wavelength = p.unit == "nm" and p.key in {
+            "line_nm", "monochromatic_nm", "range_min_nm", "range_max_nm", "band_max_nm",
+        }
+        geometry_length = p.unit == "LEN" and node.kind.startswith("geom.")
+        if ((k == "expr" and p.unit in CHOICES) or (k == "expr" and geometry_length) or
+                (k == "string" and (scalar_wavelength or (p.unit in CHOICES and
+                 node.kind in ("spf.inlet", "spf.outlet", "optics.surfsrc", "optics.regsrc", "results.dose"))))):
             self._quantity_editor(sec, node, p, val, commit)
         elif k == "expr":
             e = ExprEdit(val, self._validator(node, p), names=self._names())
@@ -1056,11 +1132,18 @@ class SettingsWindow(QWidget):
                      "raytrace_dataset": ("dset.optical",), "particle_trace": ("results.particles",)}[k]
             for optical in self.ctx.model.results.walk():
                 if optical.kind in kinds:
-                    case = int(optical.get("sweep_case") or 0)
-                    suffix = f" · case {case}" if case else ""
-                    if optical.get("run_id"):
-                        suffix += f" · {optical.get('run_id')[:8]}"
-                    cb.addItem(optical.label + suffix, optical.tag)
+                    labels = [optical.label]
+                    if optical.kind == "dset.optical":
+                        study = self.ctx.model.by_tag(optical.get("study"))
+                        if study and study.label not in optical.label:
+                            labels.append(study.label)
+                        run_id = optical.get("run_id")
+                        labels.append(f"Pinned {run_id[:8]}" if run_id else "Latest production")
+                        case = optical.get("sweep_case")
+                        if case:
+                            labels.append(f"Case {case}")
+                    cb.addItem(" · ".join(labels), optical.tag)
+                    cb.setItemData(cb.count() - 1, " · ".join(labels), Qt.ToolTipRole)
             if val and cb.findData(val) < 0:
                 cb.addItem(f"Unavailable ({val})", val)
             cb.setCurrentIndex(max(0, cb.findData(val)))

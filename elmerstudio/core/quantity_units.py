@@ -11,6 +11,8 @@ CHOICES = {
               ("MLD", "ML/d"), ("US gpm", "gal/min")),
     "kg/s": (("kg/s", "kg/s"), ("kg/h", "kg/h"), ("g/s", "g/s")),
     "Pa": (("Pa", "Pa"), ("kPa", "kPa"), ("MPa", "MPa"), ("bar", "bar"), ("mbar", "mbar"), ("psi", "psi")),
+    "m": (("m", "m"), ("cm", "cm"), ("mm", "mm"), ("µm", "um"), ("in", "in")),
+    "nm": (("nm", "nm"), ("µm", "um"), ("mm", "mm")),
     "m/s": (("m/s", "m/s"), ("cm/s", "cm/s"), ("mm/s", "mm/s")),
     "s": (("s", "s"), ("ms", "ms"), ("min", "min"), ("h", "h")),
     "W": (("W", "W"), ("mW", "mW"), ("kW", "kW")),

@@ -59,7 +59,12 @@ In Bulk Materials, choose *Manage → Define from Optical Measurements* to enter
 
 == Edit spectral data
 
-The browser groups records by optical family. Search expands matching categories, and the category context menu can expand or collapse the whole tree. Provenance and original catalog references stay with each property. Edit or Duplicate opens a draft copy of a protected source or surface. Saving adds one editable property and selects it. Cancelling leaves the library intact. Source Profile puts the spectrum, angular law, monochromatic override and cone angle in one editor. Surface Property edits the components of one surface partition in the same dialog. The spectrum table supports rectangular copy and paste, row insertion and deletion, sorting, and CSV or TSV import and export. Use the splitters, zoom controls and live plots to inspect valid ranges. Imported raw coordinate columns are separate from physical ordinates.
+The browser groups records by optical family. Search expands matching categories, and the category context menu can expand or collapse the whole tree. Provenance and original catalog references stay with each property. Edit or Duplicate opens a draft copy of a protected source or surface. Saving adds one editable property and selects it. Cancelling leaves the library intact. Source Profile puts the spectrum, angular law, monochromatic override and cone angle in one editor. Surface Property edits the components of one surface partition in the same dialog. The spectrum table supports rectangular copy and paste, row insertion and deletion, sorting, CSV or TSV import and export, and Undo and Redo. Undo covers a full pasted block, deletion, sort or table import. The history belongs to the open editor and Cancel leaves the stored record intact. Use the splitters, zoom controls and live plots to inspect valid ranges. Imported raw coordinate columns are separate from physical ordinates.
+
+
+Right-click a property to add it to Favorites. The context menu can filter the current family to *Favorites* or *Recently Viewed*. The active family, selected property, dialog geometry and splitter position are saved per desktop profile. Use *All Properties* to restore browsing across the family. Use polar or Cartesian projection to inspect a source's emission law. The log spectrum view displays positive ordinates on a logarithmic scale.
+
+Native JSON imports preview new names, duplicates and name conflicts. For an occupied name with different content, the preview gives the property a distinct numbered name. An identical import is skipped. Confirming the preview publishes the native batch in one file replacement. TracePro database imports continue to use the existing staging and dry-run workflow.
 
 == Conversion provenance
 

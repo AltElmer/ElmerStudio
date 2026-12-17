@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QAbstractItemView, QMessageBox, QPushButton, QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import optical_profiles as profiles
@@ -16,6 +16,7 @@ from ..core.optical_library import parse_spectral
 from ..core.optics import spectral
 from ..core.property_repository import imported_names, imported_property
 from .material_browser import MaterialBrowser
+from .scientific_plot import scientific_axes
 from .property_tree import PropertyEntry, PropertyTree, optical_group, property_import_button
 from .surface_profile_editor import SurfaceProfileEditor
 from .source_profile_editor import SourceProfileEditor
@@ -62,11 +63,31 @@ class OpticalLibraryManager(QDialog):
             bulk.opticalCatalogChanged.connect(panel.refresh)
         from .spectral_response import ResponseLibraryPanel
         from .process_response import CalibrationLibraryDialog
-        rs = tabs.addTab(ResponseLibraryPanel(self), "Spectral Responses")
-        tabs.addTab(CalibrationLibraryDialog(self, embedded=True), "Survival Models")
-        photo = tabs.addTab(ResponseLibraryPanel(self, quantities=("quantum_yield", "absorption_share", "cross_section",
-                                                                  "molar_napierian", "molar_decadic")),
-                            "Photochemical")
+
+        responses = ResponseLibraryPanel(self)
+        rs = tabs.addTab(responses, "Spectral Responses")
+        survival = CalibrationLibraryDialog(self, embedded=True)
+        tabs.addTab(survival, "Survival Models")
+        chemistry = ResponseLibraryPanel(self, quantities=("quantum_yield", "absorption_share", "cross_section",
+                                                          "molar_napierian", "molar_decadic"))
+        photo = tabs.addTab(chemistry, "Photochemical")
+        from .icons import icon
+        tabs.tabBar().setUsesScrollButtons(True)
+        for i, name in enumerate(("optical_medium", "optical_finish", "optical_surface_source", "spectral_response",
+                                  "survival_response", "photochemical_response")):
+            tabs.setTabIcon(i, icon(name))
+        preferences = getattr(window, "qs", None)
+        if preferences is not None:
+            state = preferences.value("optical_library/geometry")
+            if isinstance(state, QByteArray):
+                self.restoreGeometry(state)
+            self.finished.connect(lambda _: preferences.setValue("optical_library/geometry", self.saveGeometry()))
+            for tree, scope in ((bulk.tree, "bulk"), (tabs.widget(1).list, "surface"), (tabs.widget(2).list, "source"),
+                                (responses.list, "responses"), (survival.models, "survival"),
+                                (chemistry.list, "photochemical")):
+                tree.remember(preferences, scope)
+            tabs.setCurrentIndex(min(tabs.count() - 1, max(0, preferences.value("optical_library/tab", 0, type=int))))
+            tabs.currentChanged.connect(lambda index: preferences.setValue("optical_library/tab", index))
         if response_tab:
             tabs.setCurrentIndex(photo if response_tab == "Photochemical" else rs)
         elif target is not None:
@@ -94,6 +115,17 @@ class ProfileLibrary(QWidget):
         self.canvas = FigureCanvasQTAgg(figure)
         self.axes = figure.add_subplot(121 if kind == "source" else 111)
         self.angular = figure.add_subplot(122, projection="polar") if kind == "source" else None
+        self.angular_view = QComboBox()
+        if kind == "source":
+            for label, mode in (("Polar emission", "polar"), ("Cartesian emission", "rectilinear")):
+                self.angular_view.addItem(label, mode)
+            browse.insertWidget(1, self.angular_view)
+            self.angular_view.currentIndexChanged.connect(self.change_angular_view)
+            self.canvas.mpl_connect("resize_event", self.reflow)
+        self.log_scale = QCheckBox("Log spectrum")
+        if kind == "source":
+            browse.insertWidget(1, self.log_scale)
+            self.log_scale.toggled.connect(self.plot)
         body.addWidget(self.canvas)
         body.setStretchFactor(1, 2)
         self.info = QLabel()
@@ -144,7 +176,7 @@ class ProfileLibrary(QWidget):
         entries = []
         for label, record in self.records.items():
             name = label.split(" / ", 1)[1]
-            catalog = record.get("catalog", "")
+            catalog = (record.get("catalog") or "").removeprefix("TracePro / ")
             group = optical_group(self.kind, name, catalog, record["properties"])
             entries.append(PropertyEntry(label, name, (group, catalog) if catalog else (group,)))
         for label, (name, catalog) in self.imported.items():
@@ -161,17 +193,42 @@ class ProfileLibrary(QWidget):
     def profile_record(self, label):
         return self.records.get(label) or imported_property(self.kind, self.imported[label][0])
 
+    def change_angular_view(self):
+        figure = self.axes.figure
+        figure.delaxes(self.angular)
+        self.angular = figure.add_subplot(122, projection=self.angular_view.currentData())
+        self.plot()
+
+    def reflow(self, event=None):
+        if self.angular is None:
+            return
+        figure = self.axes.figure
+        if self.angular.get_visible() and self.axes.get_visible():
+            grid = figure.add_gridspec(1, 2) if self.canvas.width() >= 530 else figure.add_gridspec(2, 1)
+            self.axes.set_subplotspec(grid[0])
+            self.angular.set_subplotspec(grid[1])
+        else:
+            slot = figure.add_gridspec(1, 1)[0]
+            self.axes.set_subplotspec(slot)
+            self.angular.set_subplotspec(slot)
+        self.canvas.draw_idle()
+
     def plot(self):
         self.axes.clear()
+        polar = self.angular is not None and self.angular.name == "polar"
         if self.angular is not None:
             self.angular.clear()
-            self.angular.set_theta_zero_location("N")
-            self.angular.set_thetamin(-90)
-            self.angular.set_thetamax(90)
             self.angular.set_ylim(0, 1.05)
-            self.angular.set_xticks(np.deg2rad([-90, -45, 0, 45, 90]))
-            self.angular.set_yticks([.5, 1.])
-            self.angular.set_title("Emission about the normal", fontsize=10, pad=14)
+            if polar:
+                self.angular.set_theta_zero_location("N")
+                self.angular.set_thetamin(-90)
+                self.angular.set_thetamax(90)
+                self.angular.set_xticks(np.deg2rad([-90, -45, 0, 45, 90]))
+                self.angular.set_yticks([.5, 1.])
+                self.angular.set_title("Emission about the normal", fontsize=10, pad=12)
+            else:
+                self.angular.set(xlabel="Angle from normal (°)", ylabel="Relative intensity (1)", xlim=(-90, 90))
+            scientific_axes(self.angular, ticks=4)
         notes = []
         mode_labels = set()
         selected = self.selected()
@@ -205,8 +262,8 @@ class ProfileLibrary(QWidget):
                             mode_labels.add("Relative line weight (1)")
                         else:
                             self.axes.plot(x, y, label=label)
-                            mode_labels.add("Relative density (arbitrary scale)" if data.get("spectrum_mode") == "density"
-                                             else "Relative spectral response (1)")
+                            mode_labels.add("Relative density\n(arb.)" if data.get("spectrum_mode") == "density"
+                                             else "Relative response (1)")
                     elif isinstance(raw, dict):
                         lo, hi = raw["range_nm"]
                         x = np.linspace(lo, hi, 1 if lo == hi else 300)
@@ -225,7 +282,7 @@ class ProfileLibrary(QWidget):
                     half_angle = np.deg2rad(float(data.get("cone_deg", 90)))
                     theta = np.linspace(-half_angle, half_angle, 121)
                     intensity = np.cos(theta) if model == "Lambertian" else np.ones_like(theta)
-                    self.angular.plot(theta, intensity, label=model)
+                    self.angular.plot(theta if polar else np.rad2deg(theta), intensity, label=model)
                 elif model == "normal":
                     self.angular.plot([0, 0], [0, 1], label="Normal ray")
                 else:
@@ -233,7 +290,9 @@ class ProfileLibrary(QWidget):
         if not partition:
             self.axes.set(xlabel="Vacuum wavelength (nm)", ylabel="Incident power fraction" if self.kind == "surface"
                           else next(iter(mode_labels)) if len(mode_labels) == 1 else "Relative spectral ordinate")
-            self.axes.grid(alpha=.2)
+            if self.kind == "source" and self.log_scale.isChecked() and self.axes.dataLim.ymax > 0:
+                self.axes.set_yscale("log", nonpositive="mask")
+            scientific_axes(self.axes, ticks=5)
         if self.angular is not None:
             self.angular.set_visible(bool(self.angular.lines))
             if self.angular.lines:
@@ -250,6 +309,8 @@ class ProfileLibrary(QWidget):
             notes.append("Inspect the interface law in Edit. Geometry and material properties determine its energy partition.")
         self.axes.set_visible(self.axes.has_data())
         self.info.setText("\n".join(dict.fromkeys(notes)) if selected else "Select a property to inspect it.")
+        if self.angular is not None:
+            self.reflow()
         self.canvas.draw_idle()
 
     def _partition(self, data, keys, labels):
@@ -374,7 +435,7 @@ class ProfileLibrary(QWidget):
         if ok:
             try:
                 profiles.organize_profile(self.kind, old, name.strip(), catalog)
-                self.refresh()
+                self.refresh(select=f"User / {name.strip()}")
             except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Cannot organize", str(exc))
 
@@ -399,26 +460,10 @@ class ProfileLibrary(QWidget):
                 QMessageBox.warning(self, "Cannot export", str(exc))
 
     def load(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import local optical properties", "", "Catalog (*.json)")
-        if not path:
-            return
-        try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-            if data.get("schema") != 1 or data.get("kind") != self.kind:
-                raise ValueError("Select a compatible ElmerStudio property catalog.")
-            names = set(profiles.user_profiles()[self.kind]) | set(profiles.builtin_profiles(self.kind))
-            for original, record in data["properties"].items():
-                name, i = original, 2
-                while name in names:
-                    name = f"{original} ({i})"
-                    i += 1
-                profiles.save_profile(self.kind, name, record["properties"],
-                                      provenance=record.get("provenance", "Imported profile"), origin=record.get("origin"),
-                                      catalog=record.get("catalog", ""))
-                names.add(name)
-        except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
-            QMessageBox.warning(self, "Import stopped", str(exc))
-        self.refresh()
+        from .import_review import import_native_properties
+
+        if names := import_native_properties(self, self.kind):
+            self.refresh(select=f"User / {names[0]}")
 
     def apply(self):
         names = self.selected()

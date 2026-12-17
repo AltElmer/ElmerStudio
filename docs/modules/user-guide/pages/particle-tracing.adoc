@@ -40,6 +40,9 @@ It is not a volumetric-flow RTD for a nonuniform inlet profile. Use inward-flux 
 or supply physically appropriate weights through the Python API.
 For time-varying inlet flow, equal pulse weights represent equal pulses, not automatically the varying volume injected between pulses.
 
+
+Use *Flow Study* in Particle Tracing settings to open the study behind the selected CFD Solution dataset. In Dose Analysis, *Optical Setup* opens the selected Ray Tracing dataset's study and *Particle Setup* opens or creates the trajectory configuration. These navigation actions leave execution to the user. Setup can be edited before the result exists; Compute shows a reason when a required solution or selected case is unavailable.
+
 == Numerical model and termination
 
 The engine caches the bulk and exterior-boundary spatial locators.

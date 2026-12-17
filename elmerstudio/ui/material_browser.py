@@ -99,7 +99,9 @@ class MaterialBrowser(QWidget):
             for name in builtin_names():
                 entries[name] = PropertyEntry(name, name, (optical_group("bulk", name),))
             for name, record in user_library().items():
-                catalog = record.get("catalog") or ""
+                catalog = (record.get("catalog") or "").removeprefix("TracePro / ")
+                if catalog == "User Optical Library":
+                    catalog = ""
                 group = optical_group("bulk", name, catalog)
                 entries[name] = PropertyEntry(name, name, (group, catalog) if catalog else (group,))
             self.tree.rebuild(entries.values(), self.search.text())
@@ -213,14 +215,16 @@ class MaterialBrowser(QWidget):
         from .optical_material_editor import OpticalMaterialEditor
 
         name = self._selected_name() if mode != "new" else ""
-        if mode == "edit" and name not in user_library():
-            QMessageBox.information(self, "Editable copy", "Duplicate a built-in or imported property to edit it.")
-            return
         values = lookup(name) if name else None
         if mode != "new" and values is None:
             return
-        if OpticalMaterialEditor(name, values, editing=mode == "edit", parent=self).exec():
+        editor = OpticalMaterialEditor(name, values, editing=mode == "edit" and name in user_library(), parent=self)
+        if editor.exec():
             self.refresh()
+            if self.optical_only:
+                self.search.clear()
+                self.tree.set_view("all")
+                self.tree.select_key(editor.name.text().strip())
 
     def _rename(self):
         from PySide6.QtWidgets import QInputDialog
@@ -280,38 +284,14 @@ class MaterialBrowser(QWidget):
                 QMessageBox.warning(self, "Cannot export", str(exc))
 
     def _import_native(self):
-        import json
-        from pathlib import Path
-        from ..core.optical_library import OPTICAL_KEYS, builtin_names, save_user_material, user_library
+        from .import_review import import_native_properties
 
-        path, _ = QFileDialog.getOpenFileName(self, "Import optical properties", "", "Optical catalog (*.json)")
-        if not path:
-            return
-        names = {k.casefold() for k in (*builtin_names(), *user_library())}
-        imported, skipped = 0, []
-        try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-            if data.get("schema") != 1 or data.get("kind") != "bulk" or not isinstance(data.get("properties"), dict):
-                raise ValueError("Expected a version 1 ElmerStudio bulk optical catalog.")
-            for original, entry in data["properties"].items():
-                name, version = original, 2
-                while name.casefold() in names:
-                    name = f"{original} ({version})"
-                    version += 1
-                try:
-                    if not isinstance(entry, dict) or not all(k in entry for k in OPTICAL_KEYS):
-                        raise ValueError("Native records need explicit index, absorption, scattering and anisotropy.")
-                    save_user_material(name, entry)
-                    names.add(name.casefold())
-                    imported += 1
-                except (ValueError, TypeError, KeyError) as exc:
-                    skipped.append(f"{original}: {exc}")
-        except (OSError, TypeError, ValueError, AttributeError) as exc:
-            QMessageBox.warning(self, "Cannot import optical catalog", str(exc))
-        else:
-            QMessageBox.information(self, "Import complete", f"Imported {imported}, skipped {len(skipped)}.\n"
-                                    + "\n".join(skipped[:12]))
-        self.refresh()
+        if names := import_native_properties(self, "bulk"):
+            self.search.clear()
+            self.refresh()
+            if self.optical_only:
+                self.tree.set_view("all")
+                self.tree.select_key(names[0])
 
     def _compare(self):
         from ..core.optical_library import lookup

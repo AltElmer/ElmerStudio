@@ -6,6 +6,7 @@ import json
 import numpy as np
 from PySide6.QtWidgets import QFileDialog, QLabel
 
+from . import icons
 from ..core import ray_optics as RO
 from ..core.results import colormap
 from .graphics import Scene
@@ -86,8 +87,7 @@ class RayOpticsResults:
     # ------------------------------------------------------------------ actions
     def actions(self, node):
         if node.kind == "raytrace.plot":
-            return [("Plot", {"volume": "optical_volume", "isosurfaces": "optical_iso"}.get(
-                        node.get("view"), "optical_field"), "Plot the optical result"),
+            return [("Plot", icons.node_icon(node, "optical_field"), "Plot the optical result"),
                     ("Export", "export", "Export optical data, including NPZ or NPY for voxel views")]
         if node.kind == "raytrace.report":
             return [("Evaluate", "derived_values", "Energy balance and detectors, path sort, or sweep table"),
@@ -102,6 +102,16 @@ class RayOpticsResults:
                 ("Preview", "streamline", "Quick low-ray-count trace (not converged)"),
                 ("Estimate Resources", "mesh_stats", "Rays, memory and optical mesh size without tracing"),
                 ("Inspect Setup", "geometry", "Draw source directions and the independent measurement box")]
+
+    def unavailable(self, node):
+        dataset = node if node.kind == "dset.optical" else self.w.model.by_tag(node.get("data"))
+        if dataset is None or dataset.kind != "dset.optical":
+            return "Select a Ray Tracing dataset from the Data section."
+        try:
+            RO.dataset_location(self.w.model, self.w.workdir, dataset)
+        except (ValueError, OSError, KeyError) as exc:
+            return str(exc)
+        return None
 
     def action(self, name, node):
         try:

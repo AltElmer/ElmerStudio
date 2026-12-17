@@ -17,10 +17,11 @@ class DoseWorkbench:
 
     def actions(self, node):
         actions = [("Compute Dose", "compute", "Evaluate exposure from existing results"),
+                ("Optical Setup", "optical_physics", "Open the Ray Tracing study for the selected dataset"),
                 ("Stop", "stop", "Keep the previous successful dose analysis"),
-                ("Plot Dose", "plot", "Show the selected plot and inspect its saved data"),
-                ("Spectral Response…", "optical_report", "Convert saved band exposure with a versioned response profile"),
-                ("Process Response…", "derived_values", "Evaluate saved optical dose with a calibrated survival or photochemical model"),
+                ("Plot Dose", "dose_ddf", "Show the selected plot and inspect its saved data"),
+                ("Spectral Response…", "spectral_response", "Convert saved band exposure with a versioned response profile"),
+                ("Process Response…", "photochemical_response", "Evaluate saved optical dose with a calibrated survival or photochemical model"),
                 ("Export Dose", "export", "Export dose observations, statistics or all raw optical batches")]
         if node.get("mode") == "lagrangian":
             actions.insert(1, ("Particle Setup", "streamline", "Open or create a Particle Tracing result"))
@@ -30,6 +31,11 @@ class DoseWorkbench:
         w = self.w
         if name == "Stop":
             return None if getattr(w.job, "dose_tag", None) == node.tag else "No dose analysis is running."
+        if name == "Optical Setup":
+            dataset = w.model.by_tag(node.get("optical_result"))
+            if dataset is None or dataset.kind != "dset.optical" or w.model.by_tag(dataset.get("study")) is None:
+                return "Select a Ray Tracing dataset to locate its optical study."
+            return None
         if name == "Particle Setup":
             return "Wait for the current job." if w.busy() else None
         if not w.workdir:
@@ -46,6 +52,26 @@ class DoseWorkbench:
         elif name in ("Spectral Response…", "Process Response…") and w.busy():
             return "Wait for the current job."
         return None
+
+    def open_saved(self, node, view):
+        if view == "dose-distribution":
+            self.report(node, "Dose Statistics")
+            return
+        folder = DN.folder(self.w.workdir, node)
+        if view == "response":
+            from .spectral_response import ResponseResult, show_spectral_comparison
+
+            response = ResponseResult.load(folder / "response.npz")
+            dose = self.result(node)
+            if response.metadata["source_dose"] != dose.identity():
+                raise ValueError("The saved spectral response belongs to a different physical dose. "
+                                 "Use its archived analysis or recompute weighting for the current dose.")
+            show_spectral_comparison(self.w, node, dose, response)
+        else:
+            from .process_response import BiologicalResult, PhotochemicalResult, present_result
+
+            loader = {"biological": BiologicalResult, "photochemical": PhotochemicalResult}[view]
+            present_result(self.w, node, loader.load(folder / f"{view}.npz"))
 
     def defaults(self, node):
         """Pick only unambiguous saved inputs for newly created nodes."""
@@ -71,6 +97,11 @@ class DoseWorkbench:
         try:
             if name == "Compute Dose":
                 self.compute(node)
+            elif name == "Optical Setup":
+                dataset = self.w.model.by_tag(node.get("optical_result"))
+                study = self.w.model.by_tag(dataset.get("study")) if dataset is not None else None
+                if study is not None:
+                    self.w.tree.select(study)
             elif name == "Particle Setup":
                 particle = self.w.model.by_tag(node.get("trajectories"))
                 if particle is None or particle.kind != "results.particles":
@@ -156,6 +187,7 @@ class DoseWorkbench:
                 staged.unlink(missing_ok=True)
             w.dirty = True
             w._update_title()
+            w.tree.refresh(select=node)
             w.messages.add(f"{node.label}: computed {result.batches.shape[-1]} observations using "
                            f"optical result {result.metadata['optical_identity']}.", node=node)
             if "coverage" in result.observations:

@@ -19,6 +19,8 @@ from ..core.dose import UNITS
 from ..core.photochemistry import PhotochemicalResult, evaluate_photochemistry
 from ..core.spectral_response import ResponseLibrary, ResponseResult
 from .dose_field import draw_field
+from .import_review import review_import
+from .scientific_plot import scientific_axes
 from .property_tree import PropertyEntry, PropertyTree, property_import_button
 from .spectral_response import analysis_population, export_response, publish_analysis
 
@@ -134,7 +136,8 @@ class CalibrationLibraryDialog(QDialog):
             button = QPushButton(text)
             button.clicked.connect(callback)
             row.addWidget(button)
-        row.addWidget(property_import_button(self, (("Survival calibration (JSON)…", self.load),)))
+        row.addWidget(property_import_button(self, (("Survival calibration (JSON)…", self.load),
+                                                    ("Laboratory yeast reference…", self.load_reference))))
         layout.addLayout(row)
         self.models.itemSelectionChanged.connect(self.preview)
         self.view.currentIndexChanged.connect(self.preview)
@@ -162,7 +165,11 @@ class CalibrationLibraryDialog(QDialog):
             reduction = model.evaluate(exposure)
             survival = self.view.currentIndex() == 0
             self.axes.plot(exposure, 10**(-reduction) if survival else reduction)
+            if model.observations:
+                x, y = np.asarray(model.observations).T
+                self.axes.scatter(x, y if survival else -np.log10(y), s=16, alpha=.7)
             self.axes.set(xlabel=f"Exposure ({model.dose_unit})", ylabel=self.view.currentText())
+            scientific_axes(self.axes)
             if survival:
                 self.axes.set_ylim(0, 1.02)
             self.detail.setText(f"{model.endpoint} · {model.conditions} · {model.reference}")
@@ -194,13 +201,31 @@ class CalibrationLibraryDialog(QDialog):
         if (model := self.selected()) is not None:
             self._edit(model)
 
+    def _review_calibration(self, model):
+        low, high = model.valid_dose
+        lines = (model.name, model.endpoint, f"Exposure {low:g}–{high:g} {model.dose_unit}",
+                 f"Excitation: {model.excitation_nm:g} nm" if model.excitation_nm is not None else
+                 "Excitation wavelength specified by the calibration conditions.",
+                 model.conditions, model.reference)
+        if review_import(self, lines):
+            self.library.import_revisions((model,))
+            self.search.clear()
+            self.models.set_view("all")
+            self.refresh(f"{model.profile_id}:{model.revision}")
+
+    def load_reference(self):
+        from ..core.survival_import import yeast_wy499_reference
+
+        try:
+            self._review_calibration(yeast_wy499_reference())
+        except (ValueError, OSError, sqlite3.Error, TypeError) as exc:
+            self.detail.setText(str(exc))
+
     def load(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import Survival Calibration", "", "Calibration JSON (*.json)")
         if path:
             try:
-                result = self.library.import_profile(path)
-                self.search.clear()
-                self.refresh(f"{result.profile_id}:{result.revision}")
+                self._review_calibration(SurvivalModel.from_snapshot(json.loads(Path(path).read_text(encoding="utf-8"))))
             except (ValueError, OSError, sqlite3.Error, TypeError) as exc:
                 self.detail.setText(str(exc))
 

@@ -631,6 +631,8 @@ class MainWindow(QMainWindow):
         self.tree.activated.connect(lambda n: self.build_all_context())
         self.tree.move_cb = self.move_node
         self.tree.issues = self.node_issues
+        self.tree.result_shortcuts = self.saved_result_shortcuts
+        self.tree.resultShortcutRequested.connect(self.open_saved_result)
         self.dock_tree = self._dock("Model Builder", "model_builder", self.tree, Qt.LeftDockWidgetArea)
         self.settings = SettingsWindow(self, self)
         self.settings.actionRequested.connect(self.on_settings_action)
@@ -694,13 +696,14 @@ class MainWindow(QMainWindow):
             d.show()
         self.dock_mat.hide()
         self.dock_msg.raise_()
+        width, height = self.width(), self.height()
         if mode == "widescreen":
-            self.resizeDocks([self.dock_tree, self.dock_settings], [300, 380], Qt.Horizontal)
+            self.resizeDocks([self.dock_tree, self.dock_settings], [round(width*.17), round(width*.22)], Qt.Horizontal)
         else:
-            self.resizeDocks([self.dock_tree], [380], Qt.Horizontal)
-            self.resizeDocks([self.dock_tree, self.dock_settings], [300, 520], Qt.Vertical)
-        self.resizeDocks([self.dock_msg], [190], Qt.Vertical)
-        self.resizeDocks([self.dock_mat], [300], Qt.Horizontal)
+            self.resizeDocks([self.dock_tree], [round(width*.30)], Qt.Horizontal)
+            self.resizeDocks([self.dock_tree, self.dock_settings], [round(height*.24), round(height*.42)], Qt.Vertical)
+        self.resizeDocks([self.dock_msg], [round(height*.20)], Qt.Vertical)
+        self.resizeDocks([self.dock_mat], [round(width*.23)], Qt.Horizontal)
 
     def apply_layout(self, mode: str, restore=True):
         """Switch to a layout. Each layout keeps its own window arrangement (saved when you leave it); *restore*
@@ -722,6 +725,9 @@ class MainWindow(QMainWindow):
         self.qs.setValue("layout_mode", mode)
 
     def reset_desktop(self):
+        self.qs.remove(f"window_state/{self.layout_mode}")
+        if self.layout_mode == "widescreen":
+            self.qs.remove("window_state")
         self.apply_layout(self.layout_mode, restore=False)
 
     def toggle_maximize(self):
@@ -1127,19 +1133,8 @@ class MainWindow(QMainWindow):
         nostudy = None if has_study else "Add a study first (Home > Add Study)"
         st = self._study_of(cur)
         backend = study_backend(st)
-        unavailable = None
-        if backend == "openfoam":
-            unavailable = self.foam_unavailable(st)
-        elif backend == "nastran":
-            unavailable = self.nastran_unavailable(st)
-        elif backend == "opencourant":
-            unavailable = self.opencourant_unavailable(st)
-        elif st is not None and backend == "elmer" and self.inst is None:
-            unavailable = _own_elmer_unavailable()
-        if st is not None:
-            unavailable = B.study_step_conflict(st) or unavailable
         for name in ("compute", "compute2"):
-            sa(a[name], nostudy or unavailable)
+            sa(a[name], nostudy or self.study_unavailable(st))
         foam_st = backend == "openfoam"
         nastran_st = backend == "nastran"
         for name in ("show_sif", "show_sif2"):
@@ -1553,14 +1548,21 @@ class MainWindow(QMainWindow):
         label = self.model.root.label
         if relabel:
             self.model.root.label = os.path.splitext(os.path.basename(fn))[0]
+        self.statusBar().showMessage(f"Saving {os.path.basename(fn)}…")
+        self.statusBar().repaint()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             project.save(self.model, fn, self.workdir, include_solutions=self.qs.value("save_solutions", True, bool))
         except Exception as exc:
             self.model.root.label = label
+            self.statusBar().showMessage("Save failed. See Messages.", 5000)
             self.messages.add(f"Save failed: {exc}", "error")
-            if not self.no_modal:
-                QMessageBox.critical(self, APP_NAME, f"Save failed: {exc}")
+            self.dock_msg.show()
+            self.dock_msg.raise_()
             return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.statusBar().showMessage(f"Saved {os.path.basename(fn)}", 4000)
         self.file_path = fn
         self.dirty = False
         self.tree.file_name = self._file_name()
@@ -1721,8 +1723,8 @@ class MainWindow(QMainWindow):
             self._show_geometry_for(node)
         if rebuild:
             self.settings.refresh()
-        if node.kind == "raytrace.plot" and key == "view":
-            self.tree.update_node(node)
+        if node.kind == "raytrace.plot" and key in ("view", "quantity", "surface_quantity"):
+            self.tree.refresh(select=node)
         if node.kind == "physics.spf" and key == "turbulence_model":
             self.tree.update_node(node)
         if node.kind.startswith(("plot.", "pg")) and self.current_plot is not None:
@@ -2126,6 +2128,68 @@ class MainWindow(QMainWindow):
                     req.append(k)
         return req
 
+    def study_unavailable(self, study):
+        if study is None:
+            return "Add a study first."
+        if self.busy():
+            return "Wait for the current job."
+        if conflict := B.study_step_conflict(study):
+            return conflict
+        backend = study_backend(study)
+        checks = {"openfoam": self.foam_unavailable, "nastran": self.nastran_unavailable,
+                  "opencourant": self.opencourant_unavailable}
+        if backend in checks:
+            return checks[backend](study)
+        if backend == "optical":
+            from ..core.ray_optics import optics_physics, raytrace_step
+
+            try:
+                step = raytrace_step(study)
+            except ValueError as exc:
+                return str(exc)
+            if not optics_physics(self.model, step):
+                return "Enable a Ray Optics interface in the Ray Tracing step."
+        if backend == "elmer" and self.inst is None:
+            return _own_elmer_unavailable()
+        return None
+
+    def action_unavailable(self, node, action):
+        if node.kind == "results.dose":
+            return self.dose.unavailable(action, node)
+        if node.kind == "results.particles":
+            return self.particles.unavailable(action, node)
+        if node.kind == "study" or node.kind.startswith("study."):
+            return self.study_unavailable(self._study_of(node))
+        if node.kind.startswith("raytrace.") or node.kind == "dset.optical":
+            return self.rayoptics.unavailable(node)
+        return None
+
+    def saved_result_shortcuts(self, node):
+        from ..core import dose_nodes
+
+        if node.kind != "results.dose" or not self.workdir:
+            return ()
+        folder = dose_nodes.folder(self.workdir, node)
+        if not (folder / "dose.npz").is_file():
+            return ()
+        return [
+            (("Dose Analysis", "dose_analysis"), "dose-distribution", "Distribution and CDF", "dose_ddf"),
+            *((category, file, title, icon) for category, file, title, icon in (
+                (("Spectral Response", "spectral_response"), "response", "Saved spectral response", "spectrum"),
+                (("Biological Response", "survival_response"), "biological", "Saved survival response", "survival_response"),
+                (("Photochemical Response", "photochemical_response"), "photochemical", "Saved photochemical response",
+                 "photochemical_response"),
+            ) if (folder / f"{file}.npz").is_file()),
+        ]
+
+    def open_saved_result(self, node, view):
+        try:
+            self.dose.open_saved(node, view)
+        except (OSError, ValueError, KeyError) as exc:
+            self.messages.add(f"{node.label}: {exc}", "error", node=node)
+            self.dock_msg.show()
+            self.dock_msg.raise_()
+
     def header_actions(self, node: Node):
         k = node.kind
         if k == "results.optical":
@@ -2208,11 +2272,9 @@ class MainWindow(QMainWindow):
         if tag == "fromparent" or not tag:
             pg = node.ancestor("pg") if not node.kind.startswith("pg") else node
             tag = pg.props.get("data", "") if pg is not None else ""
-        d = self.model.by_tag(tag) if tag else None
-        if d is None:
-            ds = [x for x in self.datasets() if x.kind == "dset.solution"]
-            d = ds[0] if ds else None
-        return d
+        if tag:
+            return self.model.by_tag(tag)
+        return next((d for d in self.datasets() if d.kind == "dset.solution"), None)
 
     def tables(self):
         res = self.model.results
@@ -2255,10 +2317,16 @@ class MainWindow(QMainWindow):
                          key=lambda p: tuple(int(x) for x in re.findall(r"\d+", os.path.basename(p))))
         if not folders:
             return None
-        sweep = int(dset.get("sweepidx", -1) if dset.get("sweepidx", -1) not in ("", None) else -1)
+        try:
+            value = dset.get("sweepidx", -1)
+            sweep = int(value) if value not in ("", None) else -1
+        except (ValueError, TypeError):
+            return None
         if sweep < 0:   # COMSOL default: the last parameter value of a sweep
             sweep = max(int(re.findall(r"\d+", os.path.basename(f))[-2]) for f in folders)
-        chosen = [f for f in folders if os.path.basename(f).startswith(f"sol_{sweep}_")] or folders
+        chosen = [f for f in folders if os.path.basename(f).startswith(f"sol_{sweep}_")]
+        if not chosen:
+            return None
         folder = chosen[-1]
         with self.model.scoped(comp):
             return self._load_solution(folder)

@@ -60,12 +60,37 @@ class ParticleTracing(QObject):
 
     def actions(self, node):
         return [("Compute", "compute", "Compute physical-time pathlines"),
+                ("Flow Study", "physics_spf", "Open the selected CFD dataset’s study"),
                 ("Stop", "stop", "Cancel; keep partial trajectories and their statistical weights"),
                 ("Trajectories", "plot", "Plot trajectories"),
                 ("Statistics", "derived_values", "Weighted RTD and outlet-conditional statistics"),
                 ("Animate", "animation", "Play / stop particles in physical time"),
                 ("Export", "export", "Export CSV + summaries/metadata, VTP or compressed NPZ"),
                 ("Movie", "animation", "Export physical-time animation as GIF")]
+
+    def unavailable(self, name, node):
+        if name == "Stop":
+            return None if getattr(self.w.job, "particle_job", False) else "No particle computation is running."
+        if not self.w.workdir:
+            return "Open or create a project first."
+        if name == "Flow Study":
+            dataset = self.w._dataset_for(node)
+            study = self.w.model.by_tag(dataset.get("study")) if dataset is not None else None
+            return None if study is not None else "Select a CFD Solution dataset to locate its study."
+        if name == "Compute":
+            if self.w.busy():
+                return "Wait for the current computation."
+            dataset = self.w._dataset_for(node)
+            if dataset is None or dataset.kind != "dset.solution":
+                return "Select an original CFD Solution dataset in the Data section."
+            solution = self.w.solution_of(dataset)
+            if solution is None:
+                return "The selected CFD solution or sweep case is unavailable. Compute its flow study or select a saved case."
+            if solution.validity_label != "converged":
+                return f"Particle Tracing requires a converged flow solution. Status: {solution.validity_label}."
+        elif not (self.folder(node) / "trace.npz").is_file():
+            return "Compute Particle Tracing to create the trajectories."
+        return None
 
     def action(self, name, node):
         playing = self.timer.isActive()
@@ -79,6 +104,11 @@ class ParticleTracing(QObject):
             node = self.root(node)
             if name == "Compute":
                 self.compute(node)
+            elif name == "Flow Study":
+                dataset = self.w._dataset_for(node)
+                study = self.w.model.by_tag(dataset.get("study")) if dataset is not None else None
+                if study is not None:
+                    self.w.tree.select(study)
             elif name == "Trajectories":
                 self.show(node)
             elif name == "Statistics":

@@ -22,7 +22,7 @@ class OpticalMaterialEditor(QDialog):
         layout.addLayout(form)
         self.name = QLineEdit(name if editing else f"{name} (copy)" if name else "")
         self.name.setReadOnly(editing)
-        self.catalog = QLineEdit(self.values.get("catalog", "User Optical Library"))
+        self.catalog = QLineEdit(self.values.get("catalog", ""))
         self.provenance = QLineEdit(self.values.get("provenance", "User-defined"))
         form.addRow("Name", self.name)
         form.addRow("Catalog", self.catalog)
@@ -96,8 +96,9 @@ class OpticalMaterialEditor(QDialog):
         if any(values.get(key) != value for key, value in changes.items()) and values.get("optical_origin"):
             values["optical_origin"] = dict(values["optical_origin"], edited=True)
         if self.original_name is None:
-            values.pop("property_id", None)
-        values.update(changes, catalog=self.catalog.text().strip() or "User Optical Library",
+            if parent_id := values.pop("property_id", None):
+                values["optical_origin"] = dict(values.get("optical_origin", {}), copied_from_property_id=parent_id)
+        values.update(changes, catalog=self.catalog.text().strip(),
                       provenance=self.provenance.text().strip())
         try:
             optical_library.save_user_material(name, values)

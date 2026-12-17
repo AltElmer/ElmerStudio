@@ -1081,6 +1081,41 @@ def _build() -> dict[str, str]:  # noqa: C901 - a flat catalogue of drawings
     S["optical_iso"] = _doc(_ellipse(16, 17, 12, 8, "#dceffd", BLUE_D, 1.8) +
                             _ellipse(16, 15, 8, 5, "#a6dbdc", GREEN, 1.8) +
                             _ellipse(16, 14, 3.5, 2.5, "#ffd98d", "#cb7100", 1.4))
+    # Scientific results use a shared frame and distinct trace silhouettes.
+    axes = _polyline([(5, 5), (5, 26), (28, 26)], NAVY, 2)
+    S["favorite_property"] = _doc(_path("M16 3L20 11L29 12L23 19L24 28L16 24L8 28L9 19L3 12L12 11Z",
+                                        "#ffdc89", "#845500", 2))
+    S["spectrum"] = _doc(axes + _line(11, 25, 11, 14, BLUE_D, 2.5) +
+                         _line(17, 25, 17, 7, SOLID, 2.5) + _line(24, 25, 24, 18, "#bb6400", 2.5))
+    S["angular_distribution"] = _doc(_path("M4 24 A12 12 0 0 1 28 24", "none", NAVY, 2) +
+                                     _line(4, 24, 28, 24, NAVY, 2) +
+                                     _ellipse(16, 17, 5, 7, "#dceffd", SOLID, 2))
+    receiver = _line(4, 25, 28, 25, NAVY, 2.5)
+    S["optical_irradiance"] = _doc(receiver + "".join(
+        _arrow(x + 4, 5, x, 20, BLUE_D, sw=2, length=4.5, width=5) for x in (8, 16, 24)))
+    S["optical_absorption"] = _doc(_rect(15, 5, 13, 22, "#ffe8b5", NAVY, 2, rx=2) +
+                                    _arrow(3, 16, 20, 16, "#a6530a", sw=2.5, length=5, width=6))
+    S["particle_tracks"] = _doc(_polyline([(4, 24), (11, 23), (16, 12), (23, 9), (28, 5)], SOLID, 2.3) +
+                                "".join(_circle(x, y, 2.8, "#dceffd", NAVY, 1.8)
+                                        for x, y in ((5, 24), (16, 12), (27, 6))))
+    S["residence_time"] = _doc(_circle(16, 17, 11, "#e7f5f6", NAVY, 2) +
+                               _polyline([(16, 10), (16, 17), (22, 20)], SOLID, 2.5) +
+                               _line(13, 3, 19, 3, NAVY, 2))
+    S["dose_analysis"] = _doc(_rect(6, 7, 20, 21, "#e7f5f6", NAVY, 2, rx=2) +
+                               _rect(12, 4, 8, 5, WHITE, NAVY, 2, rx=1) +
+                               _polyline([(10, 22), (14, 16), (18, 19), (22, 12)], SOLID, 2.3))
+    S["dose_ddf"] = _doc(axes + _rect(8, 18, 5, 7, "#80becb", NAVY, 1.5) +
+                         _rect(13, 9, 6, 16, "#b7e0e7", NAVY, 1.5) +
+                         _rect(19, 15, 5, 10, "#80becb", NAVY, 1.5))
+    S["dose_cdf"] = _doc(axes + _polyline([(7, 23), (12, 23), (12, 18), (17, 18),
+                                          (17, 11), (22, 11), (22, 7), (28, 7)], SOLID, 2.5))
+    S["spectral_response"] = _doc(axes + _polyline([(6, 23), (11, 20), (16, 8), (21, 12), (27, 23)], BLUE_D, 2.5) +
+                                   _circle(16, 8, 2, "#b7e0e7", NAVY, 1.5))
+    S["survival_response"] = _doc(axes + _polyline([(6, 8), (13, 12), (19, 19), (27, 23)], GREEN, 2.5))
+    S["photochemical_response"] = _doc(_poly([(13, 5), (19, 5), (19, 13), (26, 25), (6, 25), (13, 13)],
+                                             "#dcf4ee", NAVY, 2) +
+                                          _line(10, 19, 22, 19, SOLID, 2) +
+                                          _circle(16, 15, 1.7, SOLID))
     return S
 
 
@@ -1175,8 +1210,19 @@ def pixmap(name: str, size: int) -> QPixmap:
 
 
 def node_icon(node, default):
+    if node.kind == "results.particles":
+        return "particle_tracks"
+    if node.kind == "results.dose":
+        return "dose_analysis"
     if node.kind == "raytrace.plot":
-        return {"volume": "optical_volume", "isosurfaces": "optical_iso"}.get(node.get("view"), default)
+        view = node.get("view")
+        if view == "surface":
+            return "optical_absorption" if node.get("surface_quantity") == "absorbed" else "optical_irradiance"
+        if view == "rays":
+            return "optical_trace"
+        if node.get("quantity") in ("absorbed_power_density", "absorption_error"):
+            return "optical_absorption"
+        return {"volume": "optical_volume", "isosurfaces": "optical_iso"}.get(view, default)
     return default
 
 

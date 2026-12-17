@@ -4,6 +4,7 @@ from textwrap import fill
 from matplotlib.ticker import MaxNLocator, ScalarFormatter
 
 from ..core.dose import distribution_notice
+from .scientific_plot import scientific_axes
 
 
 def show_distributions(plot, datasets, *, title=""):
@@ -56,13 +57,15 @@ def show_distributions(plot, datasets, *, title=""):
             rows = len(grid_axes)//cols
             layout = fig.add_gridspec(rows, cols,
                                      left=min(.28, max(.10, 86/max(width, 1))),
-                                     right=.96, bottom=min(.28, max(.08, 40/max(height, 1))),
+                                     right=.96, bottom=min(.28, max(.10, 57/max(height, 1))),
                                      top=.89 if title else .94, wspace=.42, hspace=.83 if rows > 1 else .25)
             for i, ax in enumerate(grid_axes):
                 ax.set_subplotspec(layout[i])
                 _, stats = options[i//2]
-                label = f"{stats['quantity']} ({stats['unit']})"
+                unit = stats["unit"].replace("^2", "²").replace("^3", "³")
+                label = f"{stats['quantity']} ({unit})"
                 ax.set_xlabel(fill(label, 35 if cols == 2 else 48), fontsize="small")
+                scientific_axes(ax, ticks=4)
                 ax.xaxis.set_major_locator(MaxNLocator(4))
                 ax.xaxis.set_major_formatter(ScalarFormatter(useOffset=False))
                 ax.yaxis.set_major_locator(MaxNLocator(3, prune="upper") if i % 2 else MaxNLocator(3))

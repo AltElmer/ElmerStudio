@@ -29,6 +29,39 @@ def display_text(node: Node, file_name="Untitled.esm") -> str:
     return lbl
 
 
+def result_group(node, model):
+    """Return a presentation path for a direct child of Results."""
+    kind = node.kind
+    if kind == "raytrace.plot":
+        view = node.get("view")
+        if view == "surface":
+            field = ("Absorbed Power", "optical_absorption") if node.get("surface_quantity") == "absorbed" else (
+                "Surface Irradiance", "optical_irradiance")
+        elif view == "rays":
+            field = ("Ray Paths", "optical_trace")
+        elif node.get("quantity") in ("absorbed_power_density", "absorption_error"):
+            field = ("Absorbed Power", "optical_absorption")
+        else:
+            field = ("Fluence Rate", "optical_field")
+        return (("Optical Transport", "optical_physics"), field)
+    if kind in ("raytrace.report", "results.optical"):
+        return (("Optical Transport", "optical_physics"), ("Optical Reports", "optical_report"))
+    if kind == "results.particles":
+        return (("Particle Tracing", "particle_tracks"),)
+    if kind == "results.dose":
+        return (("Dose Analysis", "dose_analysis"),)
+    if kind.startswith("pg"):
+        # Generated groups identify the physical interface independently of the displayed name.
+        key = str(node.meta.get("default_plot", "")).split(":", 2)
+        physics = model.by_tag(key[1]) if len(key) == 3 else None
+        if physics is not None and physics.kind == "physics.spf":
+            return (("Fluid Flow", "physics_spf"),)
+        if physics is not None and physics.kind == "physics.ht":
+            return (("Thermal Results", "physics_heat"),)
+        return (("Other Physical Results", "plot"),)
+    return ()
+
+
 @lru_cache(maxsize=512)
 def badge_icon(name: str, badge: str = "", disabled: bool = False, mark: str = "") -> QIcon:
     """The node's icon with its decorations (shapes, not only colors): a letter badge (D: default feature), a red
@@ -97,12 +130,14 @@ class ModelBuilder(QWidget):
     renameRequested = Signal(object, str)
     deleteRequested = Signal(object)
     activated = Signal(object)
+    resultShortcutRequested = Signal(object, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.model: Model | None = None
         self.file_name = "Untitled.esm"
         self._items: dict[int, QTreeWidgetItem] = {}
+        self._groups: dict[tuple, QTreeWidgetItem] = {}
         self._nodes: dict[int, Node] = {}
         self._history: list[int] = []
         self._hist_pos = -1
@@ -148,11 +183,12 @@ class ModelBuilder(QWidget):
         self.tree.customContextMenuRequested.connect(self._ctx)
         self.tree.currentItemChanged.connect(self._sel)
         self.tree.itemChanged.connect(self._item_changed)
-        self.tree.itemDoubleClicked.connect(lambda it, c: self.activated.emit(self.node_of(it)))
+        self.tree.itemDoubleClicked.connect(self._activate)
         self.tree.setAccessibleName("Model Builder tree")
         v.addWidget(self.tree, 1)
         self._suspend = False
         self.move_cb = None
+        self.result_shortcuts = None
         self.issues = None              # node -> [("error"|"warning"|"stale", explanation)], set by the window
 
     def eventFilter(self, obj, ev):
@@ -174,8 +210,7 @@ class ModelBuilder(QWidget):
 
         def visit(it) -> bool:
             n = self.node_of(it)
-            hit = not text or (n is not None and (text in display_text(n, self.file_name).lower() or text in n.tag.lower()
-                                                  or text in it.text(0).lower()))
+            hit = not text or text in it.text(0).lower() or (n is not None and text in n.tag.lower())
             child_hit = False
             for i in range(it.childCount()):
                 child_hit = visit(it.child(i)) or child_hit
@@ -213,6 +248,7 @@ class ModelBuilder(QWidget):
         self.model = model
         self.file_name = file_name
         self._history.clear()
+        self._groups.clear()
         self._hist_pos = -1
         self.refresh(select=model.root)
         self.collapse_to_default()
@@ -238,15 +274,19 @@ class ModelBuilder(QWidget):
         if self.model is None:
             return
         expanded = {k for k, it in self._items.items() if it.isExpanded()}
+        collapsed_groups = {k for k, it in self._groups.items() if not it.isExpanded()}
         cur = select or self.current()
         self._suspend = True
         self.tree.clear()
         self._items.clear()
         self._nodes.clear()
+        self._groups.clear()
         self._validity_labels.clear()
         root_item = self._make_item(self.model.root, None)
         self.tree.addTopLevelItem(root_item)
         self._fill(root_item, self.model.root)
+        for key, group in self._groups.items():
+            group.setExpanded(key not in collapsed_groups)
         for k, it in self._items.items():
             if k in expanded:
                 it.setExpanded(True)
@@ -262,11 +302,32 @@ class ModelBuilder(QWidget):
                 p = p.parent()
             self.tree.setCurrentItem(it)
 
+    def _result_parent(self, root, path):
+        parent = root
+        for depth, (label, icon) in enumerate(path, 1):
+            key = path[:depth]
+            if key not in self._groups:
+                group = QTreeWidgetItem(parent, [label])
+                group.setIcon(0, icons.icon(icon))
+                group.setFlags(Qt.ItemIsEnabled)
+                self._groups[key] = group
+            parent = self._groups[key]
+        return parent
+
     def _fill(self, item, node):
-        for c in node.children:
-            ci = self._make_item(c, item)
-            item.addChild(ci)
-            self._fill(ci, c)
+        for child in node.children:
+            parent = self._result_parent(item, result_group(child, self.model)) if node.kind == "results" else item
+            ci = self._make_item(child, parent)
+            parent.addChild(ci)
+            self._fill(ci, child)
+            if node.kind == "results" and self.result_shortcuts is not None:
+                for category, action, title, icon in self.result_shortcuts(child):
+                    target = ci if action == "dose-distribution" else self._result_parent(item, (category,))
+                    title = title if target is ci else child.label
+                    shortcut = QTreeWidgetItem(target, [title])
+                    shortcut.setIcon(0, icons.icon(icon))
+                    shortcut.setToolTip(0, f"{child.label} · {action.replace('-', ' ')}. Double-click to open.")
+                    shortcut.setData(0, Qt.UserRole + 1, (child.tag, action))
 
     def _make_item(self, node: Node, parent) -> QTreeWidgetItem:
         it = QTreeWidgetItem()
@@ -312,6 +373,16 @@ class ModelBuilder(QWidget):
         color = "#9aa0a6" if not node.is_active() else "#a05a00" if node.meta.get("needs_update") else None
         it.setForeground(0, QBrush(QColor(color)) if color else QBrush())
         tip = nt.description if nt and nt.description else (nt.title if nt else node.kind)
+        link = node.get("data")
+        dataset = node if node.kind.startswith("dset.") else self.model.by_tag(link) if link else None
+        if dataset and dataset.kind.startswith("dset."):
+            study = self.model.by_tag(dataset.get("study"))
+            if study:
+                notes.append(f"Study: {study.label} · Dataset: {dataset.label}")
+            if dataset.kind == "dset.optical":
+                run, case = dataset.get("run_id"), dataset.get("sweep_case")
+                notes.append(f"Optical run: {'pinned ' + run if run else 'latest production'}")
+                notes.append(f"Parameter case: {case or 'last case / optimum'}")
         it.setToolTip(0, tip + ("\n\n" + "\n".join(notes) if notes else ""))
         it.setData(0, Qt.AccessibleDescriptionRole, " ".join(notes))
 
@@ -394,14 +465,23 @@ class ModelBuilder(QWidget):
                 self._hist_pos = len(self._history) - 1
             self.nodeSelected.emit(n)
 
+    def _activate(self, item, column):
+        if shortcut := item.data(0, Qt.UserRole + 1):
+            tag, view = shortcut
+            if node := self.model.by_tag(tag):
+                self.select(node)
+                self.resultShortcutRequested.emit(node, view)
+        elif node := self.node_of(item):
+            self.activated.emit(node)
+
     def _ctx(self, pos):
         it = self.tree.itemAt(pos)
         if it is None and self.tree.currentItem() is not None and self.tree.hasFocus():   # Shift+F10, Menu key
             it = self.tree.currentItem()
             pos = self.tree.visualItemRect(it).center()
-        if it is not None:
+        if node := self.node_of(it):
             self.tree.setCurrentItem(it)
-            self.contextRequested.emit(self.node_of(it), self.tree.viewport().mapToGlobal(pos))
+            self.contextRequested.emit(node, self.tree.viewport().mapToGlobal(pos))
 
     def _item_changed(self, item, col):
         if self._suspend:

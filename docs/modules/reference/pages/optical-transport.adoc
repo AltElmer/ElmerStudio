@@ -126,7 +126,7 @@ Results ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Data
 |Dataset +
-_Tag of a Ray Tracing dataset_ | | | |Text
+_Select a production Ray Tracing dataset._ | | | |raytrace_dataset
 5+h|Plot
 |Plot | | |Field slice (optical mesh cells) |Field slice (optical mesh cells), Voxel grid slice, Orthogonal voxel slices, Volume rendering, Voxel isosurfaces, Surface irradiance map, Ray paths
 |Field | | |Fluence rate (W/m²) |Fluence rate (W/m²), Absorbed power density (W/m³), Fluence rate standard error (W/m²), Absorbed power density standard error (W/m³), Fluence rate relative standard error
@@ -164,7 +164,7 @@ Results ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Data
 |Dataset +
-_Tag of a Ray Tracing dataset_ | | | |Text
+_Select a production Ray Tracing dataset._ | | | |raytrace_dataset
 5+h|Report
 |Report | | |Energy balance, sources and detectors |Energy balance, sources and detectors, Path sort, Parametric sweep / optimization table
 |Paths shown | | |`+25+` |Integer

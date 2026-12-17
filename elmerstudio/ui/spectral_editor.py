@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QLineEdit, QPushButton, QSplitter, QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.optical_library import parse_spectral
+from .scientific_plot import scientific_axes
 
 MODES = ("Constant", "Table", "Formula")
 
@@ -70,7 +71,7 @@ class SpectralEditor(QDialog):
     def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False, table_only=False,
                  log_interpolation=False, discrete=False):
         super().__init__(parent)
-        from .settings import PasteTable
+        from .settings import RevisionTable
         self.setWindowTitle(f"Spectral Data — {title}")
         self.unit = unit
         self.table_only = table_only
@@ -108,12 +109,11 @@ class SpectralEditor(QDialog):
         self.table_preview.setSingleShot(True)
         self.table_preview.setInterval(90)
         self.table_preview.timeout.connect(self._changed)
-        self.table = PasteTable(0, 2, self.table_preview.start)
+        self.table = RevisionTable(2, self.table_preview.start)
         self.table.setHorizontalHeaderLabels(["Wavelength (nm)", f"Value{f' ({unit})' if unit else ''}"])
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.itemChanged.connect(lambda _i: self.table_preview.start())
         v.addWidget(self.table, 1)
-        for controls in ((("Add Row", self._add_row), ("Insert", self._insert_row), ("Delete Rows", self._delete_rows)),
+        for controls in ((("Add Row", self._append_row), ("Insert", self._insert_row), ("Delete Rows", self._delete_rows)),
                          (("Import…", self._import), ("Export…", self._export), ("Sort", self._sort))):
             row = QHBoxLayout()
             for label, slot in controls:
@@ -121,6 +121,15 @@ class SpectralEditor(QDialog):
                 b.clicked.connect(slot)
                 row.addWidget(b)
             v.addLayout(row)
+        history = QHBoxLayout()
+        for name, offset in (("Undo", -1), ("Redo", 1)):
+            button = QPushButton(name)
+            button.clicked.connect(lambda checked=False, offset=offset: self.table.step(offset))
+            self.table.historyChanged.connect(
+                lambda button=button, offset=offset: button.setEnabled(
+                    0 <= self.table.index + offset < len(self.table.history)))
+            history.addWidget(button)
+        v.addLayout(history)
         if allow_transmittance:
             button = QPushButton("Absorption from internal transmittance…")
             button.clicked.connect(self._import_transmittance)
@@ -193,6 +202,7 @@ class SpectralEditor(QDialog):
         self.table.blockSignals(False)
         self.mode.setCurrentText(mode)
         self._mode_changed()
+        self.table.reset_history()
 
     def rows(self):
         out = []
@@ -260,6 +270,7 @@ class SpectralEditor(QDialog):
         self.status.setStyleSheet("" if ok else "color: #b00020")
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(ok)
         self.ax.clear()
+        self.ax.set_visible(wl is not None)
         if wl is not None:
             if self.discrete:
                 self.ax.stem(wl, val)
@@ -267,10 +278,8 @@ class SpectralEditor(QDialog):
                 self.ax.plot(wl, val, "-o" if len(wl) == 1 or self.mode.currentText() == "Table" else "-", ms=3)
             if self.log_scale and np.any(val > 0):
                 self.ax.set_yscale("log", nonpositive="mask")
-        self.ax.tick_params(labelsize=9)
-        self.ax.set_xlabel("Wavelength (nm)", fontsize=10)
-        self.ax.set_ylabel(self.unit or "Value", fontsize=10)
-        self.ax.grid(True, alpha=0.3)
+        self.ax.set(xlabel="Wavelength (nm)", ylabel=self.unit or "Value")
+        scientific_axes(self.ax)
         self.canvas.draw_idle()
 
     def accept(self):
@@ -283,6 +292,7 @@ class SpectralEditor(QDialog):
         if self.mode.currentText() == "Table" and self.table.rowCount() == 0:
             self._add_row()
             self._add_row()
+            self.table.record()
         self._changed()
 
     def _add_row(self, _=False, values=None):
@@ -292,15 +302,20 @@ class SpectralEditor(QDialog):
             self.table.setItem(r, 0, QTableWidgetItem(np.format_float_positional(float(values[0]), trim="-")))
             self.table.setItem(r, 1, QTableWidgetItem(repr(float(values[1]))))
 
+    def _append_row(self):
+        self._add_row()
+        self.table.record()
+
     def _insert_row(self):
         row = max(0, self.table.currentRow())
         self.table.insertRow(row)
         self.table.setCurrentCell(row, 0)
+        self.table.record()
 
     def _delete_rows(self):
         for r in sorted({ix.row() for ix in self.table.selectedIndexes()}, reverse=True):
             self.table.removeRow(r)
-        self._changed()
+        self.table.record()
 
     def _sort(self):
         try:
@@ -313,7 +328,7 @@ class SpectralEditor(QDialog):
         for row in rows:
             self._add_row(values=row)
         self.table.blockSignals(False)
-        self._changed()
+        self.table.record()
 
     def _set_log_scale(self, enabled):
         self.log_scale = enabled
@@ -329,7 +344,7 @@ class SpectralEditor(QDialog):
                 rows = self.rows()
                 with open(path, "w", newline="", encoding="utf-8") as file:
                     writer = csv.writer(file, delimiter="\t" if path.lower().endswith(".tsv") else ",")
-                    writer.writerow(["wavelength_nm", self.unit or "value"])
+                    writer.writerow(["wavelength_nm", self.table.horizontalHeaderItem(1).text()])
                     writer.writerows(rows)
             except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Cannot export table", str(exc))
@@ -371,14 +386,33 @@ class SpectralEditor(QDialog):
             QMessageBox.warning(self, "Cannot convert transmission", str(exc))
 
     def _import(self):
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+        from .import_review import review_import
+
         path, _ = QFileDialog.getOpenFileName(self, "Import spectral table", "",
                                               "Tables (*.csv *.txt *.tsv *.dat);;All files (*)")
-        if path:
-            from PySide6.QtWidgets import QMessageBox
-            try:
-                self.load_file(path)
-            except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, "Cannot import table", str(exc))
+        if not path:
+            return
+        try:
+            raw = read_table_file(path)
+            wavelength_unit, accepted = QInputDialog.getItem(
+                self, "Wavelength Units", "Units in the source file", ["nm", "µm", "Å"], 0, False)
+            if not accepted:
+                return
+            scale = 1. if wavelength_unit == "nm" else 1000. if wavelength_unit == "µm" else .1
+            rows = [(wave*scale, value) for wave, value in raw]
+            if any(not np.isfinite(wl) for wl, _ in rows):
+                raise ValueError("A wavelength exceeds the numerical range in nanometres.")
+            ordinate = self.table.horizontalHeaderItem(1).text()
+            lines = [f"Wavelength (nm)    {ordinate}", *(f"{wl:g}    {v:g}" for wl, v in rows[:12])]
+            if len(rows) > 12:
+                lines.append(f"… {len(rows) - 12} more rows")
+            if review_import(self, lines, message=f"Load {len(rows)} rows into the draft. "
+                             "Ordinate values are read in the displayed quantity and units."):
+                self._load_rows(rows)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Cannot import table", str(exc))
 
     def load_file(self, path):
         self._load_rows(read_table_file(path))
@@ -390,4 +424,5 @@ class SpectralEditor(QDialog):
             self._add_row(values=row)
         self.table.blockSignals(False)
         self.mode.setCurrentText("Table")
+        self.table.record()
         self._changed()

@@ -20,7 +20,15 @@ from ..core.dose import distribution_notice
 from ..core.spectral_response import (QUANTITIES, RELATIVE, ResponseLibrary, ResponseProfile, ResponseResult,
                                       evaluate_response)
 from .spectral_editor import SpectralEditor
+from .import_review import review_import
+from .scientific_plot import scientific_axes
 from .property_tree import PropertyEntry, PropertyTree, property_import_button
+
+_PHOTOCHEMICAL = {"quantum_yield", "absorption_share", "cross_section", "molar_napierian", "molar_decadic"}
+_AXIS_LABELS = {"relative_energy": "Energy sensitivity", "relative_photon": "Photon sensitivity",
+                "molar_decadic": "Decadic molar absorptivity", "molar_napierian": "Napierian molar absorptivity",
+                "quantum_yield": "Quantum yield", "absorption_share": "Absorbed power share"}
+
 
 _FIELDS = (
     ("name", "Name"), ("category", "Category"), ("description", "Description"),
@@ -156,7 +164,10 @@ class ResponseLibraryPanel(QWidget):
         formats = [("Response revision (JSON)…", self.import_record)]
         if quantities is None:
             formats.extend((("CIE photopic response (CSV)…", self.import_cie),
-                            ("CIE scotopic response (CSV)…", lambda: self.import_cie(scotopic=True))))
+                            ("CIE scotopic response (CSV)…", lambda: self.import_cie(scotopic=True)),
+                            ("Setlow TUV naked DNA response (TXT)…", self.import_setlow)))
+        else:
+            formats.append(("Aqueous hydrogen peroxide references…", self.import_peroxide))
         buttons.addWidget(property_import_button(self, formats))
         layout.addLayout(buttons)
         self.search.textChanged.connect(self.list.filter)
@@ -169,7 +180,8 @@ class ResponseLibraryPanel(QWidget):
     def refresh(self):
         try:
             self.records = {f"{p.profile_id}:{p.revision}": p for p in self.library.records()
-                            if self.quantities is None or p.quantity in self.quantities}
+                            if (p.quantity not in _PHOTOCHEMICAL if self.quantities is None
+                                else p.quantity in self.quantities)}
             self.list.rebuild(
                 [PropertyEntry(key, f"{p.name} · rev {p.revision}",
                                (p.category or QUANTITIES[p.quantity][0],),
@@ -194,7 +206,9 @@ class ResponseLibraryPanel(QWidget):
                     wl = np.unique(np.r_[lo, [x for x, _ in p.samples if lo < x < hi], hi])
                     wl = np.union1d(wl, np.linspace(lo, hi, 200)) if p.interpolation == "log_linear" else wl
                     self.axes.plot(wl, p.evaluate(wl), label=f"{p.name} · rev {p.revision}")
-                self.axes.set(xlabel="Wavelength (nm)", ylabel=f"{QUANTITIES[first.quantity][0]} ({first.units})")
+                ordinate = _AXIS_LABELS.get(first.quantity, QUANTITIES[first.quantity][0])
+                self.axes.set(xlabel="Wavelength (nm)", ylabel=f"{ordinate}\n({first.units})")
+                scientific_axes(self.axes)
                 if len(selected) > 1:
                     self.axes.legend(fontsize=8)
                 notes = [first.category, first.description, first.applicability, first.conditions, first.source,
@@ -252,6 +266,28 @@ class ResponseLibraryPanel(QWidget):
                                       applicability="Synthetic demonstration only", source="ElmerStudio example")
         self._edit(profile, duplicate=True)
 
+    def _import_profiles(self, profiles):
+        prior = {(p.profile_id, p.revision): p for p in self.library.records()}
+        lines = []
+        for profile in profiles:
+            existing = prior.get((profile.profile_id, profile.revision))
+            if existing is not None and existing.digest() != profile.digest():
+                raise ValueError(f"{profile.name}: the existing revision has different content.")
+            status = "Already present" if existing is not None else "New"
+            low, high = profile.valid_nm
+            lines.extend((f"{status} · {profile.name}", f"{QUANTITIES[profile.quantity][0]} ({profile.units}) · "
+                          f"{low:g}–{high:g} nm · {len(profile.samples)} samples", profile.reference,
+                          profile.license, ""))
+        if review_import(self, lines):
+            inserted, unchanged = self.library.import_revisions(profiles)
+            profile = profiles[0]
+            self.search.clear()
+            self.list.set_view("all")
+            self.refresh()
+            if f"{profile.profile_id}:{profile.revision}" in self.list.items:
+                self.list.select_key(f"{profile.profile_id}:{profile.revision}")
+            self.info.setText(f"Imported {inserted} · {unchanged} already present. " + self.info.text())
+
     def import_cie(self, *, scotopic=False):
         from ..core.response_import import cie_photopic, cie_scotopic
 
@@ -259,13 +295,27 @@ class ResponseLibraryPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, f"Import official CIE {variant} CSV", "", "CSV (*.csv)")
         if path:
             try:
-                profile = (cie_scotopic if scotopic else cie_photopic)(path)
-                self.library.save(profile)
-                self.search.setText(f"CIE {variant}")
-                self.refresh()
-                self.list.select_key(f"{profile.profile_id}:{profile.revision}")
+                self._import_profiles(((cie_scotopic if scotopic else cie_photopic)(path),))
             except _ERRORS as exc:
                 self.info.setText(str(exc))
+
+    def import_setlow(self):
+        from ..core.response_import import setlow_tuv
+
+        path, _ = QFileDialog.getOpenFileName(self, "Import Setlow TUV Response", "", "Tables (*.txt);;All files (*)")
+        if path:
+            try:
+                self._import_profiles((setlow_tuv(path),))
+            except _ERRORS as exc:
+                self.info.setText(str(exc))
+
+    def import_peroxide(self):
+        from ..core.response_import import aqueous_peroxide_profiles
+
+        try:
+            self._import_profiles(aqueous_peroxide_profiles())
+        except _ERRORS as exc:
+            self.info.setText(str(exc))
 
     def edit(self):
         if (profile := self._single()) is not None:
@@ -279,14 +329,12 @@ class ResponseLibraryPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Import Response Profile", "", "Profile JSON (*.json)")
         if path:
             try:
-                saved = self.library.import_profile(path)
-                self.search.clear()
-                self.refresh()
-                key = f"{saved.profile_id}:{saved.revision}"
-                if key in self.list.items:
-                    self.list.select_key(key)
-                else:
-                    self.info.setText("Profile saved. Inspect it in its property family.")
+                profile = ResponseProfile.from_snapshot(json.loads(Path(path).read_text(encoding="utf-8")))
+                if self.quantities is None and profile.quantity in _PHOTOCHEMICAL:
+                    raise ValueError("Import this property from the Photochemical tab.")
+                if self.quantities is not None and profile.quantity not in self.quantities:
+                    raise ValueError("Import this property from the Spectral Responses tab.")
+                self._import_profiles((profile,))
             except _ERRORS as exc:
                 self.info.setText(str(exc))
 
@@ -421,6 +469,7 @@ def publish_analysis(window, node, path, title, produce, present):
             temporary.unlink(missing_ok=True)
         window.dirty = True
         window._update_title()
+        window.tree.refresh(select=node)
         window.messages.add(f"{node.label}: {title} saved for the selected source.", node=node)
         present(result)
 

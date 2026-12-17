@@ -287,7 +287,7 @@ _SURFACE_QUANTITIES = [("incident", "Incident irradiance (both sides)"), ("absor
                        ("backward", "Transmitted, high→low cell"), ("entered", "Entering from the ambient")]
 _VOXEL_VIEWS = ("grid", "orthogonal", "volume", "isosurfaces")
 register(NodeType("raytrace.plot", "Optical Plot", "opg", "optical_field", props=[
-    Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
+    Prop("data", "Dataset:", "raytrace_dataset", "", section="Data", tip="Select a production Ray Tracing dataset."),
     Prop("view", "Plot:", "choice", "slice", section="Plot",
          choices=[("slice", "Field slice (optical mesh cells)"), ("grid", "Voxel grid slice"),
                   ("orthogonal", "Orthogonal voxel slices"), ("volume", "Volume rendering"),
@@ -335,7 +335,7 @@ register(NodeType("raytrace.plot", "Optical Plot", "opg", "optical_field", props
     Prop("cmap", "Color table:", "choice", "viridis", section="Coloring",
          choices=[(c, c) for c in ("viridis", "plasma", "inferno", "magma", "cividis", "turbo", "jet", "gray")])]))
 register(NodeType("raytrace.report", "Optical Report", "orep", "optical_report", props=[
-    Prop("data", "Dataset:", "string", "", section="Data", tip="Tag of a Ray Tracing dataset"),
+    Prop("data", "Dataset:", "raytrace_dataset", "", section="Data", tip="Select a production Ray Tracing dataset."),
     Prop("content", "Report:", "choice", "summary", section="Report",
          choices=[("summary", "Energy balance, sources and detectors"), ("paths", "Path sort"),
                   ("sweep", "Parametric sweep / optimization table")]),

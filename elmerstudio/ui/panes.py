@@ -252,9 +252,9 @@ class ConvergencePlot(MplCanvas):
         ax.set_xlabel("Iteration")
         ax.set_ylabel("Relative change")
         ax.set_title("Convergence Plot", fontsize=theme.plot_pt("plot_legend"))
-        ax.grid(True, which="both", color="#e1e4e8", lw=0.7)
-        for sp in ax.spines.values():
-            sp.set_color("#8a9099")
+        from .scientific_plot import scientific_axes
+
+        scientific_axes(ax)
 
     def add(self, point):
         idx, eq, kind, relc, it = point
