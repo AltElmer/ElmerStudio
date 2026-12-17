@@ -169,25 +169,43 @@ class ResponseLibrary:
 
     def save(self, profile, *, previous_revision=None):
         """Insert an immutable revision. Imported historical revisions can arrive out of order."""
+        self._save_revisions((profile,), previous_revision)
+        return profile
+
+    def import_revisions(self, profiles):
+        """Add the complete batch, or leave all prior revisions intact on conflict."""
+        return self._save_revisions(tuple(profiles))
+
+    def _save_revisions(self, profiles, previous_revision=None):
         from contextlib import closing
+
+        if not profiles:
+            return 0, 0
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        inserted = unchanged = 0
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS response_profiles "
                        "(id TEXT, revision INTEGER, record TEXT NOT NULL, PRIMARY KEY(id, revision))")
             db.execute("BEGIN IMMEDIATE")
-            if previous_revision is not None:
-                latest = db.execute("SELECT MAX(revision) FROM response_profiles WHERE id=?",
-                                    (profile.profile_id,)).fetchone()[0]
-                if latest != previous_revision or profile.revision != previous_revision + 1:
-                    raise ValueError("The profile changed in the library. Edit its latest revision.")
-            data = _json(profile.snapshot())
-            existing = db.execute("SELECT record FROM response_profiles WHERE id=? AND revision=?",
-                                  (profile.profile_id, profile.revision)).fetchone()
-            if existing and existing[0] != data:
-                raise ValueError("This profile revision already exists with different content.")
-            if existing is None:
-                db.execute("INSERT INTO response_profiles VALUES (?, ?, ?)", (profile.profile_id, profile.revision, data))
-        return profile
+            for profile in profiles:
+                if not isinstance(profile, self.record_type):
+                    raise TypeError("Wrong property family for this library.")
+                if previous_revision is not None:
+                    latest = db.execute("SELECT MAX(revision) FROM response_profiles WHERE id=?",
+                                        (profile.profile_id,)).fetchone()[0]
+                    if latest != previous_revision or profile.revision != previous_revision + 1:
+                        raise ValueError("The profile changed in the library. Edit its latest revision.")
+                data = _json(profile.snapshot())
+                identity = (profile.profile_id, profile.revision)
+                existing = db.execute("SELECT record FROM response_profiles WHERE id=? AND revision=?", identity).fetchone()
+                if existing is None:
+                    db.execute("INSERT INTO response_profiles VALUES (?, ?, ?)", (*identity, data))
+                    inserted += 1
+                elif existing[0] == data:
+                    unchanged += 1
+                else:
+                    raise ValueError(f"{profile.name}: this revision already exists with different content.")
+        return inserted, unchanged
 
     def import_profile(self, filename):
         return self.save(self.record_type.from_snapshot(json.loads(Path(filename).read_text(encoding="utf-8"))))

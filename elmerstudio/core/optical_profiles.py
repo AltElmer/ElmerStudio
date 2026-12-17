@@ -56,19 +56,28 @@ def user_profiles():
 def save_profile(kind, name, properties, *, provenance="User-defined in ElmerStudio", origin=None, catalog="", property_id=None):
     if not name.strip() or name in builtin_profiles(kind):
         raise ValueError("Choose a distinct name for the user property.")
-    properties = {k: v for k, v in properties.items() if k in PROFILE_KEYS[kind]}
-    # A front domain refers to this model's topology. Choose it when applying a coating.
-    properties.pop("front_domain", None)
-    if kind == "source" and str(properties.get("line_nm") or "").strip():
-        line = float(properties["line_nm"])
-        if not math.isfinite(line) or line <= 0:
-            raise ValueError("Line wavelength must be positive and finite.")
     data = user_profiles()
     prior = data[kind].get(name, {})
-    data[kind][name] = {"properties": properties, "provenance": provenance, "origin": origin,
-                        "property_id": prior.get("property_id") or property_id or uuid.uuid4().hex,
-                        "catalog": catalog or prior.get("catalog", "")}
+    data[kind][name] = profile_record(kind, {
+        "properties": properties, "provenance": provenance, "origin": origin,
+        "property_id": prior.get("property_id") or property_id, "catalog": catalog or prior.get("catalog", ""),
+    })
     _write_profiles(data)
+
+
+def profile_record(kind, record):
+    """Normalize reusable fields and discard references to external project topology."""
+    props = {key: val for key, val in record["properties"].items() if key in PROFILE_KEYS[kind]}
+    props.pop("front_domain", None)
+    if kind == "source" and str(props.get("line_nm") or "").strip():
+        line = float(props["line_nm"])
+        if not math.isfinite(line) or line <= 0:
+            raise ValueError("Line wavelength must be positive and finite.")
+    if not props:
+        raise ValueError("The record contains no reusable optical properties.")
+    return {"properties": props, "provenance": record.get("provenance", "Imported profile"),
+            "origin": record.get("origin"), "catalog": record.get("catalog") or "",
+            "property_id": record.get("property_id") or uuid.uuid4().hex}
 
 
 def delete_profiles(kind, names):

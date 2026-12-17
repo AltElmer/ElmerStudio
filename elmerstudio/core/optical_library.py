@@ -131,16 +131,24 @@ def save_user_material(name: str, values: dict) -> Path:
         raise ValueError("Choose a new name for the editable copy of this built-in property.")
     if not name:
         raise ValueError("Give the optical material a name.")
+    data = user_library(strict=True)
+    record = material_record(values)
+    if name in data and data[name].get("property_id"):
+        record["property_id"] = data[name]["property_id"]
+    data[name] = record
+    return _write_user_library(data)
+
+
+def material_record(values):
+    """Validate and normalize a portable bulk optical record."""
     for key in OPTICAL_KEYS:
         validate_spectral(values[key] if key == "n" else values.get(key, "0"), key)
-    data = user_library(strict=True)
-    record = {k: str(values.get(k, "0")) for k in (*OPTICAL_KEYS, "provenance")}
-    record.update(schema=1, property_id=data.get(name, {}).get("property_id") or values.get("property_id") or uuid.uuid4().hex)
+    record = {key: str(values.get(key, "0")) for key in (*OPTICAL_KEYS, "provenance")}
+    record.update(schema=1, property_id=values.get("property_id") or uuid.uuid4().hex)
     for key in ("catalog", "optical_origin"):
         if key in values:
             record[key] = values[key]
-    data[name] = record
-    return _write_user_library(data)
+    return record
 
 
 def delete_user_material(name):

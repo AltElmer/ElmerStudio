@@ -36,6 +36,8 @@ class SurvivalModel:
     profile_sha256: str = ""
     profile_id: str = ""
     revision: int = 1
+    excitation_nm: float | None = None
+    observations: tuple = ()
 
     def __post_init__(self):
         for key in ("name", "endpoint", "conditions", "dose_unit", "basis", "kind", "table_quantity",
@@ -46,6 +48,16 @@ class SurvivalModel:
             raise ValueError("Specify the model name, endpoint and calibration conditions.")
         if self.dose_unit not in ("J/m^2", "J/cm^2", "mJ/cm^2"):
             raise ValueError("Calibrate with areal radiant exposure units.")
+        if self.excitation_nm is not None and (not np.isfinite(self.excitation_nm) or self.excitation_nm <= 0):
+            raise ValueError("Calibration excitation wavelength must be positive and finite.")
+        if len(self.observations):
+            trials = np.asarray(self.observations, float)
+            if (trials.ndim != 2 or trials.shape[1] != 2 or not np.isfinite(trials).all()
+                    or np.any(trials[:, 0] < 0) or np.any((trials[:, 1] <= 0) | (trials[:, 1] > 1))):
+                raise ValueError("Calibration observations require dose and surviving fraction in (0, 1].")
+            object.__setattr__(self, "observations", tuple(map(tuple, trials.tolist())))
+        else:
+            object.__setattr__(self, "observations", ())
         if self.basis not in ("physical", "effective"):
             raise ValueError("Specify physical or energy-weighted exposure.")
         if self.basis == "effective":
@@ -88,7 +100,13 @@ class SurvivalModel:
         object.__setattr__(self, "profile_id", self.profile_id or uuid4().hex)
 
     def snapshot(self):
-        return {"schema": 1, "kind_of_record": "survival_model", **asdict(self)}
+        data = asdict(self)
+        # Older revisions retain their byte-level fingerprint.
+        if self.excitation_nm is None:
+            data.pop("excitation_nm")
+        if not self.observations:
+            data.pop("observations")
+        return {"schema": 1, "kind_of_record": "survival_model", **data}
 
     def digest(self):
         return hashlib.sha256(_json(self.snapshot()).encode("utf-8")).hexdigest()
@@ -298,8 +316,16 @@ def evaluate_biological(dose, model, *, reference_model=None, physical_spectrum_
         basis, profile, response_id = "effective", dose.metadata["profile_sha256"], dose.metadata["response_id"]
     else:
         raise ValueError("Choose physical or energy-weighted radiant exposure in J/m².")
+    if model.excitation_nm is not None:
+        wavelengths = source.get("wavelengths_nm", ())
+        has_bands = source.get("band_edges_nm") is not None or source.get("bandwidths_nm") is not None
+        if (has_bands or len(wavelengths) != 1 or
+                not np.isclose(wavelengths[0], model.excitation_nm, atol=1e-8, rtol=0)):
+            raise ValueError(f"This calibration requires monochromatic exposure at {model.excitation_nm:g} nm.")
     if model.basis != basis or (profile or "") != model.profile_sha256:
         raise ValueError("The exposure basis or response profile does not match the model calibration.")
+    if reference_model and reference_model.excitation_nm != model.excitation_nm:
+        raise ValueError("The calibration and RED reference must have the same excitation wavelength.")
     if reference_model and (reference_model.endpoint, reference_model.conditions, reference_model.basis,
                             reference_model.profile_sha256) != (
                             model.endpoint, model.conditions, model.basis, model.profile_sha256):
