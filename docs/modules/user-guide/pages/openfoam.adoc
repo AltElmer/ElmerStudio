@@ -158,3 +158,5 @@ OpenFOAM distributes the group rate among its patches in proportion to meshed fa
 With Elmer, the same controls prescribe the equivalent constant normal speed from CAD length or area. Axisymmetry uses the revolved CAD boundary area. This is a nominal flux condition. Shared wall/inlet degrees of freedom and the representation of curved boundaries can change the integrated discrete flux. Check the solved flux and refine the inlet mesh as needed. Mass rate requires uniform, positive, constant density across the selected Elmer inlet group.
 
 See the https://cpp.openfoam.org/v13/flowRateInletVelocityFvPatchVectorField_8C_source.html[Foundation boundary condition] and the https://doc.openfoam.com/2306/tools/processing/boundary-conditions/rtm/derived/inlet/flowRateInletVelocity/[OpenCFD boundary condition documentation].
+
+For the engineering fields with a unit selector, bare numbers use the displayed unit. A selection change converts the displayed number without changing the saved physical value. A parameter name or bracketed expression such as `12[L/min]` keeps its original meaning. MLD denotes megalitres per day and US gpm denotes US liquid gallons per minute.

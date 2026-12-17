@@ -1,7 +1,7 @@
 """Responsive dose-distribution figures sharing the same scientific data contract."""
 from textwrap import fill
 
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import MaxNLocator, ScalarFormatter
 
 from ..core.dose import distribution_notice
 
@@ -30,14 +30,19 @@ def show_distributions(plot, datasets, *, title=""):
             density, cdf = [fig.add_subplot(grid) for grid in fig.add_gridspec(1, 2)]
             grid_axes.extend((density, cdf))
             unit = stats["unit"]
+            x, y = stats["ecdf_dose"], stats["ecdf"]
+            point_mass = len(x) == 1
             if stats["bin_edges"]:
-                density.stairs(stats["pdf"], stats["bin_edges"])
-                x, y = stats["ecdf_dose"], stats["ecdf"]
+                if point_mass:
+                    density.stem(x, y, basefmt=" ")
+                    density.set(ylim=(0, 1.02))
+                else:
+                    density.stairs(stats["pdf"], stats["bin_edges"])
                 cdf.step([x[0], *x], [0, *y], where="post")
                 cdf.scatter(x[-1:], y[-1:], s=10)
             if notice := distribution_notice(stats):
                 density.text(.5, .5, fill(notice, 31), ha="center", va="center", transform=density.transAxes)
-            density.set_ylabel(f"Density (1/({unit}))")
+            density.set_ylabel("Point mass fraction" if point_mass else f"Density (1/({unit}))")
             cdf.set(ylabel="Cumulative fraction", ylim=(0, 1.02))
             for ax in (density, cdf):
                 if label:
@@ -59,6 +64,7 @@ def show_distributions(plot, datasets, *, title=""):
                 label = f"{stats['quantity']} ({stats['unit']})"
                 ax.set_xlabel(fill(label, 35 if cols == 2 else 48), fontsize="small")
                 ax.xaxis.set_major_locator(MaxNLocator(4))
+                ax.xaxis.set_major_formatter(ScalarFormatter(useOffset=False))
                 ax.yaxis.set_major_locator(MaxNLocator(3, prune="upper") if i % 2 else MaxNLocator(3))
                 ax.tick_params(labelsize="small")
             canvas.draw_idle()

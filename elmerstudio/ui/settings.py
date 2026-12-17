@@ -295,6 +295,15 @@ class PasteTable(QTableWidget):
         self.readonly_cols = set(readonly_cols)
 
     def keyPressEvent(self, ev):
+        if ev.matches(QKeySequence.Copy) and self.state() != QAbstractItemView.EditingState:
+            cells = {(index.row(), index.column()) for index in self.selectedIndexes()}
+            if cells:
+                rows, columns = zip(*cells)
+                QApplication.clipboard().setText("\n".join(
+                    "\t".join(self.item(r, c).text() if (r, c) in cells and self.item(r, c) else ""
+                              for c in range(min(columns), max(columns) + 1))
+                    for r in range(min(rows), max(rows) + 1)))
+            return
         if ev.matches(QKeySequence.Paste) and self.state() != QAbstractItemView.EditingState:
             self.paste(QApplication.clipboard().text())
             return
@@ -360,8 +369,9 @@ class SettingsWindow(QWidget):
         top.addWidget(self.h_icon)
         top.addWidget(self.h_title, 1)
         hv.addLayout(top)
-        self.h_buttons = QHBoxLayout()
+        self.h_buttons = QGridLayout()
         self.h_buttons.setSpacing(4)
+        self.h_buttons.setAlignment(Qt.AlignLeft)
         hv.addLayout(self.h_buttons)
         v.addWidget(self.header)
         line = QFrame(self)
@@ -376,6 +386,8 @@ class SettingsWindow(QWidget):
         self.body = None
         self._sel_widgets = []
         self._action_notice = None
+        self._action_buttons = []
+        self._action_columns = 0
 
     # ------------------------------------------------------------------ public
     def show_node(self, node: Node | None, keep_scroll=False):
@@ -393,6 +405,7 @@ class SettingsWindow(QWidget):
         self._sel_widgets = []
         self._action_buttons = []
         self._action_notice = None
+        self._action_columns = 0
         while self.h_buttons.count():
             it = self.h_buttons.takeAt(0)
             if it.widget():
@@ -417,9 +430,8 @@ class SettingsWindow(QWidget):
             b.setIconSize(QSize(16, 16))
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, n=name: self.actionRequested.emit(n, self.node))
-            self.h_buttons.addWidget(b)
             self._action_buttons.append((name, b, tip))
-        self.h_buttons.addStretch(1)
+        self._layout_actions()
         if node.kind == "results.dose":
             self._action_notice = QLabel()
             self._action_notice.setWordWrap(True)
@@ -449,6 +461,22 @@ class SettingsWindow(QWidget):
 
     def refresh(self):
         self.show_node(self.node, keep_scroll=True)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layout_actions()
+
+    def _layout_actions(self):
+        if not self._action_buttons:
+            return
+        width = max(button.sizeHint().width() for _, button, _ in self._action_buttons)
+        columns = max(1, min(len(self._action_buttons), (self.width() - 16 + 4) // (width + 4)))
+        if columns == self._action_columns:
+            return
+        self._action_columns = columns
+        for i, (_, button, _) in enumerate(self._action_buttons):
+            self.h_buttons.removeWidget(button)
+            self.h_buttons.addWidget(button, i//columns, i%columns)
 
     def refresh_actions(self):
         if self._action_notice is None:
@@ -775,13 +803,77 @@ class SettingsWindow(QWidget):
             e._reported = e.text()
             msgs.add(f"{p.label.rstrip(':')} not applied: {e.toolTip()}", "warning", node=self.node)
 
+    def _quantity_editor(self, sec, node, p, value, commit):
+        from ..core import quantity_units
+
+        display_units = getattr(self, "_display_units", {})
+        self._display_units = display_units
+        preference = (node.kind, p.key)
+        selected = display_units.get(preference, p.unit)
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        picker = QComboBox()
+        picker.setAccessibleName(f"{p.label.rstrip(':')} display unit")
+        picker.setProperty("quantity_unit_for", p.key)
+        picker.setToolTip("Sets units for bare numbers. Expressions and explicit bracketed units retain their meaning.")
+        for label, code in quantity_units.CHOICES[p.unit]:
+            picker.addItem(label, code)
+        picker.setCurrentIndex(picker.findData(selected))
+        validate = self._validator(node, p)
+
+        def stored(text):
+            return quantity_units.convert_literal(text, selected, p.unit)
+
+        def check(text):
+            try:
+                ok, detail = validate(stored(text))
+                if ok and detail.startswith("Unit:"):
+                    return False, detail.replace(" (the SI value is used as it is)", "")
+                return ok, detail
+            except (ValueError, OverflowError) as exc:
+                return False, str(exc)
+
+        e = ExprEdit(quantity_units.convert_literal(value, p.unit, selected), check, names=self._names())
+        e.setProperty("prop_key", p.key)
+        e.setAccessibleName(p.label.rstrip(": ") or p.key)
+        row.addWidget(e, 1)
+        row.addWidget(picker)
+        layout.addWidget(e.note)
+
+        def change_unit():
+            nonlocal selected
+            old = selected
+            selected = picker.currentData()
+            display_units[preference] = selected
+            try:
+                e.committed = quantity_units.convert_literal(e.committed, old, selected)
+                e.setText(quantity_units.convert_literal(e.text(), old, selected))
+            except (ValueError, OverflowError):
+                pass
+            e._check(e.text())
+
+        def apply():
+            if e.text() != e.committed:
+                self._commit_expr(e, p, lambda _: commit(stored(e.text())))
+
+        e.editingFinished.connect(apply)
+        picker.currentIndexChanged.connect(change_unit)
+        sec.add_row(p.label, box, symbol=p.symbol)
+
     def _editor(self, sec: Section, node: Node, p: Prop):
         k = p.kind
         val = node.props.get(p.key, p.default)
         lu = self.ctx.length_unit()
         unit = pretty_unit(p.unit, lu)
         commit = lambda v, key=p.key, rebuild=False: self.ctx.set_prop(node, key, v, rebuild)  # noqa: E731
-        if k == "expr":
+        from ..core.quantity_units import CHOICES
+        if (k in ("expr", "string") and p.unit in CHOICES and
+                node.kind in ("spf.inlet", "spf.outlet", "optics.surfsrc", "optics.regsrc", "results.dose")):
+            self._quantity_editor(sec, node, p, val, commit)
+        elif k == "expr":
             e = ExprEdit(val, self._validator(node, p), names=self._names())
             e.setProperty("prop_key", p.key)
             e.setAccessibleName(p.label.rstrip(": ") or p.key)
