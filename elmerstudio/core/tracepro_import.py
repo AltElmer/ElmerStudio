@@ -322,9 +322,14 @@ def surface_profile(record, temperature, *, confirm_scalar=False):
         raise ValueError("Invalid: multiple headers share this catalog name.")
     h = record["header"]
     model = h.get("ScatterModel")
+    solve = str(h.get("SolveName") or "").upper()
+    # The 2026 Surface Property Editor's Solve For fills a spreadsheet value.
+    # Reuse those rows only in the constant, opaque ABg subset after checking
+    # that their stored coefficients already form a complete passive law.
+    known_opaque_solve = model == 1 and solve in ("BRDF", "ABSORP", "SPECREFL")
     if (record["kind"] != "surface" or h.get("InteractionType") != 0 or h.get("AngleType") != 1
             or model not in (0, 1) or h.get("Polarization") != 0
-            or str(h.get("SolveName") or "").upper() not in ("", "NONE")
+            or (solve not in ("", "NONE") and not known_opaque_solve)
             or any(h.get(k) for k in ("StackName", "StackCatalog", "GratingSpacing",
                                      "MatlProperty_Side1", "MatlProperty_Side2"))
             or record["tables"].keys() - {"data"}):

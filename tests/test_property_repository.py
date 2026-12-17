@@ -38,7 +38,7 @@ def test_schott_and_duplicate_repairs_respect_bounds():
 
 
 def test_abg_constant_integrates_to_a_passive_absolute_partition():
-    rec = trace_record("surface", dict(InteractionType=0, AngleType=1, ScatterModel=1, Polarization=0), [
+    rec = trace_record("surface", dict(InteractionType=0, AngleType=1, ScatterModel=1, Polarization=0, SolveName="BRDF"), [
         {"Temperature": 293, "Wavelength": 0, "Side": 0, "IncidentAngle": 0,
          "S-SpecRefl": .1, "S-SpecAbso": .6, "S-SpecTran": 0,
          "P-SpecRefl": .1, "P-SpecAbso": .6, "P-SpecTran": 0,
@@ -47,6 +47,10 @@ def test_abg_constant_integrates_to_a_passive_absolute_partition():
     assert result["finish"] == "absolute"
     assert float(result["diffuse"]) == pytest.approx(.3)
     assert sum(float(result[k]) for k in ("specular", "diffuse", "absorption", "transmission")) == pytest.approx(1)
+    rec["tables"]["data"][0]["ACoefBRDF"] *= .5
+    with pytest.raises(ValueError, match="complete"):
+        tp.surface_profile(rec, 293, confirm_scalar=True)
+    rec["tables"]["data"][0]["ACoefBRDF"] *= 2.
     rec["tables"]["data"][0]["gCoefBRDF"] = 2
     with pytest.raises(ValueError, match="nonconstant"):
         tp.surface_profile(rec, 293, confirm_scalar=True)
