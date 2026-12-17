@@ -15,6 +15,12 @@ def main():
     parser.add_argument("--namespace", default="TracePro", help="Label that distinguishes independently maintained sources")
     parser.add_argument("--save", action="store_true", help="Write the native catalog. By default, preview only.")
     parser.add_argument("--replace", action="store_true", help="Replace records whose source snapshot changed")
+    parser.add_argument("--build-native", action="store_true",
+                        help="Build directly assignable properties from the complete native raw index")
+    parser.add_argument("--zero-scattering", action="store_true")
+    parser.add_argument("--zero-missing-absorption", action="store_true")
+    parser.add_argument("--symmetric-surfaces", action="store_true")
+    parser.add_argument("--unweighted-broadband", choices=["lines", "density"])
     args = parser.parse_args()
 
     def progress(done, total):
@@ -30,7 +36,16 @@ def main():
                 parser.error("Unknown catalog labels " + ", ".join(sorted(missing)))
         summary = import_catalog(database, selection=selection, namespace=args.namespace, dry_run=not args.save,
                                  replace=args.replace, progress=progress)
-    print(json.dumps({"dry_run": not args.save, "native_path": str(catalog_path()), "counts": dict(summary)}, indent=2))
+    report = {"dry_run": not args.save, "native_path": str(catalog_path()), "counts": dict(summary)}
+    if args.build_native:
+        from elmerstudio.core.property_repository import ConversionPolicy, rebuild_conversions
+
+        if not args.save:
+            parser.error("--build-native requires --save so the raw index includes this import")
+        policy = ConversionPolicy(args.zero_scattering, args.zero_missing_absorption,
+                                  args.symmetric_surfaces, args.unweighted_broadband)
+        report["native_conversion"] = dict(rebuild_conversions(policy, progress=progress))
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

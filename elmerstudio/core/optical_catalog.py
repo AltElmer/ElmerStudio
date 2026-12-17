@@ -156,10 +156,15 @@ def import_catalog(database, *, selection=None, path=None, namespace="TracePro",
             for name, record in database.records(catalog, names):
                 row = _entry(catalog, name, record, namespace)
                 counters[row[6]] += 1
-                prior = (connection.execute("SELECT digest FROM properties WHERE id=?", (row[0],)).fetchone()
+                prior = (connection.execute("SELECT digest,status,reason FROM properties WHERE id=?", (row[0],)).fetchone()
                          if connection is not None else None)
                 if prior and prior[0] == row[-2]:
                     counters["unchanged"] += 1
+                    if (prior["status"], prior["reason"]) != row[6:8]:
+                        counters["reclassified"] += 1
+                        if not dry_run:
+                            connection.execute("UPDATE properties SET status=?,reason=? WHERE id=?",
+                                               (*row[6:8], row[0]))
                 elif prior and not replace:
                     counters["conflict"] += 1
                 else:

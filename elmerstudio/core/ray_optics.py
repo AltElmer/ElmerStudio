@@ -113,7 +113,9 @@ _feature("optics.surfsrc", "Surface Source", "ssrc", "optical_surface_source", "
                 Prop("angular", "Angular distribution:", "choice", "Lambertian", section="Emission",
                      choices=[("Lambertian", "Lambertian"), ("normal", "Normal (collimated)"),
                               ("collimated", "Collimated along a direction"),
-                              ("isotropic", "Isotropic (hemisphere)")]),
+                              ("isotropic", "Uniform in solid angle")]),
+                Prop("cone_deg", "Cone half-angle (degrees):", "string", "90", section="Emission",
+                     visible=lambda p: p.get("angular") in ("Lambertian", "isotropic")),
                 _vec3("direction", "Direction:", "1 0 0", "Emission",
                       visible=lambda p: p.get("angular") == "collimated")])
 _feature("optics.regsrc", "Region Source", "rsrc", "optical_region_source", None,
@@ -411,6 +413,8 @@ def input_signature(model, study, *, legacy=False):
             props.pop("power_reference", None)
         if props.get("spectral_basis") == "unknown":
             props.pop("spectral_basis", None)
+        if props.get("cone_deg") == "90" or props.get("angular") not in ("Lambertian", "isotropic"):
+            props.pop("cone_deg", None)
         for prop in REGISTRY[n.kind].props:
             if prop.kind == "file" and props.get(prop.key) and os.path.isfile(props[prop.key]):
                 props[prop.key] = hashlib.sha256(Path(props[prop.key]).read_bytes()).hexdigest()
@@ -689,6 +693,8 @@ def case_from_physics(model, study, mesh, overrides=None):
             src = Source(name=f.label, kind="surface", boundaries=[int(x) for x in labels],
                          medium=int(v.number(medium, f"{f.label}: domain")) if medium else None,
                          angular=f.get("angular"),
+                         cone_deg=v.number(f.get("cone_deg", "90"), f"{f.label}: cone half-angle")
+                         if f.get("angular") in ("Lambertian", "isotropic") else 90.,
                          direction=v.vector(f.get("direction"), f"{f.label}: direction", 3))
             area = float(surface_emitters(mesh, src)[3].sum()) if f.get("power_kind") == "exitance" else None
             src.power, note = _source_powers(v, f, wavelengths, bandwidths, area, edges, clip=clip)

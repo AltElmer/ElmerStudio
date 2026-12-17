@@ -162,7 +162,8 @@ def lookup(name: str) -> dict | None:
     for p in WATER_PRESETS:
         if name == f"Water UVT{p} · 254 nm / 10 mm":
             return water_uvt(p)
-    return OPTICAL_LIBRARY.get(name) or user_library().get(name)
+    from .property_repository import material_snapshot
+    return OPTICAL_LIBRARY.get(name) or user_library().get(name) or material_snapshot(name)
 
 
 def parse_spectral(text):
@@ -209,6 +210,12 @@ def index_at(name_or_values, wavelengths_nm=(486.1, 589.3, 656.3)):
     return out
 
 
+def water_uv_origin(origin):
+    """Water-UV snapshots from the legacy manual converter or the protected catalog."""
+    return not origin.get("edited") and ("Water-UV" == (
+        origin.get("catalog") or origin.get("original", {}).get("catalog")))
+
+
 def interpolate_water(first_name, second_name, target_uvt, *, wavelength_nm=254., path_mm=10.):
     """Interpolate two same-temperature Water-UV snapshots in absorption space."""
     import numpy as np
@@ -219,7 +226,7 @@ def interpolate_water(first_name, second_name, target_uvt, *, wavelength_nm=254.
     if not first or not second or first_name == second_name:
         raise ValueError("Choose two distinct imported water models.")
     origins = [record.get("optical_origin", {}) for record in (first, second)]
-    if any(origin.get("original", {}).get("catalog") != "Water-UV" or origin.get("edited") for origin in origins):
+    if not all(water_uv_origin(origin) for origin in origins):
         raise ValueError("Choose two unedited original Water-UV imports.")
     temperatures = [origin.get("temperature_K") for origin in origins]
     if temperatures[0] is None or temperatures[0] != temperatures[1]:
@@ -227,6 +234,8 @@ def interpolate_water(first_name, second_name, target_uvt, *, wavelength_nm=254.
     if any(float(record.get("scattering", 0)) != 0 for record in (first, second)):
         raise ValueError("This interpolation requires zero scattering in both source models.")
     fields = {key: [parse_spectral(record[key]) for record in (first, second)] for key in ("n", "absorption")}
+    if not all(isinstance(table, list) for values in fields.values() for table in values):
+        raise ValueError("Choose two tabulated Water-UV spectra.")
     grids = [np.asarray(table)[:, 0] for values in fields.values() for table in values]
     lo, hi = max(g.min() for g in grids), min(g.max() for g in grids)
     if not lo <= wavelength_nm <= hi or lo >= hi:
@@ -245,7 +254,8 @@ def interpolate_water(first_name, second_name, target_uvt, *, wavelength_nm=254.
                   provenance=f"Linear engineering interpolation in absorption and index at {temperatures[0]:g} K. "
                              f"{target_uvt:g}% internal UVT at {wavelength_nm:g} nm over {path_mm:g} mm.",
                   optical_origin={"schema": 1, "type": "interpolated-water", "parents": [
-                      {"name": name, "property_id": record.get("property_id"), "source": origin.get("original", {}).get("header", {}).get("Name"),
+                      {"name": name, "property_id": record.get("property_id"),
+                       "source": origin.get("name") or origin.get("original", {}).get("header", {}).get("Name"),
                        "snapshot": {key: record[key] for key in ("n", "absorption")}}
                       for name, record, origin in zip((first_name, second_name), (first, second), origins)],
                                   "temperature_K": temperatures[0], "fraction_second": fraction,

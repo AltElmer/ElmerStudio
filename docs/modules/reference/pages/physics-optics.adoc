@@ -95,7 +95,8 @@ _Optional. This line must appear exactly in the study wavelength list._ | |`+nm+
 5+h|Emission
 |Emits into domain +
 _Domain number; may be blank on exterior faces (one adjacent domain); 0 emits outwards into the ambient exterior (Ray Optics > Exterior: Ambient)_ | | | |Text
-|Angular distribution | | |Lambertian |Lambertian, Normal (collimated), Collimated along a direction, Isotropic (hemisphere)
+|Angular distribution | | |Lambertian |Lambertian, Normal (collimated), Collimated along a direction, Uniform in solid angle
+|Cone half-angle (degrees) | | |`+90+` |Text
 |Direction +
 _x y z_ | | |`+1 0 0+` |Text
 |===

@@ -127,7 +127,7 @@ register(NodeType("material", "Material", "mat", "material", selection="domain",
 ]))
 
 
-def library_categories():
+def library_categories(*, imported_optics=False):
     cats: dict[str, list[str]] = {}
     for name, (cat, *_rest) in LIBRARY.items():
         cats.setdefault(cat, []).append(name)
@@ -137,6 +137,12 @@ def library_categories():
     for name, values in user_library().items():
         if name not in LIBRARY and name not in builtins:
             cats.setdefault(values.get("catalog") or "User Optical Library", []).append(name)
+    if imported_optics:
+        from .property_repository import imported_names
+        present = {name.casefold() for names in cats.values() for name in names}
+        for name, family in imported_names("bulk"):
+            if name.casefold() not in present:
+                cats.setdefault(family, []).append(name)
     return cats
 
 

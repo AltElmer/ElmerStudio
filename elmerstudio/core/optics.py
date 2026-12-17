@@ -198,6 +198,13 @@ class Source:
     file: str = ""
     unit: float = 1.0
     scale: float = 1.0
+    cone_deg: float = 90.0
+
+    def description(self):
+        result = asdict(self)
+        if self.cone_deg == 90:
+            result.pop("cone_deg")
+        return result
 
     def validate(self, bands):
         if self.kind == "rays":
@@ -216,6 +223,10 @@ class Source:
                 raise ValueError(f"{self.name}: select emitting boundaries for the surface source.")
             if self.angular not in SURFACE_ANGULAR:
                 raise ValueError(f"{self.name}: surface angular law must be one of {', '.join(SURFACE_ANGULAR)}.")
+            if not math.isfinite(self.cone_deg) or not 0 < self.cone_deg <= 90:
+                raise ValueError(f"{self.name}: emission cone half-angle must be in (0, 90] degrees.")
+            if self.cone_deg != 90 and self.angular not in ("Lambertian", "isotropic"):
+                raise ValueError(f"{self.name}: an emission cone requires a Lambertian or uniform angular law.")
             if self.angular == "collimated" and (_finite(self.direction, "direction").shape != (3,)
                                                   or np.linalg.norm(self.direction) == 0):
                 raise ValueError(f"{self.name}: collimated surface emission needs a nonzero direction.")
@@ -881,7 +892,7 @@ class Case:
                 "bandwidths_nm": self.bandwidths_nm,
                 "evaluation_grid": asdict(self.evaluation_grid) if self.evaluation_grid is not None else None,
                 "materials": {str(k): asdict(v) for k, v in self.materials.items()},
-                "sources": [asdict(s) for s in self.sources],
+                "sources": [s.description() for s in self.sources],
                 "surfaces": {str(k): asdict(v) for k, v in self.surfaces.items()},
                 "settings": asdict(self.settings), "metadata": self.metadata}
 
@@ -961,7 +972,11 @@ def _launch(case, band, batch):
                                      "on every selected triangle.")
                 d = np.tile(axis, (n, 1))
             else:
-                mu = np.sqrt(rng.random(n)) if source.angular == "Lambertian" else 1-rng.random(n)
+                mu_min = math.cos(math.radians(source.cone_deg)) if source.cone_deg != 90 else 0.
+                if source.angular == "Lambertian":
+                    mu = np.sqrt(mu_min**2 + (1-mu_min**2)*rng.random(n))
+                else:
+                    mu = 1-(1-mu_min)*rng.random(n)
                 d = _hemisphere(inward, mu, rng)
             out[rows, 3:6] = d
             continue

@@ -12,7 +12,7 @@ from .optical_library import user_library_path
 PROFILE_KEYS = {
     "surface": ("finish", "R", "specular", "diffuse", "absorption", "transmission", "film", "layers", "front_domain",
                 "scatter", "brdf_A", "brdf_B", "brdf_g", "btdf_A", "btdf_B", "btdf_g"),
-    "source": ("angular", "spectrum", "spectrum_mode", "line_nm", "spectral_basis"),
+    "source": ("angular", "spectrum", "spectrum_mode", "line_nm", "spectral_basis", "cone_deg"),
 }
 REFLECTANCES = (10, 20, 30, 40, 50, 60, 70, 80, 85, 90, 95, 98, 99, 100)
 WAVELENGTHS = (185, 222, 254, 265, 275, 280, 310, 365)
