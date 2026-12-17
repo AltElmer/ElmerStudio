@@ -5,7 +5,6 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import sqlite3
-from textwrap import fill
 from uuid import uuid4
 
 import numpy as np
@@ -126,9 +125,10 @@ class ResponseEditor(QDialog):
 
 
 class ResponseLibraryPanel(QWidget):
-    def __init__(self, parent=None, library=None):
+    def __init__(self, parent=None, library=None, *, quantities=None):
         super().__init__(parent)
         self.library = library if library is not None else ResponseLibrary()
+        self.quantities = quantities
         layout = QVBoxLayout(self)
         self.search = QLineEdit(placeholderText="Search names, categories or applicability")
         layout.addWidget(self.search)
@@ -151,6 +151,10 @@ class ResponseLibraryPanel(QWidget):
             button = QPushButton(name)
             button.clicked.connect(slot)
             buttons.addWidget(button)
+        if quantities is None:
+            cie = QPushButton("Import CIE V(λ)…")
+            cie.clicked.connect(self.import_cie)
+            buttons.addWidget(cie)
         layout.addLayout(buttons)
         self.search.textChanged.connect(self.refresh)
         self.list.itemSelectionChanged.connect(self.preview)
@@ -164,6 +168,8 @@ class ResponseLibraryPanel(QWidget):
             records = self.library.records()
             self.list.clear()
             for profile in sorted(records, key=lambda p: (p.name.casefold(), -p.revision)):
+                if self.quantities is not None and profile.quantity not in self.quantities:
+                    continue
                 if self.search.text().casefold() not in (
                         f"{profile.name} {profile.category} {profile.applicability} {profile.description}".casefold()):
                     continue
@@ -173,7 +179,7 @@ class ResponseLibraryPanel(QWidget):
             if self.list.count():
                 self.list.setCurrentRow(0)
             else:
-                self.info.setText("No profiles match the search." if records else
+                self.info.setText("No profiles match the search." if self.search.text() else
                                   "Create a profile from a spectral table, import a revision, or load a synthetic example.")
                 self.axes.set_visible(False)
         except _ERRORS as exc:
@@ -216,6 +222,8 @@ class ResponseLibraryPanel(QWidget):
     def _edit(self, profile=None, *, duplicate=False):
         try:
             editor = ResponseEditor(self, profile)
+            if profile is None and self.quantities:
+                editor.kind.setCurrentIndex(editor.kind.findData(self.quantities[0]))
             if duplicate:
                 editor.fields["name"].setText(profile.name + " (copy)")
             if editor.exec():
@@ -232,11 +240,29 @@ class ResponseLibraryPanel(QWidget):
         self._edit()
 
     def example(self):
-        profile = ResponseProfile("Synthetic relative sensitivity", "relative_energy", "1",
-                                  ((200, .5), (300, 1.), (500, .25), (800, 0.)),
-                                  description="Illustrative curve for learning the spectral workflow.",
-                                  applicability="Synthetic demonstration only", source="ElmerStudio example")
+        if self.quantities:
+            profile = ResponseProfile("Synthetic absorption attribution", "absorption_share", "1",
+                                      ((200, .2), (800, .2)), applicability="Synthetic absorber",
+                                      conditions="Illustrative spatially uniform attribution",
+                                      source="ElmerStudio example")
+        else:
+            profile = ResponseProfile("Synthetic relative sensitivity", "relative_energy", "1",
+                                      ((200, .5), (300, 1.), (500, .25), (800, 0.)),
+                                      description="Illustrative curve for learning the spectral workflow.",
+                                      applicability="Synthetic demonstration only", source="ElmerStudio example")
         self._edit(profile, duplicate=True)
+
+    def import_cie(self):
+        from ..core.response_import import cie_photopic
+
+        path, _ = QFileDialog.getOpenFileName(self, "Import official CIE photopic CSV", "", "CSV (*.csv)")
+        if path:
+            try:
+                self.library.save(cie_photopic(path))
+                self.search.setText("CIE photopic")
+                self.refresh()
+            except _ERRORS as exc:
+                self.info.setText(str(exc))
 
     def edit(self):
         if (profile := self._single()) is not None:
@@ -432,21 +458,8 @@ def show_spectral_comparison(window, node, dose, result):
                             [[k, "Unavailable" if v is None else v] for k, v in rows], compact=True)
     window.dock_table.show()
     window.dock_table.raise_()
-    fig = window.plot1d.fig
-    fig.clear()
-    for (density, cdf), distribution in zip(fig.subplots(2, 2), (physical, stats)):
-        unit = distribution["unit"]
-        if distribution["bin_edges"]:
-            density.stairs(distribution["pdf"], distribution["bin_edges"])
-            x, y = distribution["ecdf_dose"], distribution["ecdf"]
-            cdf.step([x[0], *x], [0, *y], where="post")
-        if notice := distribution_notice(distribution):
-            for ax in (density,) if distribution["bin_edges"] else (density, cdf):
-                annotation = ax.text(.5, .5, fill(notice, width=32), ha="center", va="center", transform=ax.transAxes)
-                annotation.set_in_layout(False)
-        density.set(ylabel=f"Density (1/{unit})", xlabel=distribution["quantity"])
-        cdf.set(ylabel="Cumulative fraction", xlabel=unit, ylim=(0, 1.02))
-    fig.tight_layout()
+    from .distribution_plot import show_distributions
+    show_distributions(window.plot1d, [("Physical exposure", physical), ("Spectral response", stats)])
     window.plot1d.draw()
     window.central.setCurrentIndex(0)
     window.gstack.setCurrentIndex(1)

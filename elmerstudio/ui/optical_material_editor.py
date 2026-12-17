@@ -1,8 +1,12 @@
 """Edit library bulk properties with Studio's existing spectral editor."""
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+import numpy as np
 
 from ..core import optical_library
+from ..core.optics import spectral
 from .spectral_editor import SpectralEditor
 
 
@@ -24,6 +28,7 @@ class OpticalMaterialEditor(QDialog):
         form.addRow("Catalog", self.catalog)
         form.addRow("Data source", self.provenance)
         self.fields = {}
+        self.quantity = QComboBox()
         for key, label, unit, default in (
                 ("n", "Refractive index", "", "1"),
                 ("absorption", "Absorption coefficient", "m⁻¹", "0"),
@@ -31,6 +36,8 @@ class OpticalMaterialEditor(QDialog):
                 ("g", "Scattering anisotropy", "", "0")):
             line = QLineEdit(str(self.values.get(key, default)))
             self.fields[key] = line
+            self.quantity.addItem(label + (f" ({unit})" if unit else ""), key)
+            line.textChanged.connect(self.refresh_plot)
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.addWidget(line, 1)
@@ -40,10 +47,38 @@ class OpticalMaterialEditor(QDialog):
             field = QWidget()
             field.setLayout(row)
             form.addRow(label + (f" ({unit})" if unit else ""), field)
+        fig = Figure(figsize=(4.8, 2.4), layout="constrained")
+        self.canvas = FigureCanvasQTAgg(fig)
+        self.axes = fig.add_subplot()
+        form.addRow("Preview", self.quantity)
+        layout.addWidget(self.canvas, 1)
+        self.quantity.currentIndexChanged.connect(self.refresh_plot)
+        self.refresh_plot()
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def refresh_plot(self):
+        self.axes.clear()
+        key = self.quantity.currentData()
+        try:
+            raw = optical_library.parse_spectral(self.fields[key].text())
+            if isinstance(raw, list):
+                wavelengths = np.asarray(raw)[:, 0]
+            elif isinstance(raw, dict):
+                lo, hi = raw["range_nm"]
+                wavelengths = np.linspace(lo, hi, 160 if lo < hi else 1)
+            else:
+                raw = float(raw)
+                wavelengths = np.array([200., 800.])
+            values = spectral(raw, wavelengths, self.quantity.currentText())
+            self.axes.plot(wavelengths, values, marker="o" if len(wavelengths) == 1 else None)
+            self.axes.set(xlabel="Wavelength (nm)", ylabel=self.quantity.currentText())
+        except (ValueError, KeyError, TypeError, IndexError):
+            pass  # Table validation and Save report the underlying error.
+        self.axes.set_visible(self.axes.has_data())
+        self.canvas.draw_idle()
 
     def edit_spectrum(self, key, label, unit):
         line = self.fields[key]

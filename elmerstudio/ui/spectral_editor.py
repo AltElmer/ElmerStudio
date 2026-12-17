@@ -58,8 +58,8 @@ def read_table_file(path):
         if not np.isfinite([wavelength, value]).all() or wavelength <= 0:
             raise ValueError(f"Row {line}: use finite values and a positive wavelength.")
         rows.append([wavelength, value])
-    if len(rows) < 2:
-        raise ValueError("The file needs at least two numeric rows: wavelength (nm), value.")
+    if not rows:
+        raise ValueError("The file has no numeric wavelength/value rows.")
     return rows
 
 
@@ -67,7 +67,7 @@ class SpectralEditor(QDialog):
     """Edit one spectral property. ``value()`` is the stored text: a number/expression, JSON table or JSON formula."""
 
     def __init__(self, title, text, unit="", parent=None, *, allow_transmittance=False, table_only=False,
-                 log_interpolation=False):
+                 log_interpolation=False, discrete=False):
         super().__init__(parent)
         from .settings import PasteTable
         self.setWindowTitle(f"Spectral Data — {title}")
@@ -75,6 +75,7 @@ class SpectralEditor(QDialog):
         self.table_only = table_only
         self.log_interpolation = log_interpolation
         self.log_scale = False
+        self.discrete = discrete
         self.resize(1000, 540)
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -107,13 +108,14 @@ class SpectralEditor(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(lambda _i: self._changed())
         v.addWidget(self.table, 1)
-        row = QHBoxLayout()
-        for label, slot in (("Add Row", self._add_row), ("Delete Rows", self._delete_rows),
-                            ("Import…", self._import), ("Export…", self._export), ("Sort", self._sort)):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        v.addLayout(row)
+        for controls in ((("Add Row", self._add_row), ("Insert", self._insert_row), ("Delete Rows", self._delete_rows)),
+                         (("Import…", self._import), ("Export…", self._export), ("Sort", self._sort))):
+            row = QHBoxLayout()
+            for label, slot in controls:
+                b = QPushButton(label)
+                b.clicked.connect(slot)
+                row.addWidget(b)
+            v.addLayout(row)
         if allow_transmittance:
             button = QPushButton("Absorption from internal transmittance…")
             button.clicked.connect(self._import_transmittance)
@@ -132,7 +134,9 @@ class SpectralEditor(QDialog):
         f.addRow("Expression:", self.formula)
         f.addRow("Valid from (nm):", self.lo)
         f.addRow("Valid to (nm):", self.hi)
-        f.addRow(QLabel("Variables lambda_um and lambda_nm; functions sqrt, exp, log, sin, cos, tan, abs, pi."))
+        help_label = QLabel("Use lambda_um and lambda_nm with sqrt, exp, log, sin, cos, tan, abs and pi.")
+        help_label.setWordWrap(True)
+        f.addRow(help_label)
         for e in (self.formula, self.lo, self.hi):
             e.textChanged.connect(self._changed)
         self.stack.addWidget(w)
@@ -144,7 +148,10 @@ class SpectralEditor(QDialog):
         self.ax = self.fig.add_subplot(111)
         self.canvas = FigureCanvasQTAgg(self.fig)
         body.addWidget(self.canvas)
-        self.canvas.setMinimumWidth(280)
+        self.canvas.setMinimumWidth(160)
+        from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
+        toolbar = NavigationToolbar2QT(self.canvas, self)
+        lay.addWidget(toolbar)
         body.setSizes([520, 460])
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -216,6 +223,9 @@ class SpectralEditor(QDialog):
             return np.array([380.0, 780.0]), np.array([c, c])
         raw = json.loads(self.value())
         if mode == "Table":
+            if self.discrete:
+                from ..core.optical_spectrum import samples
+                return samples(raw)
             if self.table_only and (len(raw) < 2 or any(value < 0 for _, value in raw)):
                 raise ValueError("Use at least two wavelengths with nonnegative response values.")
             spectral(raw, [raw[0][0]] if raw else [550.0], "table")
@@ -244,7 +254,10 @@ class SpectralEditor(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(ok)
         self.ax.clear()
         if wl is not None:
-            self.ax.plot(wl, val, "-o" if len(wl) == 1 or self.mode.currentText() == "Table" else "-", ms=3)
+            if self.discrete:
+                self.ax.stem(wl, val)
+            else:
+                self.ax.plot(wl, val, "-o" if len(wl) == 1 or self.mode.currentText() == "Table" else "-", ms=3)
             if self.log_scale and np.any(val > 0):
                 self.ax.set_yscale("log", nonpositive="mask")
         self.ax.set_xlabel("Wavelength (nm)")
@@ -265,6 +278,11 @@ class SpectralEditor(QDialog):
         if values is not None:
             self.table.setItem(r, 0, QTableWidgetItem(np.format_float_positional(float(values[0]), trim="-")))
             self.table.setItem(r, 1, QTableWidgetItem(repr(float(values[1]))))
+
+    def _insert_row(self):
+        row = max(0, self.table.currentRow())
+        self.table.insertRow(row)
+        self.table.setCurrentCell(row, 0)
 
     def _delete_rows(self):
         for r in sorted({ix.row() for ix in self.table.selectedIndexes()}, reverse=True):

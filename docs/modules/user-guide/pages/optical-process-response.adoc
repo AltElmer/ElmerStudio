@@ -24,7 +24,7 @@ Photon fluence uses the energy and calculation wavelength of each transported ba
 To predict the amount associated with a specified photochemical event:
 
 . Compute *Absorbed volumetric energy density* or *Absorbed surface energy per area* in Dose Analysis.
-. In *Optical Property Library → Spectral Responses*, define a *Species absorption share* from independent attribution, between zero and one, and a *Quantum yield*. Record matching species, calibration conditions and the source of the share.
+. In *Optical Property Library → Photochemical*, define a *Species absorption share* from independent attribution, between zero and one, and a *Quantum yield*. Record matching species, calibration conditions and the source of the share.
 . Open *Process Response… → Photochemical*, select the profiles, identify the absorbing species and event, and confirm the share applies throughout the selected field. Use the map and report to inspect the result.
 
 For each band, the calculation multiplies total absorbed photon fluence by the species' share of absorption and the number of events per absorbed photon. It divides the sum by the Avogadro constant to obtain mol/m³ for volume or mol/m² for surface. This follows the https://goldbook.iupac.org/terms/view/Q04991[IUPAC definition of quantum yield]. A local share of unity requires independent evidence that the species accounts for all absorption. The reference library can store cross-sections and molar absorption coefficients for future models. The current calculation requires an independently specified spectral share rather than inferring it from those coefficients. Spatially varying shares, depletion, competing kinetics, diffusion and chemical feedback require an extended physical model.

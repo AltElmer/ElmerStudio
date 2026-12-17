@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 
 import numpy as np
+from PySide6.QtCore import Qt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
@@ -98,8 +99,10 @@ class CalibrationEditor(QDialog):
 
 
 class CalibrationLibraryDialog(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, *, embedded=False):
         super().__init__(parent)
+        if embedded:
+            self.setWindowFlags(Qt.Widget)
         self.setWindowTitle("Survival Calibration Library")
         self.resize(760, 560)
         self.library = SurvivalLibrary()
@@ -117,6 +120,8 @@ class CalibrationLibraryDialog(QDialog):
         for text, callback in (("New…", self.new), ("Load Example…", self.example),
                                ("Edit revision…", self.edit), ("Import JSON…", self.load),
                                ("Export JSON…", self.export), ("Close", self.accept)):
+            if embedded and text == "Close":
+                continue
             button = QPushButton(text)
             button.clicked.connect(callback)
             row.addWidget(button)
@@ -278,7 +283,7 @@ class ProcessDialog(QDialog):
     def _open_profiles(self, window):
         from .optical_library_manager import OpticalLibraryManager
 
-        OpticalLibraryManager(window, response_tab=True).exec()
+        OpticalLibraryManager(window, response_tab="Photochemical").exec()
         self.first.clear()
         self.second.clear()
         records = ResponseLibrary().records()

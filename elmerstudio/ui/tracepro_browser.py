@@ -9,13 +9,14 @@ from ..core import optical_catalog, optical_library, optical_profiles, tracepro_
 
 
 class TraceProBrowser(QDialog):
-    def __init__(self, database, parent=None, *, kind=None):
+    def __init__(self, database, parent=None, *, kind=None, diagnostics=False):
         super().__init__(parent)
         self.database = database
         self.native = isinstance(database, optical_catalog.NativeCatalog)
         self.catalog_kind = kind
         self.last_created = None
-        self.setWindowTitle("Local optical catalog" if self.native else "Import optical catalog")
+        self.setWindowTitle("Optical Import Management" if diagnostics else
+                            "Local optical catalog" if self.native else "Import optical catalog")
         self.resize(1000, 640)
         layout = QVBoxLayout(self)
         self.catalog = QComboBox()
@@ -90,6 +91,11 @@ class TraceProBrowser(QDialog):
             bulk = QPushButton("Save to local catalog…")
             bulk.clicked.connect(self.bulk_import)
             actions.addWidget(bulk)
+        if diagnostics and self.native:
+            convert = QPushButton("Build Native Properties…")
+            convert.clicked.connect(self.build_native)
+            actions.addWidget(convert)
+        self.save.setVisible(not diagnostics)
         actions.addStretch(1)
         actions.addWidget(self.save)
         layout.addLayout(actions)
@@ -233,7 +239,7 @@ class TraceProBrowser(QDialog):
         rows = self.record["tables"].get("data", [])
         if not rows:
             return
-        modes = {"source": ("Emissivity", "PolarAngle"), "surface": ("S-SpecRefl", "IncidentAngle"),
+        modes = {"source": ("Emissivity",), "surface": ("S-SpecRefl", "S-SpecTran"),
                  "bulk": ("Index-real", "Index-imag")}
         kind = self.record["kind"]
         if kind not in modes:
@@ -402,7 +408,59 @@ class TraceProBrowser(QDialog):
             result = run(False, replace=clicked is update)
             QMessageBox.information(self, "Native catalog saved",
                                     "\n".join(f"{key} · {value:,}" for key, value in sorted(result.items())))
+            self.build_native()
         except Cancelled:
             self.status.setText("Import cancelled. Existing records were preserved.")
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Catalog import failed", str(exc))
+
+    def build_native(self):
+        from PySide6.QtWidgets import QDialogButtonBox, QFormLayout
+        import sqlite3
+        from ..core.property_repository import ConversionPolicy, rebuild_conversions
+
+        options = QDialog(self)
+        options.setWindowTitle("Build Native Optical Properties")
+        form = QFormLayout(options)
+        warning = QLabel("Rebuilds the generated property list with these assumptions. Saved user copies and "
+                         "applied project snapshots are preserved.")
+        warning.setWordWrap(True)
+        form.addRow(warning)
+        scattering = QCheckBox("Use zero bulk scattering for compatible materials")
+        absorption = QCheckBox("Include dispersion-only records with assumed zero absorption")
+        surfaces = QCheckBox("Use supported scalar surface laws on either side")
+        spectrum = QComboBox()
+        spectrum.addItem("Keep broadband tables in diagnostics", None)
+        spectrum.addItem("Treat documented unweighted tables as linear relative density", "density")
+        spectrum.addItem("Treat documented unweighted tables as line weights", "lines")
+        for box in (scattering, absorption, surfaces, spectrum):
+            form.addRow(box)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(options.accept)
+        buttons.rejected.connect(options.reject)
+        form.addRow(buttons)
+        if not options.exec():
+            return
+        policy = ConversionPolicy(scattering.isChecked(), absorption.isChecked(), surfaces.isChecked(),
+                                  spectrum.currentData())
+        progress = QProgressDialog("Converting optical properties…", "Cancel", 0, 0, self)
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.show()
+
+        def update(done, total):
+            progress.setMaximum(total)
+            progress.setValue(done-1)
+            return not progress.wasCanceled()
+
+        try:
+            result = rebuild_conversions(policy, progress=update)
+            summary = "\n".join(f"{key}: {count:,}" for key, count in sorted(result.items())
+                                if " diagnostic: " not in key)
+            QMessageBox.information(self, "Native library updated", summary)
+        except InterruptedError:
+            self.status.setText("Conversion cancelled. Existing native properties were preserved.")
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Conversion failed", str(exc))
+        finally:
+            progress.close()

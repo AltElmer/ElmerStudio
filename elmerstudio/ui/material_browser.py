@@ -41,7 +41,7 @@ class MaterialBrowser(QWidget):
         self.props.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         v.addWidget(self.props, 2)
         row = QHBoxLayout()
-        for caption, callback in (("Import TracePro…", self._import_database), ("Local optical catalog…", self._browse_catalog), ("Water transmittance…", self._water),
+        for caption, callback in (("Import TracePro…", self._import_database), ("Import Management…", self._browse_catalog), ("Water transmittance…", self._water),
                                   ("Compare…", self._compare)):
             button = QPushButton(caption)
             button.clicked.connect(callback)
@@ -73,8 +73,9 @@ class MaterialBrowser(QWidget):
         optical_names = None
         if self.optical_only:
             from ..core.optical_library import builtin_names, user_library
-            optical_names = {*builtin_names(), *user_library()}
-        for cat, names in library_categories().items():
+            from ..core.property_repository import imported_names
+            optical_names = {*builtin_names(), *user_library(), *(n for n, _ in imported_names("bulk"))}
+        for cat, names in library_categories(imported_optics=self.optical_only).items():
             ci = QTreeWidgetItem([cat])
             ci.setIcon(0, icons.icon("materials"))
             for n in names:
@@ -99,7 +100,7 @@ class MaterialBrowser(QWidget):
             QMessageBox.information(self, "Local optical catalog", "Save records through Import TracePro first.")
             return
         try:
-            TraceProBrowser(catalog, self).exec()
+            TraceProBrowser(catalog, self, diagnostics=True).exec()
             self.refresh()
             self.opticalCatalogChanged.emit()
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -115,7 +116,7 @@ class MaterialBrowser(QWidget):
             return
         try:
             with open_database(path) as catalog:
-                TraceProBrowser(catalog, self).exec()
+                TraceProBrowser(catalog, self, diagnostics=True).exec()
                 self.opticalCatalogChanged.emit()
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Cannot open catalog", str(exc))
@@ -123,6 +124,9 @@ class MaterialBrowser(QWidget):
 
     def _water(self):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+        from matplotlib.figure import Figure
+        import numpy as np
         from ..core.optical_library import parse_spectral, save_user_material, water_uvt
 
         dialog = QDialog(self)
@@ -142,6 +146,10 @@ class MaterialBrowser(QWidget):
         preview = QLabel()
         preview.setWordWrap(True)
         form.addRow(preview)
+        figure = Figure(figsize=(4.4, 2.4), layout="constrained")
+        canvas = FigureCanvasQTAgg(figure)
+        axis = figure.add_subplot()
+        form.addRow(canvas)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         form.addRow(buttons)
         buttons.accepted.connect(dialog.accept)
@@ -149,16 +157,23 @@ class MaterialBrowser(QWidget):
 
         def refresh():
             percent, wavelength, length = [field.value() for field in fields]
+            axis.clear()
             try:
                 values = water_uvt(percent, wavelength, length)
                 index = float(parse_spectral(values["n"])["formula"])
                 absorption = float(parse_spectral(values["absorption"])["formula"])
                 preview.setText(f"Absorption {absorption:.6g} m⁻¹ · refractive index {index:.6g}\n"
                                 f"Valid at {wavelength:g} nm only. Internal transmittance excludes interface losses.")
+                paths = np.linspace(0, 2*length, 128)
+                axis.plot(paths, 100*np.exp(-absorption*paths/1000))
+                axis.scatter([length], [percent], s=18)
+                axis.set(xlabel="Optical path (mm)", ylabel="Internal transmittance (%)", ylim=(0, 105))
                 buttons.button(QDialogButtonBox.Save).setEnabled(bool(name.text().strip()))
             except ValueError as exc:
                 preview.setText(str(exc))
                 buttons.button(QDialogButtonBox.Save).setEnabled(False)
+            axis.set_visible(axis.has_data())
+            canvas.draw_idle()
 
         for field in fields:
             field.valueChanged.connect(refresh)
@@ -173,10 +188,13 @@ class MaterialBrowser(QWidget):
 
     def _interpolate_water(self):
         from PySide6.QtWidgets import QInputDialog
-        from ..core.optical_library import interpolate_water, save_user_material, user_library
+        from ..core.optical_library import interpolate_water, save_user_material, user_library, water_uv_origin
+        from ..core.property_repository import imported_names
 
         names = [name for name, record in user_library().items()
-                 if record.get("optical_origin", {}).get("original", {}).get("catalog") == "Water-UV"]
+                 if water_uv_origin(record.get("optical_origin", {}))]
+        names = list(dict.fromkeys(names + [name for name, catalog in imported_names("bulk")
+                                           if catalog == "TracePro / Water-UV"]))
         if len(names) < 2:
             QMessageBox.information(self, "Interpolate Water-UV", "Import two bracketing Water-UV spectra first.")
             return
@@ -211,7 +229,7 @@ class MaterialBrowser(QWidget):
 
         name = self._selected_name() if mode != "new" else ""
         if mode == "edit" and name not in user_library():
-            QMessageBox.information(self, "Editable copy", "Duplicate a built-in property to edit it.")
+            QMessageBox.information(self, "Editable copy", "Duplicate a built-in or imported property to edit it.")
             return
         values = lookup(name) if name else None
         if mode != "new" and values is None:

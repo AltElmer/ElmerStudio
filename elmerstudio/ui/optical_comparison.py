@@ -6,6 +6,7 @@ from matplotlib.figure import Figure
 
 from ..core.optical_library import builtin_names, lookup, parse_spectral, user_library
 from ..core.optics import spectral
+from ..core.property_repository import imported_names
 
 
 class OpticalComparison(QDialog):
@@ -16,7 +17,7 @@ class OpticalComparison(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.materials = [QComboBox(), QComboBox()]
-        names = list(dict.fromkeys([*builtin_names(), *user_library()]))
+        names = list(dict.fromkeys([*builtin_names(), *user_library(), *(n for n, _ in imported_names("bulk"))]))
         for label, box in zip(("Material", "Compare with"), self.materials):
             box.addItems(names)
             box.setCurrentText(selected)

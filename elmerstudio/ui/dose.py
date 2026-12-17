@@ -252,24 +252,10 @@ class DoseWorkbench:
             ax.set(xlabel="Tracked time (s)", ylabel=label)
             ax.legend()
         else:
-            a, b = fig.subplots(1, 2)
-            edges = np.array(stats["bin_edges"])
-            if len(edges):
-                a.stairs(stats["pdf"], edges)
-                x = np.r_[stats["ecdf_dose"][0], stats["ecdf_dose"]]
-                b.step(x, np.r_[0., stats["ecdf"]], where="post")
-                b.scatter(stats["ecdf_dose"][-1:], stats["ecdf"][-1:], s=12)
-            if notice:
-                from textwrap import fill
-
-                for ax in (a,) if len(edges) else (a, b):
-                    annotation = ax.text(.5, .5, fill(notice, width=36), ha="center", va="center",
-                                         transform=ax.transAxes)
-                    annotation.set_in_layout(False)
-            a.set(xlabel=label, ylabel=f"Weighted density (1/{unit})")
-            b.set(xlabel=label, ylabel="Cumulative fraction", ylim=(0, 1.02))
-        fig.suptitle(f"{node.label} · {stats['population']} normalization")
-        fig.subplots_adjust(left=.16, right=.96, bottom=.17, top=.84, wspace=.42)
+            from .distribution_plot import show_distributions
+            show_distributions(self.w.plot1d, [("", stats)], title=f"{node.label} · {stats['population']} normalization")
+        if action in ("Dose Spectrum", "Dose vs. Residence"):
+            fig.subplots_adjust(left=.16, right=.96, bottom=.17, top=.84)
         self.w.plot1d.draw()
         self.w.central.setCurrentIndex(0)
         self.w.gstack.setCurrentIndex(1)

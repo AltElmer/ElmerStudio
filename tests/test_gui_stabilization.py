@@ -63,8 +63,8 @@ def test_study_backend_preparation_and_dose_readiness(win, tmp_path, monkeypatch
     win.on_settings_action("Compute Dose", node)
     settle(win)
     assert dose_nodes.load_analysis(win.workdir, node).statistics()["population_weight"] == 0
-    assert all("No particles reached an outlet" in ax.texts[0].get_text().replace("\n", " ")
-               for ax in win.plot1d.fig.axes)
+    assert len([t for t in win.plot1d.fig.texts if "No particles reached an outlet" in
+                t.get_text().replace("\n", " ")]) == 1
     capture(win, "03-no-recovered-particles")
 
 

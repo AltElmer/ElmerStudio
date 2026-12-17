@@ -7,14 +7,17 @@ from pathlib import Path
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QMessageBox, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import optical_profiles as profiles
 from ..core.optical_library import parse_spectral
 from ..core.optics import spectral
+from ..core.property_repository import imported_names, imported_property
 from .material_browser import MaterialBrowser
-from .spectral_editor import SpectralEditor
+from .surface_profile_editor import SurfaceProfileEditor
+from .source_profile_editor import SourceProfileEditor
 
 
 class OpticalLibraryManager(QDialog):
@@ -57,9 +60,14 @@ class OpticalLibraryManager(QDialog):
             tabs.addTab(panel, title)
             bulk.opticalCatalogChanged.connect(panel.refresh)
         from .spectral_response import ResponseLibraryPanel
-        tabs.addTab(ResponseLibraryPanel(self), "Spectral Responses")
+        from .process_response import CalibrationLibraryDialog
+        rs = tabs.addTab(ResponseLibraryPanel(self), "Spectral Responses")
+        tabs.addTab(CalibrationLibraryDialog(self, embedded=True), "Survival Models")
+        photo = tabs.addTab(ResponseLibraryPanel(self, quantities=("quantum_yield", "absorption_share", "cross_section",
+                                                                  "molar_napierian", "molar_decadic")),
+                            "Photochemical")
         if response_tab:
-            tabs.setCurrentIndex(tabs.count()-1)
+            tabs.setCurrentIndex(photo if response_tab == "Photochemical" else rs)
         elif target is not None:
             tabs.setCurrentIndex({"optics.finish": 1, "optics.surfsrc": 2}.get(target.kind, 0))
 
@@ -72,20 +80,21 @@ class ProfileLibrary(QWidget):
         self.search = QLineEdit(placeholderText="Search properties")
         browse = QHBoxLayout()
         browse.addWidget(self.search, 1)
-        catalog = QPushButton("Local optical catalog…")
+        catalog = QPushButton("Import Management…")
         catalog.clicked.connect(self.open_catalog)
         browse.addWidget(catalog)
         layout.addLayout(browse)
-        body = QHBoxLayout()
-        layout.addLayout(body, 1)
+        body = QSplitter(Qt.Horizontal)
+        layout.addWidget(body, 1)
         self.list = QListWidget()
         self.list.setSelectionMode(QListWidget.ExtendedSelection)
-        body.addWidget(self.list, 2)
+        body.addWidget(self.list)
         figure = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(figure)
         self.axes = figure.add_subplot(121 if kind == "source" else 111)
         self.angular = figure.add_subplot(122, projection="polar") if kind == "source" else None
-        body.addWidget(self.canvas, 3)
+        body.addWidget(self.canvas)
+        body.setStretchFactor(1, 2)
         self.info = QLabel()
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
@@ -111,16 +120,9 @@ class ProfileLibrary(QWidget):
             self.info.setText("Import TracePro records from the Bulk Materials tab first.")
             return
         try:
-            browser = TraceProBrowser(catalog, self, kind=self.kind)
+            browser = TraceProBrowser(catalog, self, kind=self.kind, diagnostics=True)
             browser.exec()
-            if browser.last_created:
-                self.search.clear()
             self.refresh()
-            if browser.last_created:
-                for i in range(self.list.count()):
-                    if self.list.item(i).text() == f"Imported / {browser.last_created}":
-                        self.list.setCurrentRow(i)
-                        break
         except (OSError, ValueError, sqlite3.Error) as exc:
             self.info.setText(str(exc))
 
@@ -128,15 +130,22 @@ class ProfileLibrary(QWidget):
         self.records = {f"Built-in / {name}": {"properties": props, "provenance": "Synthetic built-in"}
                         for name, props in profiles.builtin_profiles(self.kind).items()}
         for name, record in profiles.user_profiles()[self.kind].items():
-            label = "Imported" if record.get("origin") else "User"
-            self.records[f"{label} / {name}"] = record
+            self.records[f"User / {name}"] = record
+        self.imported = {f"Imported / {name}": (name, catalog) for name, catalog in imported_names(self.kind)}
         self.list.clear()
-        self.list.addItems([name for name in self.records if self.search.text().casefold() in (name + " " + self.records[name].get("catalog", "")).casefold()])
+        needle = self.search.text().casefold()
+        self.list.addItems([label for label, record in self.records.items()
+                            if needle in (label + " " + record.get("catalog", "")).casefold()]
+                           + [label for label, (_, catalog) in self.imported.items()
+                              if needle in (label + " " + catalog).casefold()])
         if self.list.count():
             self.list.setCurrentRow(0)
 
     def selected(self):
         return [item.text() for item in self.list.selectedItems()]
+
+    def profile_record(self, label):
+        return self.records.get(label) or imported_property(self.kind, self.imported[label][0])
 
     def plot(self):
         self.axes.clear()
@@ -151,7 +160,9 @@ class ProfileLibrary(QWidget):
         mode_labels = set()
         selected = self.selected()
         for name in selected[:4]:
-            record = self.records[name]
+            record = self.profile_record(name)
+            if not record:
+                continue
             data = record["properties"]
             keys = (("spectrum",) if self.kind == "source" else
                     ("specular", "diffuse", "absorption", "transmission") if data.get("finish") in ("coating", "absolute")
@@ -186,7 +197,8 @@ class ProfileLibrary(QWidget):
             if self.angular is not None:
                 model = data.get("angular", "normal")
                 if model in ("Lambertian", "isotropic"):
-                    theta = np.linspace(-np.pi/2, np.pi/2, 121)
+                    half_angle = np.deg2rad(float(data.get("cone_deg", 90)))
+                    theta = np.linspace(-half_angle, half_angle, 121)
                     intensity = np.cos(theta) if model == "Lambertian" else np.ones_like(theta)
                     self.angular.plot(theta, intensity, label=model)
                 elif model == "normal":
@@ -230,10 +242,10 @@ class ProfileLibrary(QWidget):
                 return
             props = profiles.opaque_reflector(reflectance, specularity)
         else:
-            wavelength, ok = QInputDialog.getDouble(self, "Line source", "Wavelength (nm)", 254, .001, 1e7, 6)
-            if not ok:
+            editor = SourceProfileEditor({"angular": "Lambertian", "line_nm": "254", "spectrum": "1"}, self)
+            if not editor.exec():
                 return
-            props = {"angular": "Lambertian", "line_nm": str(wavelength), "spectrum": "1"}
+            props = editor.properties()
         name = self._request_name("New optical property")
         if name:
             profiles.save_profile(self.kind, name, props)
@@ -243,7 +255,7 @@ class ProfileLibrary(QWidget):
         names = self.selected()
         if len(names) != 1:
             return
-        record = self.records[names[0]]
+        record = self.profile_record(names[0])
         name = self._request_name("Duplicate optical property", names[0].split(" / ", 1)[1] + " (copy)")
         if name:
             profiles.save_profile(self.kind, name, record["properties"],
@@ -252,38 +264,17 @@ class ProfileLibrary(QWidget):
 
     def edit(self):
         names = self.selected()
-        if len(names) != 1 or names[0].startswith("Built-in / "):
-            self.info.setText("Select one editable property or duplicate a built-in.")
+        if len(names) != 1 or not names[0].startswith("User / "):
+            self.info.setText("Select one editable property or duplicate a built-in or imported property.")
             return
         label = names[0]
         record = self.records[label]
         props = dict(record["properties"])
-        keys = ("spectrum", "line_nm", "spectrum_mode", "angular") if self.kind == "source" else (
-            ("specular", "diffuse", "absorption", "transmission") if props.get("finish") == "absolute" else
-            ("specular", "diffuse", "absorption") if props.get("finish") == "coating" else ("R",))
-        key, ok = QInputDialog.getItem(self, "Edit optical property", "Quantity", keys, 0, False)
-        if not ok:
+        editor = SourceProfileEditor(props, self) if self.kind == "source" else SurfaceProfileEditor(props, self)
+        if not editor.exec():
             return
-        if key == "line_nm":
-            wavelength, ok = QInputDialog.getDouble(self, "Line wavelength", "Wavelength (nm, zero clears line)",
-                                                    float(props.get(key) or 0), 0, 1e7, 6)
-            if not ok:
-                return
-            props[key] = str(wavelength) if wavelength else ""
-        elif key in ("angular", "spectrum_mode"):
-            options = (["Lambertian", "normal", "isotropic", "collimated"] if key == "angular"
-                       else ["legacy", "lines", "density"])
-            value, ok = QInputDialog.getItem(self, "Source definition", key.replace("_", " ").capitalize(),
-                                             options, 0, False)
-            if not ok:
-                return
-            props[key] = value
-        else:
-            editor = SpectralEditor(key.capitalize(), props.get(key) or "0", parent=self)
-            if not editor.exec():
-                return
-            props[key] = editor.value()
         try:
+            props = editor.properties()
             profiles.save_profile(self.kind, label.split(" / ", 1)[1], props, provenance="Edited in ElmerStudio",
                                   origin=record.get("origin"))
             self.refresh()
@@ -292,7 +283,7 @@ class ProfileLibrary(QWidget):
 
     def organize(self):
         selected = self.selected()
-        if len(selected) != 1 or selected[0].startswith("Built-in / "):
+        if len(selected) != 1 or not selected[0].startswith("User / "):
             self.info.setText("Select one editable entry to rename or group.")
             return
         record = self.records[selected[0]]
@@ -309,7 +300,7 @@ class ProfileLibrary(QWidget):
                 QMessageBox.warning(self, "Cannot organize", str(exc))
 
     def delete(self):
-        names = [name.split(" / ", 1)[1] for name in self.selected() if not name.startswith("Built-in / ")]
+        names = [name.split(" / ", 1)[1] for name in self.selected() if name.startswith("User / ")]
         if names and QMessageBox.question(self, "Delete optical properties",
                                           f"Remove {len(names)} properties from your library?") == QMessageBox.Yes:
             profiles.delete_profiles(self.kind, names)
@@ -322,7 +313,7 @@ class ProfileLibrary(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Export local optical properties", "", "Catalog (*.json)")
         if path:
             try:
-                selected = {name.split(" / ", 1)[1]: self.records[name] for name in names}
+                selected = {name.split(" / ", 1)[1]: self.profile_record(name) for name in names}
                 Path(path).write_text(json.dumps({"schema": 1, "kind": self.kind, "properties": selected},
                                                  indent=2, allow_nan=False), encoding="utf-8")
             except (OSError, ValueError) as exc:
@@ -364,7 +355,7 @@ class ProfileLibrary(QWidget):
         try:
             if node.kind == "physics.optics":
                 node = self.window.create_node(expected, node)
-            self.window.apply_optical_profile(node, label, self.records[label])
+            self.window.apply_optical_profile(node, label, self.profile_record(label))
         except ValueError as exc:
             self.info.setText(str(exc))
             return
