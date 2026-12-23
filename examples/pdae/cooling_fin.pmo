@@ -1,0 +1,18 @@
+// A model written by hand: open it in Elmer Studio (File > Open), press Run.
+// The solver is pdae-asymp; it needs no mesh.
+model CoolingFin "An aluminium fin on a hot wall, cooled by air on both sides"
+  parameter Real k = 200 "conductivity, W/(m K)";
+  parameter Real h = 50 "heat transfer coefficient, W/(m^2 K)";
+  parameter Real Twall = 80 "temperature of the wall above the air, K";
+  parameter Real b = 0.004 "thickness, m";
+  domain Real x(start=0, end=0.05);
+  domain Real y(start=0, end=b);
+  field Real T(x, y);
+equation
+  k*(pder(T, x, 2) + pder(T, y, 2)) = 0;
+boundary equation
+  at(x=0): T = Twall;
+  at(x=0.05): k*pder(T, x) = -h*T;
+  at(y=0): k*pder(T, y) = h*T;
+  at(y=b): k*pder(T, y) = -h*T;
+end CoolingFin;
