@@ -407,6 +407,8 @@ class Translator:
             return self._translate()
         except SifError as e:
             raise PdaeRefusal(str(e)) from e
+        except ZeroDivisionError as e:
+            raise PdaeRefusal("a material property or another value of the model is zero where the model divides by it") from e
 
     def _translate(self) -> PmoModel:
         from ...geometry import active_pairs

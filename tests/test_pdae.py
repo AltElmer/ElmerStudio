@@ -136,6 +136,50 @@ def test_every_feature_is_translated_or_refused():
         Translator.known(None, ph, "boundary 3", {"Heat Flux": 1.0, "New Keyword": 2.0}, {"Heat Flux"})
 
 
+# settings that rightly change nothing in a stationary (acoustics: frequency domain) model
+IDLE = {("pde.cfeq", "da"), ("solid.init", "ux"), ("solid.init", "uy"), ("pde.init", "u0"), ("tds.init", "c0"), ("ht.init", "T0")}
+
+
+@pytest.mark.parametrize("pid", ["ht", "es", "ec", "tds", "pde", "solid", "acpr"])
+def test_no_setting_is_dropped(pid):
+    """Every feature of every supported interface, every number it asks for: it changes the .pmo model or is refused."""
+    from elmerstudio.core.backends.pdae.pmo import STUDIES
+    from elmerstudio.core.model import node_type
+    from elmerstudio.core.physics import physics_def
+    d, checked, lost = physics_def(f"physics.{pid}"), 0, []
+
+    def text(kind, props):
+        m, g = _model("2D", [pid], STUDIES[pid][0])
+        _add(m, g, "geom.rectangle", w="20", h="10")
+        _material(m, k=5, rho=1000, Cp=500, epsr=2, sigma=10, E=2e11, nu=0.3, c=343)
+        geo = build_geometry(m, display=False)
+        ph, t = _physics(m, pid), node_type(kind)
+        f = ph.child(kind) if t.selection == "domain" else None
+        f = f or B.add_feature(m, ph, kind, [1] if t.selection == "domain" else _at(geo, 0, 0))
+        f.props.update(props)
+        why = check_model(m, m.studies()[0])
+        if why:
+            raise PdaeRefusal(why)
+        return translate(m, m.studies()[0], m.studies()[0].children[0], geo)[0].text
+
+    for kind in [*d.domain, *d.boundary]:
+        props = node_type(kind).props
+        choices = [p for p in props if p.kind == "choice" and not p.key.endswith("_src")]
+        for state in [{}] + [{c.key: v} for c in choices for v, _label in c.choices] + \
+                [{p.key: True} for p in props if p.kind == "bool"]:
+            shown = {**{p.key: p.default for p in props}, **state, "__sdim": 2}
+            for p in props:
+                if p.kind != "expr" or (kind, p.key) in IDLE or (p.visible is not None and not p.visible(shown)):
+                    continue
+                checked += 1
+                try:
+                    if text(kind, {**state, p.key: "7.25"}) == text(kind, {**state, p.key: "3.5"}):
+                        lost.append((kind, state, p.key))
+                except PdaeRefusal:
+                    pass
+    assert checked and not lost, lost
+
+
 def test_model_text_and_step_names():
     m, inner, outer = _hot_ring()
     (p,) = _pmo(m)

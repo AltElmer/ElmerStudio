@@ -71,8 +71,8 @@ It is an estimate, not a bound. Check important results by asking for a smaller 
 |Electric Currents |Stationary |with Electromagnetic Heating (Joule)
 |Transport of Diluted Species |Stationary, Time Dependent |diffusion, a given velocity, reactions, mass transfer
 |Coefficient Form PDE |Stationary, Time Dependent |all coefficients
-|Solid Mechanics |Stationary, Eigenfrequency |2D plane stress and plane strain, 3D; linear elastic; body and boundary loads, springs, prescribed displacements, rollers; with Thermal Expansion
-|Pressure Acoustics |Frequency Domain |2D, 3D; one run per frequency; pressure, normal acceleration, impedance, plane wave radiation
+|Solid Mechanics |Stationary, Eigenfrequency |2D plane stress and plane strain, 3D; linear elastic; body and boundary loads, gravity, rotating frame, springs, prescribed displacements, rollers; with Thermal Expansion
+|Pressure Acoustics |Frequency Domain |2D, 3D; one run per frequency; pressure, normal acceleration, impedance, plane and spherical wave radiation
 |===
 
 Several domains with different materials work in all of them: each domain has its own polynomial, and value and flux (or displacement and traction) are joined on the common boundaries. Parametric sweeps work, also over dimensions of the geometry.
