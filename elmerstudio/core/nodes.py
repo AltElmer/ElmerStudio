@@ -163,20 +163,26 @@ register(NodeType("variables", "Variables", "var", "variables", props=[
 
 # --------------------------------------------------------------------------- study
 STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit"]
+_PDAE = lambda p: p.get("backend") == "pdae"  # noqa: E731
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
                   children=STEP_KINDS + ["study.sweep"], props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
                            choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
-                                    ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)")],
+                                    ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
+                                    ("pdae", "pdae-asymp (Taylor polynomials, no mesh)")],
                            section="Study Settings",
                            tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned "
                                "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
                                "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
+                               "pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, "
+                               "elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; "
                                "anything else is refused at Compute."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
-                      Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings"),
+                      Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings",
+                           visible=lambda p: not _PDAE(p)),
                       Prop("np", "Number of MPI processes:", "int", 1, section="Parallel Computing",
+                           visible=lambda p: not _PDAE(p),
                            tip="Elmer: requires an MPI-enabled Elmer (ElmerSolver_mpi and mpiexec). OpenFOAM: the "
                                "case is decomposed over this many ranks (decomposePar, mpirun, reconstructPar)."),
                       Prop("nonconv", "When nonlinear or coupling iterations do not converge:", "choice", "stop",
@@ -186,6 +192,15 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                            tip="A linear solver that runs out of iterations always stops the study. Nonlinear (Newton) "
                                "and segregated coupling iterations that reach their maximum without meeting the "
                                "tolerance stop it too, unless kept: then the solution is shown, marked not converged."),
+                      Prop("pdae_tol", "Relative tolerance:", default="1e-4", section="Taylor Polynomials", visible=_PDAE,
+                           tip="The degree of the polynomials rises until the solver's own error estimate, relative to the "
+                               "size of each unknown, is below this. Temperatures count from a level of the problem, not "
+                               "from 0 K. Corners, holes and jumps slow the convergence down: 1e-3 is often enough there."),
+                      Prop("pdae_time", "Time limit:", default="300", unit="s", section="Taylor Polynomials", visible=_PDAE,
+                           tip="The solver stops raising the degree after this time and returns its best solution, marked "
+                               "not converged. A degree it has begun is finished first, so a run can take longer."),
+                      Prop("pdae_degree", "Polynomial degree (0: automatic):", "int", 0, section="Taylor Polynomials", visible=_PDAE,
+                           tip="A fixed degree instead of raising it until the tolerance is met."),
                   ]))
 _phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variables Selection")
 # COMSOL: Values of Dependent Variables > Initial values of variables solved for: Solution of another study

@@ -675,6 +675,9 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
         if validity and validity != "converged":
             head = f"[{validity}] " + head
         sc.title = head + "   ".join(titles)
+    note = getattr(group_sol, "accuracy_note", "")
+    if note and (tt == "auto" or note.startswith("NOT")):       # no title setting hides that a solution is not converged
+        sc.title = f"{sc.title}\n{note}" if sc.title else note
     return sc
 
 

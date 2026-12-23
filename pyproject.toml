@@ -20,6 +20,10 @@ dependencies = [
     "psutil>=5.9",
 ]
 
+[project.optional-dependencies]
+# the solver backend without a mesh (elmerstudio/core/backends/pdae/install.py pins the same commit)
+pdae = ["pdae-asymp[plot] @ https://github.com/Foadsf/pdae-asymp/archive/16c11d79b6b4a64fc95967672059653a5b2baa1b.zip"]
+
 [project.gui-scripts]
 elmerstudio = "elmerstudio.app:main"
 

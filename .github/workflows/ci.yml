@@ -171,6 +171,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest setuptools   # setuptools: tests/test_packaging.py builds a wheel
 
+      # pdae-asymp is a Python package without releases: the backend pins the commit it was tested with (install.py)
+      - name: Install pdae-asymp (the commit the backend pins)
+        if: matrix.backend != 'openfoam'
+        run: |
+          pip install "$(python -c 'from elmerstudio.core.backends.pdae.install import REQUIREMENT; print(REQUIREMENT)')"
+          python -m elmerstudio.core.backends.pdae.install find
+
       - name: Check that Elmer Studio finds the installed NASTRAN-95
         if: runner.os == 'Windows' || matrix.backend == 'elmer'
         run: |
@@ -180,7 +187,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.backend == 'elmer'
         env:
           ELMERSTUDIO_TEST_MPI_HOME: /usr      # the PPA's Elmer is an MPI build: one study also runs on 2 processes
-          ELMERSTUDIO_TEST_REQUIRE: elmer,nastran,opencourant   # installed above: a test that cannot find them fails, it does not skip
+          ELMERSTUDIO_TEST_REQUIRE: elmer,nastran,opencourant,pdae   # installed above: a test that cannot find them fails, it does not skip
         run: |
           ElmerSolver -v 2>&1 | head -n 8 || true
           command -v mpiexec || echo "no mpiexec: the MPI test will fail with the reason"
@@ -199,7 +206,7 @@ jobs:
         if: runner.os != 'Linux'
         env:
           QT_QPA_PLATFORM: offscreen
-          ELMERSTUDIO_TEST_REQUIRE: ${{ runner.os == 'Windows' && 'nastran' || '' }}
+          ELMERSTUDIO_TEST_REQUIRE: ${{ runner.os == 'Windows' && 'nastran,pdae' || 'pdae' }}
         run: pytest tests -v -rs
 
       - name: Keep failed solver cases (SIF, mesh, solver.log)

@@ -57,12 +57,18 @@ def _find_opencourant():
     return find_opencourant()
 
 
+def _find_pdae():
+    from elmerstudio.core.backends.pdae.install import find_pdae
+    return find_pdae()
+
+
 # solver -> (how to find its installation, what to say when it is not there)
 SOLVERS = {
     "elmer": (_find_elmer, "Elmer (ElmerSolver) not installed"),
     "openfoam": (_find_openfoam, "OpenFOAM not installed (set OPENFOAM_ROOT)"),
     "nastran": (_find_nastran, "NASTRAN-95 not installed (set NASTRAN_HOME or place nastran on PATH)"),
     "opencourant": (_find_opencourant, "OpenCourant not installed (set OPENCOURANT_PATH to a release folder)"),
+    "pdae": (_find_pdae, "pdae-asymp not installed (python -m elmerstudio.core.backends.pdae.install install)"),
 }
 
 
@@ -166,3 +172,8 @@ def nastran():
 @pytest.fixture(scope="session")
 def opencourant():
     return _solver("opencourant")
+
+
+@pytest.fixture(scope="session")
+def pdae():
+    return _solver("pdae")

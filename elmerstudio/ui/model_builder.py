@@ -303,7 +303,8 @@ class ModelBuilder(QWidget):
         f = it.font(0)
         f.setItalic(not node.is_active())
         it.setFont(0, f)
-        color = "#9aa0a6" if not node.is_active() else "#a05a00" if node.meta.get("needs_update") else None
+        idle = not node.is_active() or any(lv == "note" for lv, _text in issues)       # a note: the node has no effect
+        color = "#9aa0a6" if idle else "#a05a00" if node.meta.get("needs_update") else None
         it.setForeground(0, QBrush(QColor(color)) if color else QBrush())
         tip = nt.description if nt and nt.description else (nt.title if nt else node.kind)
         it.setToolTip(0, tip + ("\n\n" + "\n".join(notes) if notes else ""))

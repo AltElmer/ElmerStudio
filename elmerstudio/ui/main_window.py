@@ -71,6 +71,14 @@ class Job(QThread):
             self.failed.emit(str(exc), traceback.format_exc())
 
 
+def _alive(widget) -> bool:
+    try:
+        widget.objectName()
+        return True
+    except RuntimeError:                # its window was closed and deleted
+        return False
+
+
 def _own_elmer_unavailable() -> str | None:
     """Why Compute cannot install Elmer Studio's own Elmer on this computer (None: it can, on first Compute)."""
     from ..core import solvers
@@ -889,6 +897,82 @@ class MainWindow(QMainWindow):
                    "exec/starter_*)")
         return why
 
+    @property
+    def pdae(self):
+        """The pdae-asymp installation (looked up once; None when there is none)."""
+        if getattr(self, "_pdae", None) is None:
+            from ..core.backends.pdae.install import find_pdae
+            if not getattr(self, "_pdae_missing", False):
+                self._pdae = find_pdae(self.qs.value("pdae_home") or None)
+                self._pdae_missing = self._pdae is None
+        return getattr(self, "_pdae", None)
+
+    def _forget_pdae(self):
+        from ..core.backends.pdae.install import forget
+        forget()
+        self._pdae, self._pdae_missing = None, False
+
+    def pdae_unavailable(self, study: Node) -> str | None:
+        """Why *study* cannot be computed with pdae-asymp, from what is known without building the geometry.  A missing
+        installation is a reason only when it cannot be installed from here (Compute offers it)."""
+        from ..core.backends.pdae.install import installable
+        from ..core.backends.pdae.runner import check_model
+        if self.model.component is None:
+            return None
+        why = check_model(self.model, study)
+        if why is None and self.pdae is None:
+            if not hasattr(self, "_pdae_not_installable"):
+                self._pdae_not_installable = installable()
+            if self._pdae_not_installable:
+                why = f"pdae-asymp was not found and cannot be installed: {self._pdae_not_installable}"
+        return why
+
+    def node_note(self, node: Node) -> str:
+        """A remark on a node that is right but has no effect, for its settings and its place in the Model Builder."""
+        if node.kind == "mesh" or node.kind.startswith("mesh."):
+            studies = self.model.studies()
+            if studies and all(study_backend(st) == "pdae" for st in studies):
+                return "Not needed: pdae-asymp solves without a mesh. These settings have no effect on its solutions."
+        return ""
+
+    def install_pdae(self, then=None):
+        """Install pdae-asymp into Elmer Studio's data folder, in the background; *then* runs when it is there."""
+        from ..core.backends.pdae import install as pi
+
+        def work(emit):
+            return pi.install_pdae(lambda line: emit("log", line))
+
+        def done(inst):
+            self._forget_pdae()
+            self._pdae = inst
+            self.messages.add(f"Installed {inst.describe()}")
+            self.schedule_update()
+            if then is not None:
+                then()
+        self.messages.add(f"Installing pdae-asymp {pi.VERSION} ({pi.LICENSE} licence) from {pi.HOMEPAGE} into {pi.own_home()}")
+        self._start_job(work, "Installing pdae-asymp", done, lambda k, p: self.logpane.add(p) if k == "log" else None)
+
+    def offer_pdae(self, then) -> bool:
+        """Ask to install pdae-asymp when it is missing.  True when it is there already."""
+        if self.pdae is not None:
+            return True
+        r = QMessageBox.question(self, APP_NAME, "pdae-asymp is not installed.\n\nInstall it now? Elmer Studio makes a Python "
+                                 "environment for it in its own data folder and downloads the package with NumPy, SciPy, SymPy and "
+                                 "Matplotlib (about 100 MB).", QMessageBox.Yes | QMessageBox.No)
+        if r == QMessageBox.Yes:
+            self.install_pdae(then)
+        else:
+            self.messages.add("pdae-asymp is not installed; the study was not computed.", "warning")
+        return False
+
+    def open_pmo(self, path: str | None = None, text: str | None = None):
+        """A window that edits and runs a .pmo model as it is."""
+        from .pdae import PmoWindow
+        dlg = PmoWindow(self, path, text)
+        self._pmo_windows = [w for w in getattr(self, "_pmo_windows", []) if _alive(w)] + [dlg]
+        dlg.show()
+        return dlg
+
     @staticmethod
     def _set_avail(a: QAction, reason: str | None):
         """Enable *a*, or disable it and say why in its tooltip and status tip."""
@@ -987,6 +1071,13 @@ class MainWindow(QMainWindow):
             why = self.opencourant_unavailable(node)
             if why:
                 out.append(("error", f"OpenCourant backend: {why}"))
+        note = self.node_note(node)
+        if note:
+            out.append(("note", note))
+        if k == "study" and study_backend(node) == "pdae":
+            why = self.pdae_unavailable(node)
+            if why:
+                out.append(("error", f"pdae-asymp backend: {why}"))
         if k == "study" and self.model.component is not None:
             text, state, tip = self._solution_state(node)
             if state == "stale":
@@ -1092,19 +1183,29 @@ class MainWindow(QMainWindow):
             noelmer = self.nastran_unavailable(st)
         elif st is not None and study_backend(st) == "opencourant":
             noelmer = self.opencourant_unavailable(st)
+        elif st is not None and study_backend(st) == "pdae":
+            noelmer = self.pdae_unavailable(st)
         for name in ("compute", "compute2"):
             sa(a[name], nostudy or noelmer)
         foam_st = st is not None and study_backend(st) == "openfoam"
         nastran_st = st is not None and study_backend(st) == "nastran"
+        pdae_st = st is not None and study_backend(st) == "pdae"
         for name in ("show_sif", "show_sif2"):
             if foam_st:
                 text = "Show OpenFOAM\nInput Files"
             elif nastran_st:
                 text = "Show NASTRAN\nInput Deck"
+            elif pdae_st:
+                text = "Show Taylor\nModel (.pmo)"
             else:
                 text = "Show Elmer\nInput File"
             if a[name].text() != text:
                 a[name].setText(text)
+        for name in ("export_case", "export_case2"):
+            if a.get(name) is not None:
+                text = "Export Taylor\nModel" if pdae_st else "Export Elmer\nCase"
+                if a[name].text() != text:
+                    a[name].setText(text)
         for name in ("show_sif", "show_sif2", "export_case", "export_case2", "sweep", "show_solver", "clear_sol"):
             sa(a[name], nocomp or nostudy)
         sa(a["stop"], None if self.busy() else "Nothing is running")
@@ -1442,11 +1543,16 @@ class MainWindow(QMainWindow):
     def file_open(self):
         if not self._confirm_discard():
             return
-        fn, _ = QFileDialog.getOpenFileName(self, "Open", self.qs.value("last_dir", ""), f"{APP_NAME} model (*{FILE_EXT})")
+        fn, _ = QFileDialog.getOpenFileName(self, "Open", self.qs.value("last_dir", ""),
+                                            f"All supported models (*{FILE_EXT} *.pmo);;{APP_NAME} model (*{FILE_EXT});;"
+                                            "pdae-asymp model (*.pmo)")
         if fn:
             self.open_file(fn)
 
     def open_file(self, fn):
+        if str(fn).lower().endswith(".pmo"):           # a solver input file: its own window, this model stays as it is
+            self.open_pmo(fn)
+            return
         try:
             m, work = project.load(fn)
         except Exception as exc:
@@ -2417,8 +2523,8 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction(icons.icon("compute"), "Compute", lambda: self.compute(self._study_of(node)))
             sb = study_backend(self._study_of(node))
-            sif_text = ("Show NASTRAN Input Deck" if sb == "nastran"
-                        else ("Show OpenFOAM Input Files" if sb == "openfoam" else "Show Elmer Input File"))
+            sif_text = {"nastran": "Show NASTRAN Input Deck", "openfoam": "Show OpenFOAM Input Files",
+                        "pdae": "Show Taylor Model (.pmo)"}.get(sb, "Show Elmer Input File")
             m.addAction(icons.icon("sif"), sif_text, lambda: self.show_sif(self._study_of(node)))
             if k == "study":
                 m.addAction(icons.icon("solver_config"), "Show Default Solver", self.show_default_solver)
@@ -2993,6 +3099,14 @@ class MainWindow(QMainWindow):
                 self.messages.add(f"{study.label}: OpenCourant backend: {why}", "error")
                 QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with OpenCourant:\n\n{why}")
                 return
+        elif study_backend(study) == "pdae":
+            why = self.pdae_unavailable(study)
+            if why:
+                self.messages.add(f"{study.label}: pdae-asymp backend: {why}", "error")
+                QMessageBox.warning(self, APP_NAME, f"{study.label} cannot be computed with pdae-asymp:\n\n{why}")
+                return
+            if not self.offer_pdae(lambda: self.compute(study)):
+                return
         elif self.inst is None and not self.install_own_elmer():
             return
         self.dock_mat.hide()
@@ -3001,7 +3115,8 @@ class MainWindow(QMainWindow):
         st_snap = model_snapshot.by_tag(study.tag)
         mesh_cache = {t: sl["mesh"] for t, sl in self._slots.items() if sl["mesh"] is not None and not sl["mesh_stale"]}
         self.conv.reset()
-        if study.get("convplot", True) and self.central.indexOf(self.conv) < 0:
+        # (pdae-asymp raises a degree instead of iterating: the progress window shows it)
+        if study.get("convplot", True) and study_backend(study) != "pdae" and self.central.indexOf(self.conv) < 0:
             self.central.addTab(self.conv, icons.icon("convergence"), "Convergence Plot 1")
         self.progress.start(f"{study.label}: Compute")
         self.dock_prog.raise_()
@@ -3010,6 +3125,7 @@ class MainWindow(QMainWindow):
 
         def work(emit):
             r = StudyRunner(model_snapshot, st_snap, self.workdir, self.inst, on_event=emit, mesh_cache=mesh_cache)
+            r.pdae_preferred = self.pdae.python if getattr(self, "_pdae", None) is not None else None
             holder["runner"] = r
             self.job.runner = r
             return r.run()
@@ -3455,6 +3571,9 @@ class MainWindow(QMainWindow):
         if study_backend(study) == "nastran":
             self.show_nastran_inputs(study)
             return
+        if study_backend(study) == "pdae":
+            self.show_pdae_model(study)
+            return
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             mesh, sif = self._sif_for(study)
@@ -3546,9 +3665,67 @@ class MainWindow(QMainWindow):
             return
         dlg.exec()
 
+    def show_pdae_model(self, study: Node):
+        """The .pmo model of a study (a dry run: nothing is solved), to read, export, or edit and run on its own."""
+        from ..core.backends.pdae.runner import preview_files
+        try:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            files = preview_files(self.model, study)
+        except Exception as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return
+        QApplication.restoreOverrideCursor()
+        text = "\n".join(body for _rel, body in files)
+        self._last_sif = text
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Taylor Model (.pmo) - {study.label}")
+        dlg.resize(860, 680)
+        v = QVBoxLayout(dlg)
+        te = QPlainTextEdit(text)
+        te.setReadOnly(True)
+        te.setObjectName("MessagesView")
+        te.setLineWrapMode(QPlainTextEdit.NoWrap)
+        from .pdae import PmoHighlighter
+        dlg.highlighter = PmoHighlighter(te.document())
+        v.addWidget(te)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        exp = bb.addButton("Export with STEP Files...", QDialogButtonBox.ActionRole)
+        exp.clicked.connect(lambda: self.export_pdae(study))
+        run = bb.addButton("Edit and Run a Copy...", QDialogButtonBox.ActionRole)
+        run.setToolTip("Exports the model with its STEP files and opens the copy in the .pmo editor")
+        run.clicked.connect(lambda: (dlg.accept(), self.export_pdae(study, then_open=True)))
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if self.no_modal:
+            return
+        dlg.exec()
+
+    def export_pdae(self, study: Node, folder: str | None = None, then_open=False) -> list[str]:
+        """Write the .pmo model of *study* and a STEP file per domain into a folder."""
+        from ..core.backends.pdae.runner import export_model
+        folder = folder or QFileDialog.getExistingDirectory(self, "Export the Taylor model (.pmo) and its STEP files to folder")
+        if not folder:
+            return []
+        try:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            files = export_model(self.model, study, folder)
+        except Exception as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return []
+        QApplication.restoreOverrideCursor()
+        self.messages.add(f"Taylor model written to {files[0]} (run: pdae-asymp {os.path.basename(files[0])})")
+        if then_open:
+            self.open_pmo(files[0])
+        return files
+
     def export_case(self):
         study = self._study_of(self.tree.current())
         if study is None:
+            return
+        if study_backend(study) == "pdae":
+            self.export_pdae(study)
             return
         d = QFileDialog.getExistingDirectory(self, "Export Elmer case to folder")
         if not d:
@@ -3682,6 +3859,42 @@ class MainWindow(QMainWindow):
         row_nas.setContentsMargins(0, 0, 0, 0)
         f.addRow("NASTRAN-95 installation folder:", w_nas)
         f.addRow("", info_nas)
+        row_pd = QHBoxLayout()
+        le_pd = QLineEdit(self.qs.value("pdae_home") or "")
+        le_pd.setPlaceholderText("empty: found automatically")
+        le_pd.setToolTip("The folder of a Python environment that has pdae-asymp, or its Python executable")
+        b_pd = QPushButton("Browse...")
+        b_pd.clicked.connect(lambda: (lambda d: d and le_pd.setText(d))(QFileDialog.getExistingDirectory(
+            dlg, "Python environment with pdae-asymp")))
+        det_pd = QPushButton("Detect")
+        inst_pd = QPushButton("Install")
+        inst_pd.setToolTip("Install the tested version into Elmer Studio's data folder")
+        info_pd = QLabel(self.pdae.describe() if self.pdae else "pdae-asymp not found")
+        info_pd.setWordWrap(True)
+
+        def detect_pd():
+            from ..core.backends.pdae.install import find_pdae
+            self._forget_pdae()
+            found = find_pdae(le_pd.text().strip() or None)
+            info_pd.setText(found.describe() if found else "<span style='color:#c0392b'>pdae-asymp not found</span>")
+
+        def install_pd():
+            from ..core.backends.pdae.install import installable
+            why = installable()
+            if why:
+                info_pd.setText(f"<span style='color:#c0392b'>It cannot be installed: {why}</span>")
+                return
+            info_pd.setText("Installing in the background; the Messages window says when it is done")
+            self.install_pdae()
+        det_pd.clicked.connect(detect_pd)
+        inst_pd.clicked.connect(install_pd)
+        for wd, stretch in ((le_pd, 1), (b_pd, 0), (det_pd, 0), (inst_pd, 0)):
+            row_pd.addWidget(wd, stretch)
+        w_pd = QWidget()
+        w_pd.setLayout(row_pd)
+        row_pd.setContentsMargins(0, 0, 0, 0)
+        f.addRow("pdae-asymp environment:", w_pd)
+        f.addRow("", info_pd)
         cb = QCheckBox("Save solutions in the model file")
         cb.setChecked(self.qs.value("save_solutions", True, bool))
         f.addRow("", cb)
@@ -3733,6 +3946,10 @@ class MainWindow(QMainWindow):
             else:
                 self.autosave_timer.stop()
             self.qs.setValue("offer_recovery", rec.isChecked())
+            if le_pd.text().strip() != (self.qs.value("pdae_home") or ""):
+                self.qs.setValue("pdae_home", le_pd.text().strip())
+                self._forget_pdae()
+                self.messages.add(self.pdae.describe() if self.pdae else "pdae-asymp was not found")
             inst = find_elmer(le.text().strip() or None)
             if inst:
                 self.inst = inst

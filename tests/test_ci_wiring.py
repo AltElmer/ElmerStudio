@@ -26,7 +26,8 @@ def test_ci_requires_solvers_per_os():
 
     Linux: elmer,nastran (both installed in the workflow)
     Windows: nastran (NASTRAN-95 installed, no Elmer)
-    macOS: (empty - no solvers installed)
+    macOS: neither of them
+    All three: pdae (a Python package, installed from the pinned commit)
     """
     path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
     with open(path, "r") as f:
@@ -54,13 +55,28 @@ def test_ci_requires_solvers_per_os():
     assert "elmer" in linux_require.lower(), f"Linux step missing 'elmer' in ELMERSTUDIO_TEST_REQUIRE: {linux_require}"
     assert "nastran" in linux_require.lower(), f"Linux step missing 'nastran' in ELMERSTUDIO_TEST_REQUIRE: {linux_require}"
 
-    # Non-Linux step: requires nastran on Windows, empty on macOS
+    # Non-Linux step: requires nastran on Windows only
     nonlinux_env = nonlinux_step.get("env", {})
     nonlinux_require = nonlinux_env.get("ELMERSTUDIO_TEST_REQUIRE", "")
-    # The YAML uses a conditional: ${{ runner.os == 'Windows' && 'nastran' || '' }}
+    # The YAML uses a conditional: ${{ runner.os == 'Windows' && 'nastran,pdae' || 'pdae' }}
     # We just verify the expression is present (yaml loads it as a string)
     assert "Windows" in nonlinux_require and "nastran" in nonlinux_require, \
         f"Non-Linux step missing conditional nastran for Windows: {nonlinux_require}"
+    assert "pdae" in linux_require and nonlinux_require.count("pdae") == 2, (linux_require, nonlinux_require)
+
+
+def test_ci_installs_the_pinned_pdae_asymp():
+    """The commit comes from the backend itself, so the tests run with the version that Install pdae-asymp installs."""
+    from elmerstudio.core.backends.pdae import install
+    path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
+    with open(path, "r") as f:
+        steps = yaml.safe_load(f)["jobs"]["test"]["steps"]
+    step = _step(steps, "Install pdae-asymp")
+    assert "elmerstudio.core.backends.pdae.install import REQUIREMENT" in _code(step)
+    names = [s.get("name", "") for s in steps]
+    assert names.index("Install Python dependencies") < names.index(step["name"])
+    with open(os.path.join(os.path.dirname(__file__), "..", "pyproject.toml"), encoding="utf-8") as f:
+        assert f'pdae = ["{install.REQUIREMENT}"]' in f.read()         # pip install elmerstudio[pdae]: the same commit
 
 
 def _step(steps, name_start):
@@ -132,11 +148,11 @@ def test_every_required_solver_is_one_the_tests_know():
         if value is None:
             continue
         if "${{" in value:      # an expression: the names are the literals it answers with, not the ones it compares
-            named |= set(re.findall(r"(?:&&|\|\|)\s*'([^']*)'", value))
+            named |= {n.strip() for v in re.findall(r"(?:&&|\|\|)\s*'([^']*)'", value) for n in v.split(",")}
         else:
             named |= {n.strip() for n in value.split(",")}
     named.discard("")
-    assert {"elmer", "nastran", "opencourant"} <= named, named
+    assert {"elmer", "nastran", "opencourant", "pdae"} <= named, named
     assert named <= set(SOLVERS), f"CI requires solvers that tests/conftest.py does not know: {sorted(named - set(SOLVERS))}"
 
 
