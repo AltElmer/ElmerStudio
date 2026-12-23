@@ -262,3 +262,23 @@ def test_command_line_options():
     assert options("1e-6", "60", "k = 5; R=0.2", "x=1", "on(D1.b2): pder(T1, n)", "", "") == \
         ["--tol", "1e-6", "--max-time", "60", "-p", "k = 5", "-p", "R=0.2", "--eval=x=1", "--integral=on(D1.b2): pder(T1, n)"]
     assert options() == []
+    assert options("1e-6", method="polynomial") == ["--method", "polynomial", "--tol", "1e-6"]
+
+
+def test_a_crash_of_the_solver_is_not_called_invalid_input(win):
+    """Python's own exit code for an unhandled error is 1, the solver's code for invalid input."""
+    from elmerstudio.ui.pdae import crashed
+    crash = "Traceback (most recent call last):\n  File \"x.py\", line 2\nTypeError: no callable sqrt method"
+    assert crashed(1, crash) and not crashed(1, "error: line 3: expected ;") and not crashed(3, crash)
+    dlg = win.open_pmo(text="model M\nend M;\n")
+
+    class Done:
+        def wait(self):
+            pass
+    for log, words in ((crash, "error inside pdae-asymp"), ("error: line 3", "Invalid input")):
+        dlg.log.setPlainText(log)
+        dlg.thread_, dlg.stopped, dlg.png = Done(), False, ""
+        dlg._ended(1, "")
+        assert words in dlg.banner.text(), dlg.banner.text()
+    assert "Taylor polynomials" not in dlg.banner.text()
+    dlg.close()

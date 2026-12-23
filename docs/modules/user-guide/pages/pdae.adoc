@@ -144,7 +144,7 @@ A model without a unique solution, for example heat flowing in and nowhere out, 
 
 == Editing and running a .pmo model
 
-menu:File[Open] also takes a `.pmo` file, the model language of pdae-asymp. It opens in a window of its own; the model in the Model Builder stays as it is. The window has an editor on the left. On the right are the tolerance, the time limit, other values for parameters, points to evaluate, integrals, extreme values and the number of eigenvalues. *Run* saves the file and starts the solver, *Stop* ends it.
+menu:File[Open] also takes a `.pmo` file, the model language of pdae-asymp. It opens in a window of its own; the model in the Model Builder stays as it is. The window has an editor on the left. On the right are the method, the tolerance, the time limit, other values for parameters, points to evaluate, integrals, extreme values and the number of eigenvalues. *Run* saves the file and starts the solver, *Stop* ends it.
 
 The line above the report gives the verdict:
 
@@ -156,6 +156,8 @@ The line above the report gives the verdict:
 |2 |Ill-posed model: conditions contradict each other or are missing
 |3 |NOT CONVERGED: the requested tolerance was not reached
 |===
+
+The method _Automatic_ looks for a closed form first; _Taylor polynomials_ is what studies use. When the verdict is "The solver failed: an error inside pdae-asymp, not in your model", try the second one. In the tested version this happens with some radiation conditions.
 
 To continue by hand with a model that you built in the Model Builder, click *Edit and Run a Copy...* in the window of menu:Study[Show Taylor Model (.pmo)]. `examples/pdae/cooling_fin.pmo` is a small model to start from, and the https://github.com/Foadsf/pdae-asymp[pdae-asymp documentation] describes the language.
 

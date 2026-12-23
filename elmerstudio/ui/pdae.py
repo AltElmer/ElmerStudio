@@ -9,8 +9,8 @@ import tempfile
 from PySide6.QtCore import QRegularExpression, Qt, QThread, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QKeySequence, QPainter, QPixmap, QShortcut, QSyntaxHighlighter,
                            QTextCharFormat)
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import APP_NAME
 
@@ -79,9 +79,17 @@ class _Run(QThread):
             self.ended.emit(-1, str(exc))
 
 
-def options(tol="", seconds="", params="", evaluate="", integral="", extremes="", eigenvalues="") -> list[str]:
+METHODS = [("", "Automatic (closed form where there is one)"), ("polynomial", "Taylor polynomials, as in studies")]
+
+
+def crashed(code: int, log: str) -> bool:
+    """An error inside the solver ends Python with exit code 1 too, which is the solver's code for invalid input."""
+    return code == 1 and "Traceback (most recent call last)" in log
+
+
+def options(tol="", seconds="", params="", evaluate="", integral="", extremes="", eigenvalues="", method="") -> list[str]:
     """The command-line options for the fields of the window; several entries of one field are separated by ';'."""
-    out = []
+    out = ["--method", method] if method else []
     for text, flag in ((tol, "--tol"), (seconds, "--max-time"), (eigenvalues, "--eigenvalues")):
         if str(text).strip():
             out += [flag, str(text).strip()]
@@ -143,7 +151,8 @@ class PmoWindow(QDialog):
             e.setToolTip(tip)
             return e
         self.tol = field("1e-4", tip="Relative tolerance: the degree rises until the estimated error is below it")
-        self.seconds = field("300", tip="Seconds after which the solver stops raising the degree")
+        self.seconds = field("300", tip="Seconds after which the solver stops raising the degree. A degree it has begun is "
+                                        "finished first, so a run can take longer")
         self.params = field("", "k = 5; R = 0.2", "Other values for parameters of the model, separated by ';'")
         self.points = field("", "x=0.5, y=0.5", "Points at which every unknown is printed, separated by ';'")
         self.integral = field("", "on(D1.b2): pder(T1, n)", "Integrals over a part or one of its boundaries, separated by ';'")
@@ -151,7 +160,12 @@ class PmoWindow(QDialog):
         self.modes = field("", "6", "How many eigenvalues to compute, for a model with an eigenvalue")
         self.picture = QCheckBox("Draw the solution")
         self.picture.setChecked(True)
+        self.method = QComboBox()
+        for value, label in METHODS:
+            self.method.addItem(label, value)
+        self.method.setToolTip("Automatic looks for an exact formula first. Choose the polynomials when that fails")
         form = QFormLayout()
+        form.addRow("Method:", self.method)
         form.addRow("Relative tolerance:", self.tol)
         form.addRow("Time limit (s):", self.seconds)
         form.addRow("Parameters:", self.params)
@@ -285,7 +299,7 @@ class PmoWindow(QDialog):
         if (self.edit.document().isModified() or not os.path.isfile(self.path or "")) and not self.save():
             return
         args = options(self.tol.text(), self.seconds.text(), self.params.text(), self.points.text(), self.integral.text(),
-                       self.range.text(), self.modes.text())
+                       self.range.text(), self.modes.text(), self.method.currentData())
         self.runs += 1
         self.png = os.path.join(tempfile.gettempdir(), f"elmerstudio_pmo_{os.getpid()}_{id(self)}_{self.runs}.png")
         if self.picture.isChecked():
@@ -323,6 +337,10 @@ class PmoWindow(QDialog):
         text = self.log.toPlainText()
         if self.stopped:
             self._show("Stopped", "#7a7f87")
+        elif crashed(code, text):
+            last = next((ln.strip() for ln in reversed(text.splitlines()) if ln.strip()), "")
+            hint = "" if self.method.currentData() else "Try the method Taylor polynomials. "
+            self._show("The solver failed: an error inside pdae-asymp, not in your model", "#c0392b", hint + last)
         elif problem or code not in OUTCOME:
             self._show(f"The solver failed: {problem or f'exit code {code}'}", "#c0392b")
         else:

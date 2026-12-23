@@ -28,7 +28,7 @@ _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # The tested version: pdae-asymp is not on PyPI and has no release tags, so the commit is the pin.
 VERSION = "0.2.0"
-COMMIT = "16c11d79b6b4a64fc95967672059653a5b2baa1b"
+COMMIT = "23b123569485075154bea1a0db9735c3d0b3134c"
 HOMEPAGE = "https://github.com/Foadsf/pdae-asymp"
 SOURCE = f"{HOMEPAGE}/archive/{COMMIT}.zip"
 REQUIREMENT = f"pdae-asymp[plot] @ {SOURCE}"
