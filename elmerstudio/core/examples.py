@@ -282,6 +282,47 @@ def loudspeaker_setup(freqs="200 400 700 1000", Rs=0.5):
     return m, geo, piston, outer
 
 
+def dissolving_anode():
+    """A wavy anode that dissolves and levels at constant voltage (secondary current distribution, moving boundary).
+
+    The voltage is given and the current follows from it. Peaks are closer to the cathode, carry more current and
+    dissolve faster. The reaction at the anode (linear kinetics here) slows this down."""
+    m = B.new_model("2D", ["cd"], "time")
+    m.root.label = "dissolving_anode"
+    _params(m, [("lam", "200[um]", "Wavelength of the anode"), ("a0", "4[um]", "Amplitude of the anode"),
+                ("L", "300[um]", "Gap to the cathode"), ("Vcell", "1[V]", "Cell voltage"),
+                ("sig", "10[S/m]", "Conductivity of the electrolyte"),
+                ("Rct", "2e-5[ohm*m^2]", "Reaction resistance of the anode")])
+    g = m.component.child("geometry")
+    g.props["unit"] = "um"
+    wave = m.create("geom.paramcurve", g, index=0, xexpr="lam*s", yexpr="a0*cos(2*pi*s)", npts=121)
+    rest = m.create("geom.polygon", g, index=1, ptype="open", xs="lam lam 0 0", ys="a0 L L a0")
+    m.create("geom.tosolid", g, index=2).props["input"] = [wave.tag, rest.tag]
+    sel = {}
+    for i, (name, lim) in enumerate({"Anode": dict(ymax="L/2"), "Cathode": dict(ymin="L/2"), "Left": dict(xmax="lam/10"),
+                                     "Right": dict(xmin="0.9*lam")}.items()):
+        s = m.create("geom.boxsel", g, index=3 + i, level="boundary", **lim)
+        s.label = name
+        sel[name] = s.tag
+    build_geometry(m, display=False)
+    cd = m.component.child("physics.cd")
+    cd.child("cd.elyte").props.update(sigma_src="user", sigma="sig")
+    m.create("cd.es", cd, phis="Vcell", kin="expr", iexpr="eta/Rct", moving=True, M="55.845[g/mol]", nel="2",
+             rhom="7870[kg/m^3]").selection.named = sel["Anode"]
+    m.create("cd.pot", cd, phil0="0[V]").selection.named = sel["Cathode"]
+    for w in ("Left", "Right"):
+        m.create("cd.sym", cd).selection.named = sel[w]
+    m.create("dg.ddom", m.component.child("definitions"))
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    for name, n in (("Anode", 30), ("Cathode", 30), ("Left", 30), ("Right", 30)):
+        m.create("mesh.distribution", mesh, n=n).selection.named = sel[name]
+    build_geometry(m, display=False)
+    next(c for c in m.studies()[0].children if c.kind == "study.time").props["times"] = "range(0,5,40)"
+    return m
+
+
 EXAMPLES = {
     "busbar": ("Busbar - Joule heating (electric currents + heat transfer)", busbar),
     "heat_sink": ("Heat sink - conduction with convective cooling", heat_sink),
@@ -289,6 +330,8 @@ EXAMPLES = {
     "flow_cylinder": ("Flow past a cylinder - 2D laminar flow", flow_cylinder),
     "capacitor": ("Parallel-plate capacitor - fringing fields (2D electrostatics)", capacitor),
     "capacitance_matrix": ("Capacitance matrix - two conductors with Electric Infinity BC", capacitance_matrix),
+    "dissolving_anode": ("Dissolving anode - levelling at constant voltage (2D current distribution, moving boundary)",
+                         dissolving_anode),
     "coil": ("Coil with iron core - 2D axisymmetric magnetic fields", coil_axi),
     "sphere": ("Sphere quenching - 2D axisymmetric transient heat transfer", transient_sphere),
     "loudspeaker": ("Loudspeaker radiation - 3D acoustics, exterior field and radiation patterns",
