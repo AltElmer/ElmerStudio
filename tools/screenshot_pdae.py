@@ -37,7 +37,7 @@ class Walk:
         w.qs = QSettings(os.path.join(tempfile.mkdtemp(prefix="es_qs_"), "s.ini"), QSettings.IniFormat)
         redact_messages(w)
         say = w.messages.add
-        w.messages.add = lambda text, kind="info": say(re.sub(r"\(\S*[\\/]python[\d.]*(\.exe)?\)", "(<python>)", text), kind)
+        w.messages.add = lambda text, kind="info", node="": say(re.sub(r"\(\S*[\\/]python[\d.]*(\.exe)?\)", "(<python>)", text), kind)
         w.resize(1600, 960)
         w.show()
         self.settle()

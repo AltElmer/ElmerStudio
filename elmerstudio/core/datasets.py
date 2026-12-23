@@ -113,6 +113,10 @@ class _View:
         domains in the view (a parametric extrusion has none)."""
         return {}
 
+    def _exact(self, expr, level, entities, kind):
+        """What a solver computed for whole domains and boundaries says nothing about a view of them."""
+        return None
+
     def maxmin_locations(self, expr, i, level="domain", entities=None):
         vals = self.evaluate(expr, i)
         ok = np.where(np.isfinite(vals))[0]

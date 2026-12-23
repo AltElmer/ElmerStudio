@@ -193,6 +193,16 @@ def test_choose_compute_plot(win, pdae):
     groups = w.plot_groups()
     assert groups and w.current_plot is not None
     assert "pdae-asymp" in w.logpane.view.toPlainText()
+    # Derived Values > Line Integration of the outward heat flux over the cold end: k dT/L times the height
+    w.add_results_child("results.derived", "eval.surfint")
+    node = w.tree.current()
+    node.props["exprs"] = [{"expr": "ht.ndflux", "unit": "", "descr": ""}]
+    node.selection.all = False
+    node.selection.entities = w.geo.select("boundary", xmin=0.99)
+    w.evaluate_node(node)
+    row = [w.table.table.item(0, j).text() for j in range(w.table.table.columnCount())]
+    k = float(m.component.child("materials").children[0].get("values")["k"].split("[")[0])
+    assert float(row[-1]) == pytest.approx(k * 100 * 0.2, rel=1e-5), row
     # the estimate is part of the plot itself, and no title setting hides that a solution did not converge
     from elmerstudio.ui.plots import build_scene
     s, pg = w.solution_of(w.datasets()[0]), groups[0]

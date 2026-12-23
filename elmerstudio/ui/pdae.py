@@ -7,7 +7,8 @@ import re
 import tempfile
 
 from PySide6.QtCore import QRegularExpression, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QKeySequence, QPixmap, QShortcut, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QKeySequence, QPainter, QPixmap, QShortcut, QSyntaxHighlighter,
+                           QTextCharFormat)
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
@@ -91,6 +92,33 @@ def options(tol="", seconds="", params="", evaluate="", integral="", extremes=""
     return out
 
 
+class _Picture(QWidget):
+    """A picture that fills its place and keeps its proportions, whatever the size of the window."""
+
+    def __init__(self):
+        super().__init__()
+        self._pix = QPixmap()
+        self.setMinimumSize(200, 150)
+
+    def pixmap(self) -> QPixmap:
+        return self._pix
+
+    def setPixmap(self, pix: QPixmap):
+        self._pix = pix
+        self.update()
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        if self._pix.isNull():
+            p.drawText(self.rect(), Qt.AlignCenter, "No picture")
+            return
+        ratio = self.devicePixelRatioF()
+        pix = self._pix.scaled(self.size() * ratio, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pix.setDevicePixelRatio(ratio)
+        size = pix.deviceIndependentSize()
+        p.drawPixmap(int((self.width() - size.width()) / 2), int((self.height() - size.height()) / 2), pix)
+
+
 class PmoWindow(QDialog):
     """Editor and runner.  The file is saved before a run, as the solver reads it (and its STEP files) from disk."""
 
@@ -139,9 +167,7 @@ class PmoWindow(QDialog):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFont(mono)
-        self.image = QLabel("No picture")
-        self.image.setAlignment(Qt.AlignCenter)
-        self.image.setMinimumSize(200, 150)
+        self.image = _Picture()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.log, "Report")
         self.tabs.addTab(self.image, "Picture")
@@ -271,7 +297,6 @@ class PmoWindow(QDialog):
             return
         self.log.clear()
         self.image.setPixmap(QPixmap())
-        self.image.setText("No picture")
         self._show("Running...", "#1f5fa8")
         self.b_run.setEnabled(False)
         self.b_stop.setEnabled(True)
@@ -309,8 +334,7 @@ class PmoWindow(QDialog):
             pix = QPixmap(self.png)
             os.remove(self.png)
             if not pix.isNull():
-                self.image.setPixmap(pix.scaled(max(self.image.width(), 480), max(self.image.height(), 360), Qt.KeepAspectRatio,
-                                                Qt.SmoothTransformation))
+                self.image.setPixmap(pix)
                 if code == 0:
                     self.tabs.setCurrentWidget(self.image)
         if self.closing:

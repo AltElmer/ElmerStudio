@@ -9,4 +9,5 @@
 ** xref:deforming-electrodes.adoc[Electrochemistry: deforming electrodes]
 ** xref:capacitance.adoc[Capacitance of two balls]
 ** xref:nastran.adoc[NASTRAN-95: one model, two solvers]
+** xref:pdae.adoc[Solving without a mesh: pdae-asymp]
 ** xref:scripting.adoc[Scripting a model in Python]

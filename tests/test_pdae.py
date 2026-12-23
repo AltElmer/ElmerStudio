@@ -451,6 +451,24 @@ def test_bar_in_tension(pdae):
     assert s.point_eval("mises", 0, [[0.05, 0.005, 0.005]])[0] == pytest.approx(1e7, rel=1e-4)
 
 
+def test_heat_flow_through_a_block_and_its_cut_plane(pdae):
+    """A linear temperature in 3D.  A cut plane has its own area: the solver's integral over the block is not used there."""
+    from elmerstudio.core.datasets import CutPlane
+    m, g = _model("3D", ["ht"])
+    _add(m, g, "geom.block", w="20", d="10", h="10")
+    _material(m, k=10, rho=1, Cp=1)
+    geo = build_geometry(m, display=False)
+    B.add_feature(m, _physics(m, "ht"), "ht.temperature", _at(geo, 0, 0), T0="300[K]")
+    B.add_feature(m, _physics(m, "ht"), "ht.temperature", _at(geo, 0, 20), T0="400[K]")
+    (s,) = _solve(m)
+    assert s.integrate("ht.ndflux", 0, "boundary", _at(geo, 0, 0)) == pytest.approx(10 * 100 / 0.02 * 1e-4, rel=1e-6)
+    assert s.integrate("T", 0) == pytest.approx(350 * 2e-6, rel=1e-6)
+    cut = CutPlane(s, [5, 0, 0], [1, 0, 0])
+    assert cut.integrate("T", 0) == pytest.approx(325 * 1e-4, rel=1e-3)
+    ends = cut.maxmin_locations("T", 0)
+    assert (ends["min"], ends["max"]) == pytest.approx((325, 325), abs=1e-2)
+
+
 def test_free_thermal_expansion_has_no_stress(pdae):
     m, g = _model("2D", ["ht", "solid"])
     B.add_coupling(m, "mp.te")
