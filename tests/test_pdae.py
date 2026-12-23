@@ -285,6 +285,23 @@ def test_two_materials_exchange_heat(pdae):
     assert s.integrate("ht.ndflux", 0, "boundary", _at(geo, 0, 40)) == pytest.approx(q * 0.02, rel=1e-5)
 
 
+def test_headless_run_reports_the_error_estimate(pdae, tmp_path):
+    from elmerstudio.core import project
+    from elmerstudio.core.headless import run_headless
+    m, g = _model("2D", ["ht"])
+    _add(m, g, "geom.rectangle", w="10", h="5")
+    _material(m, k=1, rho=1, Cp=1)
+    geo = build_geometry(m, display=False)
+    B.add_feature(m, _physics(m, "ht"), "ht.temperature", _at(geo, 0, 0), T0="300[K]")
+    B.add_feature(m, _physics(m, "ht"), "ht.temperature", _at(geo, 0, 10), T0="310[K]")
+    work = project.new_workdir()
+    project.save(m, str(tmp_path / "m.esm"), work)
+    project.discard_workdir(work)
+    assert run_headless([str(tmp_path / "m.esm"), "--json", str(tmp_path / "out.json")]) == 0
+    out = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert out["ok"] and out["solve"]["accuracy"]["estimated_error"] <= out["solve"]["accuracy"]["tolerance"] == 1e-4
+
+
 def test_axisymmetric_source(pdae):
     m, g = _model("2Daxi", ["ht"])
     _add(m, g, "geom.rectangle", w="20", h="50")

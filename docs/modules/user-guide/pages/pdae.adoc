@@ -55,6 +55,8 @@ A solution above the tolerance is *not converged*:
 * by default the study stops with an error;
 * with _When nonlinear or coupling iterations do not converge_ set to _Keep the solution, marked not converged_ you see the solution, with `NOT CONVERGED` in the Messages window and in every plot, also when the plot's title is switched off or your own.
 
+Runs without the desktop (`python -m elmerstudio run model.esm`) report the estimate, the tolerance and the degree under `solve.accuracy` in their JSON, and end with an error code when the solution is not converged.
+
 The estimate is relative to the size of each unknown. A temperature near 300 K that varies by 1 K would look accurate to 1e-3 whatever its shape, so temperatures, potentials and concentrations are counted from a level of the problem (one of the prescribed values). In the model it is the parameter `ht_ref` or similar.
 
 It is an estimate, not a bound. Check important results by asking for a smaller tolerance.
