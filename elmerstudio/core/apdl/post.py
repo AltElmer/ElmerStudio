@@ -1,0 +1,168 @@
+"""POST1: result sets, listings, sorting and sums."""
+from __future__ import annotations
+
+import numpy as np
+
+from . import fe
+from .commands import command
+from .values import ApdlError, Unsupported
+
+COMPONENTS = {"X": 0, "Y": 1, "Z": 2, "XY": 3, "YZ": 4, "XZ": 5}
+PRINCIPAL = {"1": 0, "2": 1, "3": 2}
+
+
+def current(s):
+    """The result set in use: the one of SET, else the last one solved."""
+    if not s.solutions:
+        raise ApdlError("there are no results: SOLVE first")
+    return s.solutions[s.db.result[0] if s.db.result else -1]
+
+
+def displacement(s) -> np.ndarray:
+    r = current(s)
+    return r.shapes[s.db.result[1] if s.db.result else 0] if r.shapes else r.u
+
+
+def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
+    """The columns of a nodal result for all nodes of the solution."""
+    r = current(s)
+    u = displacement(s)
+    if item in ("U", "UX", "UY", "UZ"):
+        comp = comp or (item[1:] if len(item) > 1 else "")
+        if comp in ("X", "Y", "Z"):
+            return u[:, ["XYZ".index(comp)]], ["U" + comp]
+        total = np.linalg.norm(u, axis=1)[:, None]
+        return (total, ["USUM"]) if comp == "SUM" else (np.hstack([u, total]), ["UX", "UY", "UZ", "USUM"])
+    if item == "S":
+        if r.shapes:
+            raise Unsupported("stresses of mode shapes are not translated yet")
+        if comp in COMPONENTS:
+            return r.stress[:, [COMPONENTS[comp]]], ["S" + comp]
+        p, q = fe.principal(r.stress), fe.equivalent(r.stress)[:, None]
+        if comp in PRINCIPAL:
+            return p[:, [PRINCIPAL[comp]]], ["S" + comp]
+        if comp in ("EQV", "INT"):
+            return (q, ["SEQV"]) if comp == "EQV" else ((p[:, 0] - p[:, 2])[:, None], ["SINT"])
+        if comp == "PRIN":
+            return np.hstack([p, (p[:, 0] - p[:, 2])[:, None], q]), ["S1", "S2", "S3", "SINT", "SEQV"]
+        if comp in ("", "COMP"):
+            return r.stress, ["SX", "SY", "SZ", "SXY", "SYZ", "SXZ"]
+    raise Unsupported(f"result item {item},{comp} is not available yet")
+
+
+def rows(s) -> tuple[list[int], np.ndarray]:
+    """Selected nodes that have results: their numbers and rows in the solution."""
+    ids = current(s).problem.ids
+    sel = s.db.sel["NODE"]
+    at = [k for k, n in enumerate(ids) if n in sel]
+    return [ids[k] for k in at], np.array(at, int)
+
+
+def _table(s, ids, v, names):
+    s.out("    NODE " + "".join(f"{n:>14s}" for n in names))
+    for n, row in zip(ids, v):
+        s.out(f" {n:8d}" + "".join(f"{x:14.6g}" for x in row))
+    if len(v):
+        k = np.argmax(np.abs(v), axis=0)
+        s.out(" MAXIMUM ABSOLUTE VALUES")
+        s.out("    NODE " + "".join(f"{ids[i]:14d}" for i in k))
+        s.out("   VALUE " + "".join(f"{v[i, j]:14.6g}" for j, i in enumerate(k)))
+
+
+@command("SET")
+def _set(s, a):
+    if not s.solutions:
+        raise ApdlError("SET: there are no results: SOLVE first")
+    first = a.label(1, "FIRST", "LAST", "NEXT", "PREVIOUS", "NEAR", "LIST") if not a.blank(1) and not a.is_num(1) else ""
+    sets = [(i, k) for i, r in enumerate(s.solutions) for k in range(len(r.shapes) or 1)]
+    if first == "LIST":
+        for n, (i, k) in enumerate(sets, 1):
+            r = s.solutions[i]
+            s.out(f" {n:5d}  {(r.freqs[k] if r.shapes else r.time):14.6g}  load step {i + 1}  substep {k + 1}")
+        return
+    cur = sets.index(s.db.result) if s.db.result in sets else len(sets) - 1
+    if first == "NEAR":
+        raise Unsupported("SET,NEAR is not supported yet")
+    if not a.blank(7):
+        pos = a.int(7) - 1
+    elif first:
+        pos = {"FIRST": 0, "LAST": len(sets) - 1, "NEXT": cur + 1, "PREVIOUS": cur - 1}[first]
+    else:
+        want = (a.int(1, 1) - 1, a.int(2, 1) - 1 if not a.blank(2) else None)
+        pos = next((n for n, (i, k) in enumerate(sets) if i == want[0] and (want[1] is None or k == want[1])), -1)
+    if not 0 <= pos < len(sets):
+        raise ApdlError("SET: there is no such result set")
+    s.db.result = sets[pos]
+
+
+@command("PRNSOL")
+def _prnsol(s, a):
+    v, names = nodal(s, a.label(1), a.label(2))
+    ids, at = rows(s)
+    if s.db.nsort is not None:
+        ids, at = _sorted(s, ids, at)
+    _table(s, ids, v[at], names)
+
+
+@command("PRDISP")
+def _prdisp(s, a):
+    ids, at = rows(s)
+    v, names = nodal(s, "U", "")
+    _table(s, ids, v[at], names)
+
+
+@command("PRRSOL")
+def _prrsol(s, a):
+    r = current(s)
+    lab = a.label(1, "FX", "FY", "FZ", "F") if not a.blank(1) else "F"
+    ids, at = rows(s)
+    keep = [k for k in range(len(ids)) if at[k] in r.problem.fixed]
+    cols = [0, 1, 2] if lab == "F" else ["XYZ".index(lab[1])]
+    v = r.reaction[at[keep]][:, cols] if keep else np.zeros((0, len(cols)))
+    s.out("    NODE " + "".join(f"{'F' + 'XYZ'[c]:>14s}" for c in cols))
+    for k, row in zip(keep, v):
+        s.out(f" {ids[k]:8d}" + "".join(f"{x:14.6g}" for x in row))
+    s.out(" TOTAL   " + "".join(f"{x:14.6g}" for x in v.sum(axis=0)))
+
+
+def _sorted(s, ids, at):
+    item, comp, order, kabs = s.db.nsort
+    v = nodal(s, item, comp)[0][at, 0]
+    k = np.argsort(np.abs(v) if kabs else v, kind="stable")
+    k = k if order == 1 else k[::-1]
+    return [ids[i] for i in k], at[k]
+
+
+@command("NSORT")
+def _nsort(s, a):
+    """ORDER 0 descending, 1 ascending; KABS 1 sorts by absolute value."""
+    s.db.nsort = (a.label(1), a.label(2), a.int(3, 0), a.int(4, 0) == 1)
+    ids, at = _sorted(s, *rows(s))
+    if not ids:
+        raise ApdlError("NSORT: no selected node has results")
+    v = nodal(s, s.db.nsort[0], s.db.nsort[1])[0][at, 0]
+    k = [int(np.argmax(v)), int(np.argmin(v))]
+    s.db.sorted = {"MAX": float(v[k[0]]), "MIN": float(v[k[1]]), "IMAX": float(ids[k[0]]), "IMIN": float(ids[k[1]])}
+
+
+@command("NUSORT")
+def _nusort(s, a):
+    s.db.nsort = None
+
+
+@command("FSUM")
+def _fsum(s, a):
+    """Sum of the forces the selected elements put on the selected nodes: here the reactions and applied loads there."""
+    from .solve import gravity_forces, pressure_forces
+    r = current(s)
+    P = r.problem
+    if set(P.ids) - s.db.sel["NODE"] and s.db.sel["ELEM"] != set(s.db.elems):
+        raise Unsupported("FSUM of a part of the elements is not supported yet")
+    f = r.reaction + gravity_forces(P)
+    for src in (P.force, pressure_forces(P)):
+        for i, v in src.items():
+            f[i] += v
+    _ids, at = rows(s)
+    total, moment = f[at].sum(axis=0), np.cross(P.xyz[at], f[at]).sum(axis=0)
+    s.db.fsum = {k: float(v) for k, v in zip(("FX", "FY", "FZ", "MX", "MY", "MZ"), [*total, *moment])}
+    s.out(" SUM OF FORCES " + "  ".join(f"{k} = {v:.6g}" for k, v in s.db.fsum.items()))

@@ -1,0 +1,294 @@
+"""SOLUTION: constraints, forces, surface and body loads, analysis settings, load steps."""
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+
+from .commands import command
+from .elements import DOF_LABELS, FORCE_OF
+from .topology import element_faces, exterior_faces
+from .values import ApdlError, TableRef, Unsupported
+
+U, ROT = ("UX", "UY", "UZ"), ("ROTX", "ROTY", "ROTZ")
+FORCES = tuple(FORCE_OF.values()) + ("CHRG",)
+SURFACE = ("PRES", "CONV", "HFLUX", "RAD", "RDSF", "FSI", "IMPD", "SHLD", "MXWF", "INF", "CHRGS", "MCI", "DFLUX")
+
+
+def _allowed(s, labels):
+    return [x for x in labels if s.db.dofsel is None or x in s.db.dofsel]
+
+
+def node_dofs(s) -> dict[int, set]:
+    """Degrees of freedom each node has through its elements."""
+    out: dict = {}
+    for e in s.db.elems.values():
+        labs = s.db.etype(e.type).dofs()
+        for n in e.nodes:
+            if n:
+                out.setdefault(n, set()).update(labs)
+    return out
+
+
+def _accumulate(s, group, old, new):
+    how, fact = s.db.cum.get(group, ("REPL", 1.0))
+    if isinstance(new, TableRef):
+        if how == "ADD" or fact != 1.0:
+            raise Unsupported("accumulating a tabular load")
+        return new
+    new = new * fact
+    if how == "IGNO" and old is not None:
+        return old
+    return new + (old or 0.0) if how == "ADD" and not isinstance(old, TableRef) else new
+
+
+# --------------------------------------------------------------------------- nodal loads
+@command("D")
+def _d(s, a):
+    first = a.label(2)
+    extra = [a.label(i) for i in range(7, 12) if not a.blank(i)]
+    value = a.load(3, 0.0)
+    if a.num(4, 0.0):
+        raise Unsupported("D: an imaginary part (harmonic analysis) is not supported yet")
+    nodes = s.db.span_of(a, 1, 5, 6, "NODE")
+    dofs = node_dofs(s) if first in ("ALL", "") else None
+    for n in nodes:
+        if first in ("ALL", ""):
+            labs = [x for x in DOF_LABELS if x in dofs.get(n, U + ROT)]
+        else:
+            labs = [first] + extra
+        for lab in _allowed(s, labs):
+            if lab not in DOF_LABELS:
+                raise ApdlError(f"D: '{lab}' is not a degree of freedom")
+            old = s.db.d.get(n, {}).get(lab)
+            s.db.d.setdefault(n, {})[lab] = _accumulate(s, "D", old, value)
+
+
+@command("F")
+def _f(s, a):
+    lab = a.label(2, *FORCES)
+    if a.num(4, 0.0):
+        raise Unsupported("F: an imaginary part (harmonic analysis) is not supported yet")
+    for n in s.db.span_of(a, 1, 5, 6, "NODE"):
+        old = s.db.f.get(n, {}).get(lab)
+        s.db.f.setdefault(n, {})[lab] = _accumulate(s, "F", old, a.load(3, 0.0))
+
+
+@command("DDELE", "FDELE")
+def _dele(s, a):
+    table = s.db.d if a.name == "DDELE" else s.db.f
+    lab = a.label(2, default="ALL")
+    for n in s.db.span_of(a, 1, 3, 4, "NODE"):
+        if lab == "ALL":
+            table.pop(n, None)
+        else:
+            table.get(n, {}).pop(lab, None)
+
+
+@command("DCUM", "FCUM", "SFCUM", "BFCUM")
+def _cum(s, a):
+    if a.name in ("SFCUM", "BFCUM"):
+        group, how, fact = a.name[:2] + ":" + a.label(1, default="ALL"), a.label(2, "REPL", "ADD", "IGNO", default="REPL"), a.num(3, 1.0, True)
+    else:
+        group, how, fact = a.name[0], a.label(1, "REPL", "ADD", "IGNO", default="REPL"), a.num(2, 1.0, True)
+    s.db.cum[group] = (how, fact)
+
+
+@command("DSYM")
+def _dsym(s, a):
+    """Symmetry or antisymmetry on the selected nodes, normal to an axis of a coordinate system."""
+    kind, ax, cs = a.label(1, "SYMM", "ASYM"), "XYZ".index(a.label(2, "X", "Y", "Z", default="X")), s.db.cs(a.int(3, 0))
+    dofs = node_dofs(s)
+    for n in s.db.selected("NODE"):
+        r = cs.axes_at(s.db.node_xyz(n))
+        if not np.allclose(r, np.eye(3)):
+            s.db.nodes[n].rot = r
+        t = [k for k in range(3) if k != ax]
+        labs = [U[ax]] + [ROT[k] for k in t] if kind == "SYMM" else [U[k] for k in t] + [ROT[ax]]
+        for lab in labs:
+            if lab in dofs.get(n, ()):
+                s.db.d.setdefault(n, {})[lab] = 0.0
+
+
+@command("DLIST", "FLIST")
+def _list(s, a):
+    for n, v in sorted((s.db.d if a.name == "DLIST" else s.db.f).items()):
+        for lab, x in v.items():
+            s.out(f" {n:9d}  {lab:<5s} {x if isinstance(x, TableRef) else format(x, '14.6g')}")
+
+
+# --------------------------------------------------------------------------- surface loads: (element, face) -> label -> values
+@command("SF")
+def _sf(s, a):
+    """On every outside face of the selected elements whose nodes are all in the set."""
+    lab = a.label(2, *SURFACE)
+    nodes = set(s.db.pick(a, 1, "NODE"))
+    v = (a.load(3, 0.0), a.load(4, 0.0))
+    hit = [(i, k) for i, k, f in exterior_faces(s, s.db.sel["ELEM"]) if set(f) <= nodes]
+    if not hit:
+        s.warn("SF: no element face has all its nodes in the set; the load is applied nowhere")
+    for key in hit:
+        s.db.sfe.setdefault(key, {})[lab] = v
+
+
+@command("SFE")
+def _sfe(s, a):
+    lab, kval = a.label(3, *SURFACE), a.int(4, 0)
+    face = a.int(2, 1)
+    v = a.load(5, 0.0)
+    if any(not a.blank(i) and a.num(i) != a.num(5) for i in (6, 7, 8)):
+        raise Unsupported("SFE with a value that varies over the face is not supported yet")
+    for i in s.db.pick(a, 1, "ELEM"):
+        if s.db.etype(s.db.elems[i].type).spec.family not in ("shell", "beam") and face > len(element_faces(s, i)):
+            raise ApdlError(f"SFE: element {i} has no face {face}")
+        old = s.db.sfe.setdefault((i, face), {}).get(lab, (0.0, 0.0))
+        s.db.sfe[(i, face)][lab] = (old[0], v) if kval == 2 and lab == "CONV" else (v, old[1])
+
+
+@command("SFBEAM")
+def _sfbeam(s, a):
+    if a.num(8, 0.0) or a.num(9, 0.0):
+        raise Unsupported("SFBEAM with offsets is not supported yet")
+    lab = a.label(3, "PRES")
+    vi = a.num(4, 0.0)
+    for i in s.db.pick(a, 1, "ELEM"):
+        s.db.sfe.setdefault((i, a.int(2, 1)), {})[lab] = (vi, vi if a.blank(5) else a.num(5))
+
+
+@command("SFDELE", "SFEDELE")
+def _sfdele(s, a):
+    if a.name == "SFDELE":
+        lab, nodes = a.label(2, default="ALL"), set(s.db.pick(a, 1, "NODE"))
+        keys = [k for k in s.db.sfe if set(element_faces(s, k[0])[k[1] - 1]) <= nodes]
+    else:
+        lab, elems = a.label(3, default="ALL"), set(s.db.pick(a, 1, "ELEM"))
+        keys = [k for k in s.db.sfe if k[0] in elems and (a.raw(2).upper() == "ALL" or k[1] == a.int(2, 1))]
+    for k in keys:
+        if lab == "ALL":
+            del s.db.sfe[k]
+        else:
+            s.db.sfe[k].pop(lab, None)
+
+
+# --------------------------------------------------------------------------- body loads
+@command("BF", "BFE")
+def _bf(s, a):
+    kind = "NODE" if a.name == "BF" else "ELEM"
+    lab = a.label(2, "TEMP", "FLUE", "HGEN", "JS", "MVDI", "CHRGD", "FORC")
+    table = s.db.bf if kind == "NODE" else s.db.bfe
+    for i in s.db.pick(a, 1, kind):
+        table.setdefault(i, {})[lab] = a.load(3 if kind == "NODE" else 4, 0.0)
+
+
+@command("BFUNIF", "TUNIF")
+def _bfunif(s, a):
+    if a.name == "TUNIF":
+        s.db.tunif = a.num(1, 0.0)
+        return
+    lab = a.label(1, "TEMP", "FLUE", "HGEN")
+    if lab != "TEMP":
+        raise Unsupported(f"BFUNIF,{lab} is not supported yet")
+    # an archive writes _TINY for "not set"
+    s.db.tunif = None if a.raw(2).upper() == "_TINY" else a.num(2, 0.0)
+
+
+@command("BFDELE", "BFEDELE")
+def _bfdele(s, a):
+    kind, table = ("NODE", s.db.bf) if a.name == "BFDELE" else ("ELEM", s.db.bfe)
+    lab = a.label(2, default="ALL")
+    for i in s.db.pick(a, 1, kind):
+        if lab == "ALL":
+            table.pop(i, None)
+        else:
+            table.get(i, {}).pop(lab, None)
+
+
+@command("ACEL", "OMEGA")
+def _acel(s, a):
+    setattr(s.db, a.name.lower(), np.array([a.num(i, 0.0) for i in (1, 2, 3)]))
+
+
+# --------------------------------------------------------------------------- analysis settings
+_KINDS = {"STATIC": 0, "BUCKLE": 1, "MODAL": 2, "HARMIC": 3, "TRANS": 4, "SUBSTR": 7, "SPECTR": 8}
+
+
+@command("ANTYPE")
+def _antype(s, a):
+    if a.blank(1):
+        kind = 0
+    elif a.is_num(1):
+        kind = a.int(1, 0)
+    else:
+        kind = _KINDS[a.label(1, *_KINDS)]
+    if a.label(2, "NEW", "REST", default="NEW") == "REST":
+        raise Unsupported("ANTYPE,,REST (restart) is not supported yet")
+    s.db.an["type"] = kind
+
+
+@command("NLGEOM", "SSTIF", "PSTRES", "LUMPM", "KBC")
+def _switch(s, a):
+    raw = a.raw(1).upper()
+    s.db.an[a.name.lower()] = raw in ("ON", "1", "YES") or a.is_num(1) and a.int(1, 0) == 1
+
+
+@command("MODOPT")
+def _modopt(s, a):
+    s.db.an["modopt"] = (a.label(1, default="LANB"), a.int(2, 1), a.num(3, 0.0), a.num(4, 0.0))
+
+
+@command("MXPAND")
+def _mxpand(s, a):
+    s.db.an["mxpand"] = a.int(1, 0)
+
+
+@command("BUCOPT")
+def _bucopt(s, a):
+    s.db.an["bucopt"] = (a.label(1, default="LANB"), a.int(2, 1))
+
+
+@command("TIME", "DELTIM", "NSUBST")
+def _time(s, a):
+    s.db.an[a.name.lower()] = tuple(a.num(i, 0.0) for i in (1, 2, 3)) if a.name != "TIME" else a.num(1, 0.0)
+
+
+@command("AUTOTS", "NEQIT", "NROPT", "CNVTOL", "OUTRES", "OUTPR", "SOLCONTROL", "ERESX")
+def _control(s, a):
+    """Kept with the analysis; they steer a nonlinear or stepped solution and leave one linear step as it is."""
+    s.db.an.setdefault("control", {})[a.name] = [a.raw(i) for i in range(1, len(a) + 1)]
+
+
+LOADS = ("d", "f", "sfe", "bf", "bfe", "tunif", "acel", "omega")
+
+
+@command("LSWRITE")
+def _lswrite(s, a):
+    n = a.int(1, 0) or max(s.db.steps, default=0) + 1
+    s.db.steps[n] = {k: copy.deepcopy(getattr(s.db, k)) for k in LOADS} | {"time": s.db.an.get("time", 0.0)}
+
+
+@command("LSREAD")
+def _lsread(s, a):
+    if a.int(1, 1) not in s.db.steps:
+        raise ApdlError(f"LSREAD: load step {a.int(1, 1)} was not written")
+    st = s.db.steps[a.int(1, 1)]
+    for k in LOADS:
+        setattr(s.db, k, copy.deepcopy(st[k]))
+    s.db.an["time"] = st["time"]
+
+
+@command("LSSOLVE")
+def _lssolve(s, a):
+    from .solve import solve
+    for n in range(a.int(1, 1), a.int(2, a.int(1, 1)) + 1, max(1, a.int(3, 1))):
+        if n not in s.db.steps:
+            raise ApdlError(f"LSSOLVE: load step {n} was not written")
+        for k in LOADS:
+            setattr(s.db, k, copy.deepcopy(s.db.steps[n][k]))
+        s.db.an["time"] = s.db.steps[n]["time"]
+        solve(s)
+
+
+@command("SOLVE")
+def _solve(s, a):
+    from .solve import solve
+    solve(s)
