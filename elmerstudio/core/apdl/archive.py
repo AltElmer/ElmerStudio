@@ -92,7 +92,16 @@ def archive_lines(s, what="DB") -> list[str]:
             out.append(f"SECTYPE,{n},{sec['type']},{sec['sub']},{sec['name']}")
             out += ["SECDATA," + ",".join(map(_g, _trim(r))) for r in sec["data"]]
             o = sec["offset"]
-            out += [f"SECOFFSET,{o[0]},{_g(o[1])},{_g(o[2])}"] if o[0] != "CENT" else []
+            if sec["type"] == "PIPE":
+                out += [f"SECOFFSET,{_g(o[1])},{_g(o[2])}"] if o[1] or o[2] else []
+            else:
+                out += [f"SECOFFSET,{o[0]},{_g(o[1])},{_g(o[2])}"] if o[0] != "CENT" else []
+    if every:
+        for n, (lab, nodes) in sorted(db.cp.items()):
+            out += [f"CP,{n},{lab}," + ",".join(map(str, nodes[k:k + 17])) for k in range(0, len(nodes), 17)]
+        for n, q in sorted(db.ce.items()):
+            terms = [f"{k},{lab},{_g(c)}" for (k, lab), c in q["terms"].items()]
+            out += [f"CE,{n},{_g(q['const'])}," + ",".join(terms[k:k + 3]) for k in range(0, len(terms) or 1, 3)]
     if every or what == "MAT":
         for n, m in sorted(db.mats.items()):
             for lab, v in sorted(m.items()):

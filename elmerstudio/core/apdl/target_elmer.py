@@ -296,7 +296,32 @@ def _wrap(n: list[int]) -> str:
     return " \\\n    ".join(rows)
 
 
+def _run_mixed(P, folder: str, run) -> dict:
+    """Mixed models: Elmer with Elmer Studio's module (mixed.py)."""
+    from ..elmer_modules import ModuleMissing, find
+    from . import mixed
+    ask = max(2 * P.modes, P.modes + 8) if P.analysis == 2 else 0
+    if not run:
+        mixed.write_case(P, folder, mixed.MODULE, ask)
+        return {}
+    inst = find_elmer()
+    if inst is None:
+        raise ApdlError("ElmerSolver was not found; install Elmer or choose another solver")
+    try:
+        module = find(mixed.MODULE, inst)
+    except ModuleMissing as exc:
+        raise ApdlError(f"this model needs Elmer Studio's module for Elmer ({P.why}). {exc}") from None
+    mixed.write_case(P, folder, module, ask)
+    rs = run_case_blocking(folder, inst, timeout=1800)
+    out = os.path.join(folder, "solution.bin")
+    if getattr(rs, "returncode", 0) != 0 or not os.path.isfile(out) or not os.path.getsize(out):
+        raise ApdlError(f"ElmerSolver failed: {(rs.errors or ['no result was written'])[-1]} (case {folder})")
+    return mixed.read(P, out)
+
+
 def run(P, folder: str, run=True) -> dict:
+    if P.mixed:
+        return _run_mixed(P, folder, run)
     os.makedirs(folder, exist_ok=True)
     write(P, folder)
     if not run:

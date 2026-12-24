@@ -167,8 +167,18 @@ def test_portal_meshed_from_lines(run):
     assert 0 < len(s.db.sel["ELEM"]) < 12
 
 
+@pytest.fixture
+def no_module(monkeypatch):
+    """An Elmer without the module for mixed models, and no compiler."""
+    from elmerstudio.core import elmer_modules
+
+    def missing(name, inst):
+        raise elmer_modules.ModuleMissing(f"no {name} here")
+    monkeypatch.setattr(elmer_modules, "find", missing)
+
+
 @needs_elmer
-def test_twist_of_an_offset_shear_centre_is_not_hidden(run):
+def test_twist_of_an_offset_shear_centre_is_not_hidden(run, no_module):
     text = "ET,1,BEAM188\nKEYOPT,1,3,3\nSECTYPE,1,BEAM,CHAN\nSECDATA,.05,.05,.1,.005,.005,.005\n" + MAT + "N,1\nN,2,1\nE,1,2\nD,1,ALL\n"
     run(text + "F,2,FY,100" + SOLVE)                                   # in the plane of symmetry nothing twists
     s = run(text + "F,2,FZ,100" + SOLVE, errors=True)
@@ -263,6 +273,7 @@ def test_axisymmetric_shells(run):
     close(react(s, 9, 1), 1e4 * pi, 1e-3)
 
 
-def test_kinds_that_elmer_solves_apart_are_refused(run):
+@needs_elmer
+def test_mixed_kinds_are_refused_without_the_module(run, no_module):
     s = run("ET,1,SHELL63\nR,1,.01\nET,2,LINK1\n" + MAT + "RECTNG,0,1,0,1\nESIZE,1\nAMESH,1\nTYPE,2\nE,1,2\nD,1,ALL\n/SOLU\nSOLVE", errors=True)
-    assert "in one model" in s.errors[0].message
+    assert "it has link and shell elements" in s.errors[0].message and "no ElementAssembly here" in s.errors[0].message

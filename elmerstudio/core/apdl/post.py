@@ -218,7 +218,7 @@ def _fsum(s, a):
     P = r.problem
     if set(P.ids) - s.db.sel["NODE"] and s.db.sel["ELEM"] != set(s.db.elems):
         raise Unsupported("FSUM of a part of the elements is not supported yet")
-    f = r.reaction + r.applied
+    f = r.forces()
     _ids, at = rows(s)
     total, moment = f[at, :3].sum(axis=0), np.cross(P.xyz[at], f[at, :3]).sum(axis=0)
     if f.shape[1] == 6:

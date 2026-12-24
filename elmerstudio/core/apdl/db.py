@@ -125,6 +125,8 @@ class Database:
         self.mptemp: dict[int, float] = {}
         self.d: dict[int, dict] = {}            # node -> label -> value
         self.f: dict[int, dict] = {}
+        self.cp: dict[int, tuple] = {}          # coupled set -> (label, [nodes])
+        self.ce: dict[int, dict] = {}           # equation -> {"const": value, "terms": {(node, label): factor}}
         self.last_elem = self.last_real = self.last_sec = 0
         self.last_nodes: list[int] = []                # the last two of N, the defaults of FILL
         self.tref = self.toffst = 0.0

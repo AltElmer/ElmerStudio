@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import fe
-from .values import ApdlError, Unsupported
+from .values import ApdlError, NeedsModule, Unsupported
 
 ROUND = 0.0054                            # error times R/t of a facet angle: half a per cent
 MOST = 12000                              # facets, when the mesh is cut finer than APDL's own
@@ -25,28 +25,33 @@ def faces(nodes, code: int) -> list[tuple[int, ...]]:
     return [tuple(nodes), tuple(nodes), *sides]
 
 
-def thickness(s, e, t) -> np.ndarray:
-    """At the corners."""
+def thickness(s, e, t, offset=False):
+    """At the corners; with *offset* also where the middle surface lies along the normal from the nodes."""
+    loc = 0.0
     db = s.db
     sec = db.sections.get(e.sec)
     legacy = t.name in ("SHELL63", "SHELL43", "SHELL93", "SHELL51")
     if sec is not None and sec["type"] == "SHELL" and sec["data"] and not legacy:
-        if sec["offset"][0] not in ("CENT", "MID") and not (sec["offset"][0] == "USER" and not sec["offset"][1]):
-            raise Unsupported(f"{t.name}: SECOFFSET,{sec['offset'][0]} is not translated yet")
         layers = [r + [0.0] * 4 for r in sec["data"] if r and r[0]]
         if any(int(r[1]) not in (0, e.mat) for r in layers):
             raise Unsupported(f"{t.name}: layers of different materials are not translated yet")
-        return np.full(4, sum(r[0] for r in layers))
+        h = sum(r[0] for r in layers)
+        loc = {"TOP": -h / 2, "BOT": h / 2, "USER": -sec["offset"][1]}.get(sec["offset"][0], 0.0)
+        if loc and not offset:
+            raise NeedsModule(f"{t.name} has an offset (SECOFFSET)")
+        return (np.full(4, h), loc) if offset else np.full(4, h)
     r = list(db.reals.get(e.real) or []) + [0.0] * 24
     if r[0] <= 0:
         raise ApdlError(f"{t.name} needs a thickness (" + ("R" if legacy else "SECTYPE,,SHELL and SECDATA") + ")")
     if t.name == "SHELL51":
-        return np.array([r[0], r[1] or r[0]] * 2)
+        h = np.array([r[0], r[1] or r[0]] * 2)
+        return (h, loc) if offset else h
     if legacy and r[4]:
         raise Unsupported(f"{t.name}: the elastic foundation (EFS) is not translated yet")
     if t.name == "SHELL63" and any(r[6:9]):
         raise Unsupported("SHELL63: RMI, CTOP and CBOT are not translated yet")
-    return np.array([v or r[0] for v in r[:4]])
+    h = np.array([v or r[0] for v in r[:4]])
+    return (h, loc) if offset else h
 
 
 def _grid(code: int, r: int):
@@ -154,7 +159,7 @@ def build_axisymmetric(s, P, elems, at):
     from .topology import element_shape
     db = s.db
     if P.analysis:
-        raise Unsupported("a modal analysis of axisymmetric shells is not translated yet")
+        raise NeedsModule("Elmer has no axisymmetric shell for a modal analysis")
     if P.acel[0] or P.acel[2]:
         raise ApdlError("an axisymmetric model can be accelerated along its axis (ACEL,,Y) only")
     if P.xyz[:, 0].min() < -1e-9 or np.abs(P.xyz[:, 2]).max() > 1e-9 * (np.ptp(P.xyz) or 1.0):

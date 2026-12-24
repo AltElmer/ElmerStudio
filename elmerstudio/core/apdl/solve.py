@@ -10,10 +10,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import fe, frame, shell
+from . import fe, frame, mixed, shell
 from .solu import ROT, U
 from .topology import element_shape
-from .values import ApdlError, TableRef, Unsupported
+from .values import ApdlError, NeedsModule, TableRef, Unsupported
 
 
 @dataclass
@@ -61,7 +61,13 @@ class Problem:
     grounded: list = field(default_factory=list)      # (position, fixed position, axis, stiffness, element) of those springs
     hold: dict = field(default_factory=dict)          # position -> axes in which the elements have no stiffness
     facet_pressure: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    enriched: set = field(default_factory=set)        # numbers of the elements that were given midside nodes
+    enriched: set = field(default_factory=set)        # numbers of the elements that were given midside nodes, or have extra shapes
+    mixed: bool = False                               # solved from element matrices: see mixed.py
+    why: str = ""                                     # the reason for that
+    pyramids: set = field(default_factory=set)        # elements that are bricks with one face drawn together
+    turned: dict = field(default_factory=dict)        # position -> the axes of the node as columns (NROTAT)
+    pairs: list = field(default_factory=list)         # (position, position, 6 factors, stiffness, element, in nodal axes)
+    sheets: list = field(default_factory=list)        # shells: materials and thicknesses, or mixed.Sheet
 
     def fold(self, v: np.ndarray) -> np.ndarray:
         """Forces on internal nodes moved to the APDL nodes they lie between."""
@@ -88,6 +94,11 @@ class Solution:
     time: float = 0.0
     table: dict = field(default_factory=dict)         # element -> {"SMISC": {number: value}, "LS": ..., ...}
 
+    def forces(self) -> np.ndarray:
+        """What the elements put on the nodes, in global axes (reactions and loads are in the axes of the nodes)."""
+        f = self.reaction + self.applied
+        return mixed.to_global(self.problem, f) if self.problem.turned else f
+
 
 def constant(props: dict, label: str, default=None) -> float:
     v = props.get(label, default)
@@ -109,28 +120,67 @@ def build(s) -> Problem:
         kinds.setdefault((t.spec.family, t.spec.dim, t.state), t.name)
     elems = {i: e for i, e in elems.items() if db.etype(e.type).spec.family != "mesh_only"}
     fams = {k[0] for k in kinds} - {"mesh_only"}
-    if fams <= set(frame.FRAME):
-        return _frame(s, elems, kinds)
-    if fams in ({"shell"}, {"axishell"}):
-        return _shell(s, elems, fams == {"axishell"})
-    if fams - {"solid"} <= {*frame.FRAME, "shell", "axishell"} and len(fams) > 1:
-        raise Unsupported(f"{' and '.join(sorted(fams))} elements in one model are not translated yet: Elmer solves each kind apart")
-    if fams != {"solid"}:
-        raise Unsupported(f"solving {', '.join(sorted(fams - {'solid'}))} elements is not translated yet")
+    if fams - {"solid", "shell", "axishell", *frame.FRAME}:
+        raise Unsupported(f"solving {', '.join(sorted(fams - {'solid', 'shell', 'axishell', *frame.FRAME}))} elements is not translated yet")
+    why = mixed.reason(s, elems, fams)
+    if not why:
+        try:
+            if fams <= set(frame.FRAME):
+                return _frame(s, elems, kinds)
+            if fams in ({"shell"}, {"axishell"}):
+                return _shell(s, elems, fams == {"axishell"})
+            return _solid(s, elems, kinds)
+        except NeedsModule as exc:
+            why = str(exc)
+    return mixed.build(s, elems, why)
+
+
+def _solid(s, elems, kinds) -> Problem:
+    db, an = s.db, analysis(s)
     if len({(k[1], k[2] == "axisymmetric") for k in kinds if k[0] == "solid"}) > 1:
         raise ApdlError("2D, axisymmetric and 3D elements cannot be solved together")
     dim, state = next((k[1], k[2]) for k in kinds if k[0] == "solid")
-    if state.startswith("KEYOPT"):
-        raise Unsupported(f"2D elements with {state} are not translated yet")
-    an = analysis(s)
     ids = sorted({n for i in elems for n in element_shape(s, i)[1]})
     at = {n: k for k, n in enumerate(ids)}
-    groups, index, cells = [], {}, []
+    P = Problem(an.get("type", 0), dim, state == "axisymmetric", ids, np.array([db.nodes[n].xyz for n in ids]), [], [], title=s.title or s.jobname)
+    solid_cells(s, P, elems, at)
+    if P.axisymmetric and P.xyz[:, 0].min() < -1e-9:
+        raise ApdlError("an axisymmetric model must lie at X >= 0")
+    constraints(s, P, at, U[:dim])
+    between(P)
+    nodal_loads(s, P, at, ("FX", "FY", "FZ")[:dim], 3)
+    if P.analysis == 0:
+        solid_pressure(s, P, at)
+        P.acel = np.array(db.acel, float)
+        if np.any(db.omega):
+            raise Unsupported("OMEGA (spin) is not translated yet")
+        if db.bf or db.bfe or (db.tunif is not None and db.tunif != db.tref):
+            if any(constant(g.mat, x, 0.0) for g in P.groups for x in ("ALPX", "CTEX")):
+                raise Unsupported("thermal expansion loads are not translated yet")
+        if np.any(P.acel) and any(not constant(g.mat, "DENS", 0.0) for g in P.groups):
+            s.warn("ACEL acts on a material without DENS, which has no weight")
+    else:
+        P.modes = modes(s)
+        if any(not constant(g.mat, "DENS", 0.0) for g in P.groups):
+            raise ApdlError("a modal analysis needs DENS for every material")
+    return P
+
+
+def solid_cells(s, P: Problem, elems, at: dict):
+    """Fills in the solid elements, their materials and what belongs to their extra displacement shapes."""
+    db, index, extra = s.db, {}, set()
     for i, e in elems.items():
         t = db.etype(e.type)
+        if t.state.startswith("KEYOPT"):
+            raise Unsupported(f"2D elements with {t.state} are not translated yet")
         code, nodes = element_shape(s, i)
-        if code in (605, 613):
-            raise Unsupported(f"element {i} is a pyramid, which is not translated yet")
+        if code == 605:
+            if not P.mixed:
+                raise NeedsModule("it has pyramids")
+            code, nodes = 808, [*nodes[:4], *[nodes[4]] * 4]
+            P.pyramids.add(i)
+        elif code == 613:
+            raise Unsupported(f"element {i} is a pyramid with midside nodes, which is not translated yet")
         thick = 1.0
         if t.state == "thickness":
             r = db.reals.get(e.real)
@@ -142,56 +192,39 @@ def build(s) -> Problem:
             m = db.mats.get(e.mat, {})
             if constant(m, "EX") is None:
                 raise ApdlError(f"material {e.mat} has no EX")
-            index[key] = len(groups)
-            groups.append(Group("solid", t.state, m, thick))
-        cells.append(Cell(i, code, [at[n] for n in nodes], index[key]))
-    P = Problem(an.get("type", 0), dim, state == "axisymmetric", ids, np.array([db.nodes[n].xyz for n in ids]), cells, groups,
-                title=s.title or s.jobname)
-    extra = {i for i, e in elems.items() if (t := db.etype(e.type)).spec.extra and t.k(1 if dim == 3 else 2) == 0}
-    if extra:
+            index[key] = len(P.groups)
+            P.groups.append(Group("solid", t.state, m, thick))
+        P.cells.append(Cell(i, code, [at[n] for n in nodes], index[key]))
+        if t.spec.extra and t.k(1 if t.spec.dim == 3 else 2) == 0:
+            extra.add(i)
+    if P.mixed:                                                       # the extra shapes themselves, which triangles do without
+        P.enriched = {c.elem for c in P.cells if c.elem in extra and c.code in (404, 808) and c.elem not in P.pyramids}
+    elif extra:
         add_midsides(s, P, extra)
-    if P.axisymmetric and P.xyz[:, 0].min() < -1e-9:
-        raise ApdlError("an axisymmetric model must lie at X >= 0")
 
-    def number(v, n):
-        return nodal_value(s, v, n)
-    constraints(s, P, at, U[:dim])
-    between(P)
-    nodal_loads(s, P, at, ("FX", "FY", "FZ")[:dim], 3)
-    if P.analysis == 0:
-        from .topology import element_faces
-        where = {c.elem: k for k, c in enumerate(cells)}
-        for (i, face), loads in db.sfe.items():
-            for lab, v in loads.items():
-                if i not in where:
-                    continue
-                if lab != "PRES":
-                    raise Unsupported(f"surface load {lab} on a structural element is not translated yet")
-                f = element_faces(s, i)[face - 1]
-                p = np.array([v[0][n] if isinstance(v[0], dict) else number(v[0], n) for n in f], float)
-                face = [at[n] for n in f]
-                if P.cells[where[i]].elem in P.enriched and len(face) in (2, 3, 4):
-                    ends = list(zip(face, face[1:] + face[:1])) if len(face) > 2 else [tuple(face)]
-                    p = np.concatenate([p, [(p[face.index(a)] + p[face.index(b)]) / 2 for a, b in ends]])
-                    face = face + [P.middle[min(e), max(e)] for e in ends]
-                if np.ptp(p) <= 1e-12 * np.abs(p).max():
-                    P.pressure.append((where[i], face, float(p[0])))
-                else:                                                 # a pressure that varies goes in as nodal forces
-                    for k, vec in face_forces(P, where[i], face, p).items():
-                        P.force[k] = P.force.get(k, np.zeros(3)) + vec
-        P.acel = np.array(db.acel, float)
-        if np.any(db.omega):
-            raise Unsupported("OMEGA (spin) is not translated yet")
-        if db.bf or db.bfe or (db.tunif is not None and db.tunif != db.tref):
-            if any(constant(g.mat, x, 0.0) for g in groups for x in ("ALPX", "CTEX")):
-                raise Unsupported("thermal expansion loads are not translated yet")
-        if np.any(P.acel) and any(not constant(g.mat, "DENS", 0.0) for g in groups):
-            s.warn("ACEL acts on a material without DENS, which has no weight")
-    else:
-        P.modes = modes(s)
-        if any(not constant(g.mat, "DENS", 0.0) for g in groups):
-            raise ApdlError("a modal analysis needs DENS for every material")
-    return P
+
+def solid_pressure(s, P: Problem, at: dict):
+    from .topology import element_faces
+    where = {c.elem: k for k, c in enumerate(P.cells)}
+    for (i, face), loads in s.db.sfe.items():
+        for lab, v in loads.items():
+            if i not in where:
+                continue
+            if lab != "PRES":
+                raise Unsupported(f"surface load {lab} on a structural element is not translated yet")
+            f = element_faces(s, i)[face - 1]
+            p = np.array([v[0][n] if isinstance(v[0], dict) else nodal_value(s, v[0], n) for n in f], float)
+            face = [at[n] for n in f]
+            if not P.mixed and P.cells[where[i]].elem in P.enriched and len(face) in (2, 3, 4):
+                ends = list(zip(face, face[1:] + face[:1])) if len(face) > 2 else [tuple(face)]
+                p = np.concatenate([p, [(p[face.index(a)] + p[face.index(b)]) / 2 for a, b in ends]])
+                face = face + [P.middle[min(e), max(e)] for e in ends]
+            if not P.mixed and np.ptp(p) <= 1e-12 * np.abs(p).max():
+                P.pressure.append((where[i], face, float(p[0])))
+            else:                                                 # a pressure that varies goes in as nodal forces
+                for k, vec in face_forces(P, where[i], face, p).items():
+                    P.force[k] = P.force.get(k, np.zeros(6 if P.mixed else 3))
+                    P.force[k][:3] += vec
 
 
 def analysis(s) -> dict:
@@ -230,7 +263,7 @@ def constraints(s, P: Problem, at: dict, labels):
         if n not in at:
             continue
         if s.db.nodes[n].rot is not None:
-            raise Unsupported(f"node {n} has rotated axes (NROTAT); constraints in them are not translated yet")
+            raise NeedsModule("a node with rotated axes (NROTAT) is held")
         for lab, v in d.items():
             if (P.frame and P.dim == 2 or len(labels) == 3 and labels[-1] == "ROTZ") and lab in ("UZ", "ROTX", "ROTY") and nodal_value(s, v, n) == 0:
                 continue                                      # out of the plane of a 2D model
@@ -248,6 +281,8 @@ def nodal_loads(s, P: Problem, at: dict, labels, size: int):
                 if v:
                     lost.append(f"F,{n},{lab}")
                 continue
+            if v and s.db.nodes[n].rot is not None:
+                raise NeedsModule("a node with rotated axes (NROTAT) is loaded")
             P.force.setdefault(at[n], np.zeros(size))["XYZ".index(lab[1]) + 3 * (lab[0] == "M")] += nodal_value(s, v, n)
     if lost:
         raise ApdlError(f"{lost[0]}{f' and {len(lost) - 1} more' if len(lost) > 1 else ''}: no element takes this load")
@@ -258,7 +293,7 @@ def _frame(s, elems, kinds) -> Problem:
     db, an = s.db, analysis(s)
     dims = {k[1] for k in kinds if k[0] in ("beam", "link")} or {3}
     if dims == {2, 3} and ("beam", 2) in {k[:2] for k in kinds}:
-        raise Unsupported("BEAM3 together with 3D elements is not translated yet: use BEAM4 or BEAM188")
+        raise NeedsModule("it has BEAM3 together with 3D elements")
     ids = sorted({n for i in elems for n in element_shape(s, i)[1]})
     at = {n: k for k, n in enumerate(ids)}
     P = Problem(an.get("type", 0), max(dims), False, ids, np.array([db.nodes[n].xyz for n in ids]), [], [], title=s.title or s.jobname, frame=True)
@@ -447,6 +482,8 @@ def solve(s):
     if P.analysis == 0 and not (P.force or P.pressure or np.any(P.acel) or any(v for d in P.fixed.values() for v in d.values())
                                 or any(np.any(m.q) or m.eps0 for m in P.members) or np.any(P.facet_pressure)):
         s.warn("the model has no loads: every result will be zero")
+    if P.mixed:
+        s.out(f" solved from element matrices, assembled by Elmer Studio's module in Elmer: {P.why}")
     folder = os.path.join(s.workdir, f"solve{len(s.solutions) + 1}")
     s.out(f" SOLVE: {len(P.ids)} nodes, {len(s.db.sel['ELEM'])} elements, {s.target}" + (
         f"; every shell is cut in {P.cut if P.axisymmetric else f'{P.cut} x {P.cut}'} for the solution" if P.shell and P.cut > 1 else ""))
@@ -465,6 +502,8 @@ def solve(s):
             react, imb, table = frame.recover(P, r["u"])
         elif P.shell:
             stress, react, applied, imb, table = shell.recover(P, r["u"], r["loads"])
+        elif P.mixed:
+            stress, react, applied, imb, table = mixed.recover(P, r["u"])
         else:
             stress, react, applied, imb, table = recover(P, r["u"])
         sol = Solution(P, s.target, r["u"], stress, react, applied, imb, folder=folder,

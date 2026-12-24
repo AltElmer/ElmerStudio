@@ -840,6 +840,16 @@ def _nummrg(s, a):
                 raise ApdlError("NUMMRG,KP: the solid model is meshed; merge before meshing")
         else:
             _merge(s, tol if not a.blank(2) else None)
+    if lab in ("CP", "CE", "ALL"):
+        for table, key in ((s.db.cp, lambda v: (v[0], tuple(sorted(v[1])))), (s.db.ce, lambda v: (v["const"], tuple(sorted(v["terms"].items()))))):
+            if lab == ("CE" if table is s.db.cp else "CP"):
+                continue
+            have = set()
+            for k in sorted(table):
+                if key(table[k]) in have:
+                    del table[k]
+                else:
+                    have.add(key(table[k]))
     if lab in ("MAT", "TYPE", "REAL", "SECT"):
         raise Unsupported(f"NUMMRG,{lab} is not supported yet")
 
@@ -872,6 +882,7 @@ def merge_nodes(s, tol) -> int:
             if n in new:
                 for lab, v in table.pop(n).items():
                     table.setdefault(new[n], {}).setdefault(lab, v)
+    _renumber_relations(db, new)
     for n in new:
         db.nodes.pop(n)
         db.node_solid.pop(n, None)
@@ -934,7 +945,11 @@ def _numcmp(s, a):
                 if e.solid and e.solid[0] == kind:
                     e.solid = (kind, new[e.solid[1]])
             _renumber_comps(db, kind, new)
-    if lab in ("MAT", "TYPE", "REAL", "CP", "SECN", "CE"):
+    if lab in ("CP", "ALL"):
+        db.cp = {k: v for k, (_n, v) in enumerate(sorted(db.cp.items()), 1)}
+    if lab in ("CE", "ALL"):
+        db.ce = {k: v for k, (_n, v) in enumerate(sorted(db.ce.items()), 1)}
+    if lab in ("MAT", "TYPE", "REAL", "SECN"):
         raise Unsupported(f"NUMCMP,{lab} is not supported yet")
 
 
@@ -944,7 +959,18 @@ def _renumber_comps(db, kind, new):
             db.comps[name] = (k, frozenset(new[i] for i in items if i in new))
 
 
+def _renumber_relations(db, new):
+    """Coupled sets and constraint equations after nodes got new numbers."""
+    db.cp = {k: (lab, list(dict.fromkeys(new.get(n, n) for n in nodes))) for k, (lab, nodes) in db.cp.items()}
+    for q in db.ce.values():
+        terms: dict = {}
+        for (n, lab), c in q["terms"].items():
+            terms[new.get(n, n), lab] = terms.get((new.get(n, n), lab), 0.0) + c
+        q["terms"] = terms
+
+
 def _renumber_nodes(db, new):
+    _renumber_relations(db, new)
     db.nodes = {new[n]: v for n, v in sorted(db.nodes.items())}
     db.sel["NODE"] = {new[n] for n in db.sel["NODE"]}
     db.node_solid = {new[n]: v for n, v in db.node_solid.items() if n in new}

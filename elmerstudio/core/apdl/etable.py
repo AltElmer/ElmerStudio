@@ -16,6 +16,10 @@ def _volumes(s) -> dict[int, float]:
     out: dict[int, float] = {}
     for m in P.members:
         out[m.elem] = out.get(m.elem, 0.0) + m.A * m.L
+    if P.mixed:
+        for q in P.sheets:
+            for i, v in zip(q.elems, q.parts.push[:, 1::3 if q.axisymmetric else 6, 1].sum(axis=1)):
+                out[i] = float(v)
     if P.shell:
         from .shell import area_vectors, by_size
         for k, nodes in by_size(P):

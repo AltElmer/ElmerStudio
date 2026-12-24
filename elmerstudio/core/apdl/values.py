@@ -26,6 +26,10 @@ class Unsupported(ApdlError):
     code = "unsupported"
 
 
+class NeedsModule(Unsupported):
+    """What Elmer's own structural solvers cannot do, but Elmer Studio's module for Elmer can (mixed.py)."""
+
+
 def nint(x: float) -> int:
     """Fortran's nearest integer: halves away from zero."""
     return int(math.floor(abs(x) + 0.5) * (1 if x >= 0 else -1))

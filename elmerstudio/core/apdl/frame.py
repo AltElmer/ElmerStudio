@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import section
-from .values import ApdlError, Unsupported
+from .values import ApdlError, NeedsModule, Unsupported
 
 FRAME = ("beam", "link", "spring", "mass")
 
@@ -42,6 +42,16 @@ class Member:
     inertia: tuple = (0.0, 0.0)           # Iy and Iz about the element's own axes, for stresses
     first: bool = True                    # holds node I, node J of the element (BEAM189 is two members)
     last: bool = True
+    arm: np.ndarray | None = None         # from the nodes to the centroid (SECOFFSET), in global axes
+
+    def arms(self) -> np.ndarray:
+        """The displacements of the member's ends from those of its nodes."""
+        out = np.eye(12)
+        if self.arm is not None:
+            x, y, z = self.arm
+            for k in (0, 6):
+                out[k:k + 3, k + 3:k + 6] = [[0, z, -y], [-z, 0, x], [y, -x, 0]]
+        return out
 
     @property
     def axes(self) -> np.ndarray:
@@ -177,7 +187,7 @@ def build(s, P, elems, at):
         G = constant(mat, "GXY") or E / (2 * (1 + poisson(mat)))
         rho = constant(mat, "DENS", 0.0) or 0.0
         kw: dict = {"E": E, "G": G}
-        third, theta, strain, add = None, 0.0, 0.0, 0.0
+        third, theta, strain, add, arm = None, 0.0, 0.0, 0.0, None
         if fam == "link":
             if t.name == "LINK180":
                 r = list(db.reals.get(e.real) or []) + [0.0] * 6
@@ -214,8 +224,11 @@ def build(s, P, elems, at):
                 raise ApdlError(f"element {i} ({t.name}) needs a section (SECTYPE,{e.sec} and SECNUM)")
             kw |= _section(section.of(sec))
             loc, dy, dz = sec["offset"]
-            if loc not in ("CENT", "MID") and not (loc == "SHRC" and not any(kw["sc"])) and (loc != "USER" or dy or dz):
-                _refuse(t.name, (f"SECOFFSET,{loc}", True))
+            p = section.of(sec)
+            arm = {"SHRC": kw["sc"], "ORIGIN": (-p.cy, -p.cz), "USER": (dy - p.cy, dz - p.cz)}.get(loc, (0.0, 0.0))
+            arm = arm if np.hypot(*arm) > 1e-9 * (p.ymax - p.ymin + p.zmax - p.zmin) else None
+            if arm and not P.mixed:
+                raise NeedsModule(f"{t.name} has an offset (SECOFFSET)")
             kw["linear"] = t.spec.order == 1 and t.k(3) == 0
             if t.spec.order == 2 and n[2]:
                 ends = [n[0], n[2], n[1]]
@@ -224,6 +237,8 @@ def build(s, P, elems, at):
         if t.name == "BEAM3" and max(abs(a[2]), abs(b[2])) > 1e-9 * ln:
             raise ApdlError(f"element {i} ({t.name}) must lie in the X-Y plane")
         R = axes(a, b, theta, db.node_xyz(third) if third else None)
+        if arm:
+            kw["arm"] = -(arm[0] * R[1] + arm[1] * R[2])
         q = _pressure(s, i, t, P, at, n, R, faces.get(i, ()))
         mass = rho * kw["A"] + add
         q = q - (R @ P.acel) * mass
@@ -240,6 +255,12 @@ def build(s, P, elems, at):
                                     q=np.array([(1 - c) * q[0] + c * q[1] for c in cuts[k:k + 2]]), first=k == 0,
                                     last=k == len(ends) - 2, **({"inertia": (kw.get("Iy", 0.0), kw.get("Iz", 0.0))} | kw)))
         (alone if fam == "link" else turning).update(at[k] for k in ends)
+    if P.mixed:
+        return
+    if any(any(m.sc) for m in P.members):
+        from .mixed import ready
+        if ready():
+            raise NeedsModule("the shear centre of a section is not its centroid")
     if P.analysis == 2 and not P.masses and not any(m.m for m in P.members):
         raise ApdlError("a modal analysis needs mass: DENS of the material, or MASS21")
     used = turning | alone | set(P.springs) | set(P.masses)
@@ -303,9 +324,23 @@ def _spring(s, P, t, e, i, at, a, b):
         raise ApdlError(f"element {i} ({t.name}) needs a stiffness (R,{e.real},k)")
     if r[1] or r[2]:
         s.warn(f"{t.name}: damping has no effect in a static or an undamped modal analysis")
-    _refuse(t.name, ("KEYOPT(1), a nonlinear spring", t.k(1)), ("a torsional spring (KEYOPT(3) = 1)", t.k(3) == 1 and not t.k(2)),
+    _refuse(t.name, ("KEYOPT(1), a nonlinear spring", t.k(1)), 
             ("initial length or preload", r[3] or r[4] or r[5]))
     n = e.nodes[:2]
+    if P.mixed and t.k(2):
+        ax = t.k(2) - 1
+        if ax > 5:
+            _refuse(t.name, (f"KEYOPT(2)={t.k(2)}", True))
+        P.pairs.append((at[n[0]], at[n[1]], np.eye(6)[ax], r[0], i, True))
+        return None
+    if t.k(3) == 1 and not t.k(2):                                           # resists twist about its axis
+        if not P.mixed:
+            raise NeedsModule(f"{t.name} is a torsional spring (KEYOPT(3) = 1)")
+        x = (b - a) / (np.linalg.norm(b - a) or 1.0)
+        if not np.any(x):
+            raise ApdlError(f"element {i} ({t.name}) needs two nodes at a distance, or KEYOPT(2)")
+        P.pairs.append((at[n[0]], at[n[1]], np.r_[0, 0, 0, x], r[0], i, False))
+        return None
     if t.k(2):                                                               # one degree of freedom: a spring to ground here
         ax = t.k(2) - 1
         if ax > 5:
@@ -315,7 +350,7 @@ def _spring(s, P, t, e, i, at, a, b):
         if all(held):
             return None
         if not any(held):
-            raise Unsupported(f"{t.name} with KEYOPT(2) between two free nodes is not translated yet: one end must be fixed")
+            raise NeedsModule(f"{t.name} with KEYOPT(2) joins two free nodes")
         k = at[n[held.index(False)]]
         P.springs[k] = P.springs.get(k, np.zeros(6))
         P.springs[k][ax] += r[0]
@@ -339,23 +374,28 @@ def forces(P) -> np.ndarray:
     return f
 
 
+def member_results(m: Member, u: np.ndarray, table: dict):
+    """Fills in the results of a member; gives what its nodes put on it, and the sizes of its own forces."""
+    T = turn12(m.R) @ m.arms()
+    d = T @ np.concatenate([u[m.ends[0]], u[m.ends[1]]])
+    b, c = m.modes()
+    if m.turn:
+        b = b @ turn12(m.axes @ m.R.T)
+    force = b.T @ (c * (b @ d))
+    f = force - m.loads()                                                    # what the nodes put on the element, in its axes
+    _items(m, f, d, table)
+    return T.T @ f, np.abs(force)
+
+
 def recover(P, u: np.ndarray):
     """Reactions, how well the members are in balance, and the results of every element."""
     rest, size = np.zeros((len(P.xyz), 6)), np.zeros(2)
     table: dict[int, dict] = {}
     for m in P.members:
-        T = turn12(m.R)
-        d = T @ np.concatenate([u[m.ends[0]], u[m.ends[1]]])
-        b, c = m.modes()
-        if m.turn:
-            b = b @ turn12(m.axes @ m.R.T)
-        force = c * (b @ d)
-        f = b.T @ force - m.loads()                                          # what the nodes put on the element, in its axes
-        g = T.T @ f
+        g, own = member_results(m, u, table)
         rest[m.ends[0]] += g[:6]
         rest[m.ends[1]] += g[6:]
-        size = np.maximum(size, [np.abs(b.T @ force)[[0, 1, 2, 6, 7, 8]].max(), np.abs(b.T @ force)[[3, 4, 5, 9, 10, 11]].max()])
-        _items(m, f, d, table)
+        size = np.maximum(size, [own[[0, 1, 2, 6, 7, 8]].max(), own[[3, 4, 5, 9, 10, 11]].max()])
     for k, g, ax, k_s, i in P.grounded:
         rest[k, ax] += k_s * u[k, ax]
         rest[g, ax] -= k_s * u[k, ax]

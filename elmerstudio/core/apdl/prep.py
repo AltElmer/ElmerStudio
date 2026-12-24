@@ -442,6 +442,9 @@ def _secdata(s, a):
 
 @command("SECOFFSET")
 def _secoffset(s, a):
+    if _section(s)["type"] == "PIPE":                          # the two offsets come first
+        _section(s)["offset"] = ("USER", a.num(1, 0.0), a.num(2, 0.0))
+        return
     _section(s)["offset"] = (a.label(1, "CENT", "SHRC", "ORIGIN", "USER", "TOP", "MID", "BOT", default="CENT"),
                              a.num(2, 0.0), a.num(3, 0.0))
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-from . import archive, etable, geom, getdata, interp, meshing, post, prep, solidload, solu, topology  # noqa: F401  (they register the commands)
+from . import archive, couple, etable, geom, getdata, interp, meshing, post, prep, solidload, solu, topology  # noqa: F401  (they register the commands)
 from .interp import Cancelled, Session
 from .parser import parse  # noqa: F401
 from .values import ApdlError
