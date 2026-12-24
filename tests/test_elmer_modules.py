@@ -60,3 +60,12 @@ def test_without_a_shipped_module_there_is_nothing_to_fall_back_on(elmer):
     (elmer.lib / (NAME + M.SUFFIX)).unlink()
     with pytest.raises(M.ModuleMissing):
         M.find(NAME, elmer.inst)
+
+
+def test_the_module_keeps_to_fortrans_line_length():
+    """gfortran 11, which builds the Linux packages, refuses lines of more than 132 characters."""
+    from pathlib import Path
+
+    import elmerstudio
+    for f in (Path(elmerstudio.__file__).parent / "elmer_modules").glob("*.F90"):
+        assert not [k for k, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if len(line) > 132], f.name

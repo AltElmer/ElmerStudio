@@ -361,8 +361,10 @@ CONTAINS
     DO k = 1, ns
       w = omega(k)
       cr = MATMUL( consts, factor(:,k) ); ci = MATMUL( consts, factor2(:,k) )
-      fr = MATMUL( loads, factor(:,k) ) - ElementTimes( 1, cr ) + w**2 * ElementTimes( 2, cr ) + w * ElementTimes( 3, ci ) + ElementTimes( 4, ci )
-      fi = MATMUL( loads, factor2(:,k) ) - ElementTimes( 1, ci ) + w**2 * ElementTimes( 2, ci ) - w * ElementTimes( 3, cr ) - ElementTimes( 4, cr )
+      fr = MATMUL( loads, factor(:,k) ) - ElementTimes( 1, cr ) + w**2 * ElementTimes( 2, cr ) &
+          + w * ElementTimes( 3, ci ) + ElementTimes( 4, ci )
+      fi = MATMUL( loads, factor2(:,k) ) - ElementTimes( 1, ci ) + w**2 * ElementTimes( 2, ci ) &
+          - w * ElementTimes( 3, cr ) - ElementTimes( 4, cr )
       re = Gather( fr ); im = Gather( fi )
       IF ( n > 0 .AND. .NOT. damped ) THEN
         A % Values = Kval
