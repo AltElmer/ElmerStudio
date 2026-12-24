@@ -201,6 +201,7 @@ class Session:
         self.cancelled = lambda: False
         self.stmt: Stmt | None = None
         self.solutions: list = []                    # every completed solve (see solve.py)
+        self.tables: dict | None = None              # the values tables over time have while loads are taken apart (dynamics.py)
         self.pictures: list = []                     # display requests of POST1, drawn after the run
         self.files_written: list[str] = []
 

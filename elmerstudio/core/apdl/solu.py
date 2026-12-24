@@ -12,7 +12,7 @@ from .values import ApdlError, TableRef, Unsupported
 
 U, ROT = ("UX", "UY", "UZ"), ("ROTX", "ROTY", "ROTZ")
 FORCES = tuple(FORCE_OF.values()) + ("CHRG",)
-SURFACE = ("PRES", "CONV", "HFLUX", "RAD", "RDSF", "FSI", "IMPD", "SHLD", "MXWF", "INF", "CHRGS", "MCI", "DFLUX")
+SURFACE = ("PRES", "CONV", "HFLUX", "RAD", "RDSF", "FSI", "IMPD", "SHLD", "MXWF", "INF", "CHRGS", "MCI", "DFLUX", "SELV")
 
 
 def _allowed(s, labels):
@@ -24,6 +24,8 @@ def node_dofs(s) -> dict[int, set]:
     out: dict = {}
     for e in s.db.elems.values():
         labs = s.db.etype(e.type).dofs()
+        for k, ax in zip(e.sub.at, e.sub.axis) if e.sub is not None else ():
+            out.setdefault(e.nodes[k], set()).add((U + ROT)[ax])
         for n in e.nodes:
             if n:
                 out.setdefault(n, set()).update(labs)
@@ -48,8 +50,7 @@ def _d(s, a):
     first = a.label(2)
     extra = [a.label(i) for i in range(7, 12) if not a.blank(i)]
     value = a.load(3, 0.0)
-    if a.num(4, 0.0):
-        raise Unsupported("D: an imaginary part (harmonic analysis) is not supported yet")
+    imag = a.num(4, 0.0)
     nodes = s.db.span_of(a, 1, 5, 6, "NODE")
     dofs = node_dofs(s) if first in ("ALL", "") else None
     for n in nodes:
@@ -62,14 +63,18 @@ def _d(s, a):
                 raise ApdlError(f"D: '{lab}' is not a degree of freedom")
             old = s.db.d.get(n, {}).get(lab)
             s.db.d.setdefault(n, {})[lab] = _accumulate(s, "D", old, value)
+            s.db.di.pop((n, lab), None)
+            if imag:
+                s.db.di[n, lab] = imag
 
 
 @command("F")
 def _f(s, a):
     lab = a.label(2, *FORCES)
-    if a.num(4, 0.0):
-        raise Unsupported("F: an imaginary part (harmonic analysis) is not supported yet")
     for n in s.db.span_of(a, 1, 5, 6, "NODE"):
+        s.db.fi.pop((n, lab), None)
+        if a.num(4, 0.0):
+            s.db.fi[n, lab] = a.num(4)
         old = s.db.f.get(n, {}).get(lab)
         s.db.f.setdefault(n, {})[lab] = _accumulate(s, "F", old, a.load(3, 0.0))
 
@@ -167,6 +172,13 @@ def _sfe(s, a):
     lab, kval = a.label(3, *SURFACE), a.int(4, 0)
     face = a.int(2, 1)
     v = a.load(5, 0.0)
+    if lab == "SELV":
+        if isinstance(v, TableRef) or kval == 2:
+            raise Unsupported("SFE,,,SELV with a table or an imaginary part is not supported yet")
+        for i in s.db.pick(a, 1, "ELEM"):
+            if s.db.etype(s.db.elems[i].type).spec.family == "super":
+                s.db.sfe.setdefault((i, face), {})[lab] = (v, 0.0)
+        return
     varies = any(not a.blank(i) and a.num(i) != a.num(5) for i in (6, 7, 8))
     for i in s.db.pick(a, 1, "ELEM"):
         if s.db.etype(s.db.elems[i].type).spec.family not in ("beam", "link") and face > len(element_faces(s, i)):
@@ -302,6 +314,7 @@ def _antype(s, a):
     if a.label(2, "NEW", "REST", default="NEW") == "REST":
         raise Unsupported("ANTYPE,,REST (restart) is not supported yet")
     s.db.an["type"] = kind
+    s.db.fresh = True
     s.db.state = None                                                        # a new analysis starts at time zero
     s.db.an.pop("time", None)
 
@@ -312,9 +325,15 @@ def _switch(s, a):
     s.db.an[a.name.lower()] = raw in ("ON", "1", "YES") or a.is_num(1) and a.int(1, 0) == 1
 
 
+def _all_take_part(s, a):
+    if a.raw(1).upper().startswith("REDU"):
+        s.out(f" {a.name},REDUC: every displacement takes part, not the masters alone; that is more exact")
+
+
 @command("MODOPT")
 def _modopt(s, a):
-    s.db.an["modopt"] = (a.label(1, default="LANB"), a.int(2, 1), a.num(3, 0.0), a.num(4, 0.0))
+    _all_take_part(s, a)
+    s.db.an["modopt"] = (a.label(1, default="LANB"), a.int(2, 1), a.num(3, 0.0), a.num(4, 0.0), a.raw(6).upper() in ("ON", "1"))
 
 
 @command("MXPAND")
@@ -324,7 +343,52 @@ def _mxpand(s, a):
 
 @command("BUCOPT")
 def _bucopt(s, a):
-    s.db.an["bucopt"] = (a.label(1, default="LANB"), a.int(2, 1))
+    s.db.an["bucopt"] = (a.label(1, default="LANB"), a.int(2, 1), a.num(3, 0.0), a.num(4, 0.0))
+
+
+@command("HARFRQ")
+def _harfrq(s, a):
+    if not a.blank(4) or not a.blank(5):
+        raise Unsupported("HARFRQ with octave bands or an array of frequencies is not supported yet")
+    s.db.an["harfrq"] = (a.num(1, 0.0), a.num(2, 0.0))
+
+
+@command("HROPT")
+def _hropt(s, a):
+    _all_take_part(s, a)
+    how = a.label(1, "AUTO", "FULL", "REDUC", "MSUP", "VT", "KRYLOV", default="AUTO")
+    s.db.an["hropt"] = ("MSUP" if how == "MSUP" else "FULL", a.int(2, 0), a.int(3, 0) or 1)
+
+
+@command("HROUT")
+def _hrout(s, a):
+    """How complex results are listed, and frequencies in clusters around the natural ones."""
+    s.db.an["hrout"] = (a.raw(1).upper() not in ("OFF", "0"), a.raw(2).upper() in ("ON", "1"))
+
+
+@command("ALPHAD", "BETAD", "DMPRAT", "DMPSTR")
+def _damping(s, a):
+    if a.name == "DMPSTR" and not a.blank(2):
+        raise Unsupported("DMPSTR with a table over frequency is not supported yet")
+    s.db.an[a.name.lower()] = a.num(1, 0.0)
+
+
+@command("MDAMP")
+def _mdamp(s, a):
+    """Damping ratios of single modes."""
+    own = s.db.an.setdefault("mdamp", {})
+    first = a.int(1, 1)
+    for k in range(2, 8):
+        if not a.blank(k):
+            own[first + k - 2] = a.num(k)
+
+
+@command("TRNOPT")
+def _trnopt(s, a):
+    _all_take_part(s, a)
+    how = a.label(1, "FULL", "REDUC", "MSUP", "VT", default="FULL")
+    s.db.an["trnopt"] = {"method": "MSUP" if how == "MSUP" else "FULL", "last": a.int(2, 0), "first": a.int(4, 0) or 1,
+                         "rule": a.raw(6).upper() or "NMK"}
 
 
 @command("TIME", "DELTIM", "NSUBST")
@@ -411,7 +475,7 @@ def _control(s, a):
     s.db.an.setdefault("control", {})[a.name] = [a.raw(i) for i in range(1, len(a) + 1)]
 
 
-LOADS = ("d", "f", "sfe", "bf", "bfe", "tunif", "hgen", "acel", "omega")
+LOADS = ("d", "f", "di", "fi", "sfe", "bf", "bfe", "tunif", "hgen", "acel", "omega")
 
 
 @command("LSWRITE")

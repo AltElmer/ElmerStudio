@@ -283,7 +283,7 @@ def _section(p: section.Section) -> dict:
 def _pressure(s, i, t, P, at, n, R, faces) -> np.ndarray:
     """SFBEAM: force per length at I and J in element axes; the loads on the end faces are forces."""
     q = np.zeros((2, 3))
-    if P.analysis:
+    if not P.loaded:
         return q
     sides = {1: (1, -1), 2: (0, 1), 3: "I", 4: "J"} if t.spec.dim == 2 else {1: (2, -1), 2: (1, -1), 3: (0, 1), 4: "I", 5: "J"}
     for face, loads in faces:
@@ -310,15 +310,21 @@ def _mass(s, P, t, e, k):
     v = {0: r[:6], 2: [r[0]] * 3 + [0.0] * 3, 3: [r[0], r[0], 0, 0, 0, r[1]], 4: [r[0], r[0], 0, 0, 0, 0]}[t.k(3)]
     v = np.array(v, float)
     P.masses[k] = P.masses.get(k, np.zeros(6)) + v
-    if P.analysis == 0 and np.any(P.acel):
+    if P.loaded and np.any(P.acel):
         P.force[k] = P.force.get(k, np.zeros(6)) - np.r_[v[:3] * P.acel, 0, 0, 0]
 
 
 def _spring(s, P, t, e, i, at, a, b):
     r = list(s.db.reals.get(e.real) or []) + [0.0] * 6
+    if P.analysis in (3, 4, 7, 2) and P.mixed and r[1] and not r[0]:         # a dashpot alone
+        r[0] = 1e-9 * r[1]
     if r[0] <= 0:
         raise ApdlError(f"element {i} ({t.name}) needs a stiffness (R,{e.real},k)")
-    if r[1] or r[2]:
+    if r[1] and P.mixed:
+        P.dashpots[i] = r[1] / r[0]
+    if r[2] and P.analysis not in (0, 1, 2):
+        _refuse(t.name, ("nonlinear damping (CV2)", True))
+    if r[1] and P.analysis < 3:
         s.warn(f"{t.name}: damping has no effect in a static or an undamped modal analysis")
     _refuse(t.name, ("KEYOPT(1), a nonlinear spring", t.k(1)), 
             ("initial length or preload", r[3] or r[4] or r[5]))

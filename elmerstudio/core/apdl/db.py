@@ -100,6 +100,7 @@ class Element:
     nodes: list[int]
     solid: tuple | None = None                 # (kind, number) of the line, area or volume it meshes
     alive: bool = True
+    sub: object = None                         # the matrices of a superelement (substructure.py)
 
 
 class Database:
@@ -125,6 +126,8 @@ class Database:
         self.mptemp: dict[int, float] = {}
         self.d: dict[int, dict] = {}            # node -> label -> value
         self.f: dict[int, dict] = {}
+        self.di: dict[tuple, float] = {}        # (node, label) -> the imaginary part of D, and of F
+        self.fi: dict[tuple, float] = {}
         self.cp: dict[int, tuple] = {}          # coupled set -> (label, [nodes])
         self.ce: dict[int, dict] = {}           # equation -> {"const": value, "terms": {(node, label): factor}}
         self.last_elem = self.last_real = self.last_sec = 0
@@ -143,6 +146,11 @@ class Database:
         self.an: dict = {}                      # analysis settings
         self.steps: dict[int, dict] = {}        # LSWRITE
         self.result = None                      # SET: (solution, mode)
+        self.first = 0                          # the first solution of the analysis whose results are read
+        self.fresh = True                       # the next SOLVE begins a new analysis
+        self.modal = None                       # the last modal analysis: see modal.py
+        self.masters: dict[int, set] = {}       # M: node -> labels
+        self.part = "REAL"                      # which part of complex results
         self.nsort = None
         self.etable: dict = {}                  # label -> (how it was filled, {element: value})
         self.esort = None

@@ -71,9 +71,10 @@ def _order(s, sp) -> int:
 
 # --------------------------------------------------------------------------- nodes
 def _new_node(s, xyz, kind, i) -> int:
-    free = getattr(s.db, "next_node", 1)
-    if free > len(s.db.nodes) + 1 or free in s.db.nodes:
-        free = max(1, getattr(s.db, "numstr", {}).get("NODE", 1))
+    first = max(1, getattr(s.db, "numstr", {}).get("NODE", 1))
+    free = getattr(s.db, "next_node", first)
+    if not first <= free <= first + len(s.db.nodes) or free in s.db.nodes:
+        free = first
         while free in s.db.nodes:
             free += 1
     n = free
@@ -678,7 +679,7 @@ def emit(s, kind, i, at=None):
         kb = m.attr.get((kind, i), {}).get("KB")
         if kb:
             extra = [kp_node(s, kb)]
-    n = max(s.db.elems, default=0)
+    n = max(max(s.db.elems, default=0), getattr(s.db, "numstr", {}).get("ELEM", 1) - 1)
     for c in cells:
         n += 1
         add_element(s, n, element_nodes(s, sp, c, order) + extra, (kind, i), **at)

@@ -14,7 +14,8 @@ MP_LABELS = ("EX", "EY", "EZ", "ALPX", "ALPY", "ALPZ", "CTEX", "CTEY", "CTEZ", "
              "PRXZ", "NUXY", "NUYZ", "NUXZ", "GXY", "GYZ", "GXZ", "ALPD", "BETD", "DMPR", "DMPS", "MU", "DENS", "C", "ENTH",
              "KXX", "KYY", "KZZ", "HF", "EMIS", "QRATE", "VISC", "SONC", "RSVX", "RSVY", "RSVZ", "PERX", "PERY", "PERZ",
              "MURX", "MURY", "MURZ", "MGXX", "MGYY", "MGZZ", "LSST", "LSSM", "SBKX", "SBKY", "SBKZ", "DXX", "DYY", "DZZ",
-             "CREF", "CSAT")
+             "CREF", "CSAT", "DAMP")
+SAME = {"DAMP": "BETD"}                                                      # the older name of the stiffness multiplier
 
 
 # --------------------------------------------------------------------------- nodes
@@ -175,7 +176,7 @@ def _attr(s, a):
 def add_element(s, i, nodes, solid=None, **at):
     d = s.db.attr
     e = Element(at.get("type", d["TYPE"]), at.get("mat", d["MAT"]), at.get("real", d["REAL"]), at.get("sec", d["SECNUM"]),
-                at.get("esys", d["ESYS"]), nodes, solid)
+                at.get("esys", d["ESYS"]), nodes, solid, sub=at.get("sub"))
     s.db.elems[i] = e
     s.db.sel["ELEM"].add(i)
     s.db.last_elem = i
@@ -261,7 +262,7 @@ def _egen(s, a):
             bad = [n for n in nodes if n and n not in db.nodes]
             if bad:
                 raise ApdlError(f"EGEN: node {bad[0]} does not exist")
-            add_element(s, i + k * einc if einc else max(db.elems) + 1, nodes, sec=e.sec,
+            add_element(s, i + k * einc if einc else max(db.elems) + 1, nodes, sec=e.sec, sub=e.sub,
                         **{t: getattr(e, t) + k * v for t, v in inc.items()})
 
 
@@ -303,7 +304,7 @@ def _mp(s, a):
     if a.raw(3).upper() in ("", "DELE"):
         raise ApdlError("MP needs a value")
     c = [a.num(i, 0.0) for i in range(3, 8)]
-    s.db.mat(m)[lab] = ("poly", c) if any(c[1:]) else c[0]
+    s.db.mat(m)[SAME.get(lab, lab)] = ("poly", c) if any(c[1:]) else c[0]
 
 
 @command("MPTEMP")
@@ -324,6 +325,7 @@ def _mpdata(s, a):
     if a.revision:                                         # MPDATA,R5.0,count,label,material,first,c1,...
         a.f.pop(0)
     lab, m, first = a.label(1, *MP_LABELS), a.int(2, 1), a.int(3, 1)
+    lab = SAME.get(lab, lab)
     cur = s.db.mat(m).get(lab)
     table = dict(cur[1]) if isinstance(cur, tuple) and cur[0] == "table" else {}
     for k in range(4, len(a) + 1):

@@ -16,7 +16,7 @@ def current(s):
     if not s.solutions:
         raise ApdlError("there are no results: SOLVE first")
     if s.db.result:
-        return s.solutions[s.db.result[0]].view(s.db.result[1])
+        return s.solutions[s.db.result[0]].view(s.db.result[1], s.db.part)
     r = s.solutions[-1]
     return r.view(0 if r.freqs else r.sets() - 1)
 
@@ -66,6 +66,14 @@ def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
             return v[:, ["XYZ".index(comp)]], [item + comp]
         total = np.linalg.norm(v, axis=1)[:, None]
         return (total, [item + "SUM"]) if comp == "SUM" else (np.hstack([v, total]), [item + x for x in ("X", "Y", "Z", "SUM")])
+    if item in ("V", "A"):
+        v = r.vel if item == "V" else r.acc
+        if v is None:
+            raise ApdlError("these results have no velocities and accelerations")
+        if comp in ("X", "Y", "Z"):
+            return v[:, ["XYZ".index(comp)]], [item + comp]
+        total = np.linalg.norm(v[:, :3], axis=1)[:, None]
+        return (total, [item + "SUM"]) if comp == "SUM" else (np.hstack([v[:, :3], total]), [item + x for x in ("X", "Y", "Z", "SUM")])
     u = displacement(s)
     if item in ("U", "UX", "UY", "UZ"):
         comp = comp or (item[1:] if len(item) > 1 else "")
@@ -86,6 +94,10 @@ def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
     if item == "S":
         if r.stress is None:
             raise Unsupported("beams and links have no stresses at nodes here: read them with ETABLE,label,LS,n")
+        if r.kind == "psd" and comp not in COMPONENTS and comp not in ("", "COMP"):
+            if comp != "EQV":
+                raise Unsupported("principal stresses of random vibration have no meaning: read the components, or S,EQV")
+            return (r.eqv[s.db.shell_layer] if isinstance(r.eqv, dict) else r.eqv)[:, None], ["SEQV"]
         return component(r.stress[s.db.shell_layer] if isinstance(r.stress, dict) else r.stress, comp)
     raise Unsupported(f"result item {item},{comp} is not available yet")
 
@@ -114,15 +126,17 @@ def _set(s, a):
     if not s.solutions:
         raise ApdlError("SET: there are no results: SOLVE first")
     first = a.label(1, "FIRST", "LAST", "NEXT", "PREVIOUS", "NEAR", "LIST") if not a.blank(1) and not a.is_num(1) else ""
-    sets = [(i, k) for i, r in enumerate(s.solutions) for k in range(r.sets())]
+    sets = [(i, k) for i, r in enumerate(s.solutions) for k in range(r.sets()) if i >= s.db.first]
     if first == "LIST":
         for n, (i, k) in enumerate(sets, 1):
             r = s.solutions[i]
-            s.out(f" {n:5d}  {r.label(k):14.6g}  load step {i + 1}  substep {r.substeps[k] if r.substeps else k + 1}")
+            s.out(f" {n:5d}  {r.label(k):14.6g}  load step {i - s.db.first + 1}  substep {r.substeps[k] if r.substeps else k + 1}")
         return
     cur = sets.index(s.db.result) if s.db.result in sets else len(sets) - 1
     if a.num(3, 1.0) != 1.0:
         raise Unsupported("SET with a scale factor is not supported yet")
+    s.db.part = {"": "REAL", "0": "REAL", "REAL": "REAL", "1": "IMAG", "IMAG": "IMAG", "2": "AMPL", "AMPL": "AMPL", "3": "PHAS", "PHAS": "PHAS"}.get(
+        str(a.int(4)) if a.is_num(4) and not a.blank(4) else a.raw(4).upper(), "REAL")
     if first == "NEAR" or not first and a.blank(1) and not a.blank(5):       # by time or frequency
         t = a.num(5, 0.0)
         pos = int(np.argmin([abs(s.solutions[i].label(k) - t) for i, k in sets]))
@@ -131,7 +145,7 @@ def _set(s, a):
     elif first:
         pos = {"FIRST": 0, "LAST": len(sets) - 1, "NEXT": cur + 1, "PREVIOUS": cur - 1}[first]
     else:
-        step, sub = a.int(1, 1) - 1, None if a.blank(2) or a.raw(2).upper() == "LAST" else a.int(2, 1)
+        step, sub = s.db.first + a.int(1, 1) - 1, None if a.blank(2) or a.raw(2).upper() == "LAST" else a.int(2, 1)
         own = [n for n, (i, _k) in enumerate(sets) if i == step]
         if not own:
             pos = -1

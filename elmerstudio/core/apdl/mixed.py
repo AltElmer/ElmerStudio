@@ -7,7 +7,7 @@ they hold exactly.  All 6 displacements of a node are counted, in the node's own
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -50,6 +50,10 @@ class Block:
     M: np.ndarray | None = None
     held: bool = False                               # not a part of the model: keeps the matrix solvable
     f: np.ndarray | None = None                      # nodal forces of what strains the elements by itself: heat
+    C: np.ndarray | None = None                      # damping
+    H: np.ndarray | None = None                      # imaginary stiffness: structural damping
+    elems: list | None = None                        # the elements, for the damping of their materials
+    given: np.ndarray | None = None                  # damping of its own: a superelement
 
 
 # ------------------------------------------------------------------------------------------------ constraints
@@ -141,6 +145,8 @@ class Relations:
 # ------------------------------------------------------------------------------------------------ building
 def reason(s, elems, fams) -> str:
     """Why a model needs the module, or ''."""
+    if "super" in fams:
+        return "it has superelements"
     if len(fams) > 1 and not fams <= set(frame.FRAME):
         return f"it has {' and '.join(sorted(fams))} elements"
     on = {n for i in elems for n in s.db.elems[i].nodes}
@@ -163,6 +169,7 @@ def ready() -> bool:
 
 
 def build(s, elems, why: str):
+    from . import substructure
     from .solve import Problem, analysis, constant, modes, solid_cells, solid_pressure
     db, an = s.db, analysis(s)
     if np.any(db.omega):
@@ -171,16 +178,17 @@ def build(s, elems, why: str):
     solids = {i: e for i, e in elems.items() if family[i] == "solid"}
     kinds = {(db.etype(e.type).spec.dim, db.etype(e.type).state == "axisymmetric") for e in solids.values()}
     round_ = any(a for _d, a in kinds) or "axishell" in family.values()
-    if len(kinds) > 1 or round_ and (set(family.values()) - {"solid", "axishell", "spring", "mass"} or any(not a for _d, a in kinds)):
+    if len(kinds) > 1 or round_ and (set(family.values()) - {"solid", "axishell", "spring", "mass", "super"} or any(not a for _d, a in kinds)):
         raise ApdlError("2D, axisymmetric and 3D elements cannot be solved together")
     ids = sorted({n for i in elems for n in element_shape(s, i)[1] if n})
     at = {n: k for k, n in enumerate(ids)}
     P = Problem(an.get("type", 0), next(iter(kinds))[0] if kinds else 3, round_, ids, np.array([db.nodes[n].xyz for n in ids]), [], [],
                 title=s.title or s.jobname, mixed=True, why=why)
     P.turned = {at[n]: db.nodes[n].rot for n in ids if db.nodes[n].rot is not None}
-    if P.analysis == 0:
+    P.lumped = bool(an.get("lumpm")) and P.analysis != 0
+    if P.loaded:
         P.acel = np.array(db.acel, float)
-    else:
+    elif P.analysis == 2:
         P.modes = modes(s)
     solid_cells(s, P, solids, at)
     if P.axisymmetric and P.xyz[:, 0].min() < -1e-9 * (np.ptp(P.xyz) or 1.0):
@@ -194,16 +202,18 @@ def build(s, elems, why: str):
             if n:
                 active[[6 * at[n] + ax for ax in axes]] = True
     P.active = active
+    substructure.build(s, P, {i: e for i, e in elems.items() if family[i] == "super"}, at)
     _loads(s, P, at)
-    if P.analysis == 0:
+    if P.loaded:
         solid_pressure(s, P, at)
     line = {i: e for i, e in elems.items() if family[i] in frame.FRAME}
     if line:
         frame.build(s, P, line, at)
     _sheets(s, P, {i: e for i, e in elems.items() if family[i] in ("shell", "axishell")}, at)
-    if P.analysis and not any(np.any(m) for m in P.masses.values()) and not any(m.m for m in P.members) \
-            and not any(constant(g.mat, "DENS", 0.0) for g in P.groups) and not any(np.any(q.rho) for q in P.sheets):
-        raise ApdlError("a modal analysis needs mass: DENS of the materials, or MASS21")
+    if P.analysis in (2, 4) and not any(np.any(m) for m in P.masses.values()) and not any(m.m for m in P.members) \
+            and not any(constant(g.mat, "DENS", 0.0) for g in P.groups) and not any(np.any(q.rho) for q in P.sheets) \
+            and not any(np.any(sub.M) for _i, sub, _d, _f in P.supers):
+        raise ApdlError("a dynamic analysis needs mass: DENS of the materials, or MASS21")
     _relate(s, P, at)
     return P
 
@@ -216,12 +226,12 @@ def _loads(s, P, at):
         for lab, v in d.items() if n in at else ():
             if lab in AXES and P.active[6 * at[n] + AXES.index(lab)]:
                 value = nodal_value(s, v, n)
-                known[6 * at[n] + AXES.index(lab)] = 0.0 if P.analysis else value
+                known[6 * at[n] + AXES.index(lab)] = value if P.loaded else 0.0
                 P.fixed.setdefault(at[n], {})[AXES.index(lab)] = value
             elif lab not in AXES:
                 raise ApdlError(f"D,{n},{lab}: the elements have no such degree of freedom")
     P.relations = Relations(known)
-    for n, f in s.db.f.items() if P.analysis == 0 else ():
+    for n, f in s.db.f.items() if P.loaded else ():
         v = np.zeros(6)
         for lab, x in f.items():
             ax = "XYZ".index(lab[1]) + 3 * (lab[0] == "M") if len(lab) == 2 and lab[1] in "XYZ" else -1
@@ -293,7 +303,7 @@ def _sheets(s, P, elems, at):
             raise ApdlError(f"element {i[k]} is turned inside out or badly distorted") from None
         P.sheets.append(q)
     where = {i: (q, k) for q in P.sheets for k, i in enumerate(q.elems)}
-    for (i, face), loads in db.sfe.items() if P.analysis == 0 else ():
+    for (i, face), loads in db.sfe.items() if P.loaded else ():
         for lab, v in loads.items() if i in where else ():
             if lab != "PRES":
                 raise Unsupported(f"surface load {lab} on a shell is not translated yet")
@@ -354,7 +364,7 @@ def _relate(s, P, at):
             n, lab = missing[0]
             raise ApdlError(f"constraint equation {num} uses {lab} of node {n}, which no element there has: attach an element that has it "
                             "(a MASS21 without mass will do)")
-        P.relations.add(terms, 0.0 if P.analysis else q["const"], f"constraint equation {num}")
+        P.relations.add(terms, q["const"] if P.loaded else 0.0, f"constraint equation {num}")
     if lost:
         s.warn(f"{lost} constraint equation(s) give a displacement that no element at the node has; they have no effect")
 
@@ -389,7 +399,8 @@ def assemble(P) -> list[Block]:
         except ValueError as exc:
             raise ApdlError(f"element {cells[exc.args[0]].elem} is turned inside out or badly distorted") from None
         d = P.dim
-        blocks.append(Block((6 * nodes[:, :, None] + np.arange(d)).reshape(len(nodes), -1), K, M * rho[:, None, None], f=f))
+        blocks.append(Block((6 * nodes[:, :, None] + np.arange(d)).reshape(len(nodes), -1), K, M * rho[:, None, None], f=f,
+                            elems=[c.elem for c in cells]))
         P.solids.append((cells, nodes, code, how, B, left))
         if np.any(rho) and np.any(P.acel):
             weight = M.reshape(len(nodes), -1, d, len(nodes[0]), d).sum(axis=3)[:, :, range(d), range(d)] * rho[:, None, None]
@@ -397,7 +408,7 @@ def assemble(P) -> list[Block]:
     for q in P.sheets:
         dofs = q.dofs()
         blocks.append(Block(dofs, q.parts.K, q.parts.M * q.rho[:, None, None],
-                            f=np.einsum("einz,enz->ei", q.parts.warm, q.free) if np.any(q.free) else None))
+                            f=np.einsum("einz,enz->ei", q.parts.warm, q.free) if np.any(q.free) else None, elems=q.elems))
         if np.any(P.acel):
             np.subtract.at(load.reshape(-1), dofs, np.einsum("eik,k,e->ei", q.parts.push, P.acel, q.rho))
     dofs, K, M = [], [], []
@@ -413,61 +424,93 @@ def assemble(P) -> list[Block]:
         load[m.ends[0]] += f[:6]
         load[m.ends[1]] += f[6:]
     if dofs:
-        blocks.append(Block(np.array(dofs), np.array(K), np.array(M)))
+        blocks.append(Block(np.array(dofs), np.array(K), np.array(M), elems=[m.elem for m in P.members]))
     links = [m for m in P.members if m.link]
     if links:
         x = np.array([m.R[0] for m in links])
         side = (np.eye(3) - np.einsum("ei,ej->eij", x, x)) * np.array([SIDEWAYS * m.E * m.A / m.L for m in links])[:, None, None]
         blocks.append(Block(np.array([[6 * k + j for k in m.ends for j in range(3)] for m in links]), np.block([[side, -side], [-side, side]]), held=True))
     one = np.array([[1.0, -1.0], [-1.0, 1.0]])
-    for i, j, v, k, _e, nodal in P.pairs:
+    for i, j, v, k, el, nodal in P.pairs:
         T = np.zeros((12, 12))
         for a, n in enumerate((i, j)):                                       # a spring along the axes of its nodes
             R = P.turned.get(n)
             w = v if R is None or not nodal else np.concatenate([R @ v[:3], R @ v[3:]])
             T[a, 6 * a:6 * a + 6] = w
-        blocks.append(Block(np.array([[6 * n + a for n in (i, j) for a in range(6)]]), k * (T[:2].T @ one @ T[:2])[None]))
+        blocks.append(Block(np.array([[6 * n + a for n in (i, j) for a in range(6)]]), k * (T[:2].T @ one @ T[:2])[None], elems=[el]))
     for k, v in P.masses.items():
         blocks.append(Block(np.array([[6 * k + a for a in range(6)]]), np.zeros((1, 6, 6)), np.diag(v)[None]))
+    if P.lumped:
+        for b in blocks:
+            if b.M is not None and b.elems is not None:
+                b.M = _lump(b)
+    if P.supers:
+        from . import substructure
+        blocks += substructure.blocks(P, load)
     P.load = load
     return blocks
+
+
+def _lump(b: Block) -> np.ndarray:
+    """The mass of every element shared out over its nodes in proportion to the diagonal; none against turning."""
+    axis, node = b.dofs[0] % 6, b.dofs // 6
+    diag, out = np.einsum("eii->ei", b.M), np.zeros_like(b.M)
+    for ax in range(3):
+        on = np.flatnonzero(axis == ax)
+        if len(on):
+            total = b.M[np.ix_(range(len(b.M)), on, on)].sum(axis=(1, 2))
+            every = np.zeros((len(b.M), len(on)))                            # the same shares along all axes
+            for other in range(3):
+                q = np.flatnonzero(axis == other)
+                if len(q) == len(on) and np.array_equal(node[:, q], node[:, on]):
+                    every += diag[:, q]
+            share = every / np.maximum(every.sum(axis=1), 1e-300)[:, None]
+            out[:, on, on] = total[:, None] * share
+    return out
 
 
 def _nodal(P, b: Block) -> Block:
     """The matrices in the axes of the nodes."""
     if not P.turned:
         return b
-    K, M = b.K, b.M
+    have = {k: getattr(b, k).copy() for k in ("K", "M", "C", "H") if getattr(b, k) is not None}
     node, axis = b.dofs // 6, b.dofs % 6
     turned = np.isin(node, list(P.turned))
+    if not turned.any():
+        return b
     for e in np.flatnonzero(turned.any(axis=1)):
-        T = np.eye(K.shape[1])
+        T = np.eye(b.K.shape[1])
         for n in set(node[e][turned[e]]):
             R = np.kron(np.eye(2), P.turned[n])
             on = np.flatnonzero(node[e] == n)
             T[np.ix_(on, on)] = R[np.ix_(axis[e][on], axis[e][on])]
-        if K is b.K:
-            K, M = b.K.copy(), None if b.M is None else b.M.copy()
-        K[e] = T.T @ K[e] @ T
-        if M is not None:
-            M[e] = T.T @ M[e] @ T
-    return Block(b.dofs, K, M, b.held, b.f)
+        for Q in have.values():
+            Q[e] = T.T @ Q[e] @ T
+    return replace(b, **have)
 
 
 # ------------------------------------------------------------------------------------------------ to the module and back
-def write(P, path: str, ask: int):
-    """The assembly file of ElementAssembly.F90."""
+def prepare(P):
+    """Works out the matrices, the loads in nodal axes (P.total), and the map from the unknowns."""
     P.blocks = assemble(P)
-    blocks = [_nodal(P, b) for b in P.blocks]
+    if P.stiffen is not None:
+        if len(P.stiffen) != len(P.blocks) or any(q is not None and q.shape != b.K.shape for q, b in zip(P.stiffen, P.blocks)):
+            raise ApdlError("the elements are not those of the static solution with PSTRES,ON")
+        if P.analysis == 1:                                                  # buckling: the stresses are what is scaled
+            for q, b in zip(P.stiffen, P.blocks):
+                b.M = None if q is None else -q
+        else:
+            for q, b in zip(P.stiffen, P.blocks):
+                b.K = b.K if q is None else b.K + q
     n = 6 * len(P.xyz)
     own = np.zeros(n)
     for b in P.blocks:
         if b.f is not None:
             np.add.at(own, b.dofs, b.f)
-    load = to_nodal(P, P.load + own.reshape(-1, 6)).reshape(-1)
+    load = P.total = to_nodal(P, P.load + own.reshape(-1, 6)).reshape(-1)
     diag = np.zeros(n)
-    for b in blocks:
-        np.add.at(diag, b.dofs, np.abs(np.einsum("eii->ei", b.K)))
+    for b in P.blocks:
+        np.add.at(diag, b.dofs, np.abs(np.einsum("eii->ei", _nodal(P, b).K)))
     related = {d for p, (f, _h, _c) in P.relations.rows.items() for d in (p, *f)}
     loose = [d for d in np.flatnonzero(P.active & (diag == 0)) if d not in related and d not in P.relations.known]
     lost = [d for d in loose if load[d]]
@@ -475,21 +518,65 @@ def write(P, path: str, ask: int):
         raise ApdlError(f"node {P.ids[lost[0] // 6]} is loaded along {AXES[lost[0] % 6]}, where nothing gives it stiffness")
     active = P.active.copy()
     active[loose] = False                                                    # MASS21 turning on a solid: nothing resists it
-    ptr, col, coef, const, P.unknown = P.relations.map(active)
+    P.is_active = active
+    ptr, col, coef, P.const, P.unknown = P.relations.map(active)
     P.map = ptr, col, coef
+
+
+def write(P, path: str, ask: int, kind=0, tail=()):
+    """The assembly file of ElementAssembly.F90; *tail*: what its other kinds of solution read after the matrices."""
+    if not hasattr(P, "total"):
+        prepare(P)
+    blocks = [_nodal(P, b) for b in P.blocks]
+    ptr, col, coef = P.map
     with open(path, "wb") as f:
-        np.array([20261224, n, len(P.unknown), len(col), len(blocks), P.modes if P.analysis else 0, ask, 0], np.int32).tofile(f)
+        np.array([20261224, 6 * len(P.xyz), len(P.unknown), len(col), len(blocks), P.modes if P.analysis in (1, 2) else 0, ask, kind],
+                 np.int32).tofile(f)
         (ptr + 1).astype(np.int32).tofile(f)
         (col + 1).astype(np.int32).tofile(f)
-        for a in (coef, const, load):
+        for a in (coef, P.const, P.total):
             a.astype(float).tofile(f)
         for b in blocks:
-            mass = P.analysis and b.M is not None
-            np.array([*b.dofs.shape, int(bool(mass)), 0], np.int32).tofile(f)
+            more = [Q if on else None for Q, on in ((b.M, P.analysis != 0 and kind != 4), (b.C, kind in (2, 3)), (b.H, kind == 2))]
+            np.array([*b.dofs.shape, sum(1 << k for k, Q in enumerate(more) if Q is not None), 0], np.int32).tofile(f)
             (b.dofs + 1).astype(np.int32).tofile(f)
-            b.K.astype(float).tofile(f)
-            if mass:
-                b.M.astype(float).tofile(f)
+            for Q in (b.K, *more):
+                if Q is not None:
+                    Q.astype(float).tofile(f)
+        for a in tail:
+            np.asarray(a).tofile(f)
+
+
+def times(P, what: str, v: np.ndarray) -> np.ndarray:
+    """What the matrices K, M, C or H of all elements make of displacements (6 n) in global axes."""
+    out = np.zeros(6 * len(P.xyz), v.dtype)
+    for b in P.blocks:
+        Q = getattr(b, what)
+        if Q is not None and not b.held:
+            np.add.at(out, b.dofs, np.einsum("eij,ej->ei", Q, v[b.dofs]))
+    return out
+
+
+def geometric(P, u: np.ndarray) -> list:
+    """The stress stiffness of every block of a solved problem, from its displacements."""
+    out, flat = [], u.reshape(-1)
+    for _cells, nodes, code, (el, d, axi, thick, _x, free), B, left in P.solids:
+        sig = matrices.solid_stress(code, P.xyz[nodes], el, d, u[nodes][:, :, :d].reshape(len(nodes), -1), axi, B, left, free)
+        out.append(matrices.solid_geometric(code, P.xyz[nodes], sig, d, axi, thick))
+    for q in P.sheets:
+        out.append((matrices.cone if q.axisymmetric else matrices.shell)(q.code, P.xyz[q.nodes], q.h, q.E, q.nu, q.offset,
+                                                                         given=(flat[q.dofs()], q.free)).S)
+    if P.members:
+        S = []
+        for m in P.members:
+            T = frame.turn12(m.axes) @ m.arms()
+            b, c = m.modes()
+            d = T @ np.concatenate([u[m.ends[0]], u[m.ends[1]]])
+            f = b.T @ (c * (b @ d)) - frame.turn12(m.axes @ m.R.T) @ m.loads()
+            N = (f[6] - f[0]) / 2
+            S.append(T.T @ matrices.member_geometric(m, N, (-f[4], f[10]), (-f[5], f[11])) @ T)
+        out.append(np.array(S))
+    return out + [None] * (len(P.blocks) - len(out))
 
 
 def read(P, path: str) -> dict:
@@ -517,14 +604,33 @@ def read(P, path: str) -> dict:
 def recover(P, u: np.ndarray):
     """Stresses, reactions and loads in the axes of the nodes, how well everything is in balance, and results per element."""
     n, flat = len(P.xyz), u.reshape(-1)
-    inner, size = np.zeros(6 * n), np.zeros(6 * n)
+    inner, size, own = np.zeros(6 * n), np.zeros(6 * n), np.zeros(6 * n)
     for b in P.blocks:
         if not b.held:
             f = np.einsum("eij,ej->ei", b.K, flat[b.dofs])
             np.add.at(size, b.dofs, np.abs(f))
             np.add.at(inner, b.dofs, f if b.f is None else f - b.f)
+            if b.f is not None:
+                np.add.at(own, b.dofs, np.abs(b.f))
     size = size + np.abs(P.load.reshape(-1))
     rest = to_nodal(P, (inner - P.load.reshape(-1)).reshape(n, 6)).reshape(-1)
+    low = rough(P, u)
+    react, imb = balance(P, rest, size, low)
+    if 1e-5 * low > 0.01 * max(np.abs(P.load).max(), np.abs(own).max(), np.abs(react).max()):
+        raise ApdlError("the model cannot be solved: a part of it can move freely")
+    stress, table = stresses(P, u)
+    return stress, react, to_nodal(P, P.load), imb, table
+
+
+def rough(P, u: np.ndarray) -> float:
+    """What rounding leaves of the forces in a stiff element, whose terms are far larger than their sum."""
+    v = np.abs(u.reshape(-1))
+    return 1e-10 * max((float(np.einsum("eij,ej->ei", np.abs(b.K), v[b.dofs]).max()) for b in P.blocks if len(b.K)), default=0.0)
+
+
+def balance(P, rest: np.ndarray, size: np.ndarray, floor=0.0) -> tuple:
+    """Reactions (nodes, 6), and how well the rest is in balance, from what the forces on the nodes (nodal axes) leave over."""
+    n = len(P.xyz)
     react = rest - P.relations.forces(rest)
     known = np.array(sorted(P.relations.known), int)
     keep = np.zeros(6 * n, bool)
@@ -539,9 +645,14 @@ def recover(P, u: np.ndarray):
     turning = P.unknown % 6 > 2
     for part in (~turning, turning):
         if part.any() and np.abs(left[part]).max() > 0:
-            floor = 1e-9 * size.max() * (np.ptp(P.xyz, axis=0).max() if part is turning else 1.0)
-            imb = max(imb, float(np.abs(left[part]).max() / max(scale[part].max(), floor, 1e-300)))
+            low = max(floor, 1e-9 * size.max() * (np.ptp(P.xyz, axis=0).max() if part is turning else 1.0))
+            imb = max(imb, float(np.abs(left[part]).max() / max(scale[part].max(), low, 1e-300)))
+    return react.reshape(n, 6), imb
 
+
+def stresses(P, u: np.ndarray) -> tuple:
+    """Stresses at the nodes, and the results of every element."""
+    n, flat = len(P.xyz), u.reshape(-1)
     table: dict = {}
     layers = ("BOT", "MID", "TOP") if P.sheets else ("TOP",)
     total, count = np.zeros((len(layers), n, 6)), np.zeros(n)
@@ -573,7 +684,7 @@ def recover(P, u: np.ndarray):
     if P.solids or P.sheets:
         total /= np.maximum(count, 1)[:, None]
         stress = dict(zip(layers, total)) if P.sheets else total[0]
-    return stress, react.reshape(n, 6), to_nodal(P, P.load), imb, table
+    return stress, table
 
 
 def _spread(code):
@@ -623,14 +734,14 @@ def _sheet_results(q: Sheet, flat):
     return own, np.stack(layers, axis=2)
 
 
-def write_case(P, folder: str, module: str, ask: int):
+def write_case(P, folder: str, module: str, ask: int, kind=0, tail=()):
     from ..elmer import write_case as save
     from ..elmer_mesh import ElmerMesh
     os.makedirs(folder, exist_ok=True)
     for name in ("assembly.bin", "solution.bin"):
         if os.path.exists(os.path.join(folder, name)):
             os.remove(os.path.join(folder, name))
-    write(P, os.path.join(folder, "assembly.bin"), ask)
+    write(P, os.path.join(folder, "assembly.bin"), ask, kind, tail)
     mesh = ElmerMesh()                                                       # Elmer wants one; the model is in the assembly file
     mesh.nodes = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
     mesh.bulk.append((1, 202, np.array([[1, 2]])))

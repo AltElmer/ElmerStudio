@@ -48,7 +48,7 @@ ELEMENTS: dict[str, Spec] = {
     **_spec("PLANE121 PLANE230", "electric", 2, 2, "quad"), **_spec("SOLID122 SOLID231", "electric", 3, 2, "hex"),
     **_spec("SOLID123 SOLID232", "electric", 3, 2, "tet"),
     **_spec("FLUID141", "flow", 2, 1, "quad"), **_spec("FLUID142", "flow", 3, 1, "hex"),
-    **_spec("MESH200", "mesh_only", 3, 1, "quad"),
+    **_spec("MESH200", "mesh_only", 3, 1, "quad"), **_spec("MATRIX50", "super", 3, 1, "nodes"),
 }
 
 
@@ -139,8 +139,8 @@ def shape_of(spec: Spec, nodes: list[int]) -> tuple[int, list[int]]:
     """(Elmer code, nodes in Elmer's order) of an element, with the collapsed forms APDL allows: a quadrilateral with
     K = L is a triangle; a brick with repeated nodes is a wedge, a pyramid or a tetrahedron."""
     n = list(nodes)
-    if spec.shape == "point":
-        return 101, n[:1]
+    if spec.shape in ("point", "nodes"):
+        return 101, n[:1] if spec.shape == "point" else n
     if spec.shape == "line":
         return (203, n[:3]) if spec.order == 2 and len(n) > 2 and n[2] else (202, n[:2])
     if spec.shape == "tri":

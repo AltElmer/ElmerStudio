@@ -299,12 +299,18 @@ def _wrap(n: list[int]) -> str:
 
 def _run_mixed(P, folder: str, run) -> dict:
     """Mixed models: Elmer with Elmer Studio's module (mixed.py)."""
+    from . import mixed
+    out = run_module(P, folder, run, max(2 * P.modes, P.modes + 8) if P.analysis == 2 else 0)
+    return mixed.read(P, out) if out else {}
+
+
+def run_module(P, folder: str, run=True, ask=0, kind=0, tail=()) -> str:
+    """Runs Elmer with Elmer Studio's module; gives the path of its result, or '' when it is only written."""
     from ..elmer_modules import ModuleMissing, find
     from . import mixed
-    ask = max(2 * P.modes, P.modes + 8) if P.analysis == 2 else 0
     if not run:
-        mixed.write_case(P, folder, mixed.MODULE, ask)
-        return {}
+        mixed.write_case(P, folder, mixed.MODULE, ask, kind, tail)
+        return ""
     inst = find_elmer()
     if inst is None:
         raise ApdlError("ElmerSolver was not found; install Elmer or choose another solver")
@@ -312,12 +318,17 @@ def _run_mixed(P, folder: str, run) -> dict:
         module = find(mixed.MODULE, inst)
     except ModuleMissing as exc:
         raise ApdlError(f"this model needs Elmer Studio's module for Elmer ({P.why}). {exc}") from None
-    mixed.write_case(P, folder, module, ask)
+    mixed.write_case(P, folder, module, ask, kind, tail)
     rs = run_case_blocking(folder, inst, timeout=1800)
     out = os.path.join(folder, "solution.bin")
     if getattr(rs, "returncode", 0) != 0 or not os.path.isfile(out) or not os.path.getsize(out):
         raise ApdlError(f"ElmerSolver failed: {(rs.errors or ['no result was written'])[-1]} (case {folder})")
-    return mixed.read(P, out)
+    want = {0: 2 if P.analysis == 2 else 1, 1: 3, 2: 4, 3: 5, 4: 6}[kind]
+    with open(out, "rb") as f:
+        if int(np.fromfile(f, np.int32, 1)[0]) != want:
+            raise ApdlError("the ElementAssembly module that comes with this Elmer is too old for this kind of analysis: install a newer "
+                            "Elmer (elmer-portable), or gfortran so that Elmer Studio can compile it")
+    return out
 
 
 def run(P, folder: str, run=True) -> dict:

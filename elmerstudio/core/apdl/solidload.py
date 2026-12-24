@@ -136,7 +136,9 @@ def _faces(s, kind, i, face):
     if top is None:
         top = {}
         for e, k, f in exterior_faces(s, s.db.sel["ELEM"]):
-            corners = {2: 2, 3: 2 if s.db.etype(s.db.elems[e].type).spec.dim == 2 else 3, 4: 4, 6: 3, 8: 4}[len(f)]
+            spec = s.db.etype(s.db.elems[e].type).spec
+            side = spec.dim == 2 or spec.family in ("shell", "thermal_shell") and k > 2
+            corners = 2 if side else {2: 2, 3: 3, 4: 4, 6: 3, 8: 4}[len(f)]
             top[frozenset(f[:corners])] = ((e, k), f)
         s._outside = top
     out = [top[c] for c in cells if c in top]

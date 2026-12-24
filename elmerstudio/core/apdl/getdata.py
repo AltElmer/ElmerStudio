@@ -92,7 +92,7 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
             return get_function(s, "NSEL", [float(n)])
         if item1 in ("TEMP", "NTEMP"):
             return _result(s, n, "TEMP", "")
-        if item1 in ("U", "S", "ROT", "TF", "TG"):
+        if item1 in ("U", "S", "ROT", "TF", "TG", "V", "A"):
             return _result(s, n, item1, str(it1) if isinstance(it1, str) else f"{it1:g}")
     elif entity == "ELEM":
         e = db.elems.get(n)
@@ -144,6 +144,26 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
         return db.ssum[str(it1)]
     elif entity == "FSUM":
         return db.fsum[str(it1)]
+    elif entity == "MODE" and item1 in ("PFACT", "EFFM", "GENM", "DAMP", "MCOEF"):
+        from . import modal
+        M = modal.modes_of(s, f"*GET,,MODE,{n},{item1}")
+        have = s.db.modal.get("spectrum")
+        if not 0 < n <= len(M.freqs):
+            raise ApdlError(f"*GET: there is no mode {n}")
+        if item1 == "GENM":
+            return 1.0
+        if item1 == "DAMP":
+            return float(modal.ratios(s, M)[n - 1])
+        if item1 == "MCOEF" or it1 != "DIREC":
+            if have is None:
+                raise ApdlError(f"*GET,,MODE,{n},{item1} needs a direction (DIREC,X) or a response spectrum solved before")
+            return float(have.cache[item1][n - 1])
+        g = float(M.factor(str(item2))[n - 1])
+        return g if item1 == "PFACT" else g * g
+    elif entity == "MODE" and item1 == "STAB":
+        r = current(s)
+        if r.stability and 0 < n <= len(r.stability):
+            return r.stability[n - 1]
     elif entity == "MODE":
         r = current(s)
         if item1 == "FREQ" and 0 < n <= len(r.freqs):
@@ -154,7 +174,7 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
         if item1 == "CSYS":
             return float(db.active)
         if item1 == "SET" and it1 == "NSET":
-            return float(sum(r.sets() for r in s.solutions))
+            return float(sum(r.sets() for r in s.solutions[s.db.first:]))
         if item1 == "SET" and it1 in ("TIME", "FREQ"):
             return float(current(s).time)
         if item1 in ("MAT", "TYPE", "REAL", "ESYS"):

@@ -11,9 +11,14 @@ from .topology import element_shape
 from .values import ApdlError, Unsupported
 
 
+def _all_dofs(s) -> set:
+    """The degrees of freedom of the element types, and of superelements."""
+    return {x for t in s.db.types.values() for x in t.dofs()} | {(U + ROT)[k] for e in s.db.elems.values() if e.sub is not None for k in e.sub.axis}
+
+
 def _model_dofs(s) -> tuple[str, ...]:
     """The degrees of freedom of the defined element types."""
-    have = {x for t in s.db.types.values() for x in t.dofs()}
+    have = _all_dofs(s)
     if s.db.dofsel is not None:
         have &= set(s.db.dofsel)
     return tuple(x for x in DOF_LABELS if x in have)
@@ -243,7 +248,7 @@ def _in_axes(s, n: int, group, v) -> list[tuple[int, str, float]]:
 
 def _flat(s) -> bool:
     """A 2D model: UX, UY and ROTZ at most."""
-    have = {x for t in s.db.types.values() for x in t.dofs()}
+    have = _all_dofs(s)
     return bool(have) and "UZ" not in have
 
 

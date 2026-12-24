@@ -69,9 +69,13 @@ class Problem:
     turned: dict = field(default_factory=dict)        # position -> the axes of the node as columns (NROTAT)
     pairs: list = field(default_factory=list)         # (position, position, 6 factors, stiffness, element, in nodal axes)
     heat: object = None                               # heat conduction: see thermal.py
+    dashpots: dict = field(default_factory=dict)      # element -> damping / stiffness of a spring
+    stiffen: list | None = None                       # stress stiffness for every block of matrices (mixed.py)
     free: dict = field(default_factory=dict)          # cell index -> thermal strain at its nodes (n, 6)
     pull: np.ndarray | None = None                    # nodal forces of the thermal strain, where they are given to a solver
     sheets: list = field(default_factory=list)        # shells: materials and thicknesses, or mixed.Sheet
+    supers: list = field(default_factory=list)        # superelements: see substructure.py
+    lumped: bool = False                              # LUMPM: the mass sits at the nodes
 
     @property
     def loaded(self) -> bool:
@@ -109,6 +113,10 @@ class Solution:
     temp: np.ndarray | None = None
     flux: np.ndarray | None = None                    # heat flux and temperature gradient (nodes, 3)
     grad: np.ndarray | None = None
+    vel: np.ndarray | None = None                     # velocity and acceleration (nodes, 6)
+    acc: np.ndarray | None = None
+    eqv: object = None                                # equivalent stress, where it does not follow from the components
+    stability: list = field(default_factory=list)     # of damped modes: how fast they die out
     detail: object = None                             # set -> what is worked out only when it is asked for
     job: str = ""
     views: dict = field(default_factory=dict)
@@ -119,10 +127,17 @@ class Solution:
     def label(self, k: int) -> float:
         return (self.labels or self.freqs or [self.time])[k]
 
-    def view(self, k: int) -> Solution:
-        """One result set as a solution of its own."""
+    def view(self, k: int, part="REAL") -> Solution:
+        """One result set as a solution of its own; of a harmonic one the real part, or the imaginary part, the amplitude, the phase."""
         if self.detail is None and not self.shapes:
             return self
+        if self.kind in ("harmonic", "damped") and part != "whole":
+            key = (k, part)
+            if key not in self.views:
+                w = self.view(k, "whole")
+                pick = {"REAL": np.real, "IMAG": np.imag, "AMPL": np.abs, "PHAS": lambda x: np.angle(x, deg=True)}[part]
+                self.views[key] = replace(w, views={}, **{n: combine(pick, getattr(w, n)) for n in ("u", "stress", "reaction", "applied", "table")})
+            return self.views[key]
         if k not in self.views:
             new = {"stress": None} | (self.detail(k) if self.detail else {})
             if self.shapes:
@@ -130,13 +145,22 @@ class Solution:
             if self.temps:
                 new["temp"] = self.temps[k]
             self.views.clear()
-            self.views[k] = replace(self, detail=None, views={}, time=self.label(k), **new)
+            self.views[k] = replace(self, detail=None, shapes=[], views={}, time=self.label(k), **new)
         return self.views[k]
 
     def forces(self) -> np.ndarray:
         """What the elements put on the nodes, in global axes (reactions and loads are in the axes of the nodes)."""
         f = self.reaction + self.applied
         return mixed.to_global(self.problem, f) if self.problem.turned else f
+
+
+def combine(f, *x):
+    """Applies *f* to arrays, or to the numbers in dictionaries of the same build."""
+    if x[0] is None:
+        return None
+    if isinstance(x[0], dict):
+        return {k: combine(f, *(y[k] for y in x)) for k in x[0]}
+    return f(*x)
 
 
 def constant(props: dict, label: str, default=None) -> float:
@@ -159,9 +183,20 @@ def build(s) -> Problem:
         kinds.setdefault((t.spec.family, t.spec.dim, t.state), t.name)
     elems = {i: e for i, e in elems.items() if db.etype(e.type).spec.family != "mesh_only"}
     fams = {k[0] for k in kinds} - {"mesh_only"}
-    if fams - {"solid", "shell", "axishell", *frame.FRAME}:
-        raise Unsupported(f"solving {', '.join(sorted(fams - {'solid', 'shell', 'axishell', *frame.FRAME}))} elements is not translated yet")
+    known = {"solid", "shell", "axishell", "super", *frame.FRAME}
+    if fams - known:
+        raise Unsupported(f"solving {', '.join(sorted(fams - known))} elements is not translated yet")
     why = mixed.reason(s, elems, fams)
+    if not why and s.db.an.get("type", 0) not in (0, 2):
+        why = "its analysis needs the matrices of the elements"
+    if not why and s.db.an.get("type", 0) == 2 and s.db.an.get("modopt", ("LANB",))[0] in ("QRDAMP", "DAMP"):
+        why = "its modes are damped"
+    if not why and s.db.an.get("pstres"):
+        why = "the stresses change its stiffness (PSTRES)"
+    if not why and s.db.an.get("lumpm") and s.db.an.get("type", 0):
+        why = "its mass is lumped at the nodes (LUMPM)"
+    if not why and s.tables is not None:
+        why = "its loads change"
     if not why:
         try:
             if fams <= set(frame.FRAME):
@@ -245,7 +280,8 @@ def solid_cells(s, P: Problem, elems, at: dict):
             if np.any(strain):
                 P.free[len(P.cells)] = np.hstack([strain, np.zeros((len(nodes), 3))])
         P.cells.append(Cell(i, code, [at[n] for n in nodes], index[key]))
-        if t.spec.extra and t.k(1 if t.spec.dim == 3 else 2) == 0:
+        if (t.k(1 if t.spec.dim == 3 else 2) == 0 if t.spec.extra else t.name == "PLANE182" and t.k(1) in (2, 3) or
+                t.name == "SOLID185" and t.k(2) in (2, 3)):                  # enhanced strain does what extra shapes do
             extra.add(i)
     if P.mixed:                                                       # the extra shapes themselves, which triangles do without
         P.enriched = {c.elem for c in P.cells if c.elem in extra and c.code in (404, 808) and c.elem not in P.pyramids}
@@ -310,10 +346,8 @@ def solid_pressure(s, P: Problem, at: dict):
 
 def analysis(s) -> dict:
     an = s.db.an
-    if an.get("type", 0) not in (0, 2):
-        raise Unsupported("only static and modal analyses are translated yet (ANTYPE,STATIC and ANTYPE,MODAL)")
-    if an.get("nlgeom") or an.get("pstres"):
-        raise Unsupported("large deflections and prestress (NLGEOM, PSTRES) are not translated yet")
+    if an.get("nlgeom"):
+        raise Unsupported("large deflections (NLGEOM) are not translated yet")
     return an
 
 
@@ -335,6 +369,10 @@ def modes(s) -> int:
 def nodal_value(s, v, n) -> float:
     if isinstance(v, TableRef):
         x = s.db.nodes[n].xyz
+        if s.tables is not None and any((k or "TIME").upper() in ("TIME", "FREQ") for k in v.table.var or ("TIME",)):
+            if len(v.table.var or ("TIME",)) > 1 and any((k or "TIME").upper() not in ("TIME", "FREQ") for k in v.table.var):
+                raise Unsupported(f"table {v.name} over time and place together is not translated yet for this analysis")
+            return s.tables.get(v.name, 0.0)                                 # see dynamics.patterns
         return v.at(X=x[0], Y=x[1], Z=x[2], NODE=float(n), TIME=s.db.an.get("time") or 1.0)
     return v
 
@@ -569,20 +607,58 @@ def _thermal(s) -> dict:
     return {i: s.db.elems[i] for i, sp in fam.items() if sp.family in FAMILIES}
 
 
+def of_mode(P: Problem, modes: list):
+    """Stresses and element results that go with a mode shape."""
+    def detail(k):
+        none = {"reaction": np.zeros_like(modes[k]), "stress": None, "table": {}}
+        if P.mixed:
+            stress, table = mixed.stresses(P, modes[k])
+            react = mixed.to_nodal(P, mixed.times(P, "K", modes[k].reshape(-1)).reshape(-1, 6))
+        elif P.frame:
+            react, _imb, table = frame.recover(P, modes[k])
+            stress = None
+        elif P.shell:
+            return none                                                      # needs the loads Elmer works out in a static run
+        else:
+            stress, react, _a, _i, table = recover(P, modes[k])
+        held = np.zeros_like(react)
+        for i, d in P.fixed.items():
+            held[i, list(d)] = react[i, list(d)]
+        return none | {"stress": stress, "table": table, "reaction": held}
+    return detail
+
+
 def solve(s):
+    before = len(s.solutions)
+    _solve(s)
+    from . import substructure
+    substructure.keep(s, s.solutions[before:])
+
+
+def _solve(s):
+    if s.db.an.get("expass") and s.db.an.get("type", 0) not in (0, 7) and s.solutions and not s.errors:
+        return s.out(" SOLVE: expansion pass: every result is worked out when it is asked for; nothing is solved")
+    if s.db.fresh and not s.errors:
+        s.db.first, s.db.fresh = len(s.solutions), False
     if s.errors:
         raise ApdlError(f"SOLVE did not run: the input has {len(s.errors)} error(s) above, and the result would be wrong")
     heated = _thermal(s)
     if heated:
         from . import thermal
         return thermal.solve(s, heated)
+    if s.db.an.get("type", 0) not in (0, 2):
+        from . import dynamics
+        return dynamics.solve(s)
     P = build(s)
+    if P.analysis == 2 and s.db.an.get("pstres"):
+        from .dynamics import stiffened
+        stiffened(s, P)
     from . import target_elmer
     targets = {"elmer": target_elmer.run}
     if s.target not in targets:
         raise Unsupported(f"solving APDL input with {s.target} is not connected yet")
     if P.analysis == 0 and not (P.force or P.pressure or P.free or any(np.any(q.free) for q in P.sheets if P.mixed) or np.any(P.acel) or any(v for d in P.fixed.values() for v in d.values())
-                                or any(np.any(m.q) or m.eps0 for m in P.members) or np.any(P.facet_pressure)):
+                                or any(np.any(m.q) or m.eps0 for m in P.members) or np.any(P.facet_pressure) or any(np.any(f) for *_x, f in P.supers)):
         s.warn("the model has no loads: every result will be zero")
     if P.mixed:
         s.out(f" solved from element matrices, assembled by Elmer Studio's module in Elmer: {P.why}")
@@ -594,8 +670,24 @@ def solve(s):
         s.out(f" translated to {folder}; not solved")
         return
     if P.analysis == 2:
+        _m, _n, low, high, unit = (*s.db.an["modopt"], False)[:5]
+        on = [k for k, f in enumerate(r["freqs"]) if f >= low and (not high or f <= high)]
+        if low and not on:
+            raise Unsupported(f"MODOPT with a lowest frequency of {low:g} Hz: none of the first {P.modes} modes lies above it; ask for more")
+        if not on:
+            raise ApdlError("there is no mode in the range of MODOPT")
+        if low and on[0] and len(on) < P.modes:
+            s.warn(f"MODOPT: {len(on)} of the first {P.modes} modes lie above {low:g} Hz; ask for {on[0]} more to have all")
+        r = {k: [v[j] for j in on] for k, v in r.items() if k in ("freqs", "modes")}
+        from . import modal
+        modal.after(s, P, r["freqs"], r["modes"])
+        if _m in ("QRDAMP", "DAMP"):
+            return s.solutions.append(modal.damped(s, P, r["freqs"], r["modes"]))
+        if unit:
+            r["modes"] = [m / np.abs(m[:, :3]).max() for m in r["modes"]]
         none = np.zeros_like(r["modes"][0])
-        sol = Solution(P, s.target, r["modes"][0], np.zeros((len(P.xyz), 6)), none, none, 0.0, r["freqs"], r["modes"], folder)
+        sol = Solution(P, s.target, r["modes"][0], None, none, none, 0.0, r["freqs"], r["modes"], folder, kind="modal")
+        sol.detail = of_mode(P, r["modes"])
         s.out(" frequencies (Hz): " + "  ".join(f"{f:.6g}" for f in r["freqs"]))
     else:
         table: dict = {}
@@ -606,6 +698,8 @@ def solve(s):
             stress, react, applied, imb, table = shell.recover(P, r["u"], r["loads"])
         elif P.mixed:
             stress, react, applied, imb, table = mixed.recover(P, r["u"])
+            if s.db.an.get("pstres"):
+                s.db.prestress = (P, r["u"])
         else:
             stress, react, applied, imb, table = recover(P, r["u"])
         sol = Solution(P, s.target, r["u"], stress, react, applied, imb, folder=folder,

@@ -5,7 +5,7 @@ import numpy as np
 
 from . import fe
 from .commands import command
-from .post import component, current, displacement, temperature
+from .post import COMPONENTS, component, current, displacement, temperature
 from .values import ApdlError, Unsupported
 
 NUMBERED = ("SMISC", "NMISC", "LS", "LEPEL")
@@ -57,6 +57,8 @@ def _fill(s, item: str, comp, option: str) -> dict[int, float]:
     if item == "S":
         layer = s.db.shell_layer
         out = {}
+        if r.kind == "psd" and comp not in COMPONENTS:
+            raise Unsupported(f"ETABLE,,S,{comp} of random vibration is not supported yet: PRNSOL,S gives the equivalent stress")
         for i in elems:
             own = t.get(i, {}).get("S")
             if own is None:
