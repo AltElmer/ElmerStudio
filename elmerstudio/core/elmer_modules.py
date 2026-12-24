@@ -1,13 +1,16 @@
 """Elmer Studio's own solver modules for Elmer (elmerstudio/elmer_modules/*.F90): find the library, or compile it.
 
 A module belongs to one Elmer: it is compiled against that Elmer's module files, with the same C runtime.  It is looked for in
-Elmer's own module folder first, then among the ones compiled before (in Elmer Studio's data folder), and otherwise compiled
-with gfortran.
+Elmer's own module folder first (AltElmer/elmer-portable ships it from v26.2.1-2 on, with its source), then among the ones
+compiled before (in Elmer Studio's data folder), and otherwise compiled with gfortran.  A shipped module made from another
+version of the source is used only if there is no compiler and it reads the same files.  Copy a changed source to
+elmer-portable's modules/ and change its Magic number whenever the layout of the files changes.
 """
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 
@@ -27,9 +30,31 @@ class ModuleMissing(Exception):
 def find(name: str, inst: ElmerInstall) -> str:
     """What to write in front of the procedure's name in a SIF: the module's name, or its path without the suffix."""
     own = module_dir(inst)
-    if own and any(os.path.isfile(os.path.join(own, name + s)) for s in {SUFFIX, ".so"}):
-        return name
     src = os.path.join(SOURCES, name + ".F90")
+    shipped = bool(own) and any(os.path.isfile(os.path.join(own, name + s)) for s in {SUFFIX, ".so"})
+    theirs = os.path.join(inst.home, "share", "elmersolver", "src", name + ".F90")   # the source it was compiled from
+    if shipped and (not os.path.isfile(theirs) or _text(theirs) == _text(src)):
+        return name
+    try:
+        return _compiled(name, src, inst)
+    except ModuleMissing:
+        if shipped and _format(theirs) == _format(src):      # another version, but it reads the same files
+            return name
+        raise
+
+
+def _text(path: str) -> str:
+    with open(path, encoding="utf-8") as f:                  # line ends do not matter
+        return f.read()
+
+
+def _format(path: str) -> str:
+    """The number that names the layout of a module's files."""
+    m = re.search(r"\bMagic = (\d+)", _text(path))
+    return m.group(1) if m else ""
+
+
+def _compiled(name: str, src: str, inst: ElmerInstall) -> str:
     key = hashlib.sha256()
     with open(src, "rb") as f:
         key.update(f.read())
@@ -87,7 +112,7 @@ def _compile(name: str, src: str, out: str, inst: ElmerInstall):
     env = dict(os.environ, ELMER_HOME=inst.home)
     env["PATH"] = os.pathsep.join([os.path.dirname(fc), env.get("PATH", "")])
     try:
-        p = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=300,
+        p = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=300, check=False,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         text = p.stderr or p.stdout
     except (OSError, subprocess.TimeoutExpired) as exc:

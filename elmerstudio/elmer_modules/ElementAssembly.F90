@@ -1,3 +1,6 @@
+! SPDX-License-Identifier: GPL-2.0-or-later
+! Part of Elmer Studio (https://github.com/AltElmer/ElmerStudio); AltElmer/elmer-portable ships a copy with Elmer.
+!
 !> Assembles and solves a model whose element matrices come from a file.
 !>
 !> Elmer's own structural solvers each handle one kind of element: solids, shells or beams.  This solver takes the matrices

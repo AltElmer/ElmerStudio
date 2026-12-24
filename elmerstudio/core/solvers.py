@@ -34,30 +34,30 @@ from dataclasses import dataclass
 
 # --------------------------------------------------------------------------- the pins
 # Elmer FEM 26.2.1: the unmodified upstream release (ElmerCSC/elmerfem tag release-26.2.1, commit a19504ac), built
-# by AltElmer/elmer-portable into archives that carry every shared library beyond the operating system.  Before the
-# release was published each archive solved Elmer's ComponentResistance test on clean runners (Ubuntu 22.04/24.04
+# by AltElmer/elmer-portable into archives that carry every shared library beyond the operating system, plus Elmer
+# Studio's own module ElementAssembly (elmerstudio/elmer_modules).  Before the release was published each archive
+# solved Elmer's ComponentResistance test and gave the module's exact answers on clean runners (Ubuntu 22.04/24.04
 # x64 and arm64, Windows x64 and Windows on ARM, macOS arm64 with Homebrew hidden) and on QEMU's baseline x86-64
-# CPU.  Linux and Windows builds are serial.  Digests: the release's asset digests and SHA256SUMS, re-hashed on
-# download 14-12-2026.  Windows on ARM runs the x64 build under the operating system's x64 emulation; there is no
-# Intel macOS build.
-_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-1/"
+# CPU.  Linux and Windows builds are serial.  Digests: the release's asset digests and SHA256SUMS.  Windows on ARM
+# runs the x64 build under the operating system's x64 emulation; there is no Intel macOS build.
+_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-2/"
 PACKAGES: dict = {
     "elmer": {
         "title": "Elmer FEM",
         "version": "26.2.1",
-        "build": "1",
+        "build": "2",
         "license": "GPL-2.0-or-later (sources: https://github.com/ElmerCSC/elmerfem/tree/release-26.2.1)",
         "platforms": {
-            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45492588,
-                            "sha256": "fc28206ea4c131fcf753e754a1838796d1e29f7fca26467df64731ec837472d8"},
-            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45492588,
-                              "sha256": "fc28206ea4c131fcf753e754a1838796d1e29f7fca26467df64731ec837472d8"},
-            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39266919, "min_glibc": "2.35",
-                             "sha256": "be9065744447d4e44aac6cab653ad221f071cb37569181bd4fd910ed72973776"},
-            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33443779, "min_glibc": "2.35",
-                              "sha256": "5e0130d4f47717dcf1d421a41c0b9b26a312c43471b59f85d488eb8a106c2c1d"},
-            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 31809789,
-                            "sha256": "334ee334479f677776348cad43836706bbd6b369f2dd457ae27f788160d95f61"},
+            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45453994,
+                            "sha256": "81a12d5862bf2668ffd38d54829eff57bfd3bcf5988754986b5c78bae00a0b8a"},
+            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45453994,
+                              "sha256": "81a12d5862bf2668ffd38d54829eff57bfd3bcf5988754986b5c78bae00a0b8a"},
+            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39306109, "min_glibc": "2.35",
+                             "sha256": "e9a8815772959002c2aca34e0a75f4b3bf1c46abeb0bf678f5a3b58c4aa8cf8c"},
+            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33479636, "min_glibc": "2.35",
+                              "sha256": "ad3573a0201300b7a8d098414712b5366c98728ba48cdec715f9b7e6ccdf2f11"},
+            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 31871223,
+                            "sha256": "bb19311cd487c0e007b14a8fdb81359fc30fb7df7e0c77a25b9e1660355dcc34"},
         },
         "url": _ELMER_URL,
         "check": ["bin/ElmerSolver.exe", "bin/ElmerSolver"],     # one of these must exist after unpacking
