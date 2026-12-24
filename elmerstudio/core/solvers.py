@@ -35,29 +35,30 @@ from dataclasses import dataclass
 # --------------------------------------------------------------------------- the pins
 # Elmer FEM 26.2.1: the unmodified upstream release (ElmerCSC/elmerfem tag release-26.2.1, commit a19504ac), built
 # by AltElmer/elmer-portable into archives that carry every shared library beyond the operating system, plus Elmer
-# Studio's own module ElementAssembly (elmerstudio/elmer_modules).  Before the release was published each archive
+# Studio's own module ElementAssembly (elmerstudio/elmer_modules).  Before the release was published the archives
 # solved Elmer's ComponentResistance test and gave the module's exact answers on clean runners (Ubuntu 22.04/24.04
-# x64 and arm64, Windows x64 and Windows on ARM, macOS arm64 with Homebrew hidden) and on QEMU's baseline x86-64
-# CPU.  Linux and Windows builds are serial.  Digests: the release's asset digests and SHA256SUMS.  Windows on ARM
-# runs the x64 build under the operating system's x64 emulation; there is no Intel macOS build.
-_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-2/"
+# x64 and arm64, Windows x64 and Windows on ARM) and on QEMU's baseline x86-64 CPU.  The macOS archive is compiled on
+# Linux for macOS 11 and newer, and each of its files is checked there.  It also solved both on macOS 15.
+# All builds are serial.  Digests: the release's asset digests and SHA256SUMS.  Windows on ARM runs the x64 build
+# under the operating system's x64 emulation; there is no Intel macOS build.
+_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-3/"
 PACKAGES: dict = {
     "elmer": {
         "title": "Elmer FEM",
         "version": "26.2.1",
-        "build": "2",
+        "build": "3",
         "license": "GPL-2.0-or-later (sources: https://github.com/ElmerCSC/elmerfem/tree/release-26.2.1)",
         "platforms": {
-            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45453994,
-                            "sha256": "81a12d5862bf2668ffd38d54829eff57bfd3bcf5988754986b5c78bae00a0b8a"},
-            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45453994,
-                              "sha256": "81a12d5862bf2668ffd38d54829eff57bfd3bcf5988754986b5c78bae00a0b8a"},
-            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39306109, "min_glibc": "2.35",
-                             "sha256": "e9a8815772959002c2aca34e0a75f4b3bf1c46abeb0bf678f5a3b58c4aa8cf8c"},
-            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33479636, "min_glibc": "2.35",
-                              "sha256": "ad3573a0201300b7a8d098414712b5366c98728ba48cdec715f9b7e6ccdf2f11"},
-            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 31871223,
-                            "sha256": "bb19311cd487c0e007b14a8fdb81359fc30fb7df7e0c77a25b9e1660355dcc34"},
+            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45484040,
+                            "sha256": "e3e0a534d6e41fc59aaf4d0a95afecd25fd7dbd2be9d28a91edf5cd79e705f7e"},
+            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45484040,
+                              "sha256": "e3e0a534d6e41fc59aaf4d0a95afecd25fd7dbd2be9d28a91edf5cd79e705f7e"},
+            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39335454, "min_glibc": "2.35",
+                             "sha256": "d17a47564071a2a383182f22623e0fabd61c1c9673d9555e49dd0268a13f363a"},
+            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33508317, "min_glibc": "2.35",
+                              "sha256": "0a3825d3209c4fc3e9621444274127a70c6adc63a4c99f29c49fe249ebe935c0"},
+            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 30791884,
+                            "sha256": "dfa0cb12ea58c929962b1150f11f18c0f0532616e9518f8ebe53a7dda4982676"},
         },
         "url": _ELMER_URL,
         "check": ["bin/ElmerSolver.exe", "bin/ElmerSolver"],     # one of these must exist after unpacking
