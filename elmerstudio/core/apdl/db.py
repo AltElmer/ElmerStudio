@@ -166,6 +166,12 @@ class Database:
     def exists(self, kind: str, i: int) -> bool:
         return i in self.all_ids(kind)
 
+    def on_solid(self, kind: str, i: int) -> bool:
+        """Nodes and elements that mesh the solid model leave with xCLEAR only."""
+        if self.solid is None:
+            return False
+        return self.elems[i].solid is not None if kind == "ELEM" else self.node_solid.get(i) in self.solid.mesh
+
     def lowest_free(self, kind: str) -> int:
         have, i = self.all_ids(kind), 1
         while i in have:

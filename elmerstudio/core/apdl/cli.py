@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--param", action="append", default=[], metavar="K=V", help="set a parameter before the first line")
     ap.add_argument("--allow-sys", action="store_true",
                     help="carry out /SYS and /SYP: the input file may then run any program on this computer")
+    ap.add_argument("--save", action="append", default=[], metavar="FILE",
+                    help="write the model after the run: .cdb, .msh, .unv, .vtk, .bdf, .step, .brep, .iges, or a folder for an Elmer mesh")
     ap.add_argument("--json", help="write the diagnostics and a summary of the results to this file")
     ap.add_argument("--commands", action="store_true", help="list what is done with every APDL command, and stop")
     args = ap.parse_args(argv)
@@ -51,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             par[k.strip()] = v
     out = args.out or os.path.splitext(os.path.abspath(args.file))[0] + "_run"
-    s = run_file(args.file, out, args.target, print, args.check, args.allow_sys, parameters=par)
+    s = run_file(args.file, out, args.target, print, args.check, args.allow_sys, parameters=par, save=args.save)
     if s.ignored:
         print(" without effect on the results: " + ", ".join(sorted(s.ignored)))
     warnings = sum(d.severity == "warning" for d in s.diagnostics)

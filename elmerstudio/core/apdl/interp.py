@@ -352,7 +352,7 @@ class Session:
             raise
         except RecursionError:
             self.diag("error", "the expression is nested too deeply")
-        except (ValueError, IndexError, KeyError, TypeError, ZeroDivisionError, OverflowError) as exc:
+        except Exception as exc:                      # gmsh raises plain exceptions; no input may end the run without a message
             self.diag("error", f"{st.name} could not be carried out: {type(exc).__name__}: {exc}", "internal")
 
     def _assign(self, st: Stmt):

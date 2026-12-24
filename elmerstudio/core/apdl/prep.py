@@ -40,6 +40,9 @@ def _ndele(s, a):
         if n in used:
             s.warn(f"NDELE: node {n} belongs to an element and stays")
             continue
+        if s.db.on_solid("NODE", n):
+            s.warn(f"NDELE: node {n} belongs to the mesh of the solid model and stays: clear it with VCLEAR, ACLEAR or LCLEAR")
+            continue
         s.db.nodes.pop(n, None)
         s.db.sel["NODE"].discard(n)
 
@@ -217,6 +220,9 @@ def _egen(s, a):
 @command("EDELE")
 def _edele(s, a):
     for i in s.db.span(a, 1, "ELEM"):
+        if s.db.on_solid("ELEM", i):
+            s.warn(f"EDELE: element {i} meshes the solid model and stays: clear it with VCLEAR, ACLEAR or LCLEAR")
+            continue
         s.db.elems.pop(i, None)
         s.db.sel["ELEM"].discard(i)
 
@@ -452,7 +458,7 @@ def block_rows(lines: list[str]) -> list[list[int]]:
     return [block_integers([lines[0], ln]) for ln in lines[1:]]
 
 
-@command("NUMOFF", "EXTOPT", "DOF", "SHPP")
+@command("NUMOFF", "DOF", "SHPP")
 def _archive_settings(s, a):
     if a.name == "NUMOFF":
         lab, off = a.label(1, "NODE", "ELEM", "KP", "LINE", "AREA", "VOLU", "MAT", "TYPE", "REAL", "CSYS", "SECN", "CP", "CE",

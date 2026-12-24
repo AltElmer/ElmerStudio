@@ -118,6 +118,37 @@ def _list(s, a):
 
 
 # --------------------------------------------------------------------------- surface loads: (element, face) -> label -> values
+# a value is a number, a table, or {node: number} when it varies over the face
+@command("SFGRAD")
+def _sfgrad(s, a):
+    """A slope that is added to every surface load given while it is active."""
+    if a.raw(1).upper() == "STAT":
+        s.out(f" SFGRAD {s.db.an.get('sfgrad') or 'not active'}")
+    elif a.blank(1) or not a.num(5, 0.0):
+        s.db.an.pop("sfgrad", None)
+    else:
+        s.db.an["sfgrad"] = (a.label(1, *SURFACE), a.int(2, 0), "XYZ".index(a.label(3, "X", "Y", "Z", default="X")), a.num(4, 0.0),
+                             a.num(5))
+
+
+def gradient(s, lab):
+    """What SFGRAD adds at a point, or None."""
+    g = s.db.an.get("sfgrad")
+    if not g or g[0] != lab:
+        return None
+    if lab == "CONV":
+        raise Unsupported("SFGRAD of the bulk temperature (CONV) is not supported yet")
+    cs = s.db.cs(g[1])
+    return lambda x: g[4] * (cs.to_local(x)[g[2]] - g[3])
+
+
+def _graded(s, lab, value, nodes):
+    g = gradient(s, lab)
+    if g is None or isinstance(value, TableRef):
+        return value
+    return {n: (value[n] if isinstance(value, dict) else value) + g(s.db.nodes[n].xyz) for n in nodes}
+
+
 @command("SF")
 def _sf(s, a):
     """On every outside face of the selected elements whose nodes are all in the set."""
@@ -128,7 +159,7 @@ def _sf(s, a):
     if not hit:
         s.warn("SF: no element face has all its nodes in the set; the load is applied nowhere")
     for key in hit:
-        s.db.sfe.setdefault(key, {})[lab] = v
+        s.db.sfe.setdefault(key, {})[lab] = (_graded(s, lab, v[0], element_faces(s, key[0])[key[1] - 1]), v[1])
 
 
 @command("SFE")
@@ -136,13 +167,33 @@ def _sfe(s, a):
     lab, kval = a.label(3, *SURFACE), a.int(4, 0)
     face = a.int(2, 1)
     v = a.load(5, 0.0)
-    if any(not a.blank(i) and a.num(i) != a.num(5) for i in (6, 7, 8)):
-        raise Unsupported("SFE with a value that varies over the face is not supported yet")
+    varies = any(not a.blank(i) and a.num(i) != a.num(5) for i in (6, 7, 8))
     for i in s.db.pick(a, 1, "ELEM"):
         if s.db.etype(s.db.elems[i].type).spec.family not in ("shell", "beam") and face > len(element_faces(s, i)):
             raise ApdlError(f"SFE: element {i} has no face {face}")
         old = s.db.sfe.setdefault((i, face), {}).get(lab, (0.0, 0.0))
-        s.db.sfe[(i, face)][lab] = (old[0], v) if kval == 2 and lab == "CONV" else (v, old[1])
+        s.db.sfe[(i, face)][lab] = (old[0], v) if kval == 2 and lab == "CONV" else (_over_face(s, a, i, face, lab, v, varies), old[1])
+
+
+def _over_face(s, a, i, face, lab, v, varies):
+    """VAL1 to VAL4 belong to the corners of the face in APDL's order; a 2D side runs from J to I."""
+    if s.db.etype(s.db.elems[i].type).spec.family in ("shell", "beam", "axishell"):
+        if varies:
+            raise Unsupported("SFE with a value that varies over a shell or a beam is not supported yet")
+        return v
+    f = element_faces(s, i)[face - 1]
+    if varies:
+        if s.db.etype(s.db.elems[i].type).spec.dim == 2:
+            corners, mids = [f[1], f[0]], {f[2]: (0, 1)} if len(f) > 2 else {}
+        else:
+            k = 3 if len(f) in (3, 6) else 4
+            corners, mids = list(f[:k]), {n: (j, (j + 1) % k) for j, n in enumerate(f[k:])}
+        v1 = a.num(5, 0.0)
+        v2 = v1 if a.blank(6) else a.num(6)
+        v3, v4 = (v2, v1) if a.blank(7) and a.blank(8) else (a.num(7, 0.0), a.num(8, 0.0))
+        at = (v1, v2, v3, v4)
+        v = {n: at[j] for j, n in enumerate(corners)} | {n: (at[p] + at[q]) / 2 for n, (p, q) in mids.items()}
+    return _graded(s, lab, v, f)
 
 
 @command("SFBEAM")
@@ -262,6 +313,8 @@ LOADS = ("d", "f", "sfe", "bf", "bfe", "tunif", "acel", "omega")
 
 @command("LSWRITE")
 def _lswrite(s, a):
+    from .solidload import transfer
+    transfer(s)
     n = a.int(1, 0) or max(s.db.steps, default=0) + 1
     s.db.steps[n] = {k: copy.deepcopy(getattr(s.db, k)) for k in LOADS} | {"time": s.db.an.get("time", 0.0)}
 
@@ -274,6 +327,7 @@ def _lsread(s, a):
     for k in LOADS:
         setattr(s.db, k, copy.deepcopy(st[k]))
     s.db.an["time"] = st["time"]
+    s.db.an.pop("sfgrad", None)
 
 
 @command("LSSOLVE")
@@ -290,5 +344,7 @@ def _lssolve(s, a):
 
 @command("SOLVE")
 def _solve(s, a):
+    from .solidload import transfer
     from .solve import solve
+    transfer(s)
     solve(s)

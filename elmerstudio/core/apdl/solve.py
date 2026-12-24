@@ -101,6 +101,8 @@ def build(s) -> Problem:
     for i, e in elems.items():
         t = db.etype(e.type)
         code, nodes = element_shape(s, i)
+        if code in (605, 613):
+            raise Unsupported(f"element {i} is a pyramid, which is not translated yet")
         thick = 1.0
         if t.state == "thickness":
             r = db.reals.get(e.real)
@@ -115,6 +117,10 @@ def build(s) -> Problem:
             index[key] = len(groups)
             groups.append(Group("solid", t.state, m, thick))
         cells.append(Cell(i, code, [at[n] for n in nodes], index[key]))
+    extra = sorted({db.etype(e.type).name for e in elems.values() if db.etype(e.type).spec.extra and db.etype(e.type).k(1 if dim == 3 else 2) == 0})
+    if extra:
+        s.warn(f"{' and '.join(extra)} has extra displacement shapes in APDL; it is solved here as a plain linear element, which is "
+               "too stiff in bending: refine the mesh there, or use PLANE183 or SOLID186")
     P = Problem(an.get("type", 0), dim, state == "axisymmetric", ids, np.array([db.nodes[n].xyz for n in ids]), cells, groups,
                 title=s.title or s.jobname)
     if P.axisymmetric and P.xyz[:, 0].min() < -1e-9:
@@ -155,7 +161,13 @@ def build(s) -> Problem:
                 if lab != "PRES":
                     raise Unsupported(f"surface load {lab} on a structural element is not translated yet")
                 f = element_faces(s, i)[face - 1]
-                P.pressure.append((where[i], [at[n] for n in f], v[0] if not isinstance(v[0], TableRef) else number(v[0], f[0])))
+                p = np.array([v[0][n] if isinstance(v[0], dict) else number(v[0], n) for n in f], float)
+                face = [at[n] for n in f]
+                if np.ptp(p) <= 1e-12 * np.abs(p).max():
+                    P.pressure.append((where[i], face, float(p[0])))
+                else:                                                 # a pressure that varies goes in as nodal forces
+                    for k, vec in face_forces(P, where[i], face, p).items():
+                        P.force[k] = P.force.get(k, np.zeros(3)) + vec
         P.acel = np.array(db.acel, float)
         if np.any(db.omega):
             raise Unsupported("OMEGA (spin) is not translated yet")
@@ -179,26 +191,34 @@ def poisson(mat) -> float:
     return constant(mat, "PRXY", constant(mat, "NUXY", 0.3))
 
 
+def face_forces(P: Problem, ci: int, face: list[int], p) -> dict[int, np.ndarray]:
+    """Consistent nodal forces of a pressure on one face, positive into the element; *p* holds its value at every node."""
+    out: dict[int, np.ndarray] = {}
+    c = P.cells[ci]
+    t = P.groups[c.group].thickness
+    x = P.xyz[face]
+    inside = P.xyz[c.nodes].mean(axis=0)
+    code = {2: 202, 3: 203}[len(face)] if P.dim == 2 else {3: 303, 4: 404, 6: 306, 8: 408}[len(face)]
+    for xi, w in fe.points(code, True):
+        n, dn = fe.shape(code, xi)
+        if P.dim == 2:
+            tg = dn[:, 0] @ x
+            normal = np.array([tg[1], -tg[0], 0.0]) * (2 * np.pi * (n @ x[:, 0]) if P.axisymmetric else t)
+        else:
+            normal = np.cross(dn[:, 0] @ x, dn[:, 1] @ x)
+        if normal @ (n @ x - inside) < 0:
+            normal = -normal
+        for k, i in enumerate(face):
+            out[i] = out.get(i, np.zeros(3)) - (n @ p) * normal * w * n[k]
+    return out
+
+
 def pressure_forces(P: Problem) -> dict[int, np.ndarray]:
-    """Consistent nodal forces of the pressures (positive into the element)."""
+    """Consistent nodal forces of the uniform pressures."""
     out: dict[int, np.ndarray] = {}
     for ci, face, p in P.pressure:
-        c = P.cells[ci]
-        t = P.groups[c.group].thickness
-        x = P.xyz[face]
-        inside = P.xyz[c.nodes].mean(axis=0)
-        code = {2: 202, 3: 203}[len(face)] if P.dim == 2 else {3: 303, 4: 404, 6: 306, 8: 408}[len(face)]
-        for xi, w in fe.points(code, True):
-            n, dn = fe.shape(code, xi)
-            if P.dim == 2:
-                tg = dn[:, 0] @ x
-                normal = np.array([tg[1], -tg[0], 0.0]) * (2 * np.pi * (n @ x[:, 0]) if P.axisymmetric else t)
-            else:
-                normal = np.cross(dn[:, 0] @ x, dn[:, 1] @ x)
-            if normal @ (n @ x - inside) < 0:
-                normal = -normal
-            for k, i in enumerate(face):
-                out[i] = out.get(i, np.zeros(3)) - p * normal * w * n[k]
+        for i, f in face_forces(P, ci, face, np.full(len(face), p)).items():
+            out[i] = out.get(i, np.zeros(3)) + f
     return out
 
 
@@ -207,13 +227,25 @@ def gravity_forces(P: Problem) -> np.ndarray:
     out = np.zeros((len(P.ids), 3))
     if not np.any(P.acel):
         return out
-    for c in P.cells:
-        g = P.groups[c.group]
+    for (gi, code), cells in by_shape(P).items():
+        g = P.groups[gi]
         rho = constant(g.mat, "DENS", 0.0) or 0.0
-        for xi, w in fe.points(c.code, True):
-            n, _dn = fe.shape(c.code, xi)
-            _b, det = fe.strain_matrix(c.code, P.xyz[c.nodes], xi, P.axisymmetric)
-            out[c.nodes] -= rho * det * w * g.thickness * np.outer(n, P.acel)
+        nodes = np.array([c.nodes for c in cells])
+        x = P.xyz[nodes]
+        for xi, w in fe.points(code, True):
+            n, dn = fe.shape(code, xi)
+            det = np.linalg.det(np.einsum("nk,eni->eki", dn, x[:, :, :P.dim])) * w * g.thickness * rho
+            if P.axisymmetric:
+                det = det * 2 * np.pi * (x[:, :, 0] @ n)
+            np.subtract.at(out, nodes, np.einsum("e,n,k->enk", det, n, P.acel))
+    return out
+
+
+def by_shape(P: Problem) -> dict[tuple, list]:
+    """(group, shape) -> cells."""
+    out: dict = {}
+    for c in P.cells:
+        out.setdefault((c.group, c.code), []).append(c)
     return out
 
 
@@ -221,15 +253,15 @@ def recover(P: Problem, u: np.ndarray):
     """Averaged nodal stresses, reactions, and how well the solution is in balance."""
     total, count, internal = np.zeros((len(P.ids), 6)), np.zeros(len(P.ids)), np.zeros((len(P.ids), 3))
     el = [fe.elasticity(constant(g.mat, "EX"), poisson(g.mat), g.state) for g in P.groups]
-    for c in P.cells:
+    for (gi, code), cells in by_shape(P).items():
+        nodes = np.array([c.nodes for c in cells])
         try:
-            sig, f = fe.element_result(c.code, P.xyz[c.nodes], u[c.nodes][:, :P.dim], el[c.group], P.axisymmetric,
-                                       P.groups[c.group].thickness)
+            sig, f = fe.element_results(code, P.xyz[nodes], u[nodes][:, :, :P.dim], el[gi], P.axisymmetric, P.groups[gi].thickness)
         except ValueError as exc:
-            raise ApdlError(f"element {c.elem}: {exc}") from None
-        total[c.nodes] += sig
-        count[c.nodes] += 1
-        internal[c.nodes, :P.dim] += f
+            raise ApdlError(f"element {cells[exc.args[0]].elem} is turned inside out or badly distorted") from None
+        np.add.at(total, nodes, sig)
+        np.add.at(count, nodes, 1)
+        np.add.at(internal[:, :P.dim], nodes, f)
     applied = gravity_forces(P)
     for src in (P.force, pressure_forces(P)):
         for i, f in src.items():

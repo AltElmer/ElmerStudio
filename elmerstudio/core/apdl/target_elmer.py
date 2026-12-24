@@ -43,7 +43,7 @@ def write(P, folder: str) -> str:
             out += [f"Body Force {i}"] + [f"  Stress Bodyforce {k + 1} = {float(-rho * P.acel[k])!r}" for k in range(axes)] + ["End", ""]
     out += ["Solver 1", '  Equation = "Elasticity"', '  Procedure = "StressSolve" "StressSolver"',
             f"  Variable = -dofs {axes} Displacement", "  Linear System Solver = Direct",
-            "  Linear System Direct Method = Umfpack"]
+            "  Linear System Direct Method = Umfpack", "  Displace Mesh = Logical False"]
     if P.analysis == 2:
         out += ["  Eigen Analysis = True", f"  Eigen System Values = {P.modes}", '  Eigen System Select = "Smallest Magnitude"',
                 "  Eigen System Convergence Tolerance = 1.0e-9"]

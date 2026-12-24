@@ -72,19 +72,39 @@ _a, _b = 0.585410196624969, 0.138196601125011
 _TET4 = [((_b, _b, _b), 1 / 24), ((_a, _b, _b), 1 / 24), ((_b, _a, _b), 1 / 24), ((_b, _b, _a), 1 / 24)]
 
 
+def _collapsed(dim):
+    """Gauss rule for a triangle or a tetrahedron made from a square or a cube: 9 or 27 points, as many as Elmer uses."""
+    out = []
+    for x, a in _LINE3:
+        for y, b in _LINE3:
+            r, s = (1 + x) / 2, (1 + y) / 2
+            if dim == 2:
+                out.append(((r * (1 - s), s), a * b / 4 * (1 - s)))
+                continue
+            for z, c in _LINE3:
+                q = (1 + z) / 2
+                out.append(((r * (1 - s) * (1 - q), s * (1 - q), q), a * b * c / 8 * (1 - s) * (1 - q) ** 2))
+    return out
+
+
+_TRI9, _TET27 = _collapsed(2), _collapsed(3)
+
+
+@lru_cache(None)
 def points(code: int, full=False) -> list[tuple[tuple, float]]:
-    """Integration points.  Quadratic elements use the reduced rule, where their stresses are most accurate, unless *full*."""
+    """Integration points.  Quadratic elements use the reduced rule, where their stresses are most accurate, unless *full*.
+    The points of the full rule are those Elmer integrates with, so that the check of equilibrium compares like with like."""
     line = _LINE3 if full and code in (203, 408, 820, 715) else _LINE2
     if code in (202, 203):
         return [((x,), w) for x, w in line]
     if code in (303, 306):
-        return _TRI3
+        return _TRI9 if full and code == 306 else _TRI3
     if code in (404, 408):
         return [((x, y), a * b) for x, a in line for y, b in line]
     if code in (504, 510):
-        return _TET4
+        return _TET27 if full and code == 510 else _TET4
     if code in (706, 715):
-        return [((*p, z), w * b) for p, w in _TRI3 for z, b in line]
+        return [((*p, z), w * b) for p, w in (_TRI9 if full and code == 715 else _TRI3) for z, b in line]
     return [((x, y, z), a * b * c) for x, a in line for y, b in line for z, c in line]
 
 
@@ -113,47 +133,44 @@ def elasticity(ex, nu, state: str) -> np.ndarray:
     return c
 
 
-def strain_matrix(code, xyz, xi, axisymmetric=False):
-    """B (6, 2n or 3n) in the order xx, yy, zz (hoop), xy, yz, xz, and the volume factor of the point."""
-    n, dn = shape(code, xi)
-    d = dn.shape[1]
-    j = dn.T @ xyz[:, :d]
-    det = float(np.linalg.det(j))
-    if det <= 0:
-        raise ValueError("an element is turned inside out or badly distorted")
-    g = dn @ np.linalg.inv(j).T
-    b = np.zeros((6, d * len(n)))
-    b[0, 0::d], b[1, 1::d] = g[:, 0], g[:, 1]
-    b[3, 0::d], b[3, 1::d] = g[:, 1], g[:, 0]
-    if d == 3:
-        b[2, 2::3] = g[:, 2]
-        b[4, 1::3], b[4, 2::3] = g[:, 2], g[:, 1]
-        b[5, 0::3], b[5, 2::3] = g[:, 2], g[:, 0]
-    elif axisymmetric:
-        r = float(n @ xyz[:, 0])
-        b[2, 0::2] = n / r
-        det *= 2 * np.pi * r
-    return b, det
+def element_results(code, xyz, u, c, axisymmetric=False, thickness=1.0):
+    """For elements of one shape and material: stresses at the nodes (e, n, 6) and the forces they put on their nodes (e, n, dim).
 
-
-def element_result(code, xyz, u, c, axisymmetric=False, thickness=1.0, alpha_dt=None):
-    """(stresses at the nodes (n, 6), forces the element puts on its nodes (n, dim)) from its displacements (n, dim).
-
-    *alpha_dt*: free thermal strain at the nodes, or None."""
-    d = u.shape[1]
-    sig, force = [], np.zeros(d * len(u))
+    xyz (e, n, 3), u (e, n, dim)."""
+    d = u.shape[2]
+    x = xyz[:, :, :d]
+    sig, force = [], np.zeros_like(u)
     for full in (False, True):
         for xi, w in points(code, full):
-            b, det = strain_matrix(code, xyz, xi, axisymmetric)
-            eps = b @ u.ravel()
-            if alpha_dt is not None:
-                eps[:3] -= shape(code, xi)[0] @ alpha_dt
-            t = c @ eps
-            if full:
-                force += b.T @ t * det * w * thickness
-            else:
+            n, dn = shape(code, xi)
+            j = np.einsum("nk,eni->eki", dn, x)
+            det = np.linalg.det(j)
+            if det.min() <= 0:
+                raise ValueError(int(np.argmin(det)))
+            g = np.einsum("nk,eik->eni", dn, np.linalg.inv(j))
+            h = np.einsum("eni,enk->eik", g, u)                          # h[i, k] = d u_k / d x_i
+            eps = np.zeros((len(x), 6))
+            eps[:, 0], eps[:, 1], eps[:, 3] = h[:, 0, 0], h[:, 1, 1], h[:, 0, 1] + h[:, 1, 0]
+            if d == 3:
+                eps[:, 2], eps[:, 4], eps[:, 5] = h[:, 2, 2], h[:, 1, 2] + h[:, 2, 1], h[:, 0, 2] + h[:, 2, 0]
+            elif axisymmetric:
+                r = x[:, :, 0] @ n
+                eps[:, 2] = u[:, :, 0] @ n / r
+                det = det * 2 * np.pi * r
+            t = eps @ c
+            if not full:
                 sig.append(t)
-    return extrapolation(code) @ np.array(sig), force.reshape(-1, d)
+                continue
+            s = np.empty((len(x), 3, 3))
+            s[:, 0, 0], s[:, 1, 1], s[:, 2, 2] = t[:, 0], t[:, 1], t[:, 2]
+            s[:, 0, 1] = s[:, 1, 0] = t[:, 3]
+            s[:, 1, 2] = s[:, 2, 1] = t[:, 4]
+            s[:, 0, 2] = s[:, 2, 0] = t[:, 5]
+            f = np.einsum("eni,eik->enk", g, s[:, :d, :d])
+            if axisymmetric:
+                f[:, :, 0] += t[:, 2:3] * n / r[:, None]
+            force += f * (det * w * thickness)[:, None, None]
+    return np.einsum("ng,gek->enk", extrapolation(code), np.array(sig)), force
 
 
 def principal(s6) -> np.ndarray:

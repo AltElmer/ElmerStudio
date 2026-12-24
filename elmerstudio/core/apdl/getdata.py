@@ -71,6 +71,9 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
         if item1 in ("MXLOC", "MNLOC") and sel:
             v = [db.cs().to_local(db.location(kind, i))["XYZ".index(str(it1))] for i in sel]
             return float(max(v) if item1 == "MXLOC" else min(v))
+        if item1 in ("LENG", "AREA", "VOLU", "CENT") and kind in getattr(db, "geomsum", {}):    # after LSUM, ASUM, VSUM
+            total, c = db.geomsum[kind]
+            return float(c["XYZ".index(str(it1))]) if item1 == "CENT" else float(total)
     elif entity == "NODE":
         if item1 == "LOC":
             return float(db.cs().to_local(db.node_xyz(n))["XYZ".index(str(it1))])
@@ -97,6 +100,26 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
             return get_function(s, "ELNEXT", [float(n)])
     elif entity in ("KP", "KPOI") and item1 == "LOC":
         return float(db.cs().to_local(db.location("KP", n))["XYZ".index(str(it1))])
+    elif entity in ("LINE", "AREA", "VOLU", "KP") and n and db.solid is not None:
+        m = db.solid
+        if item1 in ("LENG", "AREA", "VOLU") and item1[:4] == {"LINE": "LENG"}.get(entity, entity):
+            return m.measure(entity, n)
+        if item1 == "KP" and entity == "LINE":
+            return float(m.kps(n)[int(it1) - 1])
+        if item1 == "CENT":
+            return float(np.array(m.occ.getCenterOfMass(*m.dt(entity, n)))["XYZ".index(str(it1))])
+        if item1 == "ATTR":
+            what = str(it1)
+            rec = m.mesh.get((entity, n), {"nodes": [], "elems": [], "cells": []})
+            if what in ("NNOD", "NELM", "NDIV"):
+                return float(len(rec[{"NNOD": "nodes", "NELM": "elems", "NDIV": "cells"}[what]]))
+            return float(m.attribute(entity, n, {"SECN": "SECNUM"}.get(what, what)))
+        if item1 == "NXTH":
+            return float(min((i for i in db.sel[entity] if i > n), default=0))
+        if item1 == {"LINE": "LSEL", "AREA": "ASEL", "VOLU": "VSEL", "KP": "KSEL"}[entity]:
+            return get_function(s, item1, [float(n)])
+        if item1 == "LOOP" and entity == "AREA" and item2 == "LINE":
+            return float(m.loops(n)[int(it1) - 1][int(it2) - 1][0])
     elif entity == "SORT":
         return db.sorted[item1]
     elif entity == "FSUM":

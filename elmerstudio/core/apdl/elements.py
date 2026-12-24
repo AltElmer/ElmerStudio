@@ -62,6 +62,10 @@ class ElementType:
 
     @property
     def spec(self) -> Spec | None:
+        if self.name == "MESH200":                      # KEYOPT(1) picks the shape
+            k = self.k(1)
+            shape = "line" if k < 4 else "tri" if k < 6 else "quad" if k < 8 else "tet" if k < 10 else "hex"
+            return Spec("mesh_only", 2 if k < 2 else 3, 1 + k % 2, shape)
         return ELEMENTS.get(self.name)
 
     def k(self, i: int) -> int:
