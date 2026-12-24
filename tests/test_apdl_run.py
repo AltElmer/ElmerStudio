@@ -155,3 +155,45 @@ SOLVE
     for k, shape in enumerate(r.shapes):                  # sin((2k+1) pi x / 2L), of either sign
         exact, got = np.sin((2 * k + 1) * np.pi * x / 4), shape[:, 0]
         assert abs(exact @ got) / (np.linalg.norm(exact) * np.linalg.norm(got)) > 0.9999
+
+
+BRICKS = """/PREP7
+ET,1,{name}
+MP,EX,1,2E11 $ MP,PRXY,1,0 $ MP,DENS,1,7800
+*DO,K,0,4
+  N,1+K*10,0,0,K*0.5 $ N,2+K*10,1,0,K*0.5 $ N,3+K*10,1,1,K*0.5 $ N,4+K*10,0,1,K*0.5
+*ENDDO
+E,{nodes}
+EGEN,4,10,-1
+NSEL,S,LOC,Z,0
+D,ALL,ALL
+"""
+
+
+@needs_elmer
+@pytest.mark.parametrize("name,nodes", [("SOLID185", "1,2,3,4,11,12,13,14"), ("SOLID45", "1,2,3,3,11,12,13,13")])
+def test_3d_column_under_pressure_and_its_weight(tmp_path, name, nodes):
+    """Without Poisson's ratio a column is a rod: bricks and collapsed bricks (wedges) give the exact end displacement."""
+    if name == "SOLID45":                                # the second half of every brick
+        extra = "ESEL,ALL\nE,1,3,4,4,11,13,14,14\nEGEN,4,10,-1\n"
+    else:
+        extra = ""
+    s = run(tmp_path, BRICKS.format(name=name, nodes=nodes) + extra + """NSEL,S,LOC,Z,2
+SF,ALL,PRES,1E6
+ALLSEL
+SOLVE
+*GET,UP,NODE,41,U,Z
+SFDELE,ALL,PRES
+ACEL,0,0,9.81
+SOLVE
+*GET,UG,NODE,41,U,Z
+*GET,R,NODE,1,RF,FZ
+NSEL,S,LOC,Z,0
+FSUM
+*GET,W,FSUM,,ITEM,FZ
+""")
+    assert not s.errors, s.errors
+    p = s.par.vars
+    assert p["UP"] == pytest.approx(-1e6 * 2 / 2e11, rel=1e-6)
+    assert p["UG"] == pytest.approx(-7800 * 9.81 * 2 ** 2 / 2 / 2e11, rel=1e-6)
+    assert s.solutions[1].reaction[:, 2].sum() == pytest.approx(7800 * 9.81 * 2, rel=1e-6)
