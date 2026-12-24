@@ -40,7 +40,7 @@ def test_extra_shapes_pass_the_patch_test(code, d, axi):
     ref = np.array(fe.REFERENCE[code], float)
     x = np.zeros((1, len(ref), 3))
     x[0, :, :d] = ref + rng.random(ref.shape) * 0.3 + (3.0 if axi else 0.0)
-    K, _M, B = matrices.solid(code, x, fe.elasticity(1000.0, 0.3, "strain"), d, axi, 1.0, True)
+    K, _M, B, _f, _left = matrices.solid(code, x, fe.elasticity(1000.0, 0.3, "strain"), d, axi, 1.0, True)
     a = np.array([[0.3, 0.0], [0.0, 0.7]]) if axi else rng.random((d, d))
     eps = B[0] @ (x[0, :, :d] @ a).ravel()
     assert np.ptp(eps, axis=0).max() < 1e-12

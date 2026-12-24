@@ -169,6 +169,8 @@ def _loads(s) -> list[str]:
         out.append(f"TREF,{_g(db.tref)}")
     if db.tunif is not None:
         out.append(f"BFUNIF,TEMP,{_g(db.tunif)}")
+    if db.hgen is not None:
+        out.append(f"BFUNIF,HGEN,{_g(db.hgen)}")
     for n, d in sorted(db.d.items()):
         out += [f"D,{n},{lab},{val(v)}" for lab, v in d.items()]
     for n, d in sorted(db.f.items()):
@@ -184,7 +186,12 @@ def _loads(s) -> list[str]:
     for n, d in sorted(db.bf.items()):
         out += [f"BF,{n},{lab},{val(v)}" for lab, v in d.items()]
     for n, d in sorted(db.bfe.items()):
-        out += [f"BFE,{n},{lab},1,{val(v)}" for lab, v in d.items()]
+        for lab, v in d.items():
+            if not isinstance(v, dict):
+                out.append(f"BFE,{n},{lab},1,{val(v)}")
+                continue
+            for k in range(1, max(v) + 1, 4):                               # four values to a command
+                out.append(f"BFE,{n},{lab},{k}," + ",".join(_g(v[j]) if j in v else "" for j in range(k, k + 4)))
     return out
 
 

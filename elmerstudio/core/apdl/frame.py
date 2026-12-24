@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import section
+from . import section, warmth
+from .material import free_strain
 from .values import ApdlError, NeedsModule, Unsupported
 
 FRAME = ("beam", "link", "spring", "mass")
@@ -156,8 +157,7 @@ def build(s, P, elems, at):
     """Fills Problem *P* with members, masses, springs to ground, and their loads."""
     from .solve import constant, poisson
     db = s.db
-    ref = {n: e for n, e in db.bf.items() if "TEMP" in e}
-    uniform = db.tunif if db.tunif is not None else db.tref
+    warm = warmth.strained(s, elems)
     faces: dict = {}
     for (i, face), loads in db.sfe.items():
         faces.setdefault(i, []).append((face, loads))
@@ -180,7 +180,7 @@ def build(s, P, elems, at):
             continue
         if np.linalg.norm(b - a) <= 1e-12 * (np.abs(a).max() + np.abs(b).max() + 1e-300):
             raise ApdlError(f"element {i} has no length")
-        mat = db.mats.get(e.mat, {})
+        mat = warmth.material(s, i, e)
         E = constant(mat, "EX")
         if E is None:
             raise ApdlError(f"material {e.mat} has no EX")
@@ -242,11 +242,7 @@ def build(s, P, elems, at):
         q = _pressure(s, i, t, P, at, n, R, faces.get(i, ()))
         mass = rho * kw["A"] + add
         q = q - (R @ P.acel) * mass
-        temps = [ref[k]["TEMP"] if k in ref else uniform for k in n[:2]]
-        if i in db.bfe:
-            _refuse(t.name, ("element temperatures (BFE)", True))
-        alpha = constant(mat, "ALPX", 0.0) or constant(mat, "CTEX", 0.0) or 0.0
-        eps0 = strain - alpha * (sum(temps) / 2 - (constant(mat, "REFT", None) or db.tref))
+        eps0 = strain - (float(free_strain(mat, warmth.on_beam(s, i, t, n[:2]), db.tref)[0]) if e.mat in warm else 0.0)
         cuts = np.linspace(0, 1, len(ends))
         if len(ends) == 3 and np.linalg.norm(db.nodes[ends[1]].xyz - (a + b) / 2) > 1e-6 * ln:
             _refuse(t.name, ("a curved element", True))

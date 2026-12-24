@@ -134,6 +134,10 @@ class Database:
         self.bf: dict[int, dict] = {}
         self.bfe: dict[int, dict] = {}
         self.tunif = None
+        self.hgen = None                        # BFUNIF,HGEN
+        self.ic: dict[int, dict] = {}           # node -> label -> (value, its rate)
+        self.state = None                       # (kind of analysis, stepping.State): where the last load step ended
+        self.prestress = None                   # what PSTRES keeps of a static solution
         self.acel, self.omega = np.zeros(3), np.zeros(3)
         self.cum: dict[str, tuple] = {}         # DCUM, FCUM ...: (REPL | ADD | IGNO, factor)
         self.an: dict = {}                      # analysis settings

@@ -6,11 +6,12 @@ displacements; stresses and reactions are recovered here (fe.py), the same way f
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import fe, frame, mixed, shell
+from . import fe, frame, mixed, shell, warmth
+from .material import free_strain
 from .solu import ROT, U
 from .topology import element_shape
 from .values import ApdlError, NeedsModule, TableRef, Unsupported
@@ -67,7 +68,15 @@ class Problem:
     pyramids: set = field(default_factory=set)        # elements that are bricks with one face drawn together
     turned: dict = field(default_factory=dict)        # position -> the axes of the node as columns (NROTAT)
     pairs: list = field(default_factory=list)         # (position, position, 6 factors, stiffness, element, in nodal axes)
+    heat: object = None                               # heat conduction: see thermal.py
+    free: dict = field(default_factory=dict)          # cell index -> thermal strain at its nodes (n, 6)
+    pull: np.ndarray | None = None                    # nodal forces of the thermal strain, where they are given to a solver
     sheets: list = field(default_factory=list)        # shells: materials and thicknesses, or mixed.Sheet
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the loads take part: not in a modal and not in a buckling analysis."""
+        return self.analysis not in (1, 2)
 
     def fold(self, v: np.ndarray) -> np.ndarray:
         """Forces on internal nodes moved to the APDL nodes they lie between."""
@@ -93,6 +102,36 @@ class Solution:
     folder: str = ""
     time: float = 0.0
     table: dict = field(default_factory=dict)         # element -> {"SMISC": {number: value}, "LS": ..., ...}
+    kind: str = "static"
+    labels: list = field(default_factory=list)        # of the result sets: times, or frequencies, or load factors
+    substeps: list = field(default_factory=list)
+    temps: list = field(default_factory=list)         # temperatures of every set
+    temp: np.ndarray | None = None
+    flux: np.ndarray | None = None                    # heat flux and temperature gradient (nodes, 3)
+    grad: np.ndarray | None = None
+    detail: object = None                             # set -> what is worked out only when it is asked for
+    job: str = ""
+    views: dict = field(default_factory=dict)
+
+    def sets(self) -> int:
+        return len(self.labels) or len(self.shapes) or 1
+
+    def label(self, k: int) -> float:
+        return (self.labels or self.freqs or [self.time])[k]
+
+    def view(self, k: int) -> Solution:
+        """One result set as a solution of its own."""
+        if self.detail is None and not self.shapes:
+            return self
+        if k not in self.views:
+            new = {"stress": None} | (self.detail(k) if self.detail else {})
+            if self.shapes:
+                new = {"u": self.shapes[k]} | new
+            if self.temps:
+                new["temp"] = self.temps[k]
+            self.views.clear()
+            self.views[k] = replace(self, detail=None, views={}, time=self.label(k), **new)
+        return self.views[k]
 
     def forces(self) -> np.ndarray:
         """What the elements put on the nodes, in global axes (reactions and loads are in the axes of the nodes)."""
@@ -144,6 +183,10 @@ def _solid(s, elems, kinds) -> Problem:
     at = {n: k for k, n in enumerate(ids)}
     P = Problem(an.get("type", 0), dim, state == "axisymmetric", ids, np.array([db.nodes[n].xyz for n in ids]), [], [], title=s.title or s.jobname)
     solid_cells(s, P, elems, at)
+    if (P.free or any("_T" in g.mat for g in P.groups)) and mixed.ready():
+        raise NeedsModule("temperatures load it" if P.free else "its material depends on temperature")
+    if P.free:
+        P.pull = free_forces(P)
     if P.axisymmetric and P.xyz[:, 0].min() < -1e-9:
         raise ApdlError("an axisymmetric model must lie at X >= 0")
     constraints(s, P, at, U[:dim])
@@ -154,9 +197,6 @@ def _solid(s, elems, kinds) -> Problem:
         P.acel = np.array(db.acel, float)
         if np.any(db.omega):
             raise Unsupported("OMEGA (spin) is not translated yet")
-        if db.bf or db.bfe or (db.tunif is not None and db.tunif != db.tref):
-            if any(constant(g.mat, x, 0.0) for g in P.groups for x in ("ALPX", "CTEX")):
-                raise Unsupported("thermal expansion loads are not translated yet")
         if np.any(P.acel) and any(not constant(g.mat, "DENS", 0.0) for g in P.groups):
             s.warn("ACEL acts on a material without DENS, which has no weight")
     else:
@@ -169,6 +209,7 @@ def _solid(s, elems, kinds) -> Problem:
 def solid_cells(s, P: Problem, elems, at: dict):
     """Fills in the solid elements, their materials and what belongs to their extra displacement shapes."""
     db, index, extra = s.db, {}, set()
+    warm = warmth.strained(s, elems) if P.loaded else set()
     for i, e in elems.items():
         t = db.etype(e.type)
         if t.state.startswith("KEYOPT"):
@@ -187,13 +228,22 @@ def solid_cells(s, P: Problem, elems, at: dict):
             if not r or r[0] <= 0:
                 raise ApdlError(f"element {i} needs a thickness (R,{e.real},...)")
             thick = r[0]
-        key = (e.mat, t.state, thick)
+        m = warmth.material(s, i, e)
+        key = (e.mat, t.state, thick, m.get("_T"))
         if key not in index:
-            m = db.mats.get(e.mat, {})
             if constant(m, "EX") is None:
                 raise ApdlError(f"material {e.mat} has no EX")
+            if directional(m):
+                if e.esys:
+                    raise Unsupported(f"material {e.mat} with properties along the axes of the element (ESYS) is not translated yet")
+                if not P.mixed:
+                    raise NeedsModule("its material has different properties along X, Y and Z")
             index[key] = len(P.groups)
             P.groups.append(Group("solid", t.state, m, thick))
+        if e.mat in warm:
+            strain = free_strain(db.mats[e.mat], warmth.at_nodes(s, i, nodes, code), db.tref)
+            if np.any(strain):
+                P.free[len(P.cells)] = np.hstack([strain, np.zeros((len(nodes), 3))])
         P.cells.append(Cell(i, code, [at[n] for n in nodes], index[key]))
         if t.spec.extra and t.k(1 if t.spec.dim == 3 else 2) == 0:
             extra.add(i)
@@ -201,6 +251,37 @@ def solid_cells(s, P: Problem, elems, at: dict):
         P.enriched = {c.elem for c in P.cells if c.elem in extra and c.code in (404, 808) and c.elem not in P.pyramids}
     elif extra:
         add_midsides(s, P, extra)
+
+
+def directional(m: dict) -> bool:
+    """Whether a material differs along X, Y and Z."""
+    if any(m.get(k, m["EX"]) != m["EX"] for k in ("EY", "EZ")):
+        return True
+    if any(k in m and m[k] != poisson(m) for k in ("PRYZ", "PRXZ", "NUYZ", "NUXZ")):
+        return True
+    G = m["EX"] / (2 * (1 + poisson(m)))
+    return any(m.get(k) and abs(m[k] - G) > 0.02 * G for k in ("GXY", "GYZ", "GXZ"))
+
+
+def stiffness(g: Group) -> np.ndarray:
+    if not directional(g.mat):
+        return fe.elasticity(constant(g.mat, "EX"), poisson(g.mat), g.state)
+    try:
+        return fe.orthotropic(g.mat, g.state)
+    except ValueError as exc:
+        raise ApdlError(str(exc)) from None
+
+
+def free_forces(P: Problem) -> np.ndarray:
+    """The nodal forces of the thermal strains (nodes, 3)."""
+    out = np.zeros((len(P.xyz), 3))
+    for (gi, code), which in by_shape(P, True).items():
+        if any(k in P.free for k in which):
+            free = np.array([P.free.get(k, np.zeros((len(P.cells[k].nodes), 6))) for k in which])
+            nodes, g = np.array([P.cells[k].nodes for k in which]), P.groups[gi]
+            _s, f = fe.element_results(code, P.xyz[nodes], np.zeros((*nodes.shape, P.dim)), stiffness(g), P.axisymmetric, g.thickness, free)
+            np.subtract.at(out[:, :P.dim], nodes, f)
+    return out
 
 
 def solid_pressure(s, P: Problem, at: dict):
@@ -320,9 +401,8 @@ def _shell(s, elems, axisymmetric: bool) -> Problem:
         P.acel = np.array(db.acel, float)
         if np.any(db.omega):
             raise Unsupported("OMEGA (spin) is not translated yet")
-        if db.bf or db.bfe or (db.tunif is not None and db.tunif != db.tref):
-            if any(constant(db.mats.get(e.mat, {}), x, 0.0) for e in elems.values() for x in ("ALPX", "CTEX")):
-                raise Unsupported("thermal expansion of shells is not translated yet")
+        if warmth.strained(s, elems):
+            raise NeedsModule("temperatures load its shells")
     else:
         P.modes = modes(s)
         if any(not constant(db.mats.get(e.mat, {}), "DENS", 0.0) for e in elems.values()):
@@ -358,6 +438,7 @@ def add_midsides(s, P: Problem, extra: set[int]):
         s.warn(f"{len(plain)} linear elements in a model with PLANE42 or SOLID45 are solved with sides that can bend, too: "
                "they come out less stiff than in APDL")
     xyz = list(P.xyz)
+    here = {P.cells[k].elem: k for k in P.free}
     for c in P.cells:
         if c.code not in QUADRATIC:
             continue
@@ -367,6 +448,9 @@ def add_midsides(s, P: Problem, extra: set[int]):
                 P.middle[e] = len(xyz)
                 P.parents[len(xyz)] = ((e[0], 0.5), (e[1], 0.5))
                 xyz.append((P.xyz[e[0]] + P.xyz[e[1]]) / 2)
+        if c.elem in here:
+            strain = P.free[here[c.elem]]
+            P.free[here[c.elem]] = np.vstack([strain, [(strain[a] + strain[b]) / 2 for a, b in EDGES[c.code]]])
         c.nodes = c.nodes + [P.middle[min(c.nodes[a], c.nodes[b]), max(c.nodes[a], c.nodes[b])] for a, b in EDGES[c.code]]
         c.code = QUADRATIC[c.code]
         P.enriched.add(c.elem)
@@ -434,11 +518,11 @@ def gravity_forces(P: Problem) -> np.ndarray:
     return out
 
 
-def by_shape(P: Problem) -> dict[tuple, list]:
-    """(group, shape) -> cells."""
+def by_shape(P: Problem, index=False) -> dict[tuple, list]:
+    """(group, shape) -> cells, or their places in the list."""
     out: dict = {}
-    for c in P.cells:
-        out.setdefault((c.group, c.code), []).append(c)
+    for k, c in enumerate(P.cells):
+        out.setdefault((c.group, c.code), []).append(k if index else c)
     return out
 
 
@@ -446,11 +530,13 @@ def recover(P: Problem, u: np.ndarray):
     """Averaged nodal stresses, reactions, and how well the solution is in balance."""
     own: dict = {}
     total, count, internal = np.zeros((len(P.xyz), 6)), np.zeros(len(P.xyz)), np.zeros((len(P.xyz), 3))
-    el = [fe.elasticity(constant(g.mat, "EX"), poisson(g.mat), g.state) for g in P.groups]
-    for (gi, code), cells in by_shape(P).items():
+    el = [stiffness(g) for g in P.groups]
+    for (gi, code), which in by_shape(P, True).items():
+        cells = [P.cells[k] for k in which]
         nodes = np.array([c.nodes for c in cells])
+        free = np.array([P.free.get(k, np.zeros((len(P.cells[k].nodes), 6))) for k in which]) if P.free else None
         try:
-            sig, f = fe.element_results(code, P.xyz[nodes], u[nodes][:, :, :P.dim], el[gi], P.axisymmetric, P.groups[gi].thickness)
+            sig, f = fe.element_results(code, P.xyz[nodes], u[nodes][:, :, :P.dim], el[gi], P.axisymmetric, P.groups[gi].thickness, free)
         except ValueError as exc:
             raise ApdlError(f"element {cells[exc.args[0]].elem} is turned inside out or badly distorted") from None
         for c, v in zip(cells, sig):
@@ -467,19 +553,35 @@ def recover(P: Problem, u: np.ndarray):
     for i, d in P.fixed.items():
         for ax in d:
             react[i, ax], free[i, ax] = rest[i, ax], 0.0
-    scale = max(np.abs(applied).max(), np.abs(react).max(), 1e-300)
+    scale = max(np.abs(applied).max(), np.abs(react).max(), 0.0 if P.pull is None else np.abs(P.pull).max(), 1e-300)
     return total / np.maximum(count, 1)[:, None], P.fold(react), P.fold(applied), float(np.abs(free[:, :P.dim]).max() / scale), own
+
+
+def _thermal(s) -> dict:
+    """The selected elements, if they conduct heat."""
+    from .thermal import FAMILIES
+    fam = {i: s.db.etype(s.db.elems[i].type).spec for i in s.db.selected("ELEM")}
+    kinds = {sp.family for sp in fam.values() if sp is not None} - {"mesh_only"}
+    if not kinds & FAMILIES:
+        return {}
+    if not kinds <= FAMILIES:
+        raise ApdlError("thermal and structural elements cannot be solved together: solve one after the other (ETCHG, LDREAD)")
+    return {i: s.db.elems[i] for i, sp in fam.items() if sp.family in FAMILIES}
 
 
 def solve(s):
     if s.errors:
         raise ApdlError(f"SOLVE did not run: the input has {len(s.errors)} error(s) above, and the result would be wrong")
+    heated = _thermal(s)
+    if heated:
+        from . import thermal
+        return thermal.solve(s, heated)
     P = build(s)
     from . import target_elmer
     targets = {"elmer": target_elmer.run}
     if s.target not in targets:
         raise Unsupported(f"solving APDL input with {s.target} is not connected yet")
-    if P.analysis == 0 and not (P.force or P.pressure or np.any(P.acel) or any(v for d in P.fixed.values() for v in d.values())
+    if P.analysis == 0 and not (P.force or P.pressure or P.free or any(np.any(q.free) for q in P.sheets if P.mixed) or np.any(P.acel) or any(v for d in P.fixed.values() for v in d.values())
                                 or any(np.any(m.q) or m.eps0 for m in P.members) or np.any(P.facet_pressure)):
         s.warn("the model has no loads: every result will be zero")
     if P.mixed:

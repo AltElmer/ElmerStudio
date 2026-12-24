@@ -82,7 +82,7 @@ def build(s, P, elems, at):
         t = db.etype(e.type)
         if t.k(1):
             raise Unsupported(f"{t.name} with KEYOPT(1)={t.k(1)} is not translated yet")
-        E, nu, rho = _material(s, e)
+        E, nu, rho = _material(s, e, i)
         code, nodes = element_shape(s, i)
         if code not in (303, 306, 404, 408) or 0 in nodes:
             raise Unsupported(f"element {i} ({t.name}) without some of its midside nodes is not translated yet")
@@ -141,12 +141,15 @@ def build(s, P, elems, at):
                 P.facet_pressure[k] += fe.shape(fe.LINEAR[code], P.facets[k][3])[0] @ q
 
 
-def _material(s, e) -> tuple[float, float, float]:
-    from .solve import constant, poisson
-    mat = s.db.mats.get(e.mat, {})
+def _material(s, e, i: int) -> tuple[float, float, float]:
+    from .solve import constant, directional, poisson
+    from .warmth import material
+    mat = material(s, i, e)
     E = constant(mat, "EX")
     if E is None:
         raise ApdlError(f"material {e.mat} has no EX")
+    if directional(mat):
+        raise Unsupported("shells of a material with different properties along X, Y and Z are not translated yet")
     return E, poisson(mat), constant(mat, "DENS", 0.0) or 0.0
 
 
@@ -181,7 +184,7 @@ def build_axisymmetric(s, P, elems, at):
             raise Unsupported(f"{t.name} with KEYOPT(1) or KEYOPT(2) is not translated yet")
         code, nodes = element_shape(s, i)
         nodes = [at[n] for n in nodes]
-        E, nu, rho = _material(s, e)
+        E, nu, rho = _material(s, e, i)
         tk = thickness(s, e, t)
         points = [nodes[0]]
         for k in range(1, r):

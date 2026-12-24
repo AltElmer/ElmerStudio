@@ -23,7 +23,7 @@ def element_shape(s, i: int):
 
 def element_faces(s, i: int) -> list[tuple[int, ...]]:
     code, nodes = element_shape(s, i)
-    if s.db.etype(s.db.elems[i].type).spec.family in ("shell", "axishell"):
+    if s.db.etype(s.db.elems[i].type).spec.family in ("shell", "axishell", "thermal_shell"):
         return shell.faces(nodes, code)
     return [tuple(nodes[p] for p in f) for f in FACES.get(code, ())]
 
@@ -72,7 +72,7 @@ def by_value(s, a, kind, item, pool) -> set:
         from .etable import column
         c = column(s, comp)
         return {i for i in pool if inside(c.get(i, 0.0))}
-    if kind == "NODE" and item in ("U", "ROT", "S"):
+    if kind == "NODE" and item in ("U", "ROT", "S", "TEMP", "TF", "TG"):
         from .post import current, nodal
         v, at = nodal(s, item, comp)[0], {n: k for k, n in enumerate(current(s).problem.ids)}
         if v.shape[1] != 1:

@@ -121,6 +121,25 @@ def extrapolation(code: int) -> np.ndarray:
     return at @ np.linalg.pinv(n)
 
 
+def orthotropic(mat: dict, state: str) -> np.ndarray:
+    """The same from EX, EY, EZ, PRXY ... (or NUXY ...) and GXY ..., along the global axes."""
+    e = [mat["EX"]] + [mat.get(k, mat["EX"]) for k in ("EY", "EZ")]
+    s = np.zeros((6, 6))
+    s[range(3), range(3)] = 1 / np.array(e)
+    for (i, j), ax in (((0, 1), "XY"), ((1, 2), "YZ"), ((0, 2), "XZ")):
+        minor = mat.get("NU" + ax, mat.get("NUXY"))
+        major = mat.get("PR" + ax, mat.get("PRXY") if minor is None else None)
+        s[i, j] = s[j, i] = -major / e[i] if major is not None else -(0.3 if minor is None else minor) / e[j]
+        k = {"XY": 3, "YZ": 4, "XZ": 5}[ax]
+        s[k, k] = 1 / (mat.get("G" + ax) or mat.get("GXY") or 1 / (1 / e[i] + 1 / e[j] - 2 * s[i, j]))
+    on = np.ix_(*[[0, 1, 3] if state in ("stress", "thickness") else range(6)] * 2)      # nothing across a plane that is free of stress
+    if np.linalg.eigvalsh(s[on]).min() <= 0:
+        raise ValueError("the orthotropic constants do not belong to a real material")
+    c = np.zeros((6, 6))
+    c[on] = np.linalg.inv(s[on])
+    return c
+
+
 def elasticity(ex, nu, state: str) -> np.ndarray:
     """6x6 (xx, yy, zz, xy, yz, xz) stiffness.  Plane stress is made by eliminating the strain in z."""
     lam, mu = ex * nu / ((1 + nu) * (1 - 2 * nu)), ex / (2 * (1 + nu))
@@ -133,11 +152,12 @@ def elasticity(ex, nu, state: str) -> np.ndarray:
     return c
 
 
-def element_results(code, xyz, u, c, axisymmetric=False, thickness=1.0):
+def element_results(code, xyz, u, c, axisymmetric=False, thickness=1.0, free=None):
     """For elements of one shape and material: stresses at the nodes (e, n, 6) and the forces they put on their nodes (e, n, dim).
 
-    xyz (e, n, 3), u (e, n, dim)."""
+    xyz (e, n, 3), u (e, n, dim); c (6, 6) or one for every element; *free*: the thermal strain at the nodes (e, n, 6)."""
     d = u.shape[2]
+    c = np.broadcast_to(c, (len(u), 6, 6))
     x = xyz[:, :, :d]
     sig, force = [], np.zeros_like(u)
     for full in (False, True):
@@ -157,7 +177,9 @@ def element_results(code, xyz, u, c, axisymmetric=False, thickness=1.0):
                 r = x[:, :, 0] @ n
                 eps[:, 2] = u[:, :, 0] @ n / r
                 det = det * 2 * np.pi * r
-            t = eps @ c
+            if free is not None:
+                eps -= np.einsum("n,enk->ek", n, free)
+            t = np.einsum("ek,ekl->el", eps, c)
             if not full:
                 sig.append(t)
                 continue

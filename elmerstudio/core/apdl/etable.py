@@ -5,7 +5,7 @@ import numpy as np
 
 from . import fe
 from .commands import command
-from .post import component, current, displacement
+from .post import component, current, displacement, temperature
 from .values import ApdlError, Unsupported
 
 NUMBERED = ("SMISC", "NMISC", "LS", "LEPEL")
@@ -14,6 +14,9 @@ NUMBERED = ("SMISC", "NMISC", "LS", "LEPEL")
 def _volumes(s) -> dict[int, float]:
     P = current(s).problem
     out: dict[int, float] = {}
+    if P.heat is not None:
+        from .thermal import _volume_shares
+        return {c.elem: float(_volume_shares(P, c, P.heat.bodies[c.group].thickness, np.ones((len(c.nodes), 1))).sum()) for c in P.cells}
     for m in P.members:
         out[m.elem] = out.get(m.elem, 0.0) + m.A * m.L
     if P.mixed:
@@ -43,8 +46,6 @@ def _fill(s, item: str, comp, option: str) -> dict[int, float]:
     pick = {"AVG": np.mean, "MIN": np.min, "MAX": np.max}[option]
     if item in NUMBERED:
         n = int(comp)
-        if r.shapes:
-            raise Unsupported(f"ETABLE of {item} for mode shapes is not translated yet")
         if not any(n in t.get(i, {}).get(item, {}) for i in elems):
             raise Unsupported(f"no selected element has the result {item},{n}")
         return {i: float(t.get(i, {}).get(item, {}).get(n, 0.0)) for i in elems}
@@ -68,6 +69,15 @@ def _fill(s, item: str, comp, option: str) -> dict[int, float]:
         if elems and not any("S" in t.get(i, {}) for i in elems):
             raise Unsupported("beams and links have their stresses under LS: ETABLE,label,LS,n")
         return out
+    if item in ("TF", "TG"):
+        own = {i: t.get(i, {}).get(item) for i in elems}
+        k = "XYZ".find(comp) if comp != "SUM" else 3
+        if k < 0:
+            raise ApdlError(f"ETABLE,,{item}: name X, Y, Z or SUM")
+        return {i: 0.0 if v is None else float(pick(np.linalg.norm(v, axis=1) if k == 3 else v[:, k])) for i, v in own.items()}
+    if item == "TEMP":
+        T, at = temperature(s), {n: j for j, n in enumerate(r.problem.ids)}
+        return {i: float(pick([T[at[n]] for n in s.db.elems[i].nodes if n in at] or [0.0])) for i in elems}
     if item in ("U", "ROT"):
         u = displacement(s)
         k = "XYZ".index(comp) + (3 if item == "ROT" else 0)

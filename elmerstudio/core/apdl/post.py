@@ -15,12 +15,28 @@ def current(s):
     """The result set in use: the one of SET, else the last one solved."""
     if not s.solutions:
         raise ApdlError("there are no results: SOLVE first")
-    return s.solutions[s.db.result[0] if s.db.result else -1]
+    if s.db.result:
+        return s.solutions[s.db.result[0]].view(s.db.result[1])
+    r = s.solutions[-1]
+    return r.view(0 if r.freqs else r.sets() - 1)
 
 
 def displacement(s) -> np.ndarray:
     r = current(s)
-    return r.shapes[s.db.result[1] if s.db.result else 0] if r.shapes else r.u
+    if r.u is None:
+        raise ApdlError("a thermal analysis has temperatures (TEMP), no displacements")
+    return r.u
+
+
+def temperature(s) -> np.ndarray:
+    r = current(s)
+    if r.temp is None:
+        raise ApdlError("these results have no temperatures")
+    return r.temp
+
+
+def forces_of(r) -> tuple:
+    return ("HEAT",) if r.kind == "thermal" else ("FX", "FY", "FZ", "MX", "MY", "MZ")[:r.reaction.shape[1]]
 
 
 def component(stress: np.ndarray, comp: str) -> tuple[np.ndarray, list[str]]:
@@ -41,6 +57,15 @@ def component(stress: np.ndarray, comp: str) -> tuple[np.ndarray, list[str]]:
 def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
     """The columns of a nodal result for all nodes of the solution."""
     r = current(s)
+    if item == "TEMP" or item == "DOF" and r.temp is not None:
+        return temperature(s)[:, None], ["TEMP"]
+    if item in ("TF", "TG"):
+        temperature(s)
+        v = r.flux if item == "TF" else r.grad
+        if comp in ("X", "Y", "Z"):
+            return v[:, ["XYZ".index(comp)]], [item + comp]
+        total = np.linalg.norm(v, axis=1)[:, None]
+        return (total, [item + "SUM"]) if comp == "SUM" else (np.hstack([v, total]), [item + x for x in ("X", "Y", "Z", "SUM")])
     u = displacement(s)
     if item in ("U", "UX", "UY", "UZ"):
         comp = comp or (item[1:] if len(item) > 1 else "")
@@ -59,8 +84,6 @@ def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
     if item == "DOF":
         return u, ["UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ"][:u.shape[1]]
     if item == "S":
-        if r.shapes:
-            raise Unsupported("stresses of mode shapes are not translated yet")
         if r.stress is None:
             raise Unsupported("beams and links have no stresses at nodes here: read them with ETABLE,label,LS,n")
         return component(r.stress[s.db.shell_layer] if isinstance(r.stress, dict) else r.stress, comp)
@@ -91,22 +114,32 @@ def _set(s, a):
     if not s.solutions:
         raise ApdlError("SET: there are no results: SOLVE first")
     first = a.label(1, "FIRST", "LAST", "NEXT", "PREVIOUS", "NEAR", "LIST") if not a.blank(1) and not a.is_num(1) else ""
-    sets = [(i, k) for i, r in enumerate(s.solutions) for k in range(len(r.shapes) or 1)]
+    sets = [(i, k) for i, r in enumerate(s.solutions) for k in range(r.sets())]
     if first == "LIST":
         for n, (i, k) in enumerate(sets, 1):
             r = s.solutions[i]
-            s.out(f" {n:5d}  {(r.freqs[k] if r.shapes else r.time):14.6g}  load step {i + 1}  substep {k + 1}")
+            s.out(f" {n:5d}  {r.label(k):14.6g}  load step {i + 1}  substep {r.substeps[k] if r.substeps else k + 1}")
         return
     cur = sets.index(s.db.result) if s.db.result in sets else len(sets) - 1
-    if first == "NEAR":
-        raise Unsupported("SET,NEAR is not supported yet")
-    if not a.blank(7):
+    if a.num(3, 1.0) != 1.0:
+        raise Unsupported("SET with a scale factor is not supported yet")
+    if first == "NEAR" or not first and a.blank(1) and not a.blank(5):       # by time or frequency
+        t = a.num(5, 0.0)
+        pos = int(np.argmin([abs(s.solutions[i].label(k) - t) for i, k in sets]))
+    elif not a.blank(7):
         pos = a.int(7) - 1
     elif first:
         pos = {"FIRST": 0, "LAST": len(sets) - 1, "NEXT": cur + 1, "PREVIOUS": cur - 1}[first]
     else:
-        want = (a.int(1, 1) - 1, a.int(2, 1) - 1 if not a.blank(2) else None)
-        pos = next((n for n, (i, k) in enumerate(sets) if i == want[0] and (want[1] is None or k == want[1])), -1)
+        step, sub = a.int(1, 1) - 1, None if a.blank(2) or a.raw(2).upper() == "LAST" else a.int(2, 1)
+        own = [n for n, (i, _k) in enumerate(sets) if i == step]
+        if not own:
+            pos = -1
+        elif sub is None:
+            pos = own[0] if s.solutions[step].freqs and a.blank(2) else own[-1]
+        else:
+            names = s.solutions[step].substeps or list(range(1, len(own) + 1))
+            pos = own[names.index(sub)] if sub in names else -1
     if not 0 <= pos < len(sets):
         raise ApdlError("SET: there is no such result set")
     s.db.result = sets[pos]
@@ -131,7 +164,7 @@ def _prdisp(s, a):
 @command("PRRSOL")
 def _prrsol(s, a):
     r = current(s)
-    labs = ("FX", "FY", "FZ", "MX", "MY", "MZ")[:r.reaction.shape[1]]
+    labs = forces_of(r)
     lab = a.label(1, *labs, "F", "M") if not a.blank(1) else ""
     ids, at = rows(s)
     keep = [k for k in range(len(ids)) if at[k] in (r.problem.fixed if r.problem.support is None else r.problem.support)]
@@ -149,7 +182,7 @@ def _prnld(s, a):
     r = current(s)
     if s.db.sel["ELEM"] != set(s.db.elems):
         raise Unsupported("PRNLD of a part of the elements is not supported yet")
-    labs = ("FX", "FY", "FZ", "MX", "MY", "MZ")[:r.reaction.shape[1]]
+    labs = forces_of(r)
     lab = a.label(1, *labs, "F", "M") if not a.blank(1) else ""
     cols = [k for k, x in enumerate(labs) if x.startswith(lab)]
     ids, at = rows(s)
@@ -173,14 +206,17 @@ def _presol(s, a):
             if v is not None:
                 s.out(f" {i:8d}{v:14.6g}")
         return
-    if item != "S":
+    if item not in ("S", "TF", "TG"):
         raise Unsupported(f"PRESOL,{item} is not available yet")
     from .topology import element_shape
     for i in s.db.selected("ELEM"):
-        own = r.table.get(i, {}).get("S")
+        own = r.table.get(i, {}).get(item)
         if own is None:
             continue
-        v, names = component(own[s.db.shell_layer] if isinstance(own, dict) else own, a.label(2, default=""))
+        if item == "S":
+            v, names = component(own[s.db.shell_layer] if isinstance(own, dict) else own, a.label(2, default=""))
+        else:
+            v, names = np.hstack([own, np.linalg.norm(own, axis=1)[:, None]]), [item + x for x in ("X", "Y", "Z", "SUM")]
         s.out(f" ELEMENT {i}\n    NODE " + "".join(f"{x:>14s}" for x in names))
         for n, row in zip(element_shape(s, i)[1], v):
             s.out(f" {n:8d}" + "".join(f"{x:14.6g}" for x in row))
@@ -218,6 +254,10 @@ def _fsum(s, a):
     P = r.problem
     if set(P.ids) - s.db.sel["NODE"] and s.db.sel["ELEM"] != set(s.db.elems):
         raise Unsupported("FSUM of a part of the elements is not supported yet")
+    if r.kind == "thermal":
+        s.db.fsum = {"HEAT": float((r.reaction + r.applied)[rows(s)[1]].sum())}
+        s.out(f" TOTAL HEAT FLOW = {s.db.fsum['HEAT']:.6g}")
+        return
     f = r.forces()
     _ids, at = rows(s)
     total, moment = f[at, :3].sum(axis=0), np.cross(P.xyz[at], f[at, :3]).sum(axis=0)

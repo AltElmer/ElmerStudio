@@ -21,6 +21,8 @@ class Plates:
     frame: np.ndarray                 # (e, points, 3, 3): rows, the axes these are in
     at: list                          # the points
     h: np.ndarray                     # (e, points)
+    warm: np.ndarray                  # (e, 6n, n, 2): nodal forces of a free strain at the nodes, at the bottom and at the top
+    give: np.ndarray                  # (e, points, 3 or 2, n, 2): the membrane strain the extra shapes add for it
 
 
 # ------------------------------------------------------------------------------------------------ solids
@@ -49,23 +51,30 @@ def _strain(g, hoop=None):
     return b.reshape(e, 6, n * d)
 
 
-def solid(code, xyz, c, d, axisymmetric=False, thickness=1.0, extra=False):
-    """K, M per unit density, and with *extra* the strain matrices (e, points, 6, n*d) at fe.points(code).
+def solid(code, xyz, c, d, axisymmetric=False, thickness=1.0, extra=False, free=None):
+    """K, M per unit density, with *extra* the strain matrices (e, points, 6, n*d) at the full rule, the nodal forces of the
+    free strain *free* (e, n, 6), and with *extra* the strain it leaves at the points when nothing moves.
 
+    c (6, 6), or one for every element.
     *extra*: the additional displacement shapes 1 - xi^2 of PLANE42 and SOLID45, eliminated inside the element.  Their strains
     are reduced by their mean, so that a uniform stress does no work on them and distorted elements still pass the patch test."""
     x = xyz[:, :, :d]
     e, n = x.shape[:2]
     m = n * d
+    c = np.broadcast_to(c, (e, 6, 6))
     K, M = np.zeros((e, m, m)), np.zeros((e, n, n))
-    own, dv, mine = [], [], []
+    own, dv, mine, at0 = [], [], [], []
+    f = None if free is None else np.zeros((e, m))
     for xi, w in fe.points(code, True):
         N, g, det, inv = _gradients(code, x, xi, d)
         r = x[:, :, 0] @ N if axisymmetric else None
         vol = det * w * (2 * np.pi * r if axisymmetric else thickness)
         b = _strain(g, N / r[:, None] if axisymmetric else None)
-        K += np.einsum("eki,kl,elj,e->eij", b, c, b, vol, optimize=True)
+        K += np.einsum("eki,ekl,elj,e->eij", b, c, b, vol, optimize=True)
         M += np.einsum("i,j,e->eij", N, N, vol)
+        if free is not None:
+            at0.append(np.einsum("n,enk->ek", N, free))
+            f += np.einsum("eki,ekl,el,e->ei", b, c, at0[-1], vol, optimize=True)
         if extra:
             p = 1 - np.array(xi) ** 2
             ga = np.einsum("k,eik->eki", -2 * np.array(xi), inv)
@@ -74,15 +83,21 @@ def solid(code, xyz, c, d, axisymmetric=False, thickness=1.0, extra=False):
             mine.append(_strain(ga, p / r[:, None] if axisymmetric else None))
     M = np.einsum("eij,kl->eikjl", M, np.eye(d)).reshape(e, m, m)
     if not extra:
-        return K, M, None
+        return K, M, None, f, None
     own, dv, mine = np.array(own), np.array(dv), np.array(mine)             # (points, e, ...)
     mine = mine - np.einsum("pe,peij->eij", dv, mine) / dv.sum(axis=0)[:, None, None]
-    cb = np.einsum("kl,pelj->pekj", c, mine)
+    cb = np.einsum("ekl,pelj->pekj", c, mine)
     Kau = np.einsum("pe,peki,pekj->eij", dv, cb, own, optimize=True)
     Kaa = np.einsum("pe,peki,pekj->eij", dv, cb, mine, optimize=True)
     a = -np.linalg.solve(Kaa, Kau)
     K = K + np.einsum("eki,ekj->eij", Kau, a)
-    return (K + K.transpose(0, 2, 1)) / 2, M, (own + np.einsum("peik,ekj->peij", mine, a)).transpose(1, 0, 2, 3)
+    left = None
+    if free is not None:
+        at0 = np.array(at0)
+        fa = np.einsum("pe,peki,pek->ei", dv, cb, at0, optimize=True)
+        f += np.einsum("eki,ek->ei", a, fa)
+        left = (np.einsum("peik,ek->pei", mine, np.linalg.solve(Kaa, fa[:, :, None])[:, :, 0]) - at0).transpose(1, 0, 2)
+    return (K + K.transpose(0, 2, 1)) / 2, M, (own + np.einsum("peik,ekj->peij", mine, a)).transpose(1, 0, 2, 3), f, left
 
 
 # ------------------------------------------------------------------------------------------------ shells
@@ -220,7 +235,8 @@ def shell(code, x, h, E, nu, offset, shear=5 / 6, drill=1e-3) -> Plates:
             for p, w in fe.points(303):
                 full.append((tuple(fe.shape(303, p)[0] @ ref[list(part)]), w / len(_PARTS[code]), bend(list(part), p)))
     K, M, push = np.zeros((e, m, m)), np.zeros((e, m, m)), np.zeros((e, m, 3))
-    own, mine, dv = [], [], []
+    own, mine, dv, parts = [], [], [], []
+    warm, both = np.zeros((e, m, n, 2)), D[:, :, 0] + D[:, :, 1]             # stress of a free strain that is the same all round
     for xi, w, *kappa in full:
         for z in (-1 / 3 ** 0.5, 1 / 3 ** 0.5):
             N, zi, g, det, R, T, b, spin = strains(xi, 0.0 if kappa else z)
@@ -232,7 +248,10 @@ def shell(code, x, h, E, nu, offset, shear=5 / 6, drill=1e-3) -> Plates:
             vol = det * w
             K += np.einsum("eki,ekl,elj,e->eij", b[:, :3], D, b[:, :3], vol, optimize=True)
             K += np.einsum("eki,ekj,e->eij", b[:, 3:], b[:, 3:], vol * Gs * shear, optimize=True)
+            share = np.outer(N, [(1 - z) / 2, (1 + z) / 2])
+            warm += np.einsum("eki,ek,e,nz->einz", b[:, :3], both, vol, share, optimize=True)
             if n == 4:
+                parts.append(share)
                 q = np.zeros((e, 3, 2, 2))                                   # strains of the shapes (1 - xi^2, 1 - eta^2) x (e1, e2)
                 for k in range(2):
                     d = -2 * xi[k] * T[:, :2, k]
@@ -258,6 +277,8 @@ def shell(code, x, h, E, nu, offset, shear=5 / 6, drill=1e-3) -> Plates:
             M += np.einsum("eki,ekj,e->eij", H, H, vol, optimize=True)
             push += np.einsum("eki,e->eik", H, vol)
     a = None
+    at = [p for p, _w in fe.points(code)]
+    give = np.zeros((e, len(at), 3, n, 2))
     if n == 4:
         own, mine, dv = np.array(own), np.array(mine), np.array(dv)
         mean = np.einsum("pe,peij->eij", dv, mine) / dv.sum(axis=0)[:, None, None]
@@ -267,7 +288,9 @@ def shell(code, x, h, E, nu, offset, shear=5 / 6, drill=1e-3) -> Plates:
         Kaa = np.einsum("pe,peki,pekj->eij", dv, dq, q, optimize=True)
         a = -np.linalg.solve(Kaa, Kau)
         K += np.einsum("eki,ekj->eij", Kau, a)
-    at = [p for p, _w in fe.points(code)]
+        fa = np.einsum("pe,peki,ek,pnz->einz", dv, q, both, np.array(parts), optimize=True)
+        warm += np.einsum("eki,eknz->einz", a, fa)
+        a0 = np.linalg.solve(Kaa, fa.reshape(e, 4, -1)).reshape(e, 4, n, 2)
     B, frames, hs = np.zeros((e, len(at), 8, m)), np.zeros((e, len(at), 3, 3)), np.zeros((e, len(at)))
     for k, xi in enumerate(at):
         (N, _zi, _g, _det, R, T, b1, _s), b0 = strains(xi, 1.0), strains(xi, -1.0)[6]
@@ -279,6 +302,7 @@ def shell(code, x, h, E, nu, offset, shear=5 / 6, drill=1e-3) -> Plates:
                 q[:, 0, j, 0], q[:, 1, j, 1] = d[:, 0], d[:, 1]
                 q[:, 2, j, 0], q[:, 2, j, 1] = d[:, 1], d[:, 0]
             more = np.einsum("eij,ejk->eik", q.reshape(e, 3, 4) - mean, a)
+            give[:, k] = np.einsum("eij,ejnz->einz", q.reshape(e, 3, 4) - mean, a0)
         else:
             more = 0.0
         B[:, k, :3] = (b1[:, :3] + b0[:, :3]) / 2 + more
@@ -290,7 +314,7 @@ def shell(code, x, h, E, nu, offset, shear=5 / 6, drill=1e-3) -> Plates:
             p = np.linalg.solve(np.stack([ref[1] - ref[0], ref[2] - ref[0]], axis=1), np.array(xi) - ref[0])
             B[:, k, 3:6], B[:, k, 6:] = bend(part, p), 0.0
         frames[:, k], hs[:, k] = R, hp
-    return Plates((K + K.transpose(0, 2, 1)) / 2, (M + M.transpose(0, 2, 1)) / 2, push, B, frames, at, hs)
+    return Plates((K + K.transpose(0, 2, 1)) / 2, (M + M.transpose(0, 2, 1)) / 2, push, B, frames, at, hs, warm, give)
 
 
 def cone(code, x, h, E, nu, offset, shear=5 / 6) -> Plates:
@@ -338,9 +362,11 @@ def cone(code, x, h, E, nu, offset, shear=5 / 6) -> Plates:
     G = 1 / 3 ** 0.5
     few = [(0.0, 2.0)] if n == 2 else [(-G, 1.0), (G, 1.0)]
     K, M, push = np.zeros((e, m, m)), np.zeros((e, m, m)), np.zeros((e, m, 3))
+    warm = np.zeros((e, m, n, 2))
     for xi, w in few:
         for z in (-G, G):
-            _N, b, s, _u, vol, _t = at(xi, z)
+            N, b, s, _u, vol, _t = at(xi, z)
+            warm += np.einsum("eki,ekl,e,nz->einz", b, D, vol * w, np.outer(N, [(1 - z) / 2, (1 + z) / 2]), optimize=True)
             K += np.einsum("eki,ekl,elj,e->eij", b, D, b, vol * w, optimize=True) + np.einsum("ei,ej,e->eij", s, s, vol * w * Gs * shear)
     for (xi,), w in fe.points(203, True):
         for z in (-G, G):
@@ -354,7 +380,7 @@ def cone(code, x, h, E, nu, offset, shear=5 / 6) -> Plates:
         B[:, k, :2], B[:, k, 2:4] = (b1 + b0) / 2, (b1 - b0) / hs[:, k, None, None]
         B[:, k, 4] = at(xi, 0.0)[2] * (Gs * shear)[:, None]
         frames[:, k, 0, :2], frames[:, k, 1, 2], frames[:, k, 2, :2] = t[:, 0], 1.0, t[:, 1]    # meridian, hoop, normal
-    return Plates(K, M, push, B, frames, [(xi,) for xi, _w in few], hs)
+    return Plates(K, M, push, B, frames, [(xi,) for xi, _w in few], hs, warm, np.zeros((e, len(few), 2, n, 2)))
 
 
 # ------------------------------------------------------------------------------------------------ beams

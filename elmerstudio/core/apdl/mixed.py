@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import fe, frame, matrices, shell
+from . import fe, frame, matrices, shell, warmth
+from .material import free_strain
 from .solu import ROT, U
 from .topology import element_faces, element_shape
 from .values import ApdlError, Unsupported
@@ -34,6 +35,7 @@ class Sheet:
     h: np.ndarray                                    # (e, n)
     offset: np.ndarray
     parts: matrices.Plates | None = None
+    free: np.ndarray | None = None                   # thermal strain at the nodes, bottom and top (e, n, 2)
 
     def dofs(self) -> np.ndarray:
         axes = np.array([0, 1, 5] if self.axisymmetric else range(6))
@@ -47,6 +49,7 @@ class Block:
     K: np.ndarray
     M: np.ndarray | None = None
     held: bool = False                               # not a part of the model: keeps the matrix solvable
+    f: np.ndarray | None = None                      # nodal forces of what strains the elements by itself: heat
 
 
 # ------------------------------------------------------------------------------------------------ constraints
@@ -184,10 +187,6 @@ def build(s, elems, why: str):
         raise ApdlError("an axisymmetric model must lie at X >= 0")
     if P.axisymmetric and (P.acel[0] or P.acel[2]):
         raise ApdlError("an axisymmetric model can be accelerated along its axis (ACEL,,Y) only")
-    warm = db.bf or db.bfe or (db.tunif is not None and db.tunif != db.tref)
-    if P.analysis == 0 and warm:
-        if any(constant(db.mats.get(e.mat, {}), x, 0.0) for i, e in elems.items() if family[i] in ("solid", "shell", "axishell") for x in ("ALPX", "CTEX")):
-            raise Unsupported("thermal expansion loads are not translated yet")
     active = np.zeros(6 * len(ids), bool)
     for i, e in elems.items():
         axes = [AXES.index(x) for x in db.etype(e.type).dofs() if x in AXES]
@@ -266,6 +265,7 @@ def to_global(P, v: np.ndarray) -> np.ndarray:
 def _sheets(s, P, elems, at):
     db = s.db
     by: dict = {}
+    warm = warmth.strained(s, elems) if P.loaded else set()
     for i, e in elems.items():
         t = db.etype(e.type)
         round_ = t.spec.family == "axishell"
@@ -274,17 +274,18 @@ def _sheets(s, P, elems, at):
         code, nodes = element_shape(s, i)
         if 0 in nodes:
             raise Unsupported(f"element {i} ({t.name}) without some of its midside nodes is not translated yet")
-        E, nu, rho = shell._material(s, e)
+        E, nu, rho = shell._material(s, e, i)
         tk, loc = shell.thickness(s, e, t, offset=True)
         n = len(fe.REFERENCE[fe.LINEAR[code]])
         h = np.array([fe.shape(fe.LINEAR[code], p)[0] @ tk[:n] for p in fe.REFERENCE[code]])
         more = list(db.reals.get(e.real) or []) + [0.0] * 24
         add = more[19] if t.name == "SHELL63" else more[5] if t.name in ("SHELL181", "SHELL281") else 0.0
-        by.setdefault((round_, code), []).append((i, [at[k] for k in nodes], E, nu, rho + add / h.mean(), h, loc))
+        free = free_strain(db.mats[e.mat], warmth.in_shell(s, i, nodes, code), db.tref)[:, :, 0] if e.mat in warm else np.zeros((len(nodes), 2))
+        by.setdefault((round_, code), []).append((i, [at[k] for k in nodes], E, nu, rho + add / h.mean(), h, loc, free))
     P.sheets = []
     for (round_, code), rows in by.items():
-        i, nodes, E, nu, rho, h, loc = (list(c) for c in zip(*rows))
-        q = Sheet(round_, code, i, np.array(nodes), *(np.array(v, float) for v in (E, nu, rho, h, loc)))
+        i, nodes, E, nu, rho, h, loc, free = (list(c) for c in zip(*rows))
+        q = Sheet(round_, code, i, np.array(nodes), *(np.array(v, float) for v in (E, nu, rho, h, loc)), free=np.array(free))
         try:
             q.parts = (matrices.cone if round_ else matrices.shell)(code, P.xyz[q.nodes], q.h, q.E, q.nu, q.offset)
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -360,15 +361,18 @@ def _relate(s, P, at):
 
 # ------------------------------------------------------------------------------------------------ matrices of the whole model
 def _solid_groups(P):
-    """(cells, code, arguments of matrices.solid) of the solids that go together."""
-    from .solve import constant, poisson
+    """(cells, code, arguments of matrices.solid, densities) of the solids that go together."""
+    from .solve import constant, stiffness
     by: dict = {}
-    for c in P.cells:
-        by.setdefault((c.group, c.code, c.elem in P.enriched), []).append(c)
-    for (gi, code, extra), cells in by.items():
-        g = P.groups[gi]
-        el = fe.elasticity(constant(g.mat, "EX"), poisson(g.mat), g.state)
-        yield cells, code, (el, P.dim, P.axisymmetric, g.thickness, extra), constant(g.mat, "DENS", 0.0) or 0.0
+    for k, c in enumerate(P.cells):
+        by.setdefault((P.groups[c.group].thickness, c.code, c.elem in P.enriched), []).append(k)
+    el = [stiffness(g) for g in P.groups]
+    rho = [constant(g.mat, "DENS", 0.0) or 0.0 for g in P.groups]
+    for (thick, code, extra), which in by.items():
+        cells = [P.cells[k] for k in which]
+        free = np.array([P.free.get(k, np.zeros((len(P.cells[k].nodes), 6))) for k in which]) if any(k in P.free for k in which) else None
+        yield (cells, code, (np.array([el[c.group] for c in cells]), P.dim, P.axisymmetric, thick, extra, free),
+               np.array([rho[c.group] for c in cells]))
 
 
 def assemble(P) -> list[Block]:
@@ -381,18 +385,19 @@ def assemble(P) -> list[Block]:
     for cells, code, how, rho in _solid_groups(P):
         nodes = np.array([c.nodes for c in cells])
         try:
-            K, M, B = matrices.solid(code, P.xyz[nodes], *how)
+            K, M, B, f, left = matrices.solid(code, P.xyz[nodes], *how)
         except ValueError as exc:
             raise ApdlError(f"element {cells[exc.args[0]].elem} is turned inside out or badly distorted") from None
         d = P.dim
-        blocks.append(Block((6 * nodes[:, :, None] + np.arange(d)).reshape(len(nodes), -1), K, M * rho))
-        P.solids.append((cells, nodes, code, how, B))
-        if rho and np.any(P.acel):
-            weight = M.reshape(len(nodes), -1, d, len(nodes[0]), d).sum(axis=3)[:, :, range(d), range(d)] * rho
+        blocks.append(Block((6 * nodes[:, :, None] + np.arange(d)).reshape(len(nodes), -1), K, M * rho[:, None, None], f=f))
+        P.solids.append((cells, nodes, code, how, B, left))
+        if np.any(rho) and np.any(P.acel):
+            weight = M.reshape(len(nodes), -1, d, len(nodes[0]), d).sum(axis=3)[:, :, range(d), range(d)] * rho[:, None, None]
             np.subtract.at(load, (nodes[:, :, None], np.arange(d)), weight * P.acel[:d])
     for q in P.sheets:
         dofs = q.dofs()
-        blocks.append(Block(dofs, q.parts.K, q.parts.M * q.rho[:, None, None]))
+        blocks.append(Block(dofs, q.parts.K, q.parts.M * q.rho[:, None, None],
+                            f=np.einsum("einz,enz->ei", q.parts.warm, q.free) if np.any(q.free) else None))
         if np.any(P.acel):
             np.subtract.at(load.reshape(-1), dofs, np.einsum("eik,k,e->ei", q.parts.push, P.acel, q.rho))
     dofs, K, M = [], [], []
@@ -446,7 +451,7 @@ def _nodal(P, b: Block) -> Block:
         K[e] = T.T @ K[e] @ T
         if M is not None:
             M[e] = T.T @ M[e] @ T
-    return Block(b.dofs, K, M, b.held)
+    return Block(b.dofs, K, M, b.held, b.f)
 
 
 # ------------------------------------------------------------------------------------------------ to the module and back
@@ -455,7 +460,11 @@ def write(P, path: str, ask: int):
     P.blocks = assemble(P)
     blocks = [_nodal(P, b) for b in P.blocks]
     n = 6 * len(P.xyz)
-    load = to_nodal(P, P.load).reshape(-1)
+    own = np.zeros(n)
+    for b in P.blocks:
+        if b.f is not None:
+            np.add.at(own, b.dofs, b.f)
+    load = to_nodal(P, P.load + own.reshape(-1, 6)).reshape(-1)
     diag = np.zeros(n)
     for b in blocks:
         np.add.at(diag, b.dofs, np.abs(np.einsum("eii->ei", b.K)))
@@ -512,8 +521,8 @@ def recover(P, u: np.ndarray):
     for b in P.blocks:
         if not b.held:
             f = np.einsum("eij,ej->ei", b.K, flat[b.dofs])
-            np.add.at(inner, b.dofs, f)
             np.add.at(size, b.dofs, np.abs(f))
+            np.add.at(inner, b.dofs, f if b.f is None else f - b.f)
     size = size + np.abs(P.load.reshape(-1))
     rest = to_nodal(P, (inner - P.load.reshape(-1)).reshape(n, 6)).reshape(-1)
     react = rest - P.relations.forces(rest)
@@ -536,11 +545,12 @@ def recover(P, u: np.ndarray):
     table: dict = {}
     layers = ("BOT", "MID", "TOP") if P.sheets else ("TOP",)
     total, count = np.zeros((len(layers), n, 6)), np.zeros(n)
-    for cells, nodes, code, (el, d, axi, thick, _x), B in P.solids:
+    for cells, nodes, code, (el, d, axi, thick, _x, free), B, left in P.solids:
         if B is None:
-            sig, _f = fe.element_results(code, P.xyz[nodes], u[nodes][:, :, :d], el, axi, thick)
+            sig, _f = fe.element_results(code, P.xyz[nodes], u[nodes][:, :, :d], el, axi, thick, free)
         else:
-            sig = np.einsum("npk,epkj,ej,kl->enl", _spread(code), B, u[nodes][:, :, :d].reshape(len(nodes), -1), el, optimize=True)
+            eps = np.einsum("epkj,ej->epk", B, u[nodes][:, :, :d].reshape(len(nodes), -1))
+            sig = np.einsum("npk,epk,ekl->enl", _spread(code), eps if left is None else eps + left, el, optimize=True)
         for c, v in zip(cells, sig):
             corners = 5 if c.elem in P.pyramids else fe.CORNERS[code]
             table[c.elem] = {"S": v[:corners]}
@@ -587,6 +597,9 @@ def _sheet_results(q: Sheet, flat):
     """Forces and moments per length (e, 8) in the element's axes, and stresses (e, points, layer, 6) in global ones."""
     g = np.einsum("epkm,em->epk", q.parts.B, flat[q.dofs()])
     two = q.axisymmetric                                                      # no shear in the surface
+    N = np.array([fe.shape(q.code, p)[0] for p in q.parts.at])
+    hot = np.einsum("pn,enz->epz", N, q.free)                                 # thermal strain at the bottom and the top
+    g[:, :, :2 if two else 3] += np.einsum("epknz,enz->epk", q.parts.give, q.free)
     if two:
         g = np.stack([g[:, :, 0], g[:, :, 1], 0 * g[:, :, 0], g[:, :, 2], g[:, :, 3], 0 * g[:, :, 0], g[:, :, 4], 0 * g[:, :, 0]], axis=2)
     c = q.E / (1 - q.nu ** 2)
@@ -595,6 +608,9 @@ def _sheet_results(q: Sheet, flat):
         nu = q.nu[:, None]
         return np.stack([e[..., 0] + nu * e[..., 1], e[..., 1] + nu * e[..., 0], (1 - nu) / 2 * e[..., 2]], axis=2) * c[:, None, None]
     h = q.parts.h[:, :, None]
+    both = np.array([1.0, 1.0, 0.0])
+    mean, slope = hot.mean(axis=2)[:, :, None] * both, ((hot[:, :, 1] - hot[:, :, 0]) / q.parts.h)[:, :, None] * both
+    g = np.concatenate([g[:, :, :3] - mean, g[:, :, 3:6] - slope, g[:, :, 6:]], axis=2)
     own = np.concatenate([plane(g[:, :, :3]) * h, plane(g[:, :, 3:6]) * h ** 3 / 12, g[:, :, 6:] * h], axis=2).mean(axis=1)
     layers = []
     for side in (-0.5, 0.0, 0.5):

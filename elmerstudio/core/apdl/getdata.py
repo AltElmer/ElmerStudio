@@ -55,6 +55,8 @@ def get_function(s, name: str, args: list):
         return _result(s, n, "U", name[1])
     if name in ("ROTX", "ROTY", "ROTZ"):
         return _result(s, n, "ROT", name[3])
+    if name == "TEMP":
+        return _result(s, n, "TEMP", "")
     return None
 
 
@@ -81,12 +83,16 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
             return float(db.cs().to_local(db.node_xyz(n))["XYZ".index(str(it1))])
         if item1 == "RF":
             r = current(s)
-            return float(r.reaction[r.problem.ids.index(n), "XYZ".index(str(it1)[-1]) + 3 * (str(it1)[0] == "M")])
+            if (str(it1) == "HEAT") != (r.kind == "thermal"):
+                raise ApdlError(f"these results have no reaction {it1}")
+            return float(r.reaction[r.problem.ids.index(n), 0 if it1 == "HEAT" else "XYZ".index(str(it1)[-1]) + 3 * (str(it1)[0] == "M")])
         if item1 == "NXTH":
             return get_function(s, "NDNEXT", [float(n)])
         if item1 == "NSEL":
             return get_function(s, "NSEL", [float(n)])
-        if item1 in ("U", "S", "ROT"):
+        if item1 in ("TEMP", "NTEMP"):
+            return _result(s, n, "TEMP", "")
+        if item1 in ("U", "S", "ROT", "TF", "TG"):
             return _result(s, n, item1, str(it1) if isinstance(it1, str) else f"{it1:g}")
     elif entity == "ELEM":
         e = db.elems.get(n)
@@ -148,7 +154,9 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
         if item1 == "CSYS":
             return float(db.active)
         if item1 == "SET" and it1 == "NSET":
-            return float(sum(len(r.shapes) or 1 for r in s.solutions))
+            return float(sum(r.sets() for r in s.solutions))
+        if item1 == "SET" and it1 in ("TIME", "FREQ"):
+            return float(current(s).time)
         if item1 in ("MAT", "TYPE", "REAL", "ESYS"):
             return float(db.attr[item1])
         if item1 == "JOBNAM":

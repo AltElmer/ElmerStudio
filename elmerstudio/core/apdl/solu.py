@@ -241,8 +241,19 @@ def _bf(s, a):
     kind = "NODE" if a.name == "BF" else "ELEM"
     lab = a.label(2, "TEMP", "FLUE", "HGEN", "JS", "MVDI", "CHRGD", "FORC")
     table = s.db.bf if kind == "NODE" else s.db.bfe
+    value = a.load(3 if kind == "NODE" else 4, 0.0)
+    first = a.int(3, 1) if kind == "ELEM" else 1
+    if kind == "ELEM" and (first > 1 or any(not a.blank(i) for i in (5, 6, 7))):       # BFE,elem,lab,STLOC,VAL1 to VAL4
+        if lab != "TEMP":
+            raise Unsupported(f"BFE,,{lab} with several values is not supported yet")
+        more = {first + i - 4: a.num(i, 0.0) for i in range(4, 8) if not a.blank(i)}
+        for i in s.db.pick(a, 1, kind):
+            old = table.setdefault(i, {}).get(lab)
+            old = {} if old is None or first == 1 else old if isinstance(old, dict) else {1: old}
+            table[i][lab] = old | more
+        return
     for i in s.db.pick(a, 1, kind):
-        table.setdefault(i, {})[lab] = a.load(3 if kind == "NODE" else 4, 0.0)
+        table.setdefault(i, {})[lab] = value
 
 
 @command("BFUNIF", "TUNIF")
@@ -251,6 +262,9 @@ def _bfunif(s, a):
         s.db.tunif = a.num(1, 0.0)
         return
     lab = a.label(1, "TEMP", "FLUE", "HGEN")
+    if lab == "HGEN":
+        s.db.hgen = a.num(2, 0.0)
+        return
     if lab != "TEMP":
         raise Unsupported(f"BFUNIF,{lab} is not supported yet")
     # an archive writes _TINY for "not set"
@@ -288,6 +302,8 @@ def _antype(s, a):
     if a.label(2, "NEW", "REST", default="NEW") == "REST":
         raise Unsupported("ANTYPE,,REST (restart) is not supported yet")
     s.db.an["type"] = kind
+    s.db.state = None                                                        # a new analysis starts at time zero
+    s.db.an.pop("time", None)
 
 
 @command("NLGEOM", "SSTIF", "PSTRES", "LUMPM", "KBC")
@@ -314,6 +330,79 @@ def _bucopt(s, a):
 @command("TIME", "DELTIM", "NSUBST")
 def _time(s, a):
     s.db.an[a.name.lower()] = tuple(a.num(i, 0.0) for i in (1, 2, 3)) if a.name != "TIME" else a.num(1, 0.0)
+    if a.name != "TIME":                                                     # the later of the two counts
+        s.db.an.pop({"DELTIM": "nsubst", "NSUBST": "deltim"}[a.name], None)
+
+
+@command("TIMINT")
+def _timint(s, a):
+    on, lab = a.raw(1).upper() not in ("OFF", "0"), a.label(2, "STRUC", "THERM", "ELECT", "MAG", "ALL", default="ALL")
+    s.db.an.setdefault("timint", {}).update({x: on for x in (("STRUC", "THERM") if lab == "ALL" else (lab,))})
+
+
+@command("TINTP")
+def _tintp(s, a):
+    keep = {k: a.num(i) for i, k in ((1, "GAMMA"), (2, "ALPHA"), (3, "DELTA"), (4, "THETA"), (10, "ALPHAF"), (11, "ALPHAM"))
+            if not a.blank(i)}
+    if not 0.5 <= keep.get("THETA", 1.0) <= 1.0:
+        raise ApdlError("TINTP: THETA lies between 0.5 and 1")
+    s.db.an["tintp"] = keep
+
+
+@command("IC")
+def _ic(s, a):
+    """The value at the start of a transient analysis, and its rate."""
+    first, dofs = a.label(2, default="ALL"), node_dofs(s)
+    for n in s.db.span_of(a, 1, 5, 6, "NODE"):
+        for lab in [x for x in DOF_LABELS if x in dofs.get(n, ())] if first == "ALL" else [first]:
+            if lab not in DOF_LABELS:
+                raise ApdlError(f"IC: '{lab}' is not a degree of freedom")
+            s.db.ic.setdefault(n, {})[lab] = (a.num(3, 0.0), a.num(4, 0.0))
+
+
+@command("ICDELE")
+def _icdele(s, a):
+    s.db.ic.clear()
+
+
+@command("ICLIST")
+def _iclist(s, a):
+    for n, v in sorted(s.db.ic.items()):
+        for lab, (x, rate) in v.items():
+            s.out(f" {n:9d}  {lab:<5s} {x:14.6g} {rate:14.6g}")
+
+
+@command("LDREAD")
+def _ldread(s, a):
+    """Temperatures of a thermal analysis as body loads, or its heat reactions as loads."""
+    lab = a.label(1, "TEMP", "HGEN", "HFLU", "PRES", "FORC", "REAC")
+    if lab not in ("TEMP", "REAC"):
+        raise Unsupported(f"LDREAD,{lab} is not supported yet")
+    name = a.text(6, s.jobname) or s.jobname
+    have = [r for r in s.solutions if r.kind == "thermal" and r.job.upper() == name.upper()]
+    if not have:
+        raise ApdlError(f"LDREAD: there are no thermal results of the job '{name}' in this run")
+    if a.num(4, 0.0):
+        t = a.num(4)
+        r = min(have, key=lambda r: min(abs(x - t) for x in r.labels))
+        k = int(np.argmin([abs(x - t) for x in r.labels]))
+        if abs(r.labels[k] - t) > 1e-6 * max(1.0, abs(t)):
+            s.warn(f"LDREAD: there is no result at time {t:g}; the one at {r.labels[k]:g} is used")
+    else:
+        step = a.raw(2).upper()
+        if step not in ("", "LAST") and not 1 <= a.int(2) <= len(have):
+            raise ApdlError(f"LDREAD: load step {a.raw(2)} does not exist")
+        r = have[-1] if step in ("", "LAST") else have[a.int(2) - 1]
+        k = -1 if a.blank(3) or a.raw(3).upper() == "LAST" else r.substeps.index(a.int(3)) if a.int(3) in r.substeps else None
+        if k is None:
+            raise ApdlError(f"LDREAD: substep {a.raw(3)} was not stored (OUTRES)")
+    v = r.view(k % len(r.labels))
+    for n, T, q in zip(r.problem.ids, v.temp, v.reaction[:, 0]):
+        if n in s.db.nodes and n in s.db.sel["NODE"]:
+            if lab == "TEMP":
+                s.db.bf.setdefault(n, {})["TEMP"] = float(T)
+            elif q:
+                s.db.f.setdefault(n, {})["HEAT"] = float(q)
 
 
 @command("AUTOTS", "NEQIT", "NROPT", "CNVTOL", "OUTRES", "OUTPR", "SOLCONTROL", "ERESX")
@@ -322,7 +411,7 @@ def _control(s, a):
     s.db.an.setdefault("control", {})[a.name] = [a.raw(i) for i in range(1, len(a) + 1)]
 
 
-LOADS = ("d", "f", "sfe", "bf", "bfe", "tunif", "acel", "omega")
+LOADS = ("d", "f", "sfe", "bf", "bfe", "tunif", "hgen", "acel", "omega")
 
 
 @command("LSWRITE")

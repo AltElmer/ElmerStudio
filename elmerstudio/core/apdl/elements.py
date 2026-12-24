@@ -36,6 +36,7 @@ ELEMENTS: dict[str, Spec] = {
     **_spec("PLANE55", "thermal", 2, 1, "quad"), **_spec("PLANE77", "thermal", 2, 2, "quad"),
     **_spec("PLANE35", "thermal", 2, 2, "tri"), **_spec("SOLID70 SOLID278", "thermal", 3, 1, "hex"),
     **_spec("SOLID90 SOLID279", "thermal", 3, 2, "hex"), **_spec("SOLID87 SOLID291", "thermal", 3, 2, "tet"),
+    **_spec("SHELL57", "thermal_shell", 3, 1, "quad"),
     **_spec("LINK32", "thermal_link", 2, 1, "line"), **_spec("LINK33", "thermal_link", 3, 1, "line"),
     **_spec("LINK34", "convection_link", 3, 1, "line"), **_spec("MASS71", "thermal_mass", 3, 1, "point"),
     **_spec("LINK1", "link", 2, 1, "line"), **_spec("LINK8 LINK180", "link", 3, 1, "line"),

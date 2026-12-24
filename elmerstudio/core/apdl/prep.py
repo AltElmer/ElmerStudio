@@ -539,3 +539,29 @@ def _archive_settings(s, a):
         if off and (have or lab in ("KP", "LINE", "AREA", "VOLU") and any(True for _ in s.db.all_ids(lab))):
             raise Unsupported("NUMOFF on a model that already has entities is not supported yet")
 
+
+
+_TWINS = {"PLANE55": "PLANE182", "PLANE77": "PLANE183", "PLANE35": "PLANE2", "SOLID70": "SOLID185", "SOLID278": "SOLID185",
+          "SOLID90": "SOLID186", "SOLID279": "SOLID186", "SOLID87": "SOLID187", "SOLID291": "SOLID187", "SHELL57": "SHELL181",
+          "LINK32": "LINK1", "LINK33": "LINK180", "MASS71": "MASS21"}
+_BACK = {"PLANE182": "PLANE55", "PLANE42": "PLANE55", "PLANE183": "PLANE77", "PLANE82": "PLANE77", "PLANE2": "PLANE35",
+         "SOLID185": "SOLID70", "SOLID45": "SOLID70", "SOLID186": "SOLID90", "SOLID95": "SOLID90", "SOLID187": "SOLID87",
+         "SOLID92": "SOLID87", "SHELL181": "SHELL57", "SHELL63": "SHELL57", "LINK1": "LINK32", "LINK8": "LINK33", "LINK180": "LINK33",
+         "MASS21": "MASS71"}
+
+
+@command("ETCHG")
+def _etchg(s, a):
+    """From thermal to structural elements (TTS) and back (STT)."""
+    how = a.label(1, "ETI", "ITE", "TTE", "TTS", "STT", "MTT", "FTS", "ETS")
+    if how not in ("TTS", "STT"):
+        raise Unsupported(f"ETCHG,{how} is not supported yet")
+    for t, e in s.db.types.items():
+        to = (_TWINS if how == "TTS" else _BACK).get(e.name)
+        if to is None:
+            continue
+        if e.name in ("PLANE82", "PLANE42", "PLANE182", "PLANE183") and e.k(3) == 2:
+            e.keyopt[3] = 0                                                  # plane strain: no thickness for the heat, either
+        flat = e.k(3) if to.startswith("PLANE") else 0
+        s.db.types[t] = ElementType(to, {3: flat} if flat else {})
+        s.out(f" element type {t}: {e.name} is now {to}; check its KEYOPTs, materials and real constants")

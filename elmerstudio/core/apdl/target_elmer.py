@@ -71,10 +71,11 @@ def write(P, folder: str) -> str:
         out += [f"Boundary Condition {bc}", f"  Target Boundaries(1) = {bc}", f"  Normal Force = {float(-p * t)!r}", "End", ""]
     # nodes with the same constraints and loads share one condition
     same: dict = {}
-    for i in set(P.fixed) | set(P.force):
+    pull = P.pull if P.pull is not None else np.zeros((len(P.xyz), 3))
+    for i in set(P.fixed) | set(P.force) | set(map(int, np.flatnonzero(pull.any(axis=1)))):
         d = tuple(sorted(P.fixed.get(i, {}).items()))
         # APDL's force on an axisymmetric node is the total over the circle; Elmer's integrals leave 2*pi out
-        f = P.force.get(i, np.zeros(3)) / (2 * np.pi if P.axisymmetric else 1.0)
+        f = (P.force.get(i, np.zeros(3)) + pull[i]) / (2 * np.pi if P.axisymmetric else 1.0)
         same.setdefault((d, tuple(f)), []).append(i + 1)
     for (d, f), nodes in same.items():
         bc += 1
