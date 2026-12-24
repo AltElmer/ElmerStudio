@@ -10,7 +10,7 @@ from elmerstudio.core.elmer import find_elmer
 
 needs_elmer = pytest.mark.skipif(find_elmer() is None, reason="Elmer not installed")
 # The commands that still stop a run.  This number may only go down: every command is to be carried out.
-NOT_SUPPORTED_AT_MOST = 957
+NOT_SUPPORTED_AT_MOST = 939
 
 
 def run(tmp_path, text, **kw):

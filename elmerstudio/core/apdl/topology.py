@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections import Counter
 
 from .commands import command
-from .elements import FACES, shape_of
+from . import shell
+from .elements import FACES, own_nodes, shape_of
 from .values import ApdlError, Unsupported
 
 
@@ -22,6 +23,8 @@ def element_shape(s, i: int):
 
 def element_faces(s, i: int) -> list[tuple[int, ...]]:
     code, nodes = element_shape(s, i)
+    if s.db.etype(s.db.elems[i].type).spec.family in ("shell", "axishell"):
+        return shell.faces(nodes, code)
     return [tuple(nodes[p] for p in f) for f in FACES.get(code, ())]
 
 
@@ -30,6 +33,8 @@ def exterior_faces(s, elems) -> list[tuple[int, int, tuple]]:
     count, faces = Counter(), []
     for i in elems:
         for k, f in enumerate(element_faces(s, i), 1):
+            if not f:
+                continue
             key = frozenset(f)
             count[key] += 1
             faces.append((i, k, f, key))
@@ -63,6 +68,16 @@ def by_value(s, a, kind, item, pool) -> set:
                 if (labels is None or lab in labels) and inside(v if isinstance(v, float) else None if lo is not None else 0.0)}
     if kind == "LINE" and item == "LENGTH" or kind == "LINE" and item == "RADIUS":
         return {i for i in pool if inside(s.db.solid.measure(kind, i) if item == "LENGTH" else s.db.solid.radius(i))}
+    if kind == "ELEM" and item == "ETAB":
+        from .etable import column
+        c = column(s, comp)
+        return {i for i in pool if inside(c.get(i, 0.0))}
+    if kind == "NODE" and item in ("U", "ROT", "S"):
+        from .post import current, nodal
+        v, at = nodal(s, item, comp)[0], {n: k for k, n in enumerate(current(s).problem.ids)}
+        if v.shape[1] != 1:
+            raise ApdlError(f"{a.name}: selection by {item} needs one component")
+        return {n for n in pool if n in at and inside(float(v[at[n], 0]))}
     raise Unsupported(f"{a.name}: selection by item {item} is not supported yet")
 
 
@@ -79,7 +94,10 @@ def _nsle(s, a):
         code, nodes = element_shape(s, i)
         corners = {303: 3, 306: 3, 404: 4, 408: 4, 504: 4, 510: 4, 605: 5, 613: 5, 706: 6, 715: 6, 808: 8, 820: 8, 202: 2,
                    203: 2, 101: 1}[code]
-        if kind == "CORNER":
+        own = own_nodes(s.db.etype(s.db.elems[i].type).spec, s.db.elems[i].nodes)
+        if kind in ("ACTIVE", "INACTIVE"):                     # an orientation node is not active
+            out |= set(own) if kind == "ACTIVE" else {n for n in s.db.elems[i].nodes if n} - set(own)
+        elif kind == "CORNER":
             out |= set(nodes[:corners])
         elif kind == "MID":
             out |= set(nodes[corners:])

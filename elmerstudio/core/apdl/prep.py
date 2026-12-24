@@ -31,6 +31,7 @@ def _n(s, a):
     p = s.db.cs().to_global([a.num(i, 0.0) for i in (2, 3, 4)])
     ang = [a.num(i, 0.0) for i in (5, 6, 7)]
     add_node(s, n, p, rotation(*ang) if any(ang) else None)
+    s.db.last_nodes = [*s.db.last_nodes, n][-2:]
 
 
 @command("NDELE")
@@ -71,7 +72,12 @@ def _nrotat(s, a):
 @command("FILL")
 def _fill(s, a):
     db, cs = s.db, s.db.cs()
-    n1, n2 = a.int(1), a.int(2)
+    last = s.db.last_nodes
+    if (a.blank(1) or a.blank(2)) and len(last) < 2:
+        raise ApdlError("FILL needs two nodes, or two N commands before it")
+    n1, n2 = a.int(1) if not a.blank(1) else last[0], a.int(2) if not a.blank(2) else last[1]
+    if n1 == n2:
+        raise ApdlError("FILL needs two different nodes")
     nfill = a.int(3, abs(n2 - n1) - 1)
     start, inc = a.int(4, 0), a.int(5, 0)
     if not start:
@@ -195,6 +201,48 @@ def _emore(s, a):
     if e is None:
         raise ApdlError("EMORE without an element before it")
     e.nodes += [0] * (-len(e.nodes) % 8) + [a.int(j, 0) for j in range(1, len(a) + 1)]
+
+
+_BRICK_EDGES = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
+MID_EDGES = {"quad": (4, ((0, 1), (1, 2), (2, 3), (3, 0))), "tri": (3, ((0, 1), (1, 2), (2, 0))),
+             "tet": (4, ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))), "hex": (8, _BRICK_EDGES), "line": (2, ((0, 1),))}
+
+
+@command("EMID")
+def _emid(s, a):
+    """Adds midside nodes to the selected quadratic elements, or removes them.  Elements that share an edge share its node."""
+    remove = a.label(1, "ADD", "REMOVE", "-1", default="ADD") != "ADD" if a.raw(1) != "-1" else True
+    edges = a.label(2, "BOTH", "STRA", "CURV", default="BOTH")
+    if edges != "BOTH" and remove:
+        raise Unsupported(f"EMID,REMOVE,{edges} is not supported yet")
+    db, middle, todo = s.db, {}, []
+    for i, e in db.elems.items():
+        sp = db.etype(e.type).spec
+        if sp is None or sp.order != 2 or sp.shape not in MID_EDGES:
+            continue
+        n, pairs = MID_EDGES[sp.shape]
+        e_nodes = e.nodes + [0] * (n + len(pairs) - len(e.nodes))
+        if i in db.sel["ELEM"]:
+            todo.append((e, n, pairs, e_nodes))
+        for k, (p, q) in enumerate(pairs):
+            if e_nodes[n + k] and e_nodes[p] != e_nodes[q]:
+                middle[frozenset((e_nodes[p], e_nodes[q]))] = e_nodes[n + k]
+    for e, n, pairs, nodes in todo:
+        if remove:
+            e.nodes = nodes[:n]
+            continue
+        for k, (p, q) in enumerate(pairs):
+            p, q = nodes[p], nodes[q] or nodes[p]
+            if nodes[n + k] or edges == "CURV":
+                continue
+            key = frozenset((p, q))
+            if p == q:                                         # the edge of a collapsed element
+                middle[key] = p
+            elif key not in middle:
+                m = middle[key] = max(db.nodes) + 1
+                add_node(s, m, (db.node_xyz(p) + db.node_xyz(q)) / 2)
+            nodes[n + k] = middle[key]
+        e.nodes = nodes
 
 
 @command("EGEN")
@@ -396,6 +444,26 @@ def _secdata(s, a):
 def _secoffset(s, a):
     _section(s)["offset"] = (a.label(1, "CENT", "SHRC", "ORIGIN", "USER", "TOP", "MID", "BOT", default="CENT"),
                              a.num(2, 0.0), a.num(3, 0.0))
+
+
+@command("SLIST")
+def _slist(s, a):
+    """Sections, with the properties calculated for those of beams."""
+    from .section import of
+    n1 = a.int(1, 0)
+    for n, sec in sorted(s.db.sections.items()):
+        if n1 and not n1 <= n <= (a.int(2, n1) or n1):
+            continue
+        s.out(f" SECTION ID NUMBER {n}  TYPE {sec['type']}  SUBTYPE {sec['sub']}  NAME {sec['name']}")
+        if sec["type"] in ("BEAM", "PIPE"):
+            p = of(sec)
+            for name, v in (("AREA", p.A), ("IYY", p.Iy), ("IYZ", p.Iyz), ("IZZ", p.Iz), ("TORSION CONSTANT", p.J), ("CENTROID Y", p.cy),
+                            ("CENTROID Z", p.cz), ("SHEAR CENTER Y", p.cy + p.sy), ("SHEAR CENTER Z", p.cz + p.sz),
+                            ("SHEAR CORRECTION-XY", p.ky), ("SHEAR CORRECTION-XZ", p.kz)):
+                s.out(f"   {name:20s} = {v:.6g}")
+        else:
+            for r in sec["data"]:
+                s.out("   " + " ".join(f"{v:.6g}" for v in r))
 
 
 @command("SECCONTROL")

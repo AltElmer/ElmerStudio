@@ -123,6 +123,13 @@ def element_name(text: str) -> str | None:
     return None
 
 
+def own_nodes(spec: Spec | None, nodes: list[int]) -> list[int]:
+    """The nodes an element connects, without the orientation node of a beam."""
+    if spec is not None and spec.shape == "line":
+        nodes = nodes[:1 + spec.order]
+    return [n for n in nodes if n]
+
+
 def _distinct(nodes):
     return list(dict.fromkeys(n for n in nodes if n))
 
@@ -162,7 +169,7 @@ def shape_of(spec: Spec, nodes: list[int]) -> tuple[int, list[int]]:
     if k == lo and o == p:
         if q is None:
             return 706, [i, j, k, m, nn, o]
-        return 715, [i, j, k, m, nn, o, q[0], q[1], q[3], q[8], q[9], q[10], q[4], q[5], q[7]]
+        return 715, [i, j, k, m, nn, o, q[0], q[1], q[3], q[4], q[5], q[7], q[8], q[9], q[10]]
     if len(set(c)) != 8:
         raise ValueError("a brick with this pattern of repeated nodes is not a wedge, a pyramid or a tetrahedron")
     return (808, c) if q is None else (820, c + q[0:4] + q[8:12] + q[4:8])
@@ -180,6 +187,6 @@ FACES = {
     820: ((1, 0, 3, 2, 8, 11, 10, 9), (0, 1, 5, 4, 8, 13, 16, 12), (1, 2, 6, 5, 9, 14, 17, 13),
           (2, 3, 7, 6, 10, 15, 18, 14), (3, 0, 4, 7, 11, 12, 19, 15), (4, 5, 6, 7, 16, 17, 18, 19)),
     613: ((1, 0, 3, 2, 5, 8, 7, 6), (0, 1, 4, 5, 10, 9), (1, 2, 4, 6, 11, 10), (2, 3, 4, 7, 12, 11), (3, 0, 4, 8, 9, 12)),
-    715: ((1, 0, 2, 6, 8, 7), (0, 1, 4, 3, 6, 10, 12, 9), (1, 2, 5, 4, 7, 11, 13, 10), (2, 0, 3, 5, 8, 9, 14, 11),
-          (3, 4, 5, 12, 13, 14)),
+    715: ((1, 0, 2, 6, 8, 7), (0, 1, 4, 3, 6, 13, 9, 12), (1, 2, 5, 4, 7, 14, 10, 13), (2, 0, 3, 5, 8, 12, 11, 14),
+          (3, 4, 5, 9, 10, 11)),
 }

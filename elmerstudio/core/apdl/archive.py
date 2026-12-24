@@ -315,7 +315,7 @@ def _to_gmsh() -> dict:
     out = {}
     for g, (e, perm) in GMSH_TO_ELMER.items():
         out[e] = (g, None if perm is None else np.argsort(perm))
-    out[715] = (18, np.array([0, 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 14, 13]))
+    out[715] = (18, np.array([0, 1, 2, 3, 4, 5, 6, 8, 12, 7, 13, 14, 9, 11, 10]))
     out[613] = (19, np.array([0, 1, 2, 3, 4, 5, 8, 9, 6, 10, 7, 11, 12]))
     return out
 

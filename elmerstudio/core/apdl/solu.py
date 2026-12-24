@@ -169,7 +169,7 @@ def _sfe(s, a):
     v = a.load(5, 0.0)
     varies = any(not a.blank(i) and a.num(i) != a.num(5) for i in (6, 7, 8))
     for i in s.db.pick(a, 1, "ELEM"):
-        if s.db.etype(s.db.elems[i].type).spec.family not in ("shell", "beam") and face > len(element_faces(s, i)):
+        if s.db.etype(s.db.elems[i].type).spec.family not in ("beam", "link") and face > len(element_faces(s, i)):
             raise ApdlError(f"SFE: element {i} has no face {face}")
         old = s.db.sfe.setdefault((i, face), {}).get(lab, (0.0, 0.0))
         s.db.sfe[(i, face)][lab] = (old[0], v) if kval == 2 and lab == "CONV" else (_over_face(s, a, i, face, lab, v, varies), old[1])
@@ -177,13 +177,16 @@ def _sfe(s, a):
 
 def _over_face(s, a, i, face, lab, v, varies):
     """VAL1 to VAL4 belong to the corners of the face in APDL's order; a 2D side runs from J to I."""
-    if s.db.etype(s.db.elems[i].type).spec.family in ("shell", "beam", "axishell"):
+    if s.db.etype(s.db.elems[i].type).spec.family in ("beam", "link"):
         if varies:
-            raise Unsupported("SFE with a value that varies over a shell or a beam is not supported yet")
+            raise Unsupported("SFE with a value that varies along a beam is not supported: use SFBEAM")
         return v
     f = element_faces(s, i)[face - 1]
     if varies:
-        if s.db.etype(s.db.elems[i].type).spec.dim == 2:
+        family = s.db.etype(s.db.elems[i].type).spec.family
+        if family == "axishell" or family == "shell" and face > 2:            # the side J-I of a shell runs from J to I already
+            corners, mids = [f[0], f[1]], {f[2]: (0, 1)} if len(f) > 2 else {}
+        elif s.db.etype(s.db.elems[i].type).spec.dim == 2:
             corners, mids = [f[1], f[0]], {f[2]: (0, 1)} if len(f) > 2 else {}
         else:
             k = 3 if len(f) in (3, 6) else 4
@@ -204,6 +207,17 @@ def _sfbeam(s, a):
     vi = a.num(4, 0.0)
     for i in s.db.pick(a, 1, "ELEM"):
         s.db.sfe.setdefault((i, a.int(2, 1)), {})[lab] = (vi, vi if a.blank(5) else a.num(5))
+
+
+@command("SFELIST", "SFLIST")
+def _sfelist(s, a):
+    pool = set(s.db.pick(a, 1, "ELEM")) if a.name == "SFELIST" and not a.blank(1) else s.db.sel["ELEM"]
+    lab = a.label(2, default="ALL")
+    for (i, face), loads in sorted(s.db.sfe.items()):
+        for k, v in loads.items() if i in pool else ():
+            if lab in ("ALL", k):
+                text = v[0] if isinstance(v[0], (dict, TableRef)) else f"{v[0]:.6g} {v[1]:.6g}"
+                s.out(f" ELEMENT {i:8d}  LKEY {face:2d}  {k:5s} {text}")
 
 
 @command("SFDELE", "SFEDELE")

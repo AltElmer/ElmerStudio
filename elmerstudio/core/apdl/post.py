@@ -23,6 +23,21 @@ def displacement(s) -> np.ndarray:
     return r.shapes[s.db.result[1] if s.db.result else 0] if r.shapes else r.u
 
 
+def component(stress: np.ndarray, comp: str) -> tuple[np.ndarray, list[str]]:
+    if comp in COMPONENTS:
+        return stress[:, [COMPONENTS[comp]]], ["S" + comp]
+    p, q = fe.principal(stress), fe.equivalent(stress)[:, None]
+    if comp in PRINCIPAL:
+        return p[:, [PRINCIPAL[comp]]], ["S" + comp]
+    if comp in ("EQV", "INT"):
+        return (q, ["SEQV"]) if comp == "EQV" else ((p[:, 0] - p[:, 2])[:, None], ["SINT"])
+    if comp == "PRIN":
+        return np.hstack([p, (p[:, 0] - p[:, 2])[:, None], q]), ["S1", "S2", "S3", "SINT", "SEQV"]
+    if comp in ("", "COMP"):
+        return stress, ["SX", "SY", "SZ", "SXY", "SYZ", "SXZ"]
+    raise Unsupported(f"stress component {comp} is not available yet")
+
+
 def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
     """The columns of a nodal result for all nodes of the solution."""
     r = current(s)
@@ -31,22 +46,24 @@ def nodal(s, item: str, comp: str) -> tuple[np.ndarray, list[str]]:
         comp = comp or (item[1:] if len(item) > 1 else "")
         if comp in ("X", "Y", "Z"):
             return u[:, ["XYZ".index(comp)]], ["U" + comp]
-        total = np.linalg.norm(u, axis=1)[:, None]
-        return (total, ["USUM"]) if comp == "SUM" else (np.hstack([u, total]), ["UX", "UY", "UZ", "USUM"])
+        total = np.linalg.norm(u[:, :3], axis=1)[:, None]
+        return (total, ["USUM"]) if comp == "SUM" else (np.hstack([u[:, :3], total]), ["UX", "UY", "UZ", "USUM"])
+    if item in ("ROT", "ROTX", "ROTY", "ROTZ"):
+        if u.shape[1] < 6:
+            raise ApdlError("the elements have no rotations")
+        comp = comp or item[3:]
+        if comp in ("X", "Y", "Z"):
+            return u[:, [3 + "XYZ".index(comp)]], ["ROT" + comp]
+        total = np.linalg.norm(u[:, 3:], axis=1)[:, None]
+        return (total, ["RSUM"]) if comp == "SUM" else (np.hstack([u[:, 3:], total]), ["ROTX", "ROTY", "ROTZ", "RSUM"])
+    if item == "DOF":
+        return u, ["UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ"][:u.shape[1]]
     if item == "S":
         if r.shapes:
             raise Unsupported("stresses of mode shapes are not translated yet")
-        if comp in COMPONENTS:
-            return r.stress[:, [COMPONENTS[comp]]], ["S" + comp]
-        p, q = fe.principal(r.stress), fe.equivalent(r.stress)[:, None]
-        if comp in PRINCIPAL:
-            return p[:, [PRINCIPAL[comp]]], ["S" + comp]
-        if comp in ("EQV", "INT"):
-            return (q, ["SEQV"]) if comp == "EQV" else ((p[:, 0] - p[:, 2])[:, None], ["SINT"])
-        if comp == "PRIN":
-            return np.hstack([p, (p[:, 0] - p[:, 2])[:, None], q]), ["S1", "S2", "S3", "SINT", "SEQV"]
-        if comp in ("", "COMP"):
-            return r.stress, ["SX", "SY", "SZ", "SXY", "SYZ", "SXZ"]
+        if r.stress is None:
+            raise Unsupported("beams and links have no stresses at nodes here: read them with ETABLE,label,LS,n")
+        return component(r.stress[s.db.shell_layer] if isinstance(r.stress, dict) else r.stress, comp)
     raise Unsupported(f"result item {item},{comp} is not available yet")
 
 
@@ -114,15 +131,59 @@ def _prdisp(s, a):
 @command("PRRSOL")
 def _prrsol(s, a):
     r = current(s)
-    lab = a.label(1, "FX", "FY", "FZ", "F") if not a.blank(1) else "F"
+    labs = ("FX", "FY", "FZ", "MX", "MY", "MZ")[:r.reaction.shape[1]]
+    lab = a.label(1, *labs, "F", "M") if not a.blank(1) else ""
     ids, at = rows(s)
-    keep = [k for k in range(len(ids)) if at[k] in r.problem.fixed]
-    cols = [0, 1, 2] if lab == "F" else ["XYZ".index(lab[1])]
+    keep = [k for k in range(len(ids)) if at[k] in (r.problem.fixed if r.problem.support is None else r.problem.support)]
+    cols = [k for k, x in enumerate(labs) if x.startswith(lab)]
     v = r.reaction[at[keep]][:, cols] if keep else np.zeros((0, len(cols)))
-    s.out("    NODE " + "".join(f"{'F' + 'XYZ'[c]:>14s}" for c in cols))
+    s.out("    NODE " + "".join(f"{labs[c]:>14s}" for c in cols))
     for k, row in zip(keep, v):
         s.out(f" {ids[k]:8d}" + "".join(f"{x:14.6g}" for x in row))
     s.out(" TOTAL   " + "".join(f"{x:14.6g}" for x in v.sum(axis=0)))
+
+
+@command("PRNLD")
+def _prnld(s, a):
+    """The loads the elements put on the nodes: the reactions and the applied loads together."""
+    r = current(s)
+    if s.db.sel["ELEM"] != set(s.db.elems):
+        raise Unsupported("PRNLD of a part of the elements is not supported yet")
+    labs = ("FX", "FY", "FZ", "MX", "MY", "MZ")[:r.reaction.shape[1]]
+    lab = a.label(1, *labs, "F", "M") if not a.blank(1) else ""
+    cols = [k for k, x in enumerate(labs) if x.startswith(lab)]
+    ids, at = rows(s)
+    v = (r.reaction + r.applied)[at][:, cols]
+    keep = np.abs(v).max(axis=1) > a.num(2, 1e-9) * np.abs(v).max() if len(v) else []
+    s.out("    NODE " + "".join(f"{labs[c]:>14s}" for c in cols))
+    for n, row in zip(np.array(ids)[keep], v[keep]):
+        s.out(f" {n:8d}" + "".join(f"{x:14.6g}" for x in row))
+    s.out(" TOTAL   " + "".join(f"{x:14.6g}" for x in v.sum(axis=0)))
+
+
+@command("PRESOL")
+def _presol(s, a):
+    """Stresses at the nodes of every element, or the numbered results of beams, links and shells."""
+    r, item = current(s), a.label(1)
+    if item in ("SMISC", "NMISC", "LS", "LEPEL"):
+        n = a.int(2)
+        s.out(f"    ELEM {item + str(n):>14s}")
+        for i in s.db.selected("ELEM"):
+            v = r.table.get(i, {}).get(item, {}).get(n)
+            if v is not None:
+                s.out(f" {i:8d}{v:14.6g}")
+        return
+    if item != "S":
+        raise Unsupported(f"PRESOL,{item} is not available yet")
+    from .topology import element_shape
+    for i in s.db.selected("ELEM"):
+        own = r.table.get(i, {}).get("S")
+        if own is None:
+            continue
+        v, names = component(own[s.db.shell_layer] if isinstance(own, dict) else own, a.label(2, default=""))
+        s.out(f" ELEMENT {i}\n    NODE " + "".join(f"{x:>14s}" for x in names))
+        for n, row in zip(element_shape(s, i)[1], v):
+            s.out(f" {n:8d}" + "".join(f"{x:14.6g}" for x in row))
 
 
 def _sorted(s, ids, at):
@@ -153,16 +214,14 @@ def _nusort(s, a):
 @command("FSUM")
 def _fsum(s, a):
     """Sum of the forces the selected elements put on the selected nodes: here the reactions and applied loads there."""
-    from .solve import gravity_forces, pressure_forces
     r = current(s)
     P = r.problem
     if set(P.ids) - s.db.sel["NODE"] and s.db.sel["ELEM"] != set(s.db.elems):
         raise Unsupported("FSUM of a part of the elements is not supported yet")
-    f = r.reaction + gravity_forces(P)
-    for src in (P.force, pressure_forces(P)):
-        for i, v in src.items():
-            f[i] += v
+    f = r.reaction + r.applied
     _ids, at = rows(s)
-    total, moment = f[at].sum(axis=0), np.cross(P.xyz[at], f[at]).sum(axis=0)
+    total, moment = f[at, :3].sum(axis=0), np.cross(P.xyz[at], f[at, :3]).sum(axis=0)
+    if f.shape[1] == 6:
+        moment = moment + f[at, 3:].sum(axis=0)
     s.db.fsum = {k: float(v) for k, v in zip(("FX", "FY", "FZ", "MX", "MY", "MZ"), [*total, *moment])}
     s.out(" SUM OF FORCES " + "  ".join(f"{k} = {v:.6g}" for k, v in s.db.fsum.items()))

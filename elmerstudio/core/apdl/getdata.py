@@ -53,6 +53,8 @@ def get_function(s, name: str, args: list):
         return float(nodes[k - 1]) if 0 < k <= len(nodes) else 0.0
     if name in ("UX", "UY", "UZ"):
         return _result(s, n, "U", name[1])
+    if name in ("ROTX", "ROTY", "ROTZ"):
+        return _result(s, n, "ROT", name[3])
     return None
 
 
@@ -79,12 +81,12 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
             return float(db.cs().to_local(db.node_xyz(n))["XYZ".index(str(it1))])
         if item1 == "RF":
             r = current(s)
-            return float(r.reaction[r.problem.ids.index(n), "XYZ".index(str(it1)[-1])])
+            return float(r.reaction[r.problem.ids.index(n), "XYZ".index(str(it1)[-1]) + 3 * (str(it1)[0] == "M")])
         if item1 == "NXTH":
             return get_function(s, "NDNEXT", [float(n)])
         if item1 == "NSEL":
             return get_function(s, "NSEL", [float(n)])
-        if item1 in ("U", "S"):
+        if item1 in ("U", "S", "ROT"):
             return _result(s, n, item1, str(it1) if isinstance(it1, str) else f"{it1:g}")
     elif entity == "ELEM":
         e = db.elems.get(n)
@@ -92,6 +94,14 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
             raise ApdlError(f"element {n} does not exist")
         if item1 == "NODE":
             return float(e.nodes[int(it1) - 1]) if 0 < int(it1) <= len(e.nodes) else 0.0
+        if item1 == "ETAB":
+            from .etable import column
+            return column(s, str(it1)).get(n, 0.0)
+        if item1 in ("SMISC", "NMISC", "LS", "LEPEL"):
+            v = current(s).table.get(n, {}).get(item1, {}).get(int(it1))
+            if v is None:
+                raise Unsupported(f"element {n} has no result {item1},{it1}")
+            return float(v)
         if item1 == "CENT":
             return float(db.location("ELEM", n)["XYZ".index(str(it1))])
         if item1 == "ATTR":
@@ -122,6 +132,10 @@ def fetch(s, entity: str, n: int, item1: str, it1, item2: str, it2):
             return float(m.loops(n)[int(it1) - 1][int(it2) - 1][0])
     elif entity == "SORT":
         return db.sorted[item1]
+    elif entity == "SSUM":
+        if str(it1) not in db.ssum:
+            raise ApdlError(f"*GET,,SSUM: there is no sum of '{it1}': issue SSUM first")
+        return db.ssum[str(it1)]
     elif entity == "FSUM":
         return db.fsum[str(it1)]
     elif entity == "MODE":
@@ -162,7 +176,8 @@ def _plain(a, i):
 def _get(s, a):
     entity = a.label(2)
     n = 0 if a.blank(3) else a.int(3, 0)
-    v = fetch(s, entity, n, a.label(4), _plain(a, 5) or None, a.label(6), _plain(a, 7) or None)
+    named = entity == "SSUM" or a.label(4, default="") == "ETAB"             # the label of a table item, never a parameter
+    v = fetch(s, entity, n, a.label(4), a.label(5) if named else _plain(a, 5) or None, a.label(6), _plain(a, 7) or None)
     t = a.field(1).expr
     if t is None or not hasattr(t, "name"):
         raise ApdlError(f"*GET: '{a.raw(1)}' is not a parameter name")

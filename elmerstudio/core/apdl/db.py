@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .commands import command
+from .elements import own_nodes
 from .values import ApdlError, Unsupported, nint
 
 KINDS = ("VOLU", "AREA", "LINE", "KP", "ELEM", "NODE")
@@ -125,6 +126,7 @@ class Database:
         self.d: dict[int, dict] = {}            # node -> label -> value
         self.f: dict[int, dict] = {}
         self.last_elem = self.last_real = self.last_sec = 0
+        self.last_nodes: list[int] = []                # the last two of N, the defaults of FILL
         self.tref = self.toffst = 0.0
         self.sfe: dict[tuple, dict] = {}        # (element, face) -> label -> (value, second value)
         self.bf: dict[int, dict] = {}
@@ -136,6 +138,11 @@ class Database:
         self.steps: dict[int, dict] = {}        # LSWRITE
         self.result = None                      # SET: (solution, mode)
         self.nsort = None
+        self.etable: dict = {}                  # label -> (how it was filled, {element: value})
+        self.esort = None
+        self.ssum: dict = {}
+        self.sabs = False
+        self.shell_layer = "TOP"                # SHELL: where in the thickness the stresses of shells are read
         self.sorted: dict = {}
         self.fsum: dict = {}
 
@@ -238,7 +245,9 @@ class Database:
         if kind == "NODE":
             return self.node_xyz(i)
         if kind == "ELEM":
-            return np.mean([self.node_xyz(n) for n in dict.fromkeys(self.elems[i].nodes)], axis=0)
+            e = self.elems[i]
+            own = own_nodes(self.types[e.type].spec if e.type in self.types else None, e.nodes)
+            return np.mean([self.node_xyz(n) for n in dict.fromkeys(own)], axis=0)
         return self.solid.centre(kind, i)
 
     # ------------------------------------------------------------------ selections
