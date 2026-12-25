@@ -16,8 +16,9 @@ env:
 
 jobs:
   test:
-    # main's branch protection requires "Tests (ubuntu-24.04)", "Tests (windows-latest)" and "Tests (macos-latest)":
-    # keep those names; only the added OpenFOAM job carries a suffix
+    # main's branch protection requires "Tests (ubuntu-24.04)", "Tests (windows-latest)" and "macOS checks (on Linux)":
+    # keep those names; only the added OpenFOAM job carries a suffix.  No macOS runner here: GitHub often has none to
+    # give, and a check that waits for one blocks every merge.  A run on a real Mac is macos.yml, which nothing waits for.
     name: Tests (${{ matrix.os }}${{ matrix.backend == 'openfoam' && ', openfoam' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -39,11 +40,6 @@ jobs:
             backend: engine
             skip_budget: "324"      # = the -rs list: 252 Elmer, 9 ElmerGrid, 44 OpenFOAM, 12 OpenCourant, 2 without a rendered
                                     # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
-          - os: macos-latest
-            backend: engine
-            skip_budget: "339"      # = the -rs list: 247 Elmer, 9 ElmerGrid, 44 OpenFOAM, 17 NASTRAN-95 (not installed: the arm64
-                                    # build crashes here), 12 OpenCourant, 7 reference-corpus tests (VTK crashes on this runner),
-                                    # 2 without a rendered Graphics window, 1 MPI
     env:
       PYTHONUNBUFFERED: "1"
       ELMERSTUDIO_SKIP_BUDGET: ${{ matrix.skip_budget }}
@@ -146,9 +142,6 @@ jobs:
           }
           "NASTRAN_HOME=$nasHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      # No NASTRAN-95 on macOS: the arm64 build of v1.0.0 stops with a signal on this runner (SIGBUS and SIGTRAP,
-      # "NASTRAN exited with code -10" in run 41137877598), so its solver tests skip there as "not installed".
-
       - name: Linux system libraries and OpenFOAM v2606
         if: runner.os == 'Linux' && matrix.backend == 'openfoam'
         run: |
@@ -202,11 +195,11 @@ jobs:
           command -v simpleFoam
           xvfb-run -a pytest tests/test_openfoam.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py -v -rs
 
-      - name: "Engine tests (no Elmer on this runner: its solver tests skip; NASTRAN-95 runs on Windows)"
-        if: runner.os != 'Linux'
+      - name: "Engine tests (Windows; no Elmer on this runner: its solver tests skip; NASTRAN-95 runs)"
+        if: runner.os == 'Windows'
         env:
           QT_QPA_PLATFORM: offscreen
-          ELMERSTUDIO_TEST_REQUIRE: ${{ runner.os == 'Windows' && 'nastran,pdae' || 'pdae' }}
+          ELMERSTUDIO_TEST_REQUIRE: nastran,pdae
         run: pytest tests -v -rs
 
       - name: Keep failed solver cases (SIF, mesh, solver.log)
@@ -226,3 +219,24 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
           QT_QPA_PLATFORM: xcb
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python tests/test_gui_smoke.py
+
+  # What a Linux runner can check for macOS: every dependency has a build for a Mac, and the code paths that only a Mac
+  # takes give the right folders, packages and environment.  It cannot run macOS programs: that is macos.yml.
+  macos-on-linux:
+    name: macOS checks (on Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Every dependency has a wheel for macOS on Apple silicon
+        run: |
+          python -m pip install --upgrade pip
+          pip install uv numpy pyyaml psutil pytest
+          uv pip compile requirements.txt --python-platform aarch64-apple-darwin --python-version 3.12 --only-binary :all: --no-header
+
+      - name: The macOS code paths
+        run: pytest tests/test_macos_paths.py -v -rs
