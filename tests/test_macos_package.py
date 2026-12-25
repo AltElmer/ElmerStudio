@@ -243,6 +243,14 @@ def test_a_module_that_is_left_out_is_reported(tools, tmp_path):
     for name in ("PySide6.QtSvg", "PySide6.QtPdf", "tkinter", "absent"):
         assert f"the module {name}, imported by" in bad
     assert bad.count("\n") == 3
+    assert "pyvistaqt" in "\n".join(tools.verify.check_imports(str(tmp_path), also=tools.verify.REQUIRED))
+
+
+def test_every_package_of_requirements_txt_is_required(tools):
+    from packaging.requirements import Requirement
+    with open(os.path.join(ROOT, "requirements.txt"), encoding="utf-8") as f:
+        names = [Requirement(line.split("#")[0]).name for line in f if line.split("#")[0].strip()]
+    assert {{"pyyaml": "yaml"}.get(n, n) for n in names} <= set(tools.verify.REQUIRED)
 
 
 # --------------------------------------------------------------------------- pins

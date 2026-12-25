@@ -212,7 +212,7 @@ def check_imports(stdlib, start="elmerstudio", also=()):
             todo.append((".".join(parts[:-1] if parts[-1] == "__init__" else parts), "the application"))
     if not todo:
         return [f"{start} is not in the package"]
-    todo = [t for t in todo if t[0] not in RUN_ELSEWHERE] + [(m, "package.py") for m in also]
+    todo = [t for t in todo if t[0] not in RUN_ELSEWHERE] + [(m, "the list in verify.py") for m in also]
     while todo:
         name, by = todo.pop()
         if name in seen:
@@ -243,6 +243,11 @@ def check_imports(stdlib, start="elmerstudio", also=()):
 
 # parts of Python and of Qt that package.py leaves out (it reads these lists)
 LEFT_OUT = ("tkinter", "_tkinter", "turtle", "turtledemo", "idlelib", "test", "ensurepip", "lib2to3", "venv", "pydoc_data")
+# what must be there although Elmer Studio imports it under "try", or by name: the packages of requirements.txt and the
+# modules that packaging/elmerstudio.spec names for PyInstaller
+REQUIRED = ("PySide6", "vtk", "pyvista", "pyvistaqt", "gmsh", "numpy", "matplotlib", "psutil", "yaml", "vtkmodules.all",
+            "vtkmodules.qt.QVTKRenderWindowInteractor", "vtkmodules.util.numpy_support", "matplotlib.backends.backend_qtagg",
+            "matplotlib.backends.backend_agg")
 # a file of Elmer Studio that another Python runs, one with pdae-asymp in it (core/backends/pdae/runner.py)
 RUN_ELSEWHERE = ("elmerstudio.core.backends.pdae.worker",)
 
@@ -290,8 +295,7 @@ def check_app(app):
         bad.append(f"the application asks for macOS {info['LSMinimumSystemVersion']}, but a file needs {max(newest, solver_newest)}")
     lib = os.path.join(resources, "python", "lib")
     stdlib = os.path.join(lib, next(n for n in sorted(os.listdir(lib)) if n.startswith("python3.")))
-    bad += check_imports(stdlib, also=("vtkmodules.all", "matplotlib.backends.backend_qtagg", "matplotlib.backends.backend_agg",
-                                       "vtkmodules.qt.QVTKRenderWindowInteractor", "vtkmodules.util.numpy_support"))
+    bad += check_imports(stdlib, also=REQUIRED)
     return bad
 
 
