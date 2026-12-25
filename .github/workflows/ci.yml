@@ -37,11 +37,11 @@ jobs:
                                     # is written for WSL); all three seen in this job's -rs list
           - os: windows-latest      # no Elmer, OpenFOAM or OpenCourant and no OpenGL driver here; NASTRAN-95 is installed
             backend: engine
-            skip_budget: "296"      # = the -rs list: 224 Elmer, 9 ElmerGrid, 44 OpenFOAM, 12 OpenCourant, 2 without a rendered
+            skip_budget: "324"      # = the -rs list: 252 Elmer, 9 ElmerGrid, 44 OpenFOAM, 12 OpenCourant, 2 without a rendered
                                     # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
           - os: macos-latest
             backend: engine
-            skip_budget: "311"      # = the -rs list: 219 Elmer, 9 ElmerGrid, 44 OpenFOAM, 17 NASTRAN-95 (not installed: the arm64
+            skip_budget: "339"      # = the -rs list: 247 Elmer, 9 ElmerGrid, 44 OpenFOAM, 17 NASTRAN-95 (not installed: the arm64
                                     # build crashes here), 12 OpenCourant, 7 reference-corpus tests (VTK crashes on this runner),
                                     # 2 without a rendered Graphics window, 1 MPI
     env:
