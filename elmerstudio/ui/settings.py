@@ -413,6 +413,13 @@ class SettingsWindow(QWidget):
             b.clicked.connect(lambda _=False, n=name: self.actionRequested.emit(n, self.node))
             self.h_buttons.addWidget(b)
         self.h_buttons.addStretch(1)
+        note = getattr(self.ctx, "node_note", lambda _n: "")(node)
+        if note:
+            lab = QLabel(note)
+            lab.setObjectName("NodeNote")
+            lab.setWordWrap(True)
+            lab.setContentsMargins(10, 6, 10, 6)
+            self.form.addWidget(lab)
         self._build(node, nt)
         self.form.addStretch(1)
         self._swap_body(body)

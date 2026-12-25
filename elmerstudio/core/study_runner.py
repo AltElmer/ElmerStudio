@@ -507,6 +507,9 @@ class StudyRunner:
         if study_backend(self.study) == "opencourant":
             from .backends.opencourant import OpCourantStudy
             return OpCourantStudy(self).run()
+        if study_backend(self.study) == "pdae":
+            from .backends.pdae.runner import PdaeStudy
+            return PdaeStudy(self).run()
         why = explicit_step_refusal(self.study, "Elmer")
         if why:
             raise RuntimeError(why)

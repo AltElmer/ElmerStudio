@@ -362,6 +362,15 @@ class Solution:
             label = f"STALE ({stale})" if label == "converged" else f"{label}; STALE ({stale})"
         return label
 
+    @property
+    def accuracy_note(self) -> str:
+        """The solver's own estimate of its error, for solvers that give one (pdae-asymp); shown with every plot."""
+        d = self.meta.get("pdae")
+        if not d:
+            return ""
+        bad = "NOT CONVERGED, " if self.meta.get("status") != "converged" else ""
+        return f"{bad}estimated relative error {d['estimated_error']:.1e} (pdae-asymp, degree {d['degree']})"
+
     def _bflux(self, expr) -> bool:
         """True if *expr* reads a flux density reconstructed from nodal reaction loads."""
         extra = [a for a, _s, c, *_r in (self.meta.get("catalog") or []) if c in ("bflux", "-bflux")]
@@ -1150,6 +1159,17 @@ class Solution:
         return self._bnd
 
     # -- derived values
+    def _exact(self, expr, level, entities, kind) -> list[dict] | None:
+        """What the solver itself computed for *expr* on these entities, from its solution and not from the drawn
+        values (meta "exact": integrals and extremes of the pdae-asymp backend); None unless all of them are there."""
+        table = self.meta.get("exact")
+        if not table:
+            return None
+        e = SHORT.get(str(expr).strip(), str(expr).strip())
+        have = {int(q["entity"]): q for q in table if q["kind"] == kind and q["level"] == level and q["expr"] == e}
+        want = [int(k) for k in (sorted(self.topo.bulk if level == "domain" else self.topo.bnd) if entities is None else entities)]
+        return [have[k] for k in dict.fromkeys(want)] if want and all(k in have for k in want) else None
+
     def integrate(self, expr, i, level="domain", entities=None, average=False, revolved=False):
         """Integral (or average) of *expr* over domains or boundaries.
 
@@ -1157,6 +1177,9 @@ class Solution:
         "Compute integral in revolved geometry"; ignored on other models.  Off: the r-z plane measure."""
         rev = bool(revolved) and self.sdim == 2 and bool(self.meta.get("axi"))
         fi = self.frame_index(i)
+        known = None if average else self._exact(expr, level, entities, "revolved" if rev else "integral")
+        if known is not None:
+            return float(sum(q["value"] for q in known))
         if level == "domain" and self.sides(fi):
             # each domain with its own side of the fields that jump at the interfaces between them
             doms = [int(d) for d in (sorted(self.topo.bulk) if entities is None else entities) if int(d) in self.topo.bulk]
@@ -1227,6 +1250,10 @@ class Solution:
     def maxmin_locations(self, expr, i, level="domain", entities=None):
         """Max/min values and the coordinates (SI) where they occur, like COMSOL's Max/Min evaluation."""
         fi = self.frame_index(i)
+        known = self._exact(expr, level, entities, "extremes")
+        if known is not None:
+            low, high = min(known, key=lambda q: q["min"]), max(known, key=lambda q: q["max"])
+            return {"max": high["max"], "min": low["min"], "xmax": list(high["xmax"]), "xmin": list(low["xmin"])}
         if level == "domain" and self.sides(fi):
             # each domain with its own side of the fields that jump at the interfaces between them
             P = self.topo.nodes * self.scale

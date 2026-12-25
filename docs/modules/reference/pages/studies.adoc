@@ -15,7 +15,7 @@ Study ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
 |Solver backend +
-_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics)
+_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh)
 |Generate default plots | | |On |Check box
 |Generate convergence plots | | |On |Check box
 5+h|Parallel Computing
@@ -24,6 +24,13 @@ _Elmer: requires an MPI-enabled Elmer (ElmerSolver_mpi and mpiexec). OpenFOAM: t
 5+h|Study Settings
 |When nonlinear or coupling iterations do not converge +
 _A linear solver that runs out of iterations always stops the study. Nonlinear (Newton) and segregated coupling iterations that reach their maximum without meeting the tolerance stop it too, unless kept: then the solution is shown, marked not converged._ | | |Stop with an error |Stop with an error, Keep the solution, marked not converged
+5+h|Taylor Polynomials
+|Relative tolerance +
+_The degree of the polynomials rises until the solver's own error estimate, relative to the size of each unknown, is below this. Temperatures count from a level of the problem, not from 0 K. Corners, holes and jumps slow the convergence down: 1e-3 is often enough there._ | | |`+1e-4+` |Expression
+|Time limit +
+_The solver stops raising the degree after this time and returns its best solution, marked not converged. A degree it has begun is finished first, so a run can take longer._ | |`+s+` |`+300+` |Expression
+|Polynomial degree (0: automatic) +
+_A fixed degree instead of raising it until the tolerance is met._ | | |`+0+` |Integer
 |===
 
 [#study-stationary]

@@ -1,0 +1,164 @@
+= pdae-asymp backend: no mesh
+:description: Solving a study with multivariate Taylor polynomials instead of finite elements: installation, what is supported, how the error is estimated and shown, accuracy next to Elmer, and what is refused.
+
+A study can be solved by https://github.com/Foadsf/pdae-asymp[pdae-asymp] instead of ElmerSolver. It writes every unknown as one multivariate Taylor polynomial per domain and chooses the coefficients so that the equations and the boundary conditions hold. There is no mesh, there are no elements, and the outline of the geometry is exact: a circle stays a circle.
+
+You build the model as for Elmer: geometry, materials, physics features, study. Only the study's *Solver backend* setting changes. The results come back into the same Results machinery, with the same variable names and SI units.
+
+Use it for smooth problems on simple shapes, where it gives many correct digits, together with an estimate of its own error. Use Elmer for everything else: it handles more physics and any shape, and it is nearly always faster.
+
+== Installing the solver
+
+pdae-asymp is a Python package under the MIT licence. It is optional: without it Elmer Studio works as before.
+
+* Click *Compute* in a study that uses it, and Elmer Studio offers to install it; or
+* open menu:File[Preferences...] and click *Install* in the row *pdae-asymp environment*; or
+* run `python -m elmerstudio.core.backends.pdae.install install`; or
+* when you run Elmer Studio from source, install it next to it: `pip install ".[pdae]"`.
+
+The first three make a Python environment of its own in Elmer Studio's data folder and install the tested version there (0.2.0, pinned to one commit) with NumPy, SciPy, SymPy and Matplotlib. They need an internet connection and Python 3.10 or newer. The packaged application contains no Python that can do this, so there Python must be installed on the computer.
+
+An installed pdae-asymp is looked up in this order:
+
+. the environment variable `PDAE_ASYMP_PYTHON`: a Python executable, or the folder of its environment;
+. the folder in menu:File[Preferences...];
+. Elmer Studio's own installation;
+. the Python that runs Elmer Studio;
+. the environment of the `pdae-asymp` command on the `PATH`.
+
+Another version than the tested one is used too, with a warning in the Messages window.
+
+== Choosing the backend
+
+Select the study node and set *Solver backend* to *pdae-asymp (Taylor polynomials, no mesh)*. The section *Taylor Polynomials* appears:
+
+[cols="1,1,3",options="header"]
+|===
+|Setting |Default |Meaning
+|Relative tolerance |`1e-4` |The degree of the polynomials rises until the solver's estimate of its error is below this value.
+|Time limit |300 s |After this time the degree is not raised any more, and the best solution so far is returned as not converged. A degree that has begun is finished first, so a run can take longer.
+|Polynomial degree |0 (automatic) |A fixed degree in place of the search.
+|===
+
+The *Mesh* node turns grey, with the remark that it is not needed. Its settings have no effect.
+
+When the model cannot be solved by pdae-asymp, *Compute* is unavailable, its tooltip says why, and the study node carries an error mark with the same sentence. Reasons that depend on the geometry or on expressions are reported when you click *Compute*, before the solver starts.
+
+menu:Study[Show Taylor Model (.pmo)] shows the model that the solver reads, without running anything. *Export with STEP Files...* writes it to a folder, with one STEP file per domain.
+
+== The error estimate
+
+After a run the Messages window reports the estimated relative error, the tolerance and the degree. The estimate is also the second line of the title of every plot.
+
+A solution above the tolerance is *not converged*:
+
+* by default the study stops with an error;
+* with _When nonlinear or coupling iterations do not converge_ set to _Keep the solution, marked not converged_ you see the solution, with `NOT CONVERGED` in the Messages window and in every plot, also when the plot's title is switched off or your own.
+
+Runs without the desktop (`python -m elmerstudio run model.esm`) report the estimate, the tolerance and the degree under `solve.accuracy` in their JSON, and end with an error code when the solution is not converged.
+
+The estimate is relative to the size of each unknown. A temperature near 300 K that varies by 1 K would look accurate to 1e-3 whatever its shape, so temperatures, potentials and concentrations are counted from a level of the problem (one of the prescribed values). In the model it is the parameter `ht_ref` or similar.
+
+It is an estimate, not a bound. Check important results by asking for a smaller tolerance.
+
+== What is supported
+
+[cols="2,2,3",options="header"]
+|===
+|Interface |Study steps |Remarks
+|Heat Transfer in Solids |Stationary, Time Dependent |2D, 3D, 2D axisymmetric; heat sources, temperature, general and convective heat flux, surface-to-ambient radiation, a given velocity, conductivity that depends on the temperature or on the place
+|Electrostatics |Stationary |space charge, surface charge, several dielectrics
+|Electric Currents |Stationary |with Electromagnetic Heating (Joule)
+|Transport of Diluted Species |Stationary, Time Dependent |diffusion, a given velocity, reactions, mass transfer
+|Coefficient Form PDE |Stationary, Time Dependent |all coefficients
+|Solid Mechanics |Stationary, Eigenfrequency |2D plane stress and plane strain, 3D; linear elastic; body and boundary loads, gravity, rotating frame, springs, prescribed displacements, rollers; with Thermal Expansion
+|Pressure Acoustics |Frequency Domain |2D, 3D; one run per frequency; pressure, normal acceleration, impedance, plane and spherical wave radiation
+|===
+
+Several domains with different materials work in all of them: each domain has its own polynomial, and value and flux (or displacement and traction) are joined on the common boundaries. Parametric sweeps work, also over dimensions of the geometry.
+
+=== Geometry
+
+Each domain is written to a STEP file with its exact edges and faces, named after the boundary numbers of Elmer Studio: boundary 3 is `b3`. A single block along the axes is written with the ranges of its coordinates instead in 3D, time dependent and eigenfrequency studies, because that is faster.
+
+In 3D, a domain must be a body that planes, cylinders and spheres cut out, for example a block, a cylinder, or a block with a round hole. Time dependent problems are solved best on rectangles and blocks.
+
+=== Results
+
+* The polynomials and their derivatives are evaluated for the plots, so heat fluxes and stresses are not differences between nodes. Elmer Studio makes a fine triangulation to draw them. It is only a picture: it has no influence on the solution.
+* Stationary studies: the integral and the extreme values of the scalar unknowns (temperature, potential, concentration) over a domain, and the total flux through a boundary, come from the solver itself, over the exact outline. Derived Values use them. Averages, other expressions, displacements and time dependent studies are integrated over the triangulation.
+* The outward flux through a boundary is `ht.ndflux`, `ec.nJ`, `es.nD` or `tds.ndflux`. Elmer's solutions do not have these four.
+* The case folder keeps the model `model.pmo`, its STEP files and `result.json`.
+
+== How accurate it is, next to Elmer
+
+The models of `examples/pdae`, solved with both programs by `python examples/pdae/run.py --elmer`. Elmer used second-order elements and the mesh size _Finer_ (the plate with a hole: _Extremely fine_).
+
+[cols="3,2,2,2,2",options="header"]
+|===
+|Model, quantity |Exact |pdae-asymp |Elmer |Estimated error, degree
+|Heated plate, temperature in the middle |307.884270 K |307.884271 K |307.884254 K |2.0e-6, 10
+|Heated plate, heat through the edges |10000 W/m |10000 W/m |9965 W/m |
+|Hollow cylinder, temperature at r = 15 mm |326.353000 K |326.352966 K |326.350211 K |2.3e-15, 10
+|Hollow cylinder, heat through the wall |36258.881 W/m |36258.881 W/m |36217.8 W/m |
+|Two materials, temperature between them |356.521739 K |356.521739 K |356.521739 K |8.2e-15, 10
+|Plate with a hole, stress at the hole |- |33.464 MPa |33.383 MPa |1.1e-3, 50
+|Plate with a hole, displacement of the corner |- |2.38124 µm |2.38126 µm |
+|Heating up, temperature after 2 s |301.8519 K |301.8519 K |301.8516 K |5.9e-4, 15
+|Cantilever, first frequency |203.85 Hz (slender beam) |203.72 Hz |203.60 Hz |1.9e-3, 13
+|Heated block, hottest corner |- |313.0524 K |313.0517 K |4.8e-4, 10
+|*Cooled slab*, cooled face after 5 s |369.9226 K |369.98 K |369.9232 K |*6.8e-2, not converged*
+|===
+
+What the table does not show:
+
+* The temperature at r = 15 mm is read from the drawing, between two of its points. This costs a few 1e-5 K; the polynomial itself is exact to rounding there.
+* Elmer needed small time steps for its two transient values: 20 and 50 steps per output step. With one step per output step it was off by 0.1 K and 3.8 K.
+* The cantilever's frequency for Elmer is the one on the mesh _Extremely fine_. On _Finer_ it is 203.76 Hz.
+* *Elmer was faster in every case.* It took 1 to 20 s. pdae-asymp took 10 to 60 s on the same computer while it was busy, of which about 10 s were spent starting Python, and more than two minutes for the cooled slab.
+
+=== Where it converges slowly
+
+A Taylor polynomial follows smooth functions very well and others badly:
+
+* a condition that jumps when a time dependent study starts, such as a hot part that is suddenly cooled: the cooled slab above stays at an estimated 7 %, while its temperatures after the start are off by 0.1 K out of 100 K;
+* clamped corners, re-entrant corners and holes in Solid Mechanics: expect 1e-3, not 1e-6. Two different temperatures that meet in a corner are no problem, because the solver adds functions for them;
+* thin layers and steep gradients;
+* waves that are short compared with the part.
+
+== What is refused
+
+Each of these stops *Compute* with the reason and the advice to use another backend:
+
+* other interfaces, such as Laminar Flow, Magnetic Fields, Plate and Current Distribution;
+* Solid Mechanics in Time Dependent and Frequency Domain steps; axisymmetric Solid Mechanics and Pressure Acoustics; geometric nonlinearity, prestress and buckling; Poisson ratios of 0.4999 and more in plane strain and 3D;
+* Terminal (capacitance matrix) and Electric Infinity in Electrostatics; Damping; Exterior Field Calculation; migration and Electrode Surface Coupling; velocities from Laminar Flow;
+* a study step that starts from another study, results of another component, and assemblies with identity pairs;
+* features on edges and points;
+* a Roller or Symmetry on an inclined or curved boundary in 3D or between two domains;
+* a boundary inside a domain (a slit);
+* expressions that are not smooth: Interpolation functions of a field or of the place, `abs`, `min`, `max`, comparisons;
+* 3D bodies with other faces than planes, cylinders and spheres, or that these do not cut out.
+
+A model without a unique solution, for example heat flowing in and nowhere out, is reported as ill-posed.
+
+== Editing and running a .pmo model
+
+menu:File[Open] also takes a `.pmo` file, the model language of pdae-asymp. It opens in a window of its own; the model in the Model Builder stays as it is. The window has an editor on the left. On the right are the method, the tolerance, the time limit, other values for parameters, points to evaluate, integrals, extreme values and the number of eigenvalues. *Run* saves the file and starts the solver, *Stop* ends it.
+
+The line above the report gives the verdict:
+
+[cols="1,3",options="header"]
+|===
+|Exit code |Verdict
+|0 |Solved to the requested tolerance
+|1 |Invalid input: the model could not be read or is not supported
+|2 |Ill-posed model: conditions contradict each other or are missing
+|3 |NOT CONVERGED: the requested tolerance was not reached
+|===
+
+The method _Automatic_ looks for a closed form first; _Taylor polynomials_ is what studies use. When the verdict is "The solver failed: an error inside pdae-asymp, not in your model", try the second one. In the tested version this happens with some radiation conditions.
+
+To continue by hand with a model that you built in the Model Builder, click *Edit and Run a Copy...* in the window of menu:Study[Show Taylor Model (.pmo)]. `examples/pdae/cooling_fin.pmo` is a small model to start from, and the https://github.com/Foadsf/pdae-asymp[pdae-asymp documentation] describes the language.
+
+See also the xref:tutorials:pdae.adoc[tutorial].

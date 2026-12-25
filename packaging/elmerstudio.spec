@@ -19,6 +19,14 @@ binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
 # the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
 datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
+# the script that pdae-asymp's own Python runs (core/backends/pdae/runner.py starts it): it must be a file
+PDAE = os.path.join("elmerstudio", "core", "backends", "pdae")
+datas += [(os.path.join(ROOT, PDAE, "worker.py"), PDAE)]
+# Elmer Studio's own solvers: the pinned archive(s) packaging/build.py fetched and checked (core/solvers.py unpacks
+# them into the user's data folder on first start)
+SOLVERS = os.path.join(SPECPATH, "solvers")
+if os.path.isdir(SOLVERS):
+    datas += [(os.path.join(SOLVERS, f), "solvers") for f in os.listdir(SOLVERS)]
 # the commit the build was made from (written by packaging/build.py); the app reads it from its data folder
 commit = os.path.join(SPECPATH, ".commit")
 if os.path.exists(commit):

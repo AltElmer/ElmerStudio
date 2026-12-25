@@ -29,6 +29,11 @@ capabilities:
         status: "partly qualified"
         evidence: ["test_openfoam.py::test_heat_block_linear_is_exact", "test_openfoam.py::test_transient_conduction_against_the_series_solution"]
         limitations: ["conduction in solids only (laplacianFoam): no convection, no coupling between regions, blockMesh only"]
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "qualified"
+        evidence: ["test_pdae.py::test_ring_logarithm_flux_and_extremes", "test_pdae.py::test_two_materials_exchange_heat", "test_pdae.py::test_axisymmetric_source", "test_pdae.py::test_temperature_dependent_conductivity", "test_pdae.py::test_surface_radiation", "test_pdae.py::test_heating_in_time"]
+        limitations: ["Stationary and Time Dependent; time dependent solutions converge slowly where a condition jumps at the start; 3D bodies must be cut out by planes, cylinders and spheres; no coupled flow"]
     features:
       domain: ["ht.solid", "ht.fluid", "ht.source", "ht.init"]
       boundary: ["ht.temperature", "ht.heatflux", "ht.radiation", "ht.insulation", "ht.symmetry"]
@@ -68,6 +73,11 @@ capabilities:
         version: "N/A"
         status: "not qualified"
         evidence: []
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "partly qualified"
+        evidence: ["test_pdae.py::test_bar_in_tension", "test_pdae.py::test_turned_bar_on_inclined_rollers", "test_pdae.py::test_two_materials_side_by_side_under_tension", "test_pdae.py::test_free_thermal_expansion_has_no_stress", "test_pdae.py::test_cantilever_eigenfrequency"]
+        limitations: ["linear elastic, Stationary and Eigenfrequency, not axisymmetric; stress concentrations and clamped corners converge slowly (1e-3 is typical); rollers on inclined boundaries in 2D only; checked against closed forms of a bar and a slender beam, and a plate with a hole against Elmer by hand"]
     features:
       domain: ["solid.lemm", "solid.damp", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.init"]
       boundary: ["solid.fixed", "solid.disp", "solid.roller", "solid.symmetry", "solid.bload", "solid.spring", "solid.free"]
@@ -113,6 +123,11 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_pipeline.py::test_capacitor_2d", "test_core.py::test_examples_build_and_generate_sif[capacitor]", "test_tutorial_capacitance.py::test_capacitance_matrix_matches_reference"]
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "partly qualified"
+        evidence: ["test_pdae.py::test_capacitor_with_two_dielectrics"]
+        limitations: ["no terminals (capacitance matrix) and no infinity condition; checked on one layered capacitor"]
     features:
       domain: ["es.ccm", "es.scharge", "es.init"]
       boundary: ["es.ground", "es.pot", "es.scd", "es.zc", "es.terminal", "es.infinity"]
@@ -138,6 +153,11 @@ capabilities:
         status: "partly qualified"
         evidence: ["test_tutorial_busbar.py::test_busbar_tutorial", "test_busbar.py::test_busbar_reversed_polarity_gives_the_same_heating", "test_busbar.py::test_busbar_changed_variant", "test_core.py::test_examples_build_and_generate_sif[busbar]"]
         limitations: ["the busbar tutorial test checks bounds (Tmax above ambient, small spread) and the reversed-polarity test checks symmetry; only test_busbar_changed_variant compares the Joule-heated temperatures with a closed form (a uniformly heated 2D strip, no current-density or 3D comparison); the primary-current solver is verified analytically through the cd interface (test_electrochemistry.py::test_newman_disc_axisymmetric)"]
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "partly qualified"
+        evidence: ["test_pdae.py::test_joule_heating"]
+        limitations: ["Stationary; checked on one bar with Joule heating"]
     features:
       domain: ["ec.cc", "ec.init"]
       boundary: ["ec.ground", "ec.pot", "ec.ncd", "ec.ins"]
@@ -291,6 +311,11 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_tutorial_acoustics.py::test_pulsating_sphere_radiation_and_exterior_field", "test_tutorial_acoustics.py::test_spherical_scatterer_benchmark"]
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "partly qualified"
+        evidence: ["test_pdae.py::test_plane_wave_in_a_duct", "test_pdae.py::test_matched_impedance_swallows_the_wave"]
+        limitations: ["Frequency Domain, one run per frequency, not axisymmetric, no exterior field; checked on a plane wave in a duct"]
     features:
       domain: ["acpr.fp", "acpr.source", "acpr.init"]
       boundary: ["acpr.impedance", "acpr.soundhard", "acpr.radiation", "acpr.pressure"]
@@ -314,6 +339,11 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_pipeline.py::test_diffusion_1d_like", "test_migration.py::test_migration_gives_the_exact_exponential_profile", "test_stabilization.py::test_leveque_wall_flux_and_profile_to_the_outlet", "test_probes.py::test_probe_table_follows_the_exact_decay"]
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "partly qualified"
+        evidence: ["test_pdae.py::test_reaction_and_diffusion"]
+        limitations: ["Stationary and Time Dependent with a given velocity; no migration, no flow coupling, no electrode coupling; checked on one reaction-diffusion slab"]
     features:
       domain: ["tds.fp", "tds.source", "tds.init"]
       boundary: ["tds.conc", "tds.flux", "tds.ins"]
@@ -338,6 +368,11 @@ capabilities:
         status: "partly qualified"
         evidence: ["test_pde_instances.py::test_two_pde_instances_real_solve_matches_analytic"]
         limitations: ["one solved test, a stationary Poisson problem compared with its closed form; the other equation types (convection, wave, eigen) and the time, eigen and freq studies have no solved test"]
+      - name: "pdae-asymp (Taylor polynomials, no mesh)"
+        version: "0.2.0, commit 23b1235"
+        status: "partly qualified"
+        evidence: ["test_pdae.py::test_coefficient_form_pde"]
+        limitations: ["smooth coefficients only; checked on one manufactured solution"]
     features:
       domain: ["pde.coeff"]
       boundary: ["pde.dirichlet", "pde.neumann", "pde.robin"]

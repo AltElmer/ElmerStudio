@@ -672,9 +672,13 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
         head = fr_label + "    " if fr_label else ""
         # Add validity label for unconverged solutions
         validity = getattr(group_sol, "validity_label", None)
-        if validity and validity != "converged":
+        note = getattr(group_sol, "accuracy_note", "")
+        if validity and validity != "converged" and not note:            # the note says it on a line of its own
             head = f"[{validity}] " + head
         sc.title = head + "   ".join(titles)
+    note = getattr(group_sol, "accuracy_note", "")
+    if note and (tt == "auto" or note.startswith("NOT")):       # no title setting hides that a solution is not converged
+        sc.title = f"{sc.title}\n{note}" if sc.title else note
     return sc
 
 

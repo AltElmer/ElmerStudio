@@ -1,0 +1,173 @@
+= Solving without a mesh: pdae-asymp
+:description: Solve heat conduction, a plate with a hole and a time dependent problem with Taylor polynomials instead of finite elements, read the error estimate, and run a .pmo model by hand.
+:page-pagination:
+
+Elmer Studio can hand a study to *pdae-asymp*, a solver that writes the solution as Taylor polynomials.
+It needs no mesh, keeps circles round, and estimates its own error.
+In this tutorial you solve four models with it and compare them with exact answers, see what it does when it cannot reach the tolerance, and edit its model file by hand.
+
+.What you will learn
+* Install pdae-asymp and choose it for a study.
+* Read the estimated error, and recognise a solution that did not converge.
+* Get heat flows from the exact outline.
+* Open, change and run a `.pmo` model.
+
+.Models at a glance
+[cols="1,2,2,2",options="header"]
+|===
+|Model |Physics and study |Check |pdae-asymp
+|Hollow cylinder |Heat Transfer in Solids, Stationary |heat flow 36258.881 W/m |36258.881 W/m
+|Two materials |Heat Transfer in Solids, Stationary |356.5217 K between them |356.5217 K
+|Plate with a hole |Solid Mechanics, Stationary |33.38 MPa (Elmer) |33.46 MPa
+|Heating up |Heat Transfer in Solids, Time Dependent |301.852 K after 2 s |301.852 K
+|===
+
+Each of them takes between a few seconds and a minute.
+They are also in `examples/pdae`, as functions that build the models in Python.
+
+== Before you start: install pdae-asymp
+
+. Open menu:File[Preferences...].
+. In the row *pdae-asymp environment*, click *Install*, then *OK*.
+
+The Messages window says when it is done.
+This needs an internet connection and Python 3.10 or newer.
+You can skip this step: *Compute* offers the installation when it is missing.
+
+== Part 1: Heat through a pipe wall
+
+A steel pipe has an inner radius of 10 mm at 373.15 K and an outer radius of 20 mm at 293.15 K.
+The temperature between them is a logarithm of the radius, and the heat flow per metre of pipe is 2πk ΔT / ln 2.
+
+=== Build the model
+
+. Click menu:File[New] and choose *Model Wizard*. Choose *2D*, add *Heat Transfer › Heat Transfer in Solids (ht)*, and choose the *Stationary* study.
+. Click *Geometry 1* and set _Length unit_ to `+mm+`. Add a *Circle* with _Radius_ `+20+`, a second one with `+10+`, and a *Difference* that subtracts the second from the first. Press kbd:[F8].
+. Click menu:Home[Add Material], add *Built-in › Structural steel*, and set its _Thermal conductivity_ to `+50+`.
+. Click menu:Physics[Boundaries > Temperature], click the four inner edges and set _Temperature_ to `+373.15[K]+`. Add a second *Temperature* on the four outer edges with `+293.15[K]+`.
+
+=== Choose pdae-asymp
+
+. Click *Study 1* and set *Solver backend* to `+pdae-asymp (Taylor polynomials, no mesh)+`.
++
+.Study 1 solved with Taylor polynomials
+image::ROOT:screenshots/tutorial_pdae_1_solver_backend.png["Settings of Study 1 with the solver backend pdae-asymp and the section Taylor Polynomials",role=screenshot]
+
+The section *Taylor Polynomials* holds the relative tolerance and the time limit. Keep both.
+
+. Click *Mesh 1*. It is grey, and its settings begin with a remark: this solver does not need it.
++
+.The mesh is not needed
+image::ROOT:screenshots/tutorial_pdae_2_no_mesh.png["Settings of Mesh 1 with the remark that pdae-asymp solves without a mesh",role=screenshot]
+
+=== Read the model
+
+. Click *Study 1*, then menu:Study[Show Taylor Model (.pmo)].
++
+.The model that pdae-asymp reads
+image::ROOT:screenshots/tutorial_pdae_3_model.png["The .pmo model: a STEP file as domain D1, the heat equation, and one condition for each boundary",role=screenshot]
+
+It is short: the outline comes from a STEP file, then follow the heat equation and one condition for each boundary, `b1` to `b8`.
+The unknown `T1` is the temperature above `ht_ref`, the colder of the two temperatures.
+
+=== Solve
+
+. Click menu:Home[Compute].
++
+.Temperature in the pipe wall
+image::ROOT:screenshots/tutorial_pdae_4_temperature.png["Temperature (ht): a smooth ring, 373 K inside and 293 K outside, with the estimated relative error in the title",role=screenshot]
+
+The second line of the title is the solver's estimate of its relative error, here at the level of rounding.
+
+=== Check the heat flow
+
+. Click menu:Results[Line Integration], select the four outer edges only, and enter the expression `+ht.ndflux+`, the outward heat flux.
+. Click *Evaluate*.
+
+The table shows 36258.881 W/m, the exact value to all these digits.
+The solver integrated its polynomial over the exact circle, not over the picture.
+
+== Part 2: Two materials
+
+A wall has 10 mm of insulation (k = 1 W/(m·K)) and 30 mm of ceramic (k = 10 W/(m·K)).
+Its inside is at 400 K, and air at 300 K cools the outside with h = 100 W/(m²·K).
+
+. Start a new 2D model as in Part 1, with the length unit mm. Draw a *Rectangle* of `+10+` by `+20+` and a second one of `+30+` by `+20+` at _x_ = `+10+`.
+. Add a material for each of the two domains, with the conductivities above.
+. Add a *Temperature* of `+400[K]+` on the left edge and a *Heat Flux* on the right edge. Set its _Flux type_ to `+Convective heat flux+`, with `+100+` and `+300[K]+`.
+. Choose *pdae-asymp* for the study and click menu:Home[Compute].
+
+.Two materials: the slope changes at the common edge
+image::ROOT:screenshots/tutorial_pdae_5_two_materials.png["Temperature in a wall of two materials with a steep fall in the insulation and a flat one in the ceramic",role=screenshot]
+
+Each domain has its own polynomial.
+On the common edge they have the same temperature and the same heat flux, so the kink there is sharp.
+Click the plot on the common edge: the temperature is 356.52 K, as three thermal resistances in series give.
+
+== Part 3: A plate with a hole
+
+A steel plate of 100 mm by 100 mm with a hole of 20 mm diameter is pulled with 10 MPa.
+A quarter of it is enough.
+
+. Start a new 2D model with *Structural Mechanics › Solid Mechanics (solid)* and the *Stationary* study, and the length unit mm. Set _2D approximation_ to `+Plane stress+`.
+. Draw a *Rectangle* of `+50+` by `+50+` and a *Circle* of radius `+10+`, and subtract the circle.
+. Add *Structural steel*.
+. Add *Symmetry* on the left and the bottom edge, and a *Boundary Load* on the right edge with _F_A x_ `+10[MPa]+`.
+. Choose *pdae-asymp* for the study, set _Relative tolerance_ to `+2e-3+`, and click menu:Home[Compute].
+
+.Stress around the hole
+image::ROOT:screenshots/tutorial_pdae_6_stress.png["Stress (solid): von Mises stress with its peak at the top of the hole",role=screenshot]
+
+The stress at the top of the hole is 33.46 MPa.
+Elmer gives 33.38 MPa with 11605 nodes.
+Around a hole the polynomials need a high degree, here 50, and 1e-3 is about what you can expect: with the default tolerance of `+1e-4+` this study would end as not converged.
+
+== Part 4: In time
+
+A ceramic slab, 20 mm thick, is heated evenly from the moment t = 0, while its two faces stay at 300 K.
+
+. Start a new 2D model with *Heat Transfer in Solids* and the *Time Dependent* study, and the length unit mm. Draw a *Rectangle* of `+20+` by `+5+`.
+. Add a material with k = `+10+`, ρ = `+2000+` and C~p~ = `+500+`.
+. Set _Temperature_ in *Initial Values 1* to `+300[K]+`, add *Temperature* `+300[K]+` on the left and the right edge, and a *Heat Source* of `+1e6+` on the domain.
+. In *Step 1: Time Dependent*, set _Output times_ to `+range(0,1,20)+`.
+. Choose *pdae-asymp*, set _Relative tolerance_ to `+1e-2+`, and click menu:Home[Compute].
+
+.The slab after 20 s
+image::ROOT:screenshots/tutorial_pdae_7_heating_up.png["Temperature (ht) after 20 s: 305 K in the middle, 300 K at both faces",role=screenshot]
+
+Time is one more variable of the polynomials, so there is no time step to choose.
+In the middle the slab reaches 301.852 K after 2 s and 304.963 K after 20 s, as the Fourier series does.
+
+=== When it does not converge
+
+Now let the slab start at 400 K and cool one face suddenly: a convective *Heat Flux* with `+500+` and `+300[K]+` in place of the temperatures and the source.
+At t = 0 the slab is evenly warm and at the same time has a heat flow at its face.
+No smooth function does both.
+
+.This solution did not reach its tolerance
+image::ROOT:screenshots/tutorial_pdae_8_not_converged.png["Temperature (ht) of the cooled slab, with NOT CONVERGED in the title of the plot and in the Messages window",role=screenshot]
+
+*Compute* stops with an error.
+To see the solution anyway, as here, set _When nonlinear or coupling iterations do not converge_ to `+Keep the solution, marked not converged+` and compute again.
+The mark stays in every plot of it.
+The temperatures after the start are off by about 0.1 K, but the solver cannot promise that.
+Elmer is the better choice for this problem.
+
+== Part 5: Edit the model by hand
+
+`examples/pdae/cooling_fin.pmo` describes a cooling fin in the language of pdae-asymp.
+
+. Click menu:File[Open] and choose the file. It opens in its own window.
+. Enter `+at(x=0): -k*pder(T, x)+` in _Integral of_: the heat that the wall gives to the fin.
+. Click *Run*.
+
+.A .pmo model with its verdict
+image::ROOT:screenshots/tutorial_pdae_10_pmo_editor.png["The editor with the cooling fin on the left, the options, the verdict and the picture on the right",role=screenshot]
+
+The line above the report says whether the model was solved.
+Try `+h = 200+` in _Parameters_, or delete the condition at `x=0` and see what the solver says.
+
+== Where to go from here
+
+* xref:user-guide:pdae.adoc[pdae-asymp backend]: everything it supports and refuses, and more comparisons with Elmer.
+* xref:nastran.adoc[NASTRAN-95: one model, two solvers].

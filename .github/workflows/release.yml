@@ -1,7 +1,10 @@
 name: Packages
 
 # One self-contained executable per platform and architecture: download it and run it, nothing to unpack or install.
-# No ARM builds for Windows or Linux: PyPI has no VTK wheel for Windows ARM64 and no gmsh wheel for Linux aarch64.
+# Each carries Elmer Studio's own pinned Elmer (elmerstudio/core/solvers.py; packaging/build.py fetches and checks it),
+# and each is checked by solving an example in a clean environment with that Elmer.
+# No ARM builds for Windows or Linux: PyPI has no VTK wheel for Windows ARM64 and no gmsh wheel for Linux aarch64
+# (checked again 14-12-2026: vtk 9.7.2, gmsh 4.15.2).  Windows on ARM runs the windows-x64 file under emulation.
 # Push a tag  v1.2.3  to publish a GitHub Release; run manually to get workflow artifacts only.
 on:
   push:
@@ -15,6 +18,9 @@ jobs:
   bundle:
     name: Executable (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    # macOS is best effort (nobody we build for uses it): a failing macOS job never holds back Windows and Linux,
+    # and its file is published only when its build and self-tests passed (the upload is the last step)
+    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -23,8 +29,7 @@ jobs:
             os: windows-latest
           - name: macos-arm64
             os: macos-latest
-          - name: macos-x64
-            os: macos-15-intel
+            best-effort: true
           - name: linux-x86_64
             os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
             appimagetool: appimagetool-x86_64.AppImage
@@ -67,6 +72,19 @@ jobs:
           QT_QPA_PLATFORM: xcb
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python packaging/build.py
 
+      # The hosted macOS images carry Homebrew's gcc, Open MPI and more, and dyld finds a library the bundled Elmer
+      # lacks by its build-machine path there, so the check above can pass where a clean Mac fails.  Again, with
+      # Homebrew's packages out of reach.
+      - name: Solve with Homebrew hidden (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          prefix=$(brew --prefix)
+          for d in Cellar opt lib; do [ -e "$prefix/$d" ] && sudo mv "$prefix/$d" "$prefix/$d.hidden-for-selftest"; done
+          status=0
+          python packaging/build.py --clean-only dist/release/ElmerStudio-* || status=$?
+          for d in Cellar opt lib; do [ -e "$prefix/$d.hidden-for-selftest" ] && sudo mv "$prefix/$d.hidden-for-selftest" "$prefix/$d"; done
+          exit $status
+
       - uses: actions/upload-artifact@v4
         with:
           name: ElmerStudio-${{ matrix.name }}
@@ -74,10 +92,57 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # The AppImage is built and first checked on Ubuntu 22.04 (its glibc floor), on the runner that built it.  Here the
+  # released file solves the busbar example once more on a fresh runner that never had build tools or Elmer, with its
+  # own Elmer: no ELMER_HOME, no Elmer on PATH, an empty data folder.
+  verify-linux:
+    name: Solves on a clean Linux (${{ matrix.name }})
+    needs: [bundle]
+    # also when the best-effort macOS job failed or never got a runner; the Linux artifact must exist either way
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # a fresh runner with display libraries only.  Not 24.04 yet: there the AppImage stops at "Could not
+          # initialize GLX" under Xvfb (the source checkout's GUI tests run there), an open AppImage issue.
+          - name: linux-x86_64
+            os: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ElmerStudio-${{ matrix.name }}
+          path: dist/release
+      - name: Display libraries only (no Elmer, no compilers)
+        run: |
+          sudo apt-get update
+          # libglx-mesa0/libegl-mesa0: Ubuntu 24.04's Mesa GLX/EGL vendor libraries, recommends only ("Could not
+          # initialize GLX" under Xvfb without them)
+          sudo apt-get install -y --no-install-recommends xvfb libgl1 libglu1-mesa libegl1 libgl1-mesa-dri \
+            libglx-mesa0 libegl-mesa0 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 \
+            libxcb-xinerama0 libxcb-shape0 libxcb-randr0 libxcursor1 libxft2 libxinerama1 libfontconfig1 libdbus-1-3
+          if command -v ElmerSolver || command -v ElmerSolver_mpi; then echo "this runner has an Elmer"; exit 1; fi
+      - name: Clean-machine self-test of the released AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          QT_QPA_PLATFORM: xcb
+        run: |
+          chmod +x dist/release/*.AppImage
+          xvfb-run -a -s "-screen 0 1920x1080x24" python packaging/build.py --clean-only dist/release/*.AppImage
+
   release:
     name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [bundle]
+    # Windows and Linux are required (their files must be there and Linux must have solved on a clean machine);
+    # macOS ships only if its job produced its file
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.verify-linux.result == 'success' }}
+    needs: [bundle, verify-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -88,7 +153,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           ls -l artifacts
+          ls artifacts/ElmerStudio-*-windows-x64.exe artifacts/ElmerStudio-*-linux-x86_64.AppImage
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
             --title "Elmer Studio ${GITHUB_REF_NAME}" \
-            --notes "One executable per platform: download it and run it. Elmer itself is installed separately (see README)."
+            --notes "One executable per platform: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start): nothing else has to be installed. Each file solved an example from a clean environment before this release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."
