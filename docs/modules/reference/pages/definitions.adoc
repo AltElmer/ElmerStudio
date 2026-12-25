@@ -54,6 +54,81 @@ _Comma-separated argument names_ | | |`+x+` |Text
 |Definition | | | |Table (columns: t, f(t))
 |===
 
+[#func-step]
+== Step
+
+Smooth (C2 quintic) or sharp step transition from From to To at Location.
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Definition
+|Function name | | |`+step1+` |Text
+5+h|Parameters
+|Location | | |`+0+` |Expression
+|From | | |`+0+` |Expression
+|To | | |`+1+` |Expression
+5+h|Smoothing
+|Smoothing (C2 transition zone) | | |On |Check box
+|Size of transition zone | | |`+0.1+` |Expression
+|===
+
+[#func-ramp]
+== Ramp
+
+Linear ramp starting at Location with the given Slope and optional Cutoff.
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Definition
+|Function name | | |`+rm1+` |Text
+5+h|Parameters
+|Location | | |`+0+` |Expression
+|Slope | | |`+1+` |Expression
+|Cutoff | | |Off |Check box
+|Cutoff value | | |`+1+` |Expression
+|===
+
+[#func-rect]
+== Rectangle
+
+Rectangular pulse (or periodic square wave / pulse train for pulsed processes) between Lower limit and Upper limit.
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Definition
+|Function name | | |`+rect1+` |Text
+5+h|Parameters
+|Lower limit | | |`+0+` |Expression
+|Upper limit | | |`+0.5+` |Expression
+|Value inside | | |`+1+` |Expression
+|Value outside | | |`+0+` |Expression
+5+h|Periodic
+|Periodic pulse train +
+_Repeat with Period T_p (for pulsed or pulse-reverse electropolishing/plating)_ | | |Off |Check box
+|Period | | |`+1+` |Expression
+5+h|Smoothing
+|Smoothing (C2 transition zone) | | |Off |Check box
+|Size of transition zone | | |`+0.05+` |Expression
+|===
+
+[#func-pw]
+== Piecewise
+
+Piecewise function defined by an expression on each [Start, End) interval.
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Definition
+|Function name | | |`+pw1+` |Text
+|Argument | | |`+x+` |Text
+5+h|Intervals
+|Intervals | | | |Table (columns: Start, End, Function)
+|===
+
 [#definitions]
 == Definitions
 

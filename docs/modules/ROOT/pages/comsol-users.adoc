@@ -14,15 +14,15 @@ NOTE: Elmer Studio is independent of COMSOL AB. It does not read or write `.mph`
 |Ribbon tabs, Quick Access Toolbar, File menu |The same tabs and groups; groups collapse into menus in a narrow window; Minimize the Ribbon; a contextual plot group tab |—
 |Recovery Files window after a crash |The same, for unsaved models (not mid-solve continuation) |—
 |Paste Selection, Up/Down through hidden entities, red/green hover |The same |—
-|Model Wizard, Blank Model, Application Libraries |The same; 9 example models |—
+|Model Wizard, Blank Model, Application Libraries |The same; 13 example models (including Hull cell, electropolishing levelling, and electrochemical heating) |—
 |`.mph` file |`.esm` file (zip of the model and its solutions) |—
-|Parameters, Variables, Analytic/Interpolation functions |The same, with units in brackets |MATC expressions, tables
+|Parameters, Variables, Analytic/Interpolation/Step/Ramp/Rectangle/Piecewise functions |The same, with units in brackets |MATC expressions, tables
 |Component couplings (Average, Integration, Maximum, Minimum) |The same, used in results |—
 |Geometry sequence, Work Plane, Extrude/Revolve, Booleans, transforms, Fillet/Chamfer, Import, Form Union |The same |gmsh / OpenCASCADE
-|Named selections (Box) |Box Selection |—
-|Materials with Material Contents |The same; 20 library materials |`Material` sections
+|Named selections (Box, Explicit, Cylinder, Ball, Union, Difference, Complement) |The same |—
+|Materials with Material Contents |The same; 34 library materials (including Metals, Polymers, and Electrolytes) |`Material` sections
 |Physics interfaces and features, default features on exterior boundaries |The same |Elmer solver modules
-|Multiphysics couplings |Electromagnetic Heating, Thermal Expansion, Nonisothermal Flow |Coupled solvers
+|Multiphysics couplings |Electromagnetic Heating, Electrochemical Heating, Thermal Expansion, Nonisothermal Flow |Coupled solvers
 |Physics-controlled mesh, Size, Free Tetrahedral/Triangular/Quad, Mapped, Distribution |The same, including growth rate and narrow regions |gmsh → Elmer mesh
 |Stationary, Time Dependent, Eigenfrequency, Frequency Domain |The same |Steady, Transient (BDF), Eigen (ARPACK), Scanning
 |Parametric Sweep (specified / all combinations) |The same |One Elmer run per value
@@ -45,12 +45,12 @@ Result variables use COMSOL's scoped names where possible: `+T+`, `+ht.tfluxMag+
 |Coupling operators |Evaluated on results. They can't appear inside the equations.
 |Identity pairs |Continuity only (no contact, thin layers or other pair conditions); for Heat Transfer, Electrostatics, Electric Currents and the Coefficient Form PDE.
 |Several components |Each solves on its own mesh; one component can use another's coupling operators (one way), not its fields.
-|Boundary-layer meshes |Not exposed.
+|Boundary-layer meshes |2D and 2D axisymmetric models (gmsh boundary-layer field); not available in 3D.
 |Adaptive mesh refinement |Not available.
 |Magnetic fields |2D and 2D axisymmetric only; no 3D A–V formulation.
-|Contact, structural transient and frequency response |Not available yet.
+|Contact and nonlinear materials |No contact; geometric nonlinearity uses Saint Venant-Kirchhoff (Solid Mechanics supports Stationary, Time Dependent, Eigenfrequency, Frequency Domain, and Explicit Dynamics via OpenCourant).
 |Acoustic BEM and PMLs |Open domains use Spherical Wave Radiation, and the field beyond the mesh comes from the Exterior Field Calculation.
-|Probes and animations |Not available yet.
+|Probes and animations |Available (Domain/Boundary/Point/Global Probes on saved steps; GIF and PNG sequence animations).
 |Application Builder, LiveLink |Not available.
 |Integrals over quadratic elements |Use linearized cells (about 0.1 % on smooth fields), except boundary fluxes from reaction loads (electrode currents, heat flows), which are exact.
 |===
