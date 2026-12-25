@@ -227,7 +227,7 @@ def slot_convection(D="10[mm]", HD="10", WD="5", tD="0.1", yD="0", dT="10[K]", c
     given in slot heights (HD, WD, tD, yD), so a sweep of D changes the Rayleigh number and nothing else.  The outer
     vertical walls are isothermal, all others insulated.  *cells* scales the number of cells in every direction,
     *grading* is the ratio of the largest to the smallest cell in the chambers.  Above D = 10 mm Elmer needs the time
-    dependent study; OpenFOAM's stationary solver reaches about 30 mm, where the flow stops being steady.
+    dependent study, above about 30 mm OpenFOAM too, although the flow still becomes steady at 50 mm.
 
     The geometry is seven rectangles (three per chamber and the slot), so that Gmsh's mapped mesh, ElmerGrid and
     blockMesh all make the same graded grid."""

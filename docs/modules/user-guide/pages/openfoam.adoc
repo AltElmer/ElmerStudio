@@ -106,7 +106,7 @@ OpenFOAM's pressure contains the weight of the fluid at rest and Elmer's does no
 
 A buoyant flow must be closed or driven by a velocity: an Outlet or a pressure Inlet is refused together with buoyancy, because its pressure would need the weight of the fluid outside. Without buoyancy (forced convection) they work as in Laminar Flow. Turbulence models are not available in Nonisothermal Flow.
 
-The default limit is 20 000 iterations. If the residuals stop falling, the flow probably has no steady state: use a Time Dependent study.
+The default limit is 20 000 iterations. If the residuals stop falling, use a Time Dependent study: the flow may have no steady state, or one that the stationary solver does not reach.
 
 Values may depend on x, y and z (they are evaluated at the face or cell centres), on parameters and on functions. A boundary value that depends on time or on the solution is refused.
 
