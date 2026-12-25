@@ -247,10 +247,8 @@ def test_a_module_that_is_left_out_is_reported(tools, tmp_path):
 
 
 def test_every_package_of_requirements_txt_is_required(tools):
-    from packaging.requirements import Requirement
-    with open(os.path.join(ROOT, "requirements.txt"), encoding="utf-8") as f:
-        names = [Requirement(line.split("#")[0]).name for line in f if line.split("#")[0].strip()]
-    assert {{"pyyaml": "yaml"}.get(n, n) for n in names} <= set(tools.verify.REQUIRED)
+    names = [r.name.lower() for r in _requirements(os.path.join(ROOT, "requirements.txt"))]
+    assert {{"pyyaml": "yaml"}.get(n, n) for n in names} <= {n.lower() for n in tools.verify.REQUIRED}
 
 
 # --------------------------------------------------------------------------- pins
@@ -280,16 +278,19 @@ def _folder(path):
     return path
 
 
+def _requirements(path):
+    from packaging.requirements import Requirement
+    with open(path, encoding="utf-8") as f:
+        lines = [line.split("#")[0].strip() for line in f]
+    return [Requirement(line) for line in lines if line]
+
+
 def test_the_lock_file_fits_requirements_txt(tools):
     """packaging/macos/requirements.lock was made from requirements.txt: after a change there, make it again."""
-    from packaging.requirements import Requirement
     from packaging.version import Version
     with open(os.path.join(MACOS, "requirements.lock"), encoding="utf-8") as f:
         entries = tools.package.lock_entries(f.read())
-    wanted = []
-    for path in (os.path.join(ROOT, "requirements.txt"), os.path.join(MACOS, "constraints.txt")):
-        with open(path, encoding="utf-8") as f:
-            wanted += [Requirement(line.split("#")[0]) for line in f if line.split("#")[0].strip()]
+    wanted = _requirements(os.path.join(ROOT, "requirements.txt")) + _requirements(os.path.join(MACOS, "constraints.txt"))
     versions = {name: Version(re.match(r"\S+==(\S+)", text).group(1)) for name, text in entries.items()}
     for r in wanted:
         assert r.name.lower() in versions, f"{r.name} is not in requirements.lock"
