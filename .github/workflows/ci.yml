@@ -154,7 +154,14 @@ jobs:
           # Foundation repository (dl.openfoam.org) only carries openfoam11/12/13.
           curl -fsSL https://dl.openfoam.com/add-debian-repo.sh | sudo bash
           sudo apt-get update
-          sudo apt-get install -y openfoam2606-default
+          # The packages come from a SourceForge mirror chosen per download; now and then one answers with a web page
+          # instead (apt sees the wrong size and refuses it), so try again a little later.
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get install -y openfoam2606-default; then break; fi
+            if [ "$attempt" = 5 ]; then echo "::error::the OpenFOAM packages could not be downloaded"; exit 1; fi
+            sleep 30
+            sudo apt-get update
+          done
           set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
           echo "WM_PROJECT_VERSION=$WM_PROJECT_VERSION"; command -v simpleFoam
           echo "OPENFOAM_ROOT=/usr/lib/openfoam/openfoam2606" >> $GITHUB_ENV
