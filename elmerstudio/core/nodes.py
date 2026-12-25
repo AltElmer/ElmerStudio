@@ -144,6 +144,11 @@ def bind_results(model, sol, geo=None):
             for f in ph.children:
                 if f.kind == "tds.conc" and f.enabled and f.selection is not None:
                     flux = set(flux) | set(selection_entities(f, sol.meta))
+    heat = {int(b) for ph in (comp.children if comp else []) if ph.kind == "physics.ht" and ph.enabled
+            for f in ph.children if f.kind == "ht.temperature" and f.enabled and f.selection is not None
+            for b in selection_entities(f, sol.meta)}
+    if heat != sol.heat_boundaries:
+        sol.heat_boundaries, sol._heat_lump, sol._lscale = heat, None, {}
     sol.globals = gl
     if flux != sol.flux_boundaries:
         sol.flux_boundaries, sol._blump, sol._lscale = flux, None, {}
@@ -214,7 +219,8 @@ register(NodeType("study.stationary", "Stationary", "stat", "stationary", props=
          tip="Relative change at which the segregated (physics-by-physics) iteration stops"),
     Prop("coupling_relax", "Coupling damping factor:", "string", "1", section="Study Settings",
          tip="Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) "
-             "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))"),
+             "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G)). "
+             "With buoyancy (Nonisothermal Flow), 1 means 0.5 and the default 30 iterations mean 100"),
     _phys_tbl, _initsol]))
 register(NodeType("study.time", "Time Dependent", "time", "time_dependent", props=[
     Prop("tunit", "Time unit:", "choice", "s", choices=[("s", "s"), ("ms", "ms"), ("min", "min"), ("h", "h"), ("d", "d")],

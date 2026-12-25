@@ -1,5 +1,5 @@
 = OpenFOAM backend
-:description: Solving Laminar Flow and Heat Transfer in Solids with OpenFOAM and blockMesh instead of ElmerSolver, what is supported, what is refused and why.
+:description: Solving Laminar Flow, Heat Transfer in Solids and buoyant Nonisothermal Flow with OpenFOAM and blockMesh instead of ElmerSolver, what is supported, what is refused and why.
 
 A study can be solved by *OpenFOAM* (finite volumes, with a *blockMesh* hexahedral mesh) instead of ElmerSolver. You build the model exactly as for Elmer: geometry, materials, physics features, mesh settings, study. Only the study's *Solver backend* setting changes. The results come back into the same Results machinery, with the same variable names and SI units as an Elmer solution, so plots, derived values, selections and export work unchanged.
 
@@ -30,6 +30,8 @@ With the OpenFOAM study selected, menu:Study[Show OpenFOAM Input Files] lists th
 |*Laminar Flow*, time dependent |`pimpleFoam`, laminar, fixed time step (output step / solver steps per output step), Euler (BDF order 1) or `backward` (BDF order 2)
 |*Heat Transfer in Solids*, stationary |`laplacianFoam` with the `steadyState` time derivative: one solve of the linear conduction equation
 |*Heat Transfer in Solids*, time dependent |`laplacianFoam`, fixed time step, Euler or `backward`
+|*Nonisothermal Flow* (Laminar Flow + Heat Transfer), stationary |`buoyantBoussinesqSimpleFoam`, laminar, SIMPLE, until the initial residuals of `U`, `p_rgh` and `T` fall below the tolerance
+|*Nonisothermal Flow*, time dependent |`buoyantBoussinesqPimpleFoam`, laminar, fixed time step, Euler or `backward`
 |2D geometry |Rectangles and unions of axis-aligned rectangles; one cell thick in z with `empty` front and back
 |3D geometry |Blocks and unions of axis-aligned blocks
 |Parametric sweeps |One OpenFOAM case per parameter value
@@ -85,6 +87,27 @@ Wall functions need the first cell centre at 30 < y+ < 300; check it with OpenFO
 |Heat Flux, convective (h, T~ext~) |`mixed`: `refValue` T~ext~, `refGradient` 0, `valueFraction` h/(h + k/d) per face, d the distance from the cell centre to the face. This is the exact discrete Robin condition: the face flux k(T~f~ − T~c~)/d equals h(T~ext~ − T~f~).
 |===
 
+[#nonisothermal]
+=== Nonisothermal Flow and buoyancy
+
+With the *Nonisothermal Flow* coupling, Laminar Flow and Heat Transfer are solved together. The heat is carried by the flow, and with _Include buoyancy (Boussinesq)_ on, warmer fluid rises: the density is constant except in the weight, ρ(1 − α(T − T~ref~))**g**.
+
+[cols="2,3",options="header"]
+|===
+|Studio |OpenFOAM
+|ρ, μ, k, C~p~ |`constant/transportProperties`: `nu` = μ/ρ, `Pr` = μC~p~/k. ρ of the flow and of the heat transfer must be the same.
+|Coefficient of thermal expansion α, T~ref~ |`beta`, `TRef`. Without buoyancy `beta` is 0.
+|Gravity |`constant/g`: 9.80665 m/s² downwards, or the model's own constant `Gravity`. Without buoyancy it is zero.
+|Wall, velocity inlet, symmetry |`p_rgh`: `fixedFluxPressure`
+|Temperature, Thermal Insulation, Heat Flux |as for heat transfer alone
+|===
+
+OpenFOAM's pressure contains the weight of the fluid at rest and Elmer's does not. Studio subtracts it, so `p` means the same with both solvers.
+
+A buoyant flow must be closed or driven by a velocity: an Outlet or a pressure Inlet is refused together with buoyancy, because its pressure would need the weight of the fluid outside. Without buoyancy (forced convection) they work as in Laminar Flow. Turbulence models are not available in Nonisothermal Flow.
+
+The default limit is 20 000 iterations. If the residuals stop falling, the flow probably has no steady state: use a Time Dependent study.
+
 Values may depend on x, y and z (they are evaluated at the face or cell centres), on parameters and on functions. A boundary value that depends on time or on the solution is refused.
 
 [[mesh]]
@@ -106,7 +129,9 @@ OpenFOAM stores cell averages; Studio's plots and integrals work on node values.
 
 An integral of a node field differs from OpenFOAM's own face fluxes by O(h²). In a channel with 20 cells across, the flow through the outlet integrated by Derived Values is 0.75 % below the inflow while the face fluxes balance to 1e-10; with 40 cells it is 0.19 %.
 
-Variables: `u`, `v`, `w`, `spf.U`, `p` (Pa) for Laminar Flow; `T` (K) for heat transfer. The conductive heat flux (`ht.tflux`) is not provided by this backend.
+Variables: `u`, `v`, `w`, `spf.U`, `p` (Pa) for Laminar Flow; `T` (K) and the conductive heat flux `ht.tflux` (W/m²) for heat transfer.
+
+For the heat through a boundary with a fixed temperature, integrate `ht.ntflux`. It is made from OpenFOAM's own face fluxes, so the heat that enters a closed domain equals the heat that leaves it. `ht.tflux` is the gradient of the plotted temperature, which has no such balance.
 
 === Convergence
 
@@ -118,19 +143,20 @@ The log is judged with the same statuses as Elmer runs:
 
 OpenFOAM normalizes each residual by the variation of the field itself. For a field that is uniform or zero, such as the pressure between slip walls or the cross-flow velocity in a straight channel, that normalization is noise and the residual stalls however good the solution is. So when SIMPLE stops at its limit, Elmer Studio runs one more iteration and measures the relative change: of U against max|U|, and of p against max(|p|, |U|²). This is the measure Elmer's own nonlinear tolerance uses. The study's Messages report both numbers.
 
-The tolerance and the maximum number of iterations come from the study's *Solver Configurations* node: _Nonlinear tolerance_ and _Maximum nonlinear iterations_, where 0 means 2000 SIMPLE iterations. The linear tolerance and maximum iterations set OpenFOAM's linear solvers (PCG for T; GAMG for p; smoothSolver for U). The study's _When nonlinear or coupling iterations do not converge_ setting decides whether a not converged run stops the study or is kept. The Convergence Plot shows the initial residual of every equation per iteration or time step.
+The tolerance and the maximum number of iterations come from the study's *Solver Configurations* node: _Nonlinear tolerance_ and _Maximum nonlinear iterations_, where 0 means 2000 SIMPLE iterations (20 000 for Nonisothermal Flow). The linear tolerance and maximum iterations set OpenFOAM's linear solvers (PCG for T; GAMG for p; smoothSolver for U). The study's _When nonlinear or coupling iterations do not converge_ setting decides whether a not converged run stops the study or is kept. The Convergence Plot shows the initial residual of every equation per iteration or time step.
 
 == What is refused
 
 Each of these stops *Compute* before any file is written, with the reason:
 
-* physics other than Laminar Flow and Heat Transfer in Solids, and more than one physics interface in a study step;
-* multiphysics couplings;
+* physics other than Laminar Flow and Heat Transfer in Solids, and two of them in a study step without the Nonisothermal Flow coupling;
+* multiphysics couplings other than Nonisothermal Flow;
+* Nonisothermal Flow with a turbulence model, with different densities in the flow and the heat transfer, or with buoyancy and a pressure boundary;
 * eigenfrequency and frequency-domain studies;
 * 2D axisymmetric components;
 * geometry that is not a union of axis-aligned rectangles or blocks (circles, arcs, rotated or imported shapes, curved faces);
 * Laminar Flow: Volume Force, Gravity, Open Boundary, Stokes flow, density or viscosity that is not constant or differs between domains;
-* Heat Transfer: Fluid (convection), Surface-to-Ambient Radiation, properties that are not constant or differ between domains;
+* Heat Transfer: a Fluid domain with its own velocity field, Surface-to-Ambient Radiation, properties that are not constant or differ between domains;
 * a boundary condition on an interior boundary (it would need a baffle);
 * a physics interface that does not cover every domain of the component;
 * boundary values that depend on time or on the solution; output times that are not equally spaced;

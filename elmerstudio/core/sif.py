@@ -510,6 +510,68 @@ class SifContext:
 
 
 # --------------------------------------------------------------------------- builder
+def gravity_constant(model: Model, sdim: int) -> tuple[float, float, float, float]:
+    """(direction x, y, z, magnitude in m/s^2) of the gravity that buoyancy uses: standard gravity downwards, or the
+    model's constant "Gravity" -- a magnitude ("1.62", "0"), or Elmer's four numbers ("0 -1 0 9.81")."""
+    down = (0.0, 0.0, -1.0) if sdim == 3 else (0.0, -1.0, 0.0)
+    gnode = model.root.child("global")
+    cnode = gnode.child("constants") if gnode else None
+    raw = next((str(r.get("expr", "")).strip() for r in (cnode.get("values", []) if cnode and cnode.enabled else [])
+                if str(r.get("name", "")).strip().lower() == "gravity"), "")
+    if not raw:
+        return (*down, 9.80665)
+    words = raw.split()
+    if words[0].lower() == "real":
+        words = words[1:]
+    try:
+        if len(words) == 4:
+            v = [float(x) for x in words]
+        else:
+            v = [*down, float(np.real(units.evaluate(" ".join(words), model.parameters())))]
+    except Exception as exc:
+        raise SifError(f"Constant Gravity: '{raw}' is neither a magnitude nor the four numbers of Elmer's Gravity "
+                       f"(direction x, y, z and magnitude): {exc}") from exc
+    return (v[0], v[1], v[2], v[3])
+
+
+def closed_flow_points(ctx: "SifContext", ph: Node, domains) -> list[tuple]:
+    """One point (SI coordinates) in every region of a Laminar Flow interface that no boundary opens.
+
+    An incompressible flow between walls and given velocities determines the pressure only up to a constant: the
+    matrix is singular, and a direct solver returns an arbitrary constant, or NaN after some iterations.  Fixing the
+    pressure in one node per region removes the constant and changes nothing else."""
+    geo, doms = ctx.geo, set(domains)
+    acting = {}                                      # boundary -> the feature that acts there (later ones override)
+    exterior = {b for b in geo.boundaries_of_domains(doms) if len(set(geo.adj_up["boundary"].get(b, [])) & doms) == 1}
+    for f in _features(ph, "boundary"):
+        for b in _entities(ctx, f, "boundary", exterior if f.meta.get("default") else None):
+            acting[b] = f
+    region = {d: d for d in doms}
+
+    def root(d):
+        while region[d] != d:
+            d = region[d]
+        return d
+    for b in geo.numbers["boundary"]:
+        both = [d for d in geo.adj_up["boundary"].get(b, []) if d in doms]
+        if len(both) == 2:
+            region[root(both[0])] = root(both[1])
+    opened = {root(d) for b, f in acting.items() for d in geo.adj_up["boundary"].get(b, []) if d in doms
+              and (f.kind in ("spf.outlet", "spf.open") or f.kind == "spf.inlet" and f.get("type", "velocity") == "pressure")}
+    out = []
+    for r in sorted({root(d) for d in doms} - opened):
+        cur = {d for d in doms if root(d) == r}
+        for level in ("domain", "boundary", "edge")[:ctx.sdim]:
+            cur = {e for c in cur for e in geo.adj_down.get(level, {}).get(c, [])}
+        if cur:
+            bb = geo.bbox_of["point"][min(cur)]
+        else:                                        # no vertex at all: the node nearest to a corner of the region
+            bb = geo.bbox_of["domain"][r]
+            bb = tuple(bb[:3]) * 2
+        out.append(tuple(0.5 * (bb[i] + bb[i + 3]) * geo.scale for i in range(ctx.sdim)))
+    return out
+
+
 def _features(ph: Node, level: str) -> list[Node]:
     out = []
     for f in ph.children:
@@ -1036,6 +1098,13 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 crel = float(units.evaluate(str(step.get("coupling_relax", "1") or "1")))
             except Exception:
                 crel = 1.0
+            if crel == 1.0 and any(kw.get("Boussinesq") for kw in bf.values()):
+                # warmer air rises, and the flow it drives cools it: undamped, the two solves overshoot in turn and
+                # swing between two states (air at a box Rayleigh number of 1e5: the change stays at 11 %; damped
+                # by half it falls below 1e-6 in 25 iterations)
+                crel = 0.5
+                if coupling == 30:                     # the default, too few for a damped iteration
+                    sim["Steady State Max Iterations"] = 100
             for s in solvers:
                 if not s.post:
                     s.keywords["Steady State Convergence Tolerance"] = ctol
@@ -1089,8 +1158,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                      "cross_depends": phys_cross.get(s.physics.tag, False) if s.physics else False}
                     for s in solvers if s.keywords.get("Equation")]}
 
-    g = [0, 0, -1] if sd == 3 else [0, -1, 0]
-    consts = {"Gravity": f"Real {g[0]} {g[1]} {g[2]} 9.80665", "Stefan Boltzmann": SIGMA_SB,
+    consts = {"Gravity": gravity_constant(model, sd), "Stefan Boltzmann": SIGMA_SB,
               "Permittivity of Vacuum": 8.8541878128e-12, "Permeability of Vacuum": 1.25663706212e-6,
               "Boltzmann Constant": 1.380649e-23, "Unit Charge": 1.602176634e-19}
     # Override with model-defined constants
@@ -1099,7 +1167,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     if cnode and cnode.enabled:
         for row in cnode.get("values", []):
             nm = str(row.get("name", "")).strip()
-            if nm:
+            if nm and nm.lower() != "gravity":       # read by gravity_constant
                 raw = str(row.get("expr", "0")).strip()
                 try:                    # a number, with or without Elmer's "Real" (a bare text would be written as a String)
                     consts[nm] = float(raw[5:] if raw.lower().startswith("real ") else raw)
@@ -1129,7 +1197,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     w("Constants")
     for k, v in consts.items():
         if k == "Gravity":
-            w(f"  Gravity(4) = {g[0]} {g[1]} {g[2]} 9.80665")
+            w("  Gravity(4) = " + " ".join(f"{x:.12g}" for x in v))
         else:
             w(kw_line(k, v))
     w("End\n")
@@ -1208,6 +1276,13 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         for k, v in kw.items():
             w(kw_line(k, v))
         w("End\n")
+    for ph in ctx.active:
+        if physics_def(ph.kind).id != "spf":
+            continue
+        for i, pt in enumerate(closed_flow_points(ctx, ph, phys_domains[ph.tag]), len(order) + 1):
+            w(f"Boundary Condition {i}\n  ! no boundary sets a pressure: it is zero in this node")
+            w(f"  Target Coordinates(1,{len(pt)}) = Real " + " ".join(fmt_num(x) for x in pt))
+            w("  Pressure = Real 0.0\nEnd\n")
     meta["solvers"] = [{"sid": s.sid, "physics": s.physics.tag if s.physics else None,
                         "equation": s.keywords.get("Equation"), "post": s.post} for s in solvers]
     meta["nonlinear"] = sorted(ctx.nonlinear)

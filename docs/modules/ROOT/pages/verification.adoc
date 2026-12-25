@@ -21,6 +21,7 @@ Every change to Elmer Studio runs a test suite that builds models through the sa
 |2D parallel-plate capacitor potential |max error 1.6e-13 V
 |Poiseuille channel, centreline velocity vs 1.5·Q/H |0.13 %; mass balance exact
 |1D diffusion, linear profile |4e-14
+|Heated square cavity, Ra = 10⁴ and 10⁵, heat flow and largest velocity vs de Vahl Davis (1983) |within 1.5 % and 2 %, with Elmer and with OpenFOAM
 |Acoustic duct, p = p~0~ sin k(L−x)/sin kL |3e-8 Pa
 |Rotating annulus vs Lamé's plane-stress solution |hoop stress within 0.7 %, rim displacement within 0.01 %
 |Pulsating sphere: in-mesh pressure and exterior field |0.2 % in the mesh; 1.5 % (axisymmetric) and 2 % (3D) five radii beyond it
