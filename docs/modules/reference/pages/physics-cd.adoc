@@ -57,6 +57,23 @@ latexmath:[\nabla\cdot\mathbf{i}_l = Q_l,\quad \mathbf{i}_l = -\sigma_l\nabla\ph
 |sigma |σ |`+S/m+` |`+0+` |Expression
 |===
 
+[#cd-electrode]
+=== Electrode
+
+Solid-phase conducting electrode domain (workpiece or counter electrode): solves for the electrode potential phi_s with ohmic drop inside the metal.
+
+Selection: Domains · Physics ribbon › Domains, or right-click the interface in the Model Builder
+
+latexmath:[\nabla\cdot\mathbf{i}_s = 0,\quad \mathbf{i}_s = -\sigma_s\nabla\phi_s]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Electrode Charge Conservation
+|Electrical conductivity |σ | |From material |From material, User defined
+|sigma |σ |`+S/m+` |`+0+` |Expression
+|===
+
 [#cd-source]
 === Current Source
 
@@ -81,6 +98,7 @@ Selection: Domains (all by default) · Physics ribbon › Domains, or right-clic
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Initial Values
 |Electrolyte potential |φ_l |`+V+` |`+0+` |Expression
+|Electric potential (electrode domain) |φ_s |`+V+` |`+0+` |Expression
 |===
 
 == Boundary features
@@ -99,25 +117,36 @@ latexmath:[-\mathbf{n}\cdot\mathbf{i}_l = i_{loc}(\eta),\quad \eta = \phi_{s,ext
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Electrode Phase Potential Condition
 |Electrode phase potential condition +
-_Total current: the study adjusts the electrode's potential until the current entering the electrolyte through it is the given one (stationary studies)_ | | |Electric potential |Electric potential, Total current
+_Total current or Average current density: the study adjusts the electrode's potential until the current entering the electrolyte matches the set value (stationary and deforming-electrode time-dependent studies)_ | | |Electric potential |Electric potential, Total current, Average current density
 |Electric potential (of the electrode) +
 _Sweep it with a parameter for a polarization curve; under current control, the first guess_ |φ_s,ext |`+V+` |`+0[V]+` |Expression
 |Total current +
 _Into the electrolyte (anodic positive); per metre of depth in 2D, the full revolution in 2D axisymmetry, like the result cd.<tag>.Itot_ |I_s |`+A+` |`+0[A]+` |Expression
+|Average current density +
+_Average inward normal current density over the electrode (anodic positive); total current equals i_l,avg times the current electrode area_ |i_l,avg |`+A/m^2+` |`+100[A/m^2]+` |Expression
 5+h|Electrode Kinetics
-|Kinetics expression type | | |Butler-Volmer |Primary condition (thermodynamic equilibrium), Butler-Volmer, Linearized Butler-Volmer, Anodic Tafel equation, Cathodic Tafel equation, Butler-Volmer with limiting current, User defined i(eta)
+|Kinetics expression type | | |Butler-Volmer |Primary condition (thermodynamic equilibrium), Butler-Volmer, Linearized Butler-Volmer, Anodic Tafel equation, Cathodic Tafel equation, Butler-Volmer with limiting current, Concentration dependent kinetics, User defined i(eta)
 5+h|Equilibrium Potential
 |Equilibrium potential |E_eq |`+V+` |`+0[V]+` |Expression
 5+h|Electrode Kinetics
 |Exchange current density |i₀ |`+A/m^2+` |`+1[A/m^2]+` |Expression
 |Anodic transfer coefficient |α_a |`+1+` |`+0.5+` |Expression
 |Cathodic transfer coefficient |α_c |`+1+` |`+0.5+` |Expression
+|Dimensionless anodic concentration (C_O) +
+_Dimensionless oxidizable species concentration multiplying the anodic term, e.g. c/c_ref_ |C_O |`+1+` |`+1+` |Expression
+|Dimensionless cathodic concentration (C_R) +
+_Dimensionless reducible species concentration multiplying the cathodic term, e.g. c/c_ref_ |C_R |`+1+` |`+1+` |Expression
 |Anodic Tafel slope |A_a |`+V+` |`+0.118[V]+` |Expression
 |Cathodic Tafel slope |A_c |`+V+` |`+0.118[V]+` |Expression
 |Limiting current density |i_lim |`+A/m^2+` |`+100[A/m^2]+` |Expression
 |Local current density i(eta) +
 _Any expression of the overpotential eta (V), parameters and functions, e.g. an Interpolation function of tabulated polarization data: pol(eta)_ | | |`+1[A/m^2]*sinh(eta/0.05[V])+` |Text
 |Temperature |T |`+K+` |`+298.15[K]+` |Expression
+5+h|Film Resistance
+|Include film resistance +
+_Adds an ohmic potential drop R_film * i_tot across a passive, salt or viscous surface film: eta_eff = phis_ext - Eeq - phil - R_film * i_tot_ | | |Off |Check box
+|Film resistance +
+_Specific resistance of the surface film (ohm*m^2, i.e. thickness / film conductivity)_ |R_film |`+ohm*m^2+` |`+1e-4[ohm*m^2]+` |Expression
 5+h|Dissolution
 |Molar mass (dissolving metal) +
 _Used by the dissolution-rate result variable cd.es<n>.vdis = M i / (n F rho)_ |M |`+kg/mol+` |`+55.845[g/mol]+` |Expression
@@ -127,6 +156,42 @@ _Used by the dissolution-rate result variable cd.es<n>.vdis = M i / (n F rho)_ |
 _In a Time Dependent study with a Deforming Domain, the electrode recedes along its normal at the dissolution velocity M i_loc/(n F rho) (anodic current dissolves, cathodic deposits)_ | | |Off |Check box
 |Current efficiency of the dissolution +
 _Fraction of the current that removes metal; may depend on the local current density iloc (A/m^2), e.g. iloc > 10[A/cm^2] for a passivation threshold_ |ε | |`+1+` |Text
+|===
+
+[#cd-ies]
+=== Internal Electrode Surface
+
+Internal interface between a solid Electrode domain (phi_s) and an Electrolyte domain (phi_l): couples both potentials through electrode kinetics eta = phi_s - E_eq - phi_l.
+
+Selection: Boundaries · Physics ribbon › Boundaries, or right-click the interface in the Model Builder
+
+latexmath:[-\mathbf{n}_l\cdot\mathbf{i}_l = i_{loc}(\phi_s - E_{eq} - \phi_l) = \mathbf{n}_s\cdot\mathbf{i}_s]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Electrode Kinetics
+|Kinetics expression type | | |Butler-Volmer |Butler-Volmer, Linearized Butler-Volmer, Anodic Tafel equation, Cathodic Tafel equation, Butler-Volmer with limiting current, Concentration dependent kinetics, User defined i(eta)
+5+h|Equilibrium Potential
+|Equilibrium potential |E_eq |`+V+` |`+0[V]+` |Expression
+5+h|Electrode Kinetics
+|Exchange current density |i₀ |`+A/m^2+` |`+1[A/m^2]+` |Expression
+|Anodic transfer coefficient |α_a |`+1+` |`+0.5+` |Expression
+|Cathodic transfer coefficient |α_c |`+1+` |`+0.5+` |Expression
+|Dimensionless anodic concentration (C_O) |C_O |`+1+` |`+1+` |Expression
+|Dimensionless cathodic concentration (C_R) |C_R |`+1+` |`+1+` |Expression
+|Anodic Tafel slope |A_a |`+V+` |`+0.118[V]+` |Expression
+|Cathodic Tafel slope |A_c |`+V+` |`+0.118[V]+` |Expression
+|Limiting current density |i_lim |`+A/m^2+` |`+100[A/m^2]+` |Expression
+|Local current density i(eta) | | |`+1[A/m^2]*sinh(eta/0.05[V])+` |Text
+|Temperature |T |`+K+` |`+298.15[K]+` |Expression
+5+h|Film Resistance
+|Include film resistance | | |Off |Check box
+|Film resistance |R_film |`+ohm*m^2+` |`+1e-4[ohm*m^2]+` |Expression
+5+h|Dissolution
+|Molar mass (dissolving metal) |M |`+kg/mol+` |`+55.845[g/mol]+` |Expression
+|Number of participating electrons |n |`+1+` |`+2+` |Expression
+|Metal density |ρ_m |`+kg/m^3+` |`+7870[kg/m^3]+` |Expression
 |===
 
 [#cd-pot]
@@ -157,6 +222,49 @@ latexmath:[-\mathbf{n}\cdot\mathbf{i}_l = i_n]
 |Inward electrolyte current density |i_n |`+A/m^2+` |`+0[A/m^2]+` |Expression
 |===
 
+[#cd-epot]
+=== Electric Potential
+
+Prescribes the electric potential phi_s on an external boundary of a solid Electrode domain.
+
+Selection: Boundaries · Physics ribbon › Boundaries, or right-click the interface in the Model Builder
+
+latexmath:[\phi_s = \phi_{s,bnd}]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Electric Potential
+|Electric potential |φ_s,bnd |`+V+` |`+0[V]+` |Expression
+|===
+
+[#cd-egnd]
+=== Electric Ground
+
+Grounds an external boundary of a solid Electrode domain (phi_s = 0).
+
+Selection: Boundaries · Physics ribbon › Boundaries, or right-click the interface in the Model Builder
+
+latexmath:[\phi_s = 0]
+
+No settings.
+
+[#cd-encd]
+=== Electrode Current Density
+
+Prescribes the inward normal current density on an external boundary of a solid Electrode domain.
+
+Selection: Boundaries · Physics ribbon › Boundaries, or right-click the interface in the Model Builder
+
+latexmath:[-\mathbf{n}\cdot\mathbf{i}_s = i_{s,n}]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Electrode Current Density
+|Inward electrode current density |i_s,n |`+A/m^2+` |`+0[A/m^2]+` |Expression
+|===
+
 [#cd-ins]
 === Insulation
 
@@ -175,12 +283,53 @@ latexmath:[-\mathbf{n}\cdot\mathbf{i}_l = 0]
 
 No settings.
 
+== Other features
+
+[#cd-er]
+=== Electrode Reaction
+
+Additional competing electrode reaction on the parent Electrode Surface (e.g., oxygen evolution alongside metal dissolution). Its current adds to the total boundary current.
+
+latexmath:[i_{tot} = i_0(\eta_0) + \sum_k i_k(\eta_k),\quad \eta_k = \phi_{s,ext} - E_{eq,k} - \phi_l]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Electrode Kinetics
+|Kinetics expression type | | |Anodic Tafel equation |Butler-Volmer, Linearized Butler-Volmer, Anodic Tafel equation, Cathodic Tafel equation, Butler-Volmer with limiting current, Concentration dependent kinetics, User defined i(eta)
+5+h|Equilibrium Potential
+|Equilibrium potential |E_eq |`+V+` |`+1.23[V]+` |Expression
+5+h|Electrode Kinetics
+|Exchange current density |i₀ |`+A/m^2+` |`+1e-3[A/m^2]+` |Expression
+|Anodic transfer coefficient |α_a |`+1+` |`+0.5+` |Expression
+|Cathodic transfer coefficient |α_c |`+1+` |`+0.5+` |Expression
+|Dimensionless anodic concentration (C_O) |C_O |`+1+` |`+1+` |Expression
+|Dimensionless cathodic concentration (C_R) |C_R |`+1+` |`+1+` |Expression
+|Anodic Tafel slope |A_a |`+V+` |`+0.118[V]+` |Expression
+|Cathodic Tafel slope |A_c |`+V+` |`+0.118[V]+` |Expression
+|Limiting current density |i_lim |`+A/m^2+` |`+100[A/m^2]+` |Expression
+|Local current density i(eta) | | |`+1[A/m^2]*sinh(eta/0.05[V])+` |Text
+|Temperature |T |`+K+` |`+298.15[K]+` |Expression
+5+h|Dissolution
+|Contributes to metal dissolution / deposition +
+_Leave unchecked for side reactions such as oxygen or hydrogen evolution; checked reactions add M i_k / (n F rho) to the electrode dissolution rate_ | | |Off |Check box
+|Molar mass |M |`+kg/mol+` |`+55.845[g/mol]+` |Expression
+|Number of participating electrons |n |`+1+` |`+2+` |Expression
+|Metal density |ρ_m |`+kg/m^3+` |`+7870[kg/m^3]+` |Expression
+|===
+
 == Result variables
 
 [cols="2,4,1",options="header"]
 |===
 |Name |Description |Unit
 |`+cd.phil+` |Electrolyte potential |`+V+`
+|`+cd.phis+` |Electrode potential (solid phase) |`+V+`
+|`+cd.Is+` |Electrode current density vector |`+A/m^2+`
+|`+cd.IsMag+` |Electrode current density magnitude |`+A/m^2+`
+|`+cd.Isx+` |Electrode current density, x component |`+A/m^2+`
+|`+cd.Isy+` |Electrode current density, y component |`+A/m^2+`
+|`+cd.Isz+` |Electrode current density, z component |`+A/m^2+`
 |`+cd.Il+` |Electrolyte current density vector |`+A/m^2+`
 |`+cd.IlMag+` |Electrolyte current density magnitude |`+A/m^2+`
 |`+cd.Ilx+` |Electrolyte current density, x component |`+A/m^2+`
@@ -188,6 +337,7 @@ No settings.
 |`+cd.Ilz+` |Electrolyte current density, z component |`+A/m^2+`
 |`+cd.iloc+` |Local current density into the electrolyte (from the reaction) |`+A/m^2+`
 |`+cd.nIl+` |Normal electrolyte current density (outward) |`+A/m^2+`
+|`+cd.Qjh+` |Electrolyte Joule heating |`+W/m^3+`
 |`+cd.disp+` |Mesh displacement (deforming electrodes) |`+m+`
 |`+cd.dispMag+` |Mesh displacement magnitude |`+m+`
 |`+cd.dx+` |Mesh displacement, x component |`+m+`

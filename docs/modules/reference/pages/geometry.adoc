@@ -310,6 +310,127 @@ _Blank = unbounded; unitless numbers are in the geometry length unit_ | |length 
 |Include entity if | | |Entity inside box |Entity inside box, Entity intersects box
 |===
 
+[#geom-expsel]
+== Explicit Selection
+
+Named explicit list of entity numbers reusable across physics, mesh, couplings and results.
+
+Geometry ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Input Entities
+|Geometric entity level | | |Boundary |Domain, Boundary, Edge, Point
+|Entities (numbers) +
+_Space- or comma-separated entity numbers (e.g. 1 2 5)_ | | | |Text
+|===
+
+[#geom-cylsel]
+== Cylinder Selection
+
+Entities inside (or intersecting) a cylinder or annulus (a disc/ring in 2D).
+
+Geometry ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Geometric Entity Selection
+|Geometric entity level | | |Boundary |Domain, Boundary, Edge, Point
+5+h|Size and Shape
+|Outer radius | |length unit |`+1+` |Expression
+|Inner radius | |length unit |`+0+` |Expression
+5+h|Box Limits
+|Bottom +
+_Blank = unbounded; unitless numbers are in the geometry length unit_ | |length unit | |Expression
+|Top +
+_Blank = unbounded; unitless numbers are in the geometry length unit_ | |length unit | |Expression
+5+h|Position
+|x | |length unit |`+0+` |Expression
+|y | |length unit |`+0+` |Expression
+|z | |length unit |`+0+` |Expression
+5+h|Axis
+|Axis type | | |z-axis |z-axis, x-axis, y-axis
+5+h|Output Entities
+|Include entity if | | |Entity inside cylinder |Entity inside cylinder, Entity intersects cylinder
+|===
+
+[#geom-ballsel]
+== Ball Selection
+
+Entities inside (or intersecting) a sphere (a circle in 2D).
+
+Geometry ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Geometric Entity Selection
+|Geometric entity level | | |Boundary |Domain, Boundary, Edge, Point
+5+h|Size and Shape
+|Radius | |length unit |`+1+` |Expression
+5+h|Position
+|x | |length unit |`+0+` |Expression
+|y | |length unit |`+0+` |Expression
+|z | |length unit |`+0+` |Expression
+5+h|Output Entities
+|Include entity if | | |Entity inside ball |Entity inside ball, Entity intersects ball
+|===
+
+[#geom-unionsel]
+== Union Selection
+
+Union of two or more named selections at the same entity level.
+
+Geometry ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Geometric Entity Level
+|Geometric entity level | | |Boundary |Domain, Boundary, Edge, Point
+5+h|Input Entities
+|Selections to add (tags) +
+_Comma- or space-separated selection tags, e.g. boxsel1, cylsel1_ | | | |Text
+|===
+
+[#geom-diffsel]
+== Difference Selection
+
+Entities in the added selections minus those in the subtracted selections.
+
+Geometry ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Geometric Entity Level
+|Geometric entity level | | |Boundary |Domain, Boundary, Edge, Point
+5+h|Input Entities
+|Selections to add (tags) +
+_Comma- or space-separated selection tags (blank = all entities at this level)_ | | | |Text
+|Selections to subtract (tags) +
+_Comma- or space-separated selection tags to remove_ | | | |Text
+|===
+
+[#geom-compsel]
+== Complement Selection
+
+All entities at the chosen level that are not in the listed selections.
+
+Geometry ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Geometric Entity Level
+|Geometric entity level | | |Boundary |Domain, Boundary, Edge, Point
+5+h|Input Entities
+|Selections to invert (tags) +
+_Comma- or space-separated selection tags; output is all entities not in them_ | | | |Text
+|===
+
 [#geom-workplane]
 == Work Plane
 

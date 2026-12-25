@@ -55,14 +55,16 @@ def _layers_note():
     return []
 
 
+SEL_KINDS = ("geom.boxsel", "geom.expsel", "geom.cylsel", "geom.ballsel",
+             "geom.unionsel", "geom.diffsel", "geom.compsel")
 GEOM3D = ["geom.block", "geom.sphere", "geom.cylinder", "geom.cone", "geom.torus", "geom.ellipsoid",
           "geom.workplane", "geom.extrude", "geom.revolve", "geom.union", "geom.difference",
           "geom.intersection", "geom.move", "geom.rotate", "geom.scale", "geom.mirror", "geom.array",
-          "geom.copy", "geom.import", "geom.fillet3d", "geom.chamfer3d", "geom.boxsel"]
+          "geom.copy", "geom.import", "geom.fillet3d", "geom.chamfer3d", *SEL_KINDS]
 GEOM2D = ["geom.rectangle", "geom.circle", "geom.ellipse", "geom.polygon", "geom.paramcurve", "geom.tosolid",
           "geom.union", "geom.difference",
           "geom.intersection", "geom.move", "geom.rotate", "geom.scale", "geom.mirror", "geom.array",
-          "geom.copy", "geom.import", "geom.fillet2d", "geom.chamfer2d", "geom.boxsel"]
+          "geom.copy", "geom.import", "geom.fillet2d", "geom.chamfer2d", *SEL_KINDS]
 WP_KINDS = ["geom.rectangle", "geom.circle", "geom.ellipse", "geom.polygon", "geom.paramcurve", "geom.tosolid",
             "geom.union", "geom.difference",
             "geom.intersection", "geom.move", "geom.rotate", "geom.copy", "geom.array", "geom.fillet2d",
@@ -167,6 +169,52 @@ register(NodeType("geom.boxsel", "Box Selection", "boxsel", "box_selection", pro
          choices=[("inside", "Entity inside box"), ("intersects", "Entity intersects box")], section="Output Entities")],
     description="Entities inside (or touching) a box. Physics, mesh and result features that use this selection "
                 "keep the right entities when a parameter change renumbers the geometry."))
+register(NodeType("geom.expsel", "Explicit Selection", "sel", "selection_node", props=[
+    Prop("level", "Geometric entity level:", "choice", "boundary", choices=SEL_LEVELS, section="Input Entities"),
+    Prop("entities", "Entities (numbers):", "string", "", section="Input Entities",
+         tip="Space- or comma-separated entity numbers (e.g. 1 2 5)")],
+    description="Named explicit list of entity numbers reusable across physics, mesh, couplings and results."))
+register(NodeType("geom.cylsel", "Cylinder Selection", "cylsel", "box_selection", props=[
+    Prop("level", "Geometric entity level:", "choice", "boundary", choices=SEL_LEVELS, section="Geometric Entity Selection"),
+    Prop("r", "Outer radius:", default="1", unit="LEN", section="Size and Shape"),
+    Prop("rin", "Inner radius:", default="0", unit="LEN", section="Size and Shape"),
+    _box("zbot", "Bottom:"), _box("ztop", "Top:"),
+    Prop("x", "x:", default="0", unit="LEN", section="Position"),
+    Prop("y", "y:", default="0", unit="LEN", section="Position"),
+    Prop("z", "z:", default="0", unit="LEN", section="Position", visible=lambda p: p.get("__sdim", 3) == 3),
+    Prop("axis", "Axis type:", "choice", "z", choices=[("z", "z-axis"), ("x", "x-axis"), ("y", "y-axis")],
+         section="Axis", visible=lambda p: p.get("__sdim", 3) == 3),
+    Prop("cond", "Include entity if:", "choice", "inside",
+         choices=[("inside", "Entity inside cylinder"), ("intersects", "Entity intersects cylinder")],
+         section="Output Entities")],
+    description="Entities inside (or intersecting) a cylinder or annulus (a disc/ring in 2D)."))
+register(NodeType("geom.ballsel", "Ball Selection", "ballsel", "box_selection", props=[
+    Prop("level", "Geometric entity level:", "choice", "boundary", choices=SEL_LEVELS, section="Geometric Entity Selection"),
+    Prop("r", "Radius:", default="1", unit="LEN", section="Size and Shape"),
+    Prop("x", "x:", default="0", unit="LEN", section="Position"),
+    Prop("y", "y:", default="0", unit="LEN", section="Position"),
+    Prop("z", "z:", default="0", unit="LEN", section="Position", visible=lambda p: p.get("__sdim", 3) == 3),
+    Prop("cond", "Include entity if:", "choice", "inside",
+         choices=[("inside", "Entity inside ball"), ("intersects", "Entity intersects ball")],
+         section="Output Entities")],
+    description="Entities inside (or intersecting) a sphere (a circle in 2D)."))
+register(NodeType("geom.unionsel", "Union Selection", "unisel", "selection_node", props=[
+    Prop("level", "Geometric entity level:", "choice", "boundary", choices=SEL_LEVELS, section="Geometric Entity Level"),
+    Prop("inputs", "Selections to add (tags):", "string", "", section="Input Entities",
+         tip="Comma- or space-separated selection tags, e.g. boxsel1, cylsel1")],
+    description="Union of two or more named selections at the same entity level."))
+register(NodeType("geom.diffsel", "Difference Selection", "difsel", "selection_node", props=[
+    Prop("level", "Geometric entity level:", "choice", "boundary", choices=SEL_LEVELS, section="Geometric Entity Level"),
+    Prop("add", "Selections to add (tags):", "string", "", section="Input Entities",
+         tip="Comma- or space-separated selection tags (blank = all entities at this level)"),
+    Prop("sub", "Selections to subtract (tags):", "string", "", section="Input Entities",
+         tip="Comma- or space-separated selection tags to remove")],
+    description="Entities in the added selections minus those in the subtracted selections."))
+register(NodeType("geom.compsel", "Complement Selection", "comsel", "selection_node", props=[
+    Prop("level", "Geometric entity level:", "choice", "boundary", choices=SEL_LEVELS, section="Geometric Entity Level"),
+    Prop("inputs", "Selections to invert (tags):", "string", "", section="Input Entities",
+         tip="Comma- or space-separated selection tags; output is all entities not in them")],
+    description="All entities at the chosen level that are not in the listed selections."))
 
 # ---- work plane, extrude, revolve
 WP_PLANES = {   # plane: (xw, yw, n) in global axes; offset is the coordinate along |n|
@@ -614,7 +662,7 @@ class GeometryBuilder:
             res.pairs = self._contacts(res)
         res.built_upto = built_upto
         for s in self.selections:
-            res.named[s.tag] = (s.get("level", "boundary"), self._box_entities(res, s))
+            res.named[s.tag] = (s.get("level", "boundary"), self._eval_selection(res, s))
         if display:
             self._tessellate(res)
         res.messages = self.messages
@@ -807,7 +855,7 @@ class GeometryBuilder:
             if not os.path.isfile(path):
                 raise GeometryError(f"{f.label}: file not found: {path}")
             self.objects[f.tag] = self._import(occ, f, path)
-        elif k == "geom.boxsel":
+        elif k in SEL_KINDS:
             self.selections.append(f)
         else:
             raise GeometryError(f"Unsupported geometry feature {k}")
@@ -993,6 +1041,116 @@ class GeometryBuilder:
         self.messages.append(f"{f.label}: the file holds {len(ents)} surface(s) that enclose no volume: "
                              "there is no solid, so no domain" + (f" ({'; '.join(errors)})" if errors else ""))
         return ents
+
+    def _entity_sample_points(self, res: GeometryResult, level: str, num: int) -> list[tuple[float, float, float]]:
+        import gmsh
+        dim = {"domain": res.sdim, "boundary": res.sdim - 1, "edge": 1, "point": 0}[level]
+        tag = res.tag_of[level][num]
+        pts = []
+        try:
+            com = gmsh.model.occ.getCenterOfMass(dim, tag)
+            pts.append((float(com[0]), float(com[1]), float(com[2])))
+        except Exception:
+            bb = res.bbox_of[level][num]
+            pts.append(((bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2))
+        if dim == 0:
+            try:
+                v = gmsh.model.getValue(0, tag, [])
+                pts = [(float(v[0]), float(v[1]), float(v[2]))]
+            except Exception:
+                pass
+        else:
+            try:
+                verts = gmsh.model.getBoundary([(dim, tag)], combined=False, oriented=False, recursive=True)
+                for vd, vt in verts:
+                    if vd == 0:
+                        v = gmsh.model.getValue(0, vt, [])
+                        pts.append((float(v[0]), float(v[1]), float(v[2])))
+            except Exception:
+                pass
+        return pts
+
+    def _resolve_sel_tags(self, res: GeometryResult, level: str, raw: str) -> set[int]:
+        out: set[int] = set()
+        for tok in re.split(r"[\s,;]+", str(raw or "").strip()):
+            if not tok:
+                continue
+            if tok in res.named and res.named[tok][0] == level:
+                out.update(res.named[tok][1])
+            elif f"{tok}:{level}" in res.named:
+                out.update(res.named[f"{tok}:{level}"][1])
+        return out
+
+    def _eval_selection(self, res: GeometryResult, f: Node) -> list[int]:
+        k = f.kind
+        level = f.get("level", "boundary")
+        if level not in res.numbers:
+            raise GeometryError(f"{f.label}: no {level} level in a {res.sdim}D geometry")
+        if k == "geom.boxsel":
+            return self._box_entities(res, f)
+        if k == "geom.expsel":
+            avail = set(res.numbers[level])
+            ents = []
+            for tok in re.split(r"[\s,;]+", str(f.get("entities", "") or "").strip()):
+                if tok:
+                    try:
+                        v = int(tok)
+                        if v in avail and v not in ents:
+                            ents.append(v)
+                    except ValueError:
+                        pass
+            return sorted(ents)
+        if k in ("geom.cylsel", "geom.ballsel"):
+            tol = max(res.diag * 1e-6, 1e-12)
+            cx = self.L(f, "x")
+            cy = self.L(f, "y")
+            cz = self.L(f, "z") if res.sdim == 3 else 0.0
+            r_out = self.L(f, "r")
+            cond = f.get("cond", "inside")
+            if k == "geom.ballsel":
+                def _in(p):
+                    d = math.dist(p, (cx, cy, cz)) if res.sdim == 3 else math.hypot(p[0] - cx, p[1] - cy)
+                    return d <= r_out + tol
+            else:
+                r_in = self.L(f, "rin") if str(f.get("rin", "0") or "").strip() else 0.0
+                zbot = self.L(f, "zbot") if (res.sdim == 3 and str(f.get("zbot", "") or "").strip()) else None
+                ztop = self.L(f, "ztop") if (res.sdim == 3 and str(f.get("ztop", "") or "").strip()) else None
+                axis = f.get("axis", "z") if res.sdim == 3 else "z"
+
+                def _in(p):
+                    dx, dy, dz = p[0] - cx, p[1] - cy, p[2] - cz
+                    if axis == "x":
+                        rad, ax = math.hypot(dy, dz), dx
+                    elif axis == "y":
+                        rad, ax = math.hypot(dx, dz), dy
+                    else:
+                        rad, ax = math.hypot(dx, dy), dz
+                    if rad > r_out + tol or rad < r_in - tol:
+                        return False
+                    if zbot is not None and ax < zbot - tol:
+                        return False
+                    if ztop is not None and ax > ztop + tol:
+                        return False
+                    return True
+
+            out = []
+            for num in res.numbers[level]:
+                pts = self._entity_sample_points(res, level, num)
+                ok = all(_in(p) for p in pts) if cond == "inside" else any(_in(p) for p in pts)
+                if ok:
+                    out.append(num)
+            return out
+        if k == "geom.unionsel":
+            return sorted(self._resolve_sel_tags(res, level, f.get("inputs", "")))
+        if k == "geom.diffsel":
+            add_raw = str(f.get("add", "") or "").strip()
+            base = self._resolve_sel_tags(res, level, add_raw) if add_raw else set(res.numbers[level])
+            sub = self._resolve_sel_tags(res, level, f.get("sub", ""))
+            return sorted(base - sub)
+        if k == "geom.compsel":
+            inv = self._resolve_sel_tags(res, level, f.get("inputs", ""))
+            return sorted(set(res.numbers[level]) - inv)
+        return []
 
     def _box_entities(self, res: GeometryResult, f: Node) -> list[int]:
         level = f.get("level", "boundary")
@@ -1728,14 +1886,14 @@ def named_selections(model: Model, level: str) -> list[tuple[str, str]]:
     geom = model.component.child("geometry") if model.component is not None else None
     if geom is None:
         return []
-    out = [(f.tag, f.label) for f in geom.children if f.kind == "geom.boxsel" and f.enabled
+    out = [(f.tag, f.label) for f in geom.children if f.kind in SEL_KINDS and f.enabled
            and f.get("level", "boundary") == level]
     if level in ("domain", "boundary"):
         fin = next((f for f in geom.children if f.kind == "geom.finalize"), None)
         names = object_names_before(geom, fin) if fin is not None else []
         for nm in names:
             node = next((f for f in geom.walk() if f.tag == nm), None)
-            if node is not None and node.kind not in ("geom.boxsel",):
+            if node is not None and node.kind not in SEL_KINDS:
                 out.append((f"{nm}:{level}", f"{node.label} ({nm})"))
     return out
 
