@@ -11,8 +11,9 @@ never compares versions itself.  What changed when, in the Foundation's releases
     10  constant/physicalProperties replaces transportProperties and thermophysicalProperties; one buoyantFoam
     11  foamRun with solver modules (incompressibleFluid, fluid) replaces the solver applications
 
-OpenCFD kept the names of 2016 throughout, up to v2612.  foam-extend has older ones: RASProperties, no noSlip condition,
-no p_rgh, no "bounded" convection schemes, one grading per block, and no source terms in its solvers (build.py adds one).
+OpenCFD kept the names of 2016 throughout, up to v2612.  foam-extend has older ones: RASProperties, no noSlip condition, no
+"bounded" convection schemes, one grading per block, and no source terms in its solvers (build.py adds one).  Its buoyant
+solvers solve for p up to 4.1, and for p_rgh, without writing p, from 5.0 on.
 """
 from __future__ import annotations
 
@@ -27,7 +28,8 @@ RAS_MODEL = {"k_epsilon": "kEpsilon", "k_omega_sst": "kOmegaSST"}
 # the versions a case can be written for, and those the test suite ran on (docs: OpenFOAM versions)
 OLDEST = {"OpenCFD": 1606, "Foundation": 4, "foam-extend": 4.0}
 NEWEST = {"OpenCFD": 2612, "Foundation": 14, "foam-extend": 5.0}
-RAN = {"OpenCFD": {2606}, "Foundation": set(), "foam-extend": set()}
+RAN = {"OpenCFD": {1912, 2006, 2012, 2106, 2112, 2206, 2212, 2306, 2312, 2406, 2412, 2506, 2512, 2606},
+       "Foundation": {9, 10, 11, 12, 13, 14}, "foam-extend": set()}
 DEV = 9999                                          # a development version: newer than every release
 
 # Boussinesq flow with a variable-density solver: see FoamDialect.boussinesq_scale
@@ -141,7 +143,7 @@ class FoamDialect:
         if P.heat is not None:
             if name == "T" and self.thermal_density:
                 return "e"
-            if name == "p_rgh" and self.extend:
+            if name == "p_rgh" and self.extend and self.version < 5:
                 return "p"
         return name
 
@@ -157,7 +159,19 @@ class FoamDialect:
     def time_scheme(self, name: str) -> str:
         """foam-extend's `backward` is Euler in disguise: backwardDdtScheme takes every step for the first one, because the
         field's old time index is overwritten before it is compared.  Its Crank-Nicolson scheme is of second order."""
-        return "CrankNicolson" if self.extend and name == "backward" else name
+        return "CrankNicolson 1" if self.extend and name == "backward" else name
+
+    @property
+    def wide_gradient(self) -> str:
+        """The least-squares gradient from all cells that share a corner with a cell, for unstructured meshes: exact for a
+        linear field.  The neighbours across the faces alone are too few on tetrahedra: the pressure drop of a round pipe is
+        then 17 % too large, on any mesh."""
+        return "extendedLeastSquares 8" if self.extend else "pointCellsLeastSquares"
+
+    def pressure_reference(self, P) -> str:
+        """The settings that fix the level of the pressure in a closed domain."""
+        names = ["pRef"] + (["p_rghRef"] if self.extend and self.equation(P, "p_rgh") == "p_rgh" and P.heat else [])
+        return "".join(f"    {n + 'Cell':<15} 0;\n    {n + 'Value':<15} 0;\n" for n in names)
 
     def pressure_relaxation(self) -> str:
         """foam-extend's SIMPLE diverges with the consistent (SIMPLEC) settings of the others."""
@@ -308,11 +322,19 @@ class FoamDialect:
             return "type buoyantPressure;\nrho rhok;\nvalue uniform 0;"
         return "type fixedFluxPressure;\nvalue uniform 0;"
 
-    def kinematic_pressure(self, P, p, centres):
-        """p/rho without the weight of the fluid at rest, from the solver's field p at the cell centres."""
+    def pressure_field(self, P) -> str:
+        """The pressure field that the solver writes."""
+        return "p_rgh" if P.heat is not None and self.extend and self.version >= 5 else "p"
+
+    def kinematic_pressure(self, P, p, centres, T=None):
+        """p/rho without the weight of the fluid at rest, from the solver's pressure field and temperature at the cell
+        centres."""
         if P.heat is None:
             return p
-        return p / self.pressure_unit(P)[0] - centres @ [x * self.boussinesq_scale(P)[0] for x in P.g]
+        weight = centres @ [x * self.boussinesq_scale(P)[0] for x in P.g]
+        if self.pressure_field(P) == "p_rgh":           # the weight of all the fluid is out of it: put the buoyancy back
+            return p - P.beta * (T - P.Tref) * weight
+        return p / self.pressure_unit(P)[0] - weight
 
 
 OPENCFD = FoamDialect("OpenCFD", 2606)

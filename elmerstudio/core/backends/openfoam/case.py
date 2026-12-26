@@ -179,10 +179,18 @@ class FoamPlan:
     g: tuple = (0.0, 0.0, 0.0)                # gravity (m/s^2); zero without buoyancy
     heat_specs: dict = field(default_factory=dict)   # boundary_specs of *heat*, set by write_fields
     dialect: FoamDialect = OPENCFD            # the OpenFOAM version the case is written for
+    non_orth: float | None = None             # largest non-orthogonality (degrees) of an unstructured mesh; None: blocks
 
     @property
     def DT(self) -> float:
         return self.k / (self.rho * self.cp)
+
+    @property
+    def correctors(self) -> int:
+        """Non-orthogonal correctors of a time step: each one solves the pressure (or the conduction) once more."""
+        if not self.non_orth:
+            return 0
+        return 1 if self.non_orth < 20 else 2 if self.non_orth < 50 else 3
 
 
 class _Expr:
@@ -388,6 +396,9 @@ def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: B
         P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
     for b in exterior - set(per):
         P.bcs[b], P.patch_types[b] = (("wall", {}), "wall") if pid == "spf" else (("zero", {}), "patch")
+    if pid == "ht" and not transient and not any(kind in ("temp", "conv") for kind, _e in P.bcs.values()):
+        raise FoamRefusal(f"{ph.label}: no boundary has a Temperature or a convective Heat Flux, so a stationary temperature "
+                          "has no fixed level (every constant can be added to it). Add one, or solve in time.")
 
     # ---- solver settings
     cfg = _solver_config(study, ph)
@@ -444,7 +455,7 @@ def _bc(f: Node, ex: _Expr, pid: str):
 
 # --------------------------------------------------------------------------- dictionaries
 def _control(P: FoamPlan) -> str:
-    if P.app in STEADY_FLOW:
+    if iterates(P):
         start, end, dt, wc, wi = 0, P.maxit, 1, "timeStep", P.maxit
     elif P.transient:
         start, end, dt, wc, wi = P.t0, P.t0 + P.nsteps * P.dt, P.dt, "timeStep", P.sub
@@ -482,11 +493,15 @@ def _schemes(P: FoamPlan) -> str:
         div = "    default         none;\n" + ("    div(phi,T)      Gauss linear;\n" if P.dialect.passive_scalar(P) else "")
     # kOmegaSST (and any wall-distance model) reads fvSchemes/wallDist at start-up
     wall_dist = "\nwallDist\n{\n    method          meshWave;\n}\n" if P.physics == "spf" and P.turbulence else ""
+    # Unstructured cells: the least-squares gradient is exact for a linear field, Gauss's is not.  Beyond 70 degrees the
+    # explicit part of the surface-normal gradient is limited, or it can outgrow the implicit part and diverge.
+    grad = "Gauss linear" if P.non_orth is None else P.dialect.wide_gradient
+    sn = "corrected" if (P.non_orth or 0) < 70 else "limited 0.5"
     return P.dialect.schemes(
         dicts.header("dictionary", "fvSchemes", "system")
-            + f"ddtSchemes\n{{\n    default         {ddt};\n}}\n\ngradSchemes\n{{\n    default         Gauss linear;\n}}\n\n"
-              f"divSchemes\n{{\n{div}}}\n\nlaplacianSchemes\n{{\n    default         Gauss linear corrected;\n}}\n\n"
-              "interpolationSchemes\n{\n    default         linear;\n}\n\nsnGradSchemes\n{\n    default         corrected;\n}\n"
+            + f"ddtSchemes\n{{\n    default         {ddt};\n}}\n\ngradSchemes\n{{\n    default         {grad};\n}}\n\n"
+              f"divSchemes\n{{\n{div}}}\n\nlaplacianSchemes\n{{\n    default         Gauss linear {sn};\n}}\n\n"
+              f"interpolationSchemes\n{{\n    default         linear;\n}}\n\nsnGradSchemes\n{{\n    default         {sn};\n}}\n"
             + wall_dist)
 
 
@@ -501,7 +516,9 @@ def _solution_text(P: FoamPlan) -> str:
         return (dicts.header("dictionary", "fvSolution", "system")
                 + f"solvers\n{{\n    T\n    {{\n        solver          {cg[0]};\n        preconditioner  {cg[1]};\n"
                   f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
-                  "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n}\n")
+                  f"SIMPLE\n{{\n    nNonOrthogonalCorrectors {P.correctors if P.transient else 0};\n"
+                + (f"    residualControl\n    {{\n        T               {P.tol:.6g};\n    }}\n" if iterates(P) else "")
+                + "}\n")
     if P.heat is not None:
         return _solution_buoyant(P)
     if P.app == "simpleFoam":
@@ -541,7 +558,7 @@ def _solution_text(P: FoamPlan) -> str:
               f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n"
               f"    \"{upat}\"\n    {{\n        solver          smoothSolver;\n        smoother        symGaussSeidel;\n"
               f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
-              "PIMPLE\n{\n    nOuterCorrectors 1;\n    nCorrectors     2;\n    nNonOrthogonalCorrectors 0;\n"
+              f"PIMPLE\n{{\n    nOuterCorrectors 1;\n    nCorrectors     2;\n    nNonOrthogonalCorrectors {P.correctors};\n"
               "    pRefCell        0;\n    pRefValue       0;\n}\n")
 
 
@@ -563,7 +580,8 @@ def _solution_buoyant(P: FoamPlan) -> str:
     if D.thermal_density:                               # rho changes by the temperature only: its equation is explicit
         s += "    \"rho.*\"\n    {\n        solver          diagonal;\n    }\n"
     s += f"}}\n\n{D.algorithm(P)}\n{{\n"
-    ref = "    nNonOrthogonalCorrectors 0;\n    pRefCell        0;\n    pRefValue       0;\n"
+    ref = (f"    nNonOrthogonalCorrectors {P.correctors if P.transient else 0};\n"
+           + D.pressure_reference(P))
     if P.transient:
         return s + "    momentumPredictor yes;\n    nOuterCorrectors 1;\n    nCorrectors     3;\n" + ref + "}\n"
     return (s + ref + f"    residualControl\n    {{\n        {p:<15} {P.tol:.6g};\n        U               {P.tol:.6g};\n"
@@ -575,7 +593,9 @@ def _solution_buoyant(P: FoamPlan) -> str:
 def write_case(P: FoamPlan, layout: BlockLayout, case: str):
     """system/ and constant/ (the fields in 0/ need the mesh: write_fields after blockMesh)."""
     from .blocks import block_mesh_dict, one_grading_per_block
-    if P.dialect.extend:                                # the place its blockMesh reads
+    if not isinstance(layout, BlockLayout):
+        pass                                            # the mesh is there already (gmshmesh.write_mesh)
+    elif P.dialect.extend:                                # the place its blockMesh reads
         dicts.write(os.path.join(case, "constant", "polyMesh", "blockMeshDict"),
                     block_mesh_dict(one_grading_per_block(layout), P.patch_types))
     else:
@@ -604,6 +624,15 @@ def _decompose_par_dict(P: FoamPlan) -> str:
 
 
 STEADY_FLOW = ("simpleFoam", "buoyantBoussinesqSimpleFoam")      # solvers whose "time" counts SIMPLE iterations
+
+
+def iterates(P) -> bool:
+    """The "time" of the solver counts iterations: a stationary flow, or stationary conduction on an unstructured mesh,
+    where a part of every flux is taken from the solve before."""
+    return P.app in STEADY_FLOW or (P.app == "laplacianFoam" and not getattr(P, "transient", False)
+                                    and getattr(P, "non_orth", None) is not None)
+
+
 CMU = 0.09                                          # the k-epsilon / k-omega model constant C_mu
 _OPEN = ("inlet_normal", "inlet_field", "pressure", "pressure_normal")
 
@@ -686,9 +715,21 @@ def _turbulence_fields(P: FoamPlan, tdir: str, n_cells: int, specs: dict, empty:
         dicts.write(os.path.join(tdir, name), text)
 
 def _normals(pm, fl) -> np.ndarray:
-    p = pm.points[pm.faces[fl]]
-    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    n = pm.face_areas[fl]
     return n / np.linalg.norm(n, axis=1)[:, None]
+
+
+def plane_symmetry(P: FoamPlan, pm) -> bool:
+    """A symmetryPlane patch must be a plane: a curved Symmetry boundary becomes a slip boundary, which is the same condition
+    (no flow through it, no shear).  True when a patch changed."""
+    changed = False
+    for b, t in list(P.patch_types.items()):
+        if t != "symmetryPlane":
+            continue
+        n = _normals(pm, pm.patch_faces(f"bnd{b}"))
+        if len(n) and not np.allclose(n, n[0], rtol=0, atol=1e-6):
+            P.patch_types[b], P.bcs[b], changed = "wall", ("slip", {}), True
+    return changed
 
 
 def boundary_specs(P: FoamPlan, pm) -> dict:
@@ -698,11 +739,16 @@ def boundary_specs(P: FoamPlan, pm) -> dict:
         fl = pm.patch_faces(f"bnd{b}")
         C = pm.face_centres[fl]
         n = _normals(pm, fl)
-        vals = {k: evaluate_at(e, P.params, C) for k, e in ex.items()}
         own = pm.owner[fl]
-        d = np.abs(np.einsum("ij,ij->i", n, C - pm.cell_centres[own]))
-        pts = pm.points[np.unique(pm.faces[fl])]
-        out[b] = {"kind": kind, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
+        d = np.einsum("ij,ij->i", n, C - pm.cell_centres[own])
+        if kind == "temp" and P.non_orth is not None:
+            # OpenFOAM takes the heat flux from the difference to the cell centre over the distance d along the normal: the
+            # temperature belongs to the foot of that normal.  The flux of a linear temperature is then exact.
+            C = pm.cell_centres[own] + d[:, None] * n
+        vals = {k: evaluate_at(e, P.params, C) for k, e in ex.items()}
+        corners = np.unique(pm.faces[fl])
+        pts = pm.points[corners[corners >= 0]]
+        out[b] = {"kind": kind, "expr": ex, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
                   "extent": np.ptp(pts, axis=0)}
     return out
 
@@ -756,11 +802,11 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
             elif kind == "pressure":
                 ub += _entry(f"bnd{b}", "type zeroGradient;")
             elif kind == "pressure_normal":
-                nn = n[0]
-                vf = np.eye(3) - np.outer(nn, nn)
-                st = [vf[0, 0], vf[0, 1], vf[0, 2], vf[1, 1], vf[1, 2], vf[2, 2]]
+                vf = np.eye(3) - n[:, :, None] * n[:, None, :]
+                vf = vf[:1] if np.allclose(n, n[0], rtol=0, atol=1e-9) else vf      # a plane boundary: one value
+                st = np.column_stack([vf[:, i, j] for i, j in ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))])
                 ub += _entry(f"bnd{b}", "type directionMixed;\nrefValue uniform (0 0 0);\nrefGradient uniform (0 0 0);\n"
-                                        f"valueFraction uniform {dicts.fmt(st)};\nvalue uniform (0 0 0);")
+                                        f"valueFraction {dicts.field_value(st, nf)};\nvalue uniform (0 0 0);")
             elif kind == "symmetry":
                 ub += _entry(f"bnd{b}", "type symmetryPlane;")
             if P.heat is not None and kind in ("wall", "slip", "inlet_normal", "inlet_field"):

@@ -83,13 +83,23 @@ def read_list(path: str, width: int = 1, dtype=float) -> np.ndarray:
 
 
 def read_faces(path: str) -> np.ndarray:
-    """polyMesh/faces of an all-quadrilateral mesh: (nFaces, 4)."""
-    nums = _NUM.findall(read_text(path))
-    n = int(nums[0])
-    a = np.array(nums[1:1 + 5 * n], dtype=np.int64).reshape(n, 5)
-    if np.any(a[:, 0] != 4):
-        raise ValueError(f"{path}: the mesh has faces that are not quadrilaterals")
-    return a[:, 1:]
+    """polyMesh/faces: (nFaces, corners of the largest face, at least 4), shorter faces filled up with -1."""
+    a = np.array(_NUM.findall(read_text(path)), dtype=np.int64)
+    n, a = int(a[0]), a[1:]
+    if len(a) == 5 * n and np.all(a[::5] == 4):      # quadrilaterals only
+        return a.reshape(n, 5)[:, 1:]
+    start, i, vals = np.zeros(n, np.int64), 0, a.tolist()
+    for f in range(n):
+        start[f] = i
+        i += vals[i] + 1
+    if i != len(a):
+        raise ValueError(f"{path}: expected {n} faces")
+    size = a[start]
+    out = np.full((n, max(4, int(size.max(initial=0)))), -1, np.int64)
+    for j in range(out.shape[1]):
+        has = size > j
+        out[has, j] = a[start[has] + 1 + j]
+    return out
 
 
 def read_boundary(path: str) -> list[dict]:

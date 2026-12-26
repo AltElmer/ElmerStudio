@@ -82,13 +82,13 @@ def analyse(model: Model, overrides=None) -> BlockLayout:
                 what = "Boundary" if sd == 2 else "Edge"
                 shape = "curved" if t != "Line" else "not parallel to an axis"
                 raise BlockRefusal(f"{what} {num} is {shape} ({t}): blockMesh meshes only unions of axis-aligned "
-                                   f"{'rectangles' if sd == 2 else 'blocks'}. Use Elmer for this geometry.")
+                                   f"{'rectangles' if sd == 2 else 'blocks'}. The component's own mesh fits every shape.")
         if sd == 3:
             for num, tag in geo.tag_of[bnd_level].items():
                 t = _gtype(2, tag)
                 if t != "Plane" or len(_axis_aligned(geo.bbox_of[bnd_level][num], tol)) != 1:
                     raise BlockRefusal(f"Boundary {num} is not a plane normal to an axis ({t}): blockMesh meshes only "
-                                       "unions of axis-aligned blocks. Use Elmer for this geometry.")
+                                       "unions of axis-aligned blocks. The component's own mesh fits every shape.")
         # exact vertex coordinates (bounding boxes carry OpenCASCADE's tolerance padding)
         vxyz = {num: np.array(gmsh.model.getValue(0, tag, []), float) for num, tag in geo.tag_of["point"].items()}
         exact = {}
@@ -131,7 +131,7 @@ def analyse(model: Model, overrides=None) -> BlockLayout:
             if not (abs(vol - meas) <= 1e-7 * max(abs(meas), 1e-300)):
                 raise BlockRefusal(f"Domain {num} is not a union of axis-aligned {'rectangles' if sd == 2 else 'blocks'} "
                                    f"(the blocks cover {vol:.6g} of its {'area' if sd == 2 else 'volume'} {meas:.6g}). "
-                                   "Use Elmer for this geometry.")
+                                   "The component's own mesh fits every shape.")
         layout = BlockLayout(geo, sd, coords, cells)
         _classify_faces(layout, tol)
         _sizes(model, layout, gb)
@@ -228,6 +228,9 @@ def _sizes(model: Model, L: BlockLayout, gb: GeometryBuilder):
                                        "domains or a Distribution.")
             elif ch.kind == "mesh.distribution":
                 dists.append(ch)
+            elif ch.kind == "mesh.bl":
+                raise BlockRefusal(f"{ch.label}: Boundary Layers have no blockMesh equivalent; use a Distribution with an "
+                                   "element ratio, or the component's own mesh.")
     hdom = {}
     for d in geo.numbers["domain"]:
         h = min(hmax, local.get(d, hmax))

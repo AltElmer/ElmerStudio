@@ -17,7 +17,7 @@ import os
 import numpy as np
 
 from . import dicts
-from .case import FoamPlan
+from .case import FoamPlan, evaluate_at
 
 # boundary kinds whose face value is fixed, per field
 DIRICHLET = {"U": {"wall", "inlet_normal", "inlet_field"}, "p": {"pressure", "pressure_normal"}, "T": {"temp"}}
@@ -184,8 +184,7 @@ class Converter:
         out = {}
         if P.physics == "spf":
             U = _read_field(os.path.join(tdir, "U"), 3, nc)
-            p = _read_field(os.path.join(tdir, "p"), 1, nc)
-            p = P.dialect.kinematic_pressure(P, p, self.pm.cell_centres)   # without the weight of rho_ref, as Elmer
+            p = kinematic_pressure(P, tdir, self.pm.cell_centres)
             vel = self.nodal("U", U)
             if self.sd == 2:
                 vel[:, 2] = 0.0
@@ -205,11 +204,11 @@ class Converter:
         for _b, s in sorted(self.specs.items()):
             if s["kind"] != "temp":
                 continue
-            pts = pm.points[pm.faces[s["faces"]]]
-            area = 0.5 * np.linalg.norm(np.cross(pts[:, 2] - pts[:, 0], pts[:, 3] - pts[:, 1]), axis=1)
+            area = np.linalg.norm(pm.face_areas[s["faces"]], axis=1)
             q = self.P.k * (s["values"]["T"] - cell[s["cells"]]) / s["delta"] * area / depth
-            nodes = self._node_of[pm.faces[s["faces"]]]           # 2D: the two corners on the back plane are no nodes
-            on = nodes >= 0
+            corners = pm.faces[s["faces"]]
+            nodes = self._node_of[corners]                        # 2D: the two corners on the back plane are no nodes
+            on = (nodes >= 0) & (corners >= 0)
             np.add.at(out, nodes[on], np.repeat((q / on.sum(axis=1))[:, None], nodes.shape[1], axis=1)[on])
         return out
 
@@ -245,6 +244,196 @@ class Converter:
             g.point_data[k] = np.asarray(v, float)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         g.save(path, binary=True)
+
+
+class MeshConverter(Converter):
+    """The same for cells of any shape.  Every node gets a linear fit, weighted by the distance, to the cells around it; where
+    they do not span every direction (a boundary node of a layer of quadrilaterals, a corner) the cells behind them join in.
+    A node with a fixed value takes the value of the condition at its own place: on a curved boundary the faces are chords, and
+    their centres lie inside."""
+
+    SPAN = 0.05                                 # smallest spread of the points of a fit, relative to the largest
+
+    def __init__(self, P: FoamPlan, pm, specs: dict, topo, point_map: np.ndarray):
+        self.P, self.pm, self.specs, self.topo, self.point_map = P, pm, specs, topo, point_map
+        self.sd, self.ncells, self._ops = P.sdim, pm.n_cells, {}
+        order = [s for _b, s in sorted(specs.items())]
+        self.bfaces = np.concatenate([s["faces"] for s in order]) if order else np.zeros(0, np.int64)
+        self.bkind = np.array([s["kind"] for s in order for _ in s["faces"]])
+        n = len(point_map)
+        node_of = np.full(len(pm.points) + 1, -1, np.int64)       # the last one: the filling -1 of a short face
+        node_of[point_map] = np.arange(n)
+        self._node_of = node_of
+        ni, nf = pm.n_internal, len(pm.faces)
+        face = np.concatenate([np.arange(nf), np.arange(ni)])
+        cell = np.concatenate([pm.owner, pm.neighbour])
+        nodes = node_of[pm.faces[face]]
+        j = nodes >= 0
+        pairs = np.unique(nodes[j] * self.ncells + np.repeat(cell[:, None], nodes.shape[1], axis=1)[j])
+        self.around = pairs // self.ncells, pairs % self.ncells    # (node, cell) of every cell that touches a node
+        bn = node_of[pm.faces[self.bfaces]]
+        j = bn >= 0
+        self.at_faces = bn[j], np.repeat(np.arange(len(self.bfaces))[:, None], bn.shape[1], axis=1)[j]
+        self.faces_of = [[] for _ in range(n)]
+        for a, k in zip(*(x.tolist() for x in self.at_faces)):
+            self.faces_of[a].append(k)
+        # the cells behind every cell, one after the other
+        a, b = np.concatenate([pm.owner[:ni], pm.neighbour]), np.concatenate([pm.neighbour, pm.owner[:ni]])
+        o = np.argsort(a, kind="stable")
+        self._next, self._first = b[o], np.searchsorted(a[o], np.arange(self.ncells + 1))
+        self._X = np.vstack([pm.cell_centres] + [s["centres"] for s in order])[:, :self.sd]
+        self._nodes = pm.points[point_map][:, :self.sd]
+
+    def _behind(self, node, cell):
+        """The pairs (node, cell) together with the neighbours of the cells."""
+        cnt = self._first[cell + 1] - self._first[cell]
+        idx = np.repeat(self._first[cell] - np.concatenate([[0], np.cumsum(cnt)[:-1]]), cnt) + np.arange(cnt.sum())
+        got = np.unique(np.concatenate([node * self.ncells + cell, np.repeat(node, cnt) * self.ncells + self._next[idx]]))
+        return got // self.ncells, got % self.ncells
+
+    def _fit(self, todo: np.ndarray, extra):
+        """(node, sample, weights (N, 1 + dim)) of the linear fits at the nodes *todo*: the value, then the gradient.  *extra*:
+        (node, sample) pairs besides the cells."""
+        n, sd = len(self._nodes), self.sd
+        out = []
+        pick = todo[self.around[0]]
+        node, cell = self.around[0][pick], self.around[1][pick]
+        for layer in range(4):
+            keep = todo[extra[0]]
+            r, c = np.concatenate([node, extra[0][keep]]), np.concatenate([cell, extra[1][keep]])
+            D = self._X[c] - self._nodes[r]
+            dist = np.linalg.norm(D, axis=1)
+            size = np.zeros(n)
+            np.maximum.at(size, r, dist)
+            D = D / size[r][:, None]
+            w = 1 / np.maximum(dist / size[r], 1e-3) ** 2
+            R = np.column_stack([np.ones(len(r)), D])
+            A = np.zeros((n, sd + 1, sd + 1))
+            for a in range(sd + 1):
+                for b in range(a, sd + 1):
+                    A[:, a, b] = A[:, b, a] = np.bincount(r, w * R[:, a] * R[:, b], n)
+            total = np.where(A[:, 0, 0] > 0, A[:, 0, 0], 1)
+            mean = A[:, 0, 1:] / total[:, None]
+            cov = A[:, 1:, 1:] / total[:, None, None] - mean[:, :, None] * mean[:, None, :]
+            ev = np.linalg.eigvalsh(cov)
+            good = todo & ((ev[:, 0] > self.SPAN ** 2 * ev[:, -1]) | (layer == 3)) & (A[:, 0, 0] > 0)
+            inv = np.zeros_like(A)
+            inv[good] = np.linalg.pinv(A[good], rcond=1e-10, hermitian=True)
+            on = good[r]
+            W = np.einsum("ijk,ik->ij", inv[r[on]], R[on]) * w[on][:, None]
+            W[:, 1:] /= size[r[on]][:, None]
+            out.append((r[on], c[on], W))
+            todo = todo & ~good
+            if not todo.any() or layer == 3:
+                break
+            on = todo[node]
+            node, cell = self._behind(node[on], cell[on])
+        return tuple(np.concatenate(x) for x in zip(*out))
+
+    def _known(self, kinds) -> tuple:
+        """(node, sample) of the boundary faces with a condition of *kinds*."""
+        node, k = self.at_faces
+        on = np.isin(self.bkind[k], list(kinds)) if len(k) else np.zeros(0, bool)
+        return node[on], k[on] + self.ncells
+
+    def _operator(self, field: str):
+        if field not in self._ops:
+            n = len(self._nodes)
+            node, k = self._known(DIRICHLET[field])
+            if field == "U":                                      # where a wall meets another one, the wall wins
+                wall = np.zeros(n, bool)
+                wall[self._known({"wall"})[0]] = True
+                on = ~wall[node] | (self.bkind[k - self.ncells] == "wall")
+                node, k = node[on], k[on]
+            w = 1 / np.bincount(node, minlength=n)[node]          # replaced by the condition itself in nodal()
+            todo = np.ones(n, bool)
+            todo[node] = False
+            r, c, W = self._fit(todo, self._known(INFORMATIVE[field]))
+            self._ops[field] = np.concatenate([node, r]), np.concatenate([k, c]), np.concatenate([w, W[:, 0]])
+        return self._ops[field]
+
+    def _node_normals(self, s) -> tuple:
+        """(nodes, unit normals) of a boundary: the mean normal of its faces around each node."""
+        corners, N = self._node_of[self.pm.faces[s["faces"]]], np.zeros((len(self._nodes), 3))
+        for j in range(corners.shape[1]):
+            has = corners[:, j] >= 0
+            np.add.at(N, corners[has, j], s["normals"][has])
+        on = np.unique(corners[corners >= 0])
+        return on, N[on] / np.linalg.norm(N[on], axis=1)[:, None]
+
+    def _constrain(self, vel):
+        given = np.zeros(len(vel), bool)
+        given[self._known(DIRICHLET["U"])[0]] = True
+        for kinds in (("slip", "symmetry"), ("pressure_normal",)):
+            # up to three normals per node; boundaries that continue each other smoothly (the arcs of a circle) share one
+            normals = np.zeros((3, len(vel), 3))
+            for _b, s in sorted(self.specs.items()):
+                if s["kind"] not in kinds:
+                    continue
+                on, N = self._node_normals(s)
+                for known in normals:
+                    size = np.linalg.norm(known[on], axis=1)
+                    fits = (size == 0) | (np.einsum("ij,ij->i", known[on], N) > 0.8 * size)
+                    known[on[fits]] += N[fits]
+                    on, N = on[~fits], N[~fits]
+            for known in normals:
+                on = np.nonzero(~given & (np.linalg.norm(known, axis=1) > 0))[0]
+                N = known[on] / np.linalg.norm(known[on], axis=1)[:, None]
+                along = np.einsum("ij,ij->i", vel[on], N)[:, None] * N
+                vel[on] = along if kinds == ("pressure_normal",) else vel[on] - along
+
+    def _prescribed(self, field: str, out: np.ndarray):
+        """The fixed values at the nodes of their boundaries (the mean where two boundaries meet; a wall wins)."""
+        P, n = self.P, len(self._nodes)
+        xyz = self.pm.points[self.point_map]
+        total, count, wall = np.zeros((n, 3 if field == "U" else 1)), np.zeros(n), np.zeros(n, bool)
+        for _b, s in sorted(self.specs.items()):
+            kind = s["kind"]
+            if kind not in DIRICHLET[field]:
+                continue
+            corners = self._node_of[self.pm.faces[s["faces"]]]
+            on = np.unique(corners[corners >= 0])
+            v = {k: evaluate_at(e, P.params, xyz[on]) for k, e in s["expr"].items()}
+            if kind == "wall":
+                wall[on] = True
+                continue
+            if kind == "inlet_normal":
+                value = -v["U0"][:, None] * self._node_normals(s)[1]
+            elif kind == "inlet_field":
+                value = np.column_stack([v[c] for c in "xyz"])
+            else:
+                value = (v["T"] if field == "T" else v["p"] / P.rho)[:, None]
+            total[on] += value
+            count[on] += 1
+        on = count > 0
+        mean = total[on] / count[on][:, None]
+        out[on] = mean if field == "U" else mean[:, 0]
+        if field == "U":
+            out[wall] = 0.0
+
+    def nodal(self, field, cell):
+        out = self._apply(field, np.concatenate([cell, self.face_values(field, cell)]))
+        self._prescribed(field, out)
+        if field == "U":
+            self._constrain(out)
+        return out
+
+    def gradient(self, field: str, cell) -> np.ndarray:
+        samples = np.concatenate([cell, self.face_values(field, cell)])
+        if not hasattr(self, "_slopes"):
+            self._slopes = self._fit(np.ones(len(self._nodes), bool), self._known(DIRICHLET[field] | INFORMATIVE[field]))
+        r, c, W = self._slopes
+        out = np.zeros((len(self._nodes), 3))
+        for a in range(self.sd):
+            out[:, a] = np.bincount(r, W[:, 1 + a] * samples[c], len(out))
+        return out
+
+
+def kinematic_pressure(P: FoamPlan, tdir: str, centres) -> np.ndarray:
+    """p/rho at the cell centres, without the weight of the fluid at rest, as Elmer's pressure."""
+    p = _read_field(os.path.join(tdir, P.dialect.pressure_field(P)), 1, len(centres))
+    T = _read_field(os.path.join(tdir, "T"), 1, len(centres)) if P.heat is not None else None
+    return P.dialect.kinematic_pressure(P, p, centres, T)
 
 
 def _read_field(path: str, width: int, n: int) -> np.ndarray:

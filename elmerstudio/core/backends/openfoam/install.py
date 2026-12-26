@@ -18,7 +18,6 @@ from __future__ import annotations
 import glob
 import os
 import posixpath
-import re
 import shutil
 import signal
 import subprocess

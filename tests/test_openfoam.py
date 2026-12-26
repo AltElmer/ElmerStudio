@@ -149,23 +149,34 @@ def test_old_studies_default_to_elmer():
 
 
 # =========================================================================== refusals at Compute
-def test_a_circle_is_refused_before_anything_runs(openfoam):
+def test_blockmesh_refuses_a_circle_before_anything_runs(openfoam):
     m = B.new_model("2D", ["ht"], "stationary")
     m.create("geom.circle", m.component.child("geometry"), index=0, r="0.1")
     B.add_material(m, "Copper", all_domains=True)
+    m.studies()[0].props["foam_mesh"] = "blocks"
     with pytest.raises(BlockRefusal) as e:
         run(m)
     msg = str(e.value)
     print("circle:", msg)
-    assert "curved" in msg and "Elmer" in msg
+    assert "curved" in msg and "own mesh fits" in msg
 
 
-def test_a_rectangle_union_with_a_circle_is_refused(openfoam):
+def test_a_temperature_without_a_fixed_level_is_refused(openfoam):
+    """Insulation all around: the stationary temperature is any constant, and the solver divides by zero."""
+    m = B.new_model("2D", ["ht"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="1", h="1")
+    B.add_material(m, "Copper", all_domains=True)
+    with pytest.raises(FoamRefusal, match="no fixed level"):
+        run(m)
+
+
+def test_blockmesh_refuses_a_rectangle_with_a_circle(openfoam):
     m = B.new_model("2D", ["ht"], "stationary")
     g = m.component.child("geometry")
     m.create("geom.rectangle", g, index=0, w="1", h="1")
     m.create("geom.circle", g, index=1, r="0.2", x="1", y="0.5")
     B.add_material(m, "Copper", all_domains=True)
+    m.studies()[0].props["foam_mesh"] = "blocks"
     with pytest.raises(BlockRefusal, match="curved"):
         run(m)
 

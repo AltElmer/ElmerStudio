@@ -1,4 +1,4 @@
-"""Run a study with OpenFOAM: per sweep value and study step, blockMesh -> fields -> solver -> Studio solution folder.
+"""Run a study with OpenFOAM: per sweep value and study step, mesh -> fields -> solver -> Studio solution folder.
 
 The solution folder has the same layout as an Elmer run (meta.json with status and diagnostics, model.json,
 solver.log, mesh.npz, results/case_t*.vtu), plus the OpenFOAM case in foam/.  Convergence is judged from the
@@ -19,10 +19,10 @@ import numpy as np
 from ...builder import step_components, study_steps, study_sweep
 from ...results import topology_to_npz, write_solution_meta
 from . import build
-from .blocks import analyse
-from .case import (STEADY_FLOW, FoamPlan, FoamRefusal, check_model, plan_case, time_name, write_case,
-                   write_fields)
-from .convert import Converter
+from . import gmshmesh
+from .blocks import BlockLayout
+from .case import FoamPlan, FoamRefusal, check_model, iterates, plan_case, plane_symmetry, time_name, write_case, write_fields
+from .convert import Converter, MeshConverter
 from .dialect import OPENCFD
 from .install import FoamInstall, find_openfoam
 from .polymesh import PolyMesh, topology
@@ -191,6 +191,8 @@ def field_problems(P: FoamPlan, outputs: list) -> list[str]:
         if not os.path.isdir(folder):
             continue
         for name in WRITTEN_FIELDS.get(getattr(P, "app", ""), ()):
+            if name == "p" and hasattr(P, "dialect"):
+                name = P.dialect.pressure_field(P)
             path = os.path.join(folder, name)
             try:
                 with open(path, errors="replace") as f:
@@ -237,7 +239,7 @@ def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str, *, exec
         st, fld, which, val, _it = nf[0]
         problems.append(f"{len(nf)} linear solve(s) reported a non-finite residual; the worst, {fld} in step {st}, "
                         f"has {which} residual {val:g}")
-    if P.app in STEADY_FLOW:
+    if iterates(P):
         if rs.simple_converged is None:
             ch = rs.change or {}
             if not ch or max(ch.values()) > P.tol:
@@ -289,13 +291,17 @@ def preview_files(model, study, inst=None) -> list[tuple[str, str]]:
     steps = study_steps(study)
     if not steps:
         raise RuntimeError(f"{study.label} has no study steps")
-    layout = analyse(model)
+    layout = gmshmesh.lay_out(model, study)
     P = plan_case(model, study, steps[0], layout, dialect=inst.dialect if inst else OPENCFD)
     out = []
     with tempfile.TemporaryDirectory(prefix="es_foam_preview_") as d:
+        if not isinstance(layout, BlockLayout):
+            own_mesh(P, layout, d)
         write_case(P, layout, d)
         for sub in ("system", "constant"):
             for fn in sorted(os.listdir(os.path.join(d, sub))):
+                if os.path.isdir(os.path.join(d, sub, fn)):
+                    continue
                 with open(os.path.join(d, sub, fn)) as f:
                     out.append((f"{sub}/{fn}", f.read()))
     rows = [f"// written after blockMesh, per patch (values in SI as entered; p is divided by rho = {P.rho:g})"]
@@ -306,6 +312,19 @@ def preview_files(model, study, inst=None) -> list[tuple[str, str]]:
         rows.append("frontAndBack empty")
     out.append((f"{time_name(P.t0) if P.transient else '0'}/ (boundary conditions)", "\n".join(rows) + "\n"))
     return out
+
+
+def own_mesh(P: FoamPlan, layout, case: str) -> PolyMesh:
+    """Write the component's own mesh into the case, and give the plan what the numerics depend on."""
+    pm = gmshmesh.write_mesh(layout, case, P.patch_types)
+    if plane_symmetry(P, pm):                               # a patch changed its type
+        pm = gmshmesh.write_mesh(layout, case, P.patch_types)
+    for Q in (P, P.heat):
+        if Q is not None:
+            Q.non_orth = pm.non_orthogonality()
+    if iterates(P) and P.app == "laplacianFoam":
+        P.maxit = max(P.maxit, 200)
+    return pm
 
 
 def output_dirs(case: str, P: FoamPlan) -> list[tuple[float, str]]:
@@ -386,9 +405,9 @@ class FoamStudy:
                         raise StudyCancelled()
                     with r.model.scoped(comp):
                         if comp.tag not in layouts:
-                            r.emit("progress", (self.job / total, f"blockMesh {comp.label}" if len(order) > 1
-                                                else "blockMesh"))
-                            layouts[comp.tag] = analyse(r.model, overrides)
+                            r.emit("progress", (self.job / total, f"Meshing {comp.label}" if len(order) > 1
+                                                else "Meshing"))
+                            layouts[comp.tag] = gmshmesh.lay_out(r.model, r.study, overrides, r.inst)
                         folder = os.path.join(component_dir(r.model, sdir, comp.tag), f"sol_{vi}_{si}")
                         self._solve(comp, step, si, vi, combo, pname, layouts[comp.tag], overrides, folder, total,
                                     t_start)
@@ -403,18 +422,21 @@ class FoamStudy:
         case = os.path.join(folder, "foam")
         os.makedirs(case, exist_ok=True)
         P = plan_case(r.model, r.study, step, layout, overrides, self.inst.dialect)
+        blocks, logs = isinstance(layout, BlockLayout), []
+        if not blocks:
+            pm = own_mesh(P, layout, case)
         write_case(P, layout, case)
-        logs = []
-        rs_mesh = self._run("blockMesh", case, logs, job, total, step)
-        if rs_mesh.returncode != 0 or rs_mesh.fatal:
-            with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
-                f.write("\n".join(logs))
-            msg = f"{step.label}: blockMesh: {fatal_message(rs_mesh) or 'failed'}"
-            raise StudyRunError(msg, "failed", folder, [msg])
-        pm = PolyMesh(case)
+        if blocks:
+            rs_mesh = self._run("blockMesh", case, logs, job, total, step)
+            if rs_mesh.returncode != 0 or rs_mesh.fatal:
+                with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
+                    f.write("\n".join(logs))
+                msg = f"{step.label}: blockMesh: {fatal_message(rs_mesh) or 'failed'}"
+                raise StudyRunError(msg, "failed", folder, [msg])
+            pm = PolyMesh(case)
         un = pm.patch("unassigned")
         if un is not None and un["nFaces"]:
-            msg = f"{step.label}: blockMesh left {un['nFaces']} boundary faces without a patch"
+            msg = f"{step.label}: the mesh has {un['nFaces']} boundary faces without a patch"
             raise StudyRunError(msg, "failed", folder, [msg])
         specs = write_fields(P, pm, case, time_name(P.t0) if P.transient else "0")
         if P.nproc > 1:
@@ -423,14 +445,17 @@ class FoamStudy:
                 with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                     f.write("\n".join(logs))
                 raise RuntimeError(f"{step.label}: decomposePar: {fatal_message(rs_dp) or 'failed'}")
-        topo, pmap = topology(pm, layout)
+        topo, pmap = topology(pm, layout) if blocks else gmshmesh.topology(layout)
         topo.comp_tag = comp.tag
         topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
         executable = P.dialect.command(P)
         if P.dialect.own_solver(P):
             executable = self._own_solver(executable, case, logs, job, total, step, folder)
         solver_cmd = mpi_command(executable, P.nproc)
-        r.emit("message", f"blockMesh: {pm.n_cells} cells, {len(pm.points)} points; "
+        if not blocks and layout.why:
+            r.emit("message", f"The component's own mesh is used. {layout.why}")
+        r.emit("message", f"{topo.stats['mesher']}: {pm.n_cells} cells, {len(pm.points)} points"
+                          + (f", non-orthogonality up to {P.non_orth:.0f} degrees; " if not blocks else "; ") +
                           f"{step.label}: solving {solver_cmd} (case folder {case})")
         rs = self._run(solver_cmd, case, logs, job, total, step, P)
         if P.nproc > 1:
@@ -445,7 +470,7 @@ class FoamStudy:
                 with open(os.path.join(folder, "solver.log"), "a", errors="replace") as f:
                     f.write("\n===== reconstructPar =====\n" + "\n".join(logs))
                 raise RuntimeError(f"{step.label}: reconstructPar: {fatal_message(rs_rp) or 'failed'}")
-        if P.app in STEADY_FLOW and rs.simple_converged is None and rs.ended and rs.returncode == 0 \
+        if iterates(P) and rs.simple_converged is None and rs.ended and rs.returncode == 0 \
                 and not rs.fatal:
             rs.change = self._last_change(case, P, logs, job, total, step)
             if rs.change is not None:
@@ -454,11 +479,12 @@ class FoamStudy:
         outputs = output_dirs(case, P)
         status, diagnostics = judge_foam(rs, P, outputs, step.label, executable=executable)
         if status != "failed":
-            convs = [Converter(P, pm, specs, topo, pmap)]
+            conv = Converter if blocks else MeshConverter
+            convs = [conv(P, pm, specs, topo, pmap)]
             if P.heat is not None:
-                convs.append(Converter(P.heat, pm, P.heat_specs, topo, pmap))
+                convs.append(conv(P.heat, pm, P.heat_specs, topo, pmap))
             for i, (_t, tdir) in enumerate(outputs, 1):
-                arrays = {k: v for conv in convs for k, v in conv.convert_time(tdir).items()}
+                arrays = {k: v for c in convs for k, v in c.convert_time(tdir).items()}
                 convs[0].write_vtu(arrays, os.path.join(folder, "results", f"case_t{i:04d}.vtu"))
         meta = self._meta(P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start)
         meta.update({"mesh_stats": topo.stats, "comp": comp.tag, "xrefs": {}})
@@ -502,7 +528,7 @@ class FoamStudy:
                 if ev == "conv":
                     r.emit("conv", rs.conv[-1])
                 elif ev == "step" and P is not None:
-                    if P.app in STEADY_FLOW:
+                    if iterates(P):
                         frac, txt = rs.steps / max(P.maxit, 1), f"iteration {rs.steps}"
                     elif P.transient:
                         frac, txt = rs.steps / max(P.nsteps, 1), f"t = {rs.time} s ({rs.steps}/{P.nsteps})"
@@ -548,7 +574,7 @@ class FoamStudy:
         """Run one more SIMPLE iteration from the last one; the relative change of U (of max |U|) and of p (of
         max(|p|, |U|^2), the kinematic dynamic-pressure scale); in a nonisothermal flow also of T (of its range).
         The weight of the fluid at rest is taken out of p, or it would hide the change."""
-        from .convert import _read_field
+        from .convert import _read_field, kinematic_pressure
         last = output_dirs(case, P)
         if not last:
             return None
@@ -569,15 +595,20 @@ class FoamStudy:
         from .polymesh import PolyMesh
         pm = PolyMesh(case)
         n = pm.n_cells
+
+        def temperature():
+            T0, T1 = _read_field(os.path.join(tdir, "T"), 1, n), _read_field(os.path.join(nxt, "T"), 1, n)
+            return float(np.abs(T1 - T0).max()) / (float(np.ptp(T0)) or 1.0)
+        if P.physics == "ht":
+            return {"T": temperature()}
         U0, U1 = _read_field(os.path.join(tdir, "U"), 3, n), _read_field(os.path.join(nxt, "U"), 3, n)
         x = pm.cell_centres
-        p0, p1 = (P.dialect.kinematic_pressure(P, _read_field(os.path.join(d, "p"), 1, n), x) for d in (tdir, nxt))
+        p0, p1 = (kinematic_pressure(P, d, x) for d in (tdir, nxt))
         us = float(np.linalg.norm(U0, axis=1).max()) or 1e-300
         ps = max(float(np.abs(p0).max()), us ** 2)
         out = {"U": float(np.linalg.norm(U1 - U0, axis=1).max()) / us, "p": float(np.abs(p1 - p0).max()) / ps}
         if P.heat is not None:
-            T0, T1 = _read_field(os.path.join(tdir, "T"), 1, n), _read_field(os.path.join(nxt, "T"), 1, n)
-            out["T"] = float(np.abs(T1 - T0).max()) / (float(np.ptp(T0)) or 1.0)
+            out["T"] = temperature()
         return out
 
     def _meta(self, P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start) -> dict:
