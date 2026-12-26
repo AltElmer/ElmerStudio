@@ -1,0 +1,41 @@
+# Everything packaging/macos/package.py downloads, pinned.  A file whose SHA-256 differs is refused.
+# Bump a version = change the url and the sha256.  The Python packages are pinned in requirements.lock (see its first
+# lines), Elmer in elmerstudio/core/solvers.py.  The choice of tools is that of https://github.com/Foadsf/floss-macos-gui-mwe
+
+# ---- goes into the package
+
+[python]              # relocatable CPython for Apple silicon (PSF-2.0); its minor version must be the build host's
+url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+sha256 = "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255"
+bin    = "python/lib/libpython3.12.dylib"
+
+# ---- runs on the build host (Linux x86-64)
+
+[uv]                  # picks and unpacks the macOS wheels (Apache-2.0 / MIT)
+url    = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+bin    = "uv-x86_64-unknown-linux-gnu/uv"
+
+[zig]                 # C compiler and linker for macOS, with the stubs of libSystem (MIT)
+url    = "https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz"
+sha256 = "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
+bin    = "zig-x86_64-linux-0.16.0/zig"
+
+[rcodesign]           # Apple code signing (MPL-2.0)
+url    = "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002"
+bin    = "apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign"
+
+[resvg]               # renders the icon (Apache-2.0 / MIT)
+url    = "https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-linux-x86_64.tar.gz"
+sha256 = "e2a3e1fd663fe4d1bb9569b8080dd86115194a47cdf3462c98bdcb2f1c453bb8"
+bin    = "resvg"
+
+[mkfs]                # formats the disk image: mkfs.hfsplus of Ubuntu 24.04 (APSL-2.0); needs libcrypto.so.3
+url    = "https://launchpad.net/ubuntu/+archive/primary/+files/hfsprogs_540.1.linux3-5build3_amd64.deb"
+sha256 = "21aab68916cdba913b8571f1d83285f958878d2378255ee87a225575b917b77f"
+bin    = "sbin/mkfs.hfsplus"
+
+[libdmg]              # fills and compresses the disk image: Mozilla's fork (GPL-3.0), built here from this commit
+repo   = "https://github.com/mozilla/libdmg-hfsplus.git"
+commit = "fa1f1561cad074f5bd75811d3914a4d6191679e1"
