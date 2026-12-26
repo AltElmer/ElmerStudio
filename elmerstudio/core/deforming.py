@@ -83,6 +83,8 @@ class DeformingRun:
         self.prev_restart = None
         self.nsolves = 0
         self.diagnostics: list[str] = []
+        from .study_runner import CurrentControl
+        self.ctrl = CurrentControl(self.model, self.model.component, self.step, self.overrides, allow_deforming=True)
 
     # ------------------------------------------------------------------ helpers
     def _selections(self):
@@ -107,43 +109,56 @@ class DeformingRun:
 
     def _solve(self, nodes, t, label, full=True):
         from .nodes import bind_results
+        from .study_runner import StudyNotConverged, StudyRunError, judge_run
         r = self.r
         if r._stop.is_set():
             from .study_runner import StudyCancelled
             raise StudyCancelled()
         self.mesh.nodes = nodes
-        cont = "reuse" if self.prev_restart else "save"
-        sif = build_sif(self.model, self.study, self.step, self.geo, len(nodes), self.overrides, continuation=cont,
-                        quasi_static_time=t, skip_post=not full, nproc=r.nproc)
-        write_case(self.work, self.mesh.to_elmer(), sif.text)
-        if self.prev_restart:
-            shutil.copyfile(self.prev_restart, os.path.join(self.work, "mesh", "previous.result"))
-        topology_to_npz(self.mesh, os.path.join(self.work, "mesh.npz"))
-        rs = r._run_elmer(self.work, self.step, 0, 1)
-        meta = dict(sif.meta)
-        meta.update({"kind": "study.stationary", "selections": self._selections(), "sweep_param": self.sweep[0],
-                     "sweep_value": self.sweep[1], "sweep_params": dict(self.combo)})
-        write_solution_meta(self.work, meta)
-        from .study_runner import StudyNotConverged, StudyRunError, judge_run
-        status, diagnostics = judge_run(rs, sif.meta, self.work, f"{self.step.label} ({label})")
-        if status != "converged":
-            with open(os.path.join(self.folder, "solver.log"), "w", errors="replace") as f:
-                f.write("\n".join(rs.lines))
-        if status == "failed":
-            raise StudyRunError(diagnostics[0], "failed", self.work, diagnostics)
-        if status == "not converged":
-            if self.study.get("nonconv", "stop") != "keep":
-                raise StudyNotConverged("; ".join(diagnostics), "not converged", self.work, diagnostics)
-            self.diagnostics.extend(diagnostics)
-            for d in diagnostics:
-                r.emit("warning", f"NOT CONVERGED: {d}")
-        keep = os.path.join(self.folder, "restart.result")
-        src = os.path.join(self.work, "mesh", "restart.result")
-        if os.path.exists(src):
-            shutil.copyfile(src, keep)
-            self.prev_restart = keep
-        self.nsolves += 1
-        self.lines = rs.lines
+        ctrl = self.ctrl
+        if ctrl.node is not None:
+            ctrl.begin_step(t)
+        while True:
+            ov = ctrl.overrides(self.overrides) if ctrl.node is not None else self.overrides
+            cont = "reuse" if self.prev_restart else "save"
+            sif = build_sif(self.model, self.study, self.step, self.geo, len(nodes), ov, continuation=cont,
+                            quasi_static_time=t, skip_post=not full, nproc=r.nproc)
+            write_case(self.work, self.mesh.to_elmer(), sif.text)
+            if self.prev_restart:
+                shutil.copyfile(self.prev_restart, os.path.join(self.work, "mesh", "previous.result"))
+            topology_to_npz(self.mesh, os.path.join(self.work, "mesh.npz"))
+            rs = r._run_elmer(self.work, self.step, 0, 1)
+            meta = dict(sif.meta)
+            meta.update({"kind": "study.stationary", "selections": self._selections(), "sweep_param": self.sweep[0],
+                         "sweep_value": self.sweep[1], "sweep_params": dict(self.combo),
+                         "params": dict(self.model.parameters(ov))})
+            if ctrl.node is not None:
+                meta["params"][ctrl.param] = ctrl.phi
+            write_solution_meta(self.work, meta)
+            status, diagnostics = judge_run(rs, sif.meta, self.work, f"{self.step.label} ({label})")
+            if status != "converged":
+                with open(os.path.join(self.folder, "solver.log"), "w", errors="replace") as f:
+                    f.write("\n".join(rs.lines))
+            if status == "failed":
+                raise StudyRunError(diagnostics[0], "failed", self.work, diagnostics)
+            if status == "not converged":
+                if self.study.get("nonconv", "stop") != "keep":
+                    raise StudyNotConverged("; ".join(diagnostics), "not converged", self.work, diagnostics)
+                self.diagnostics.extend(diagnostics)
+                for d in diagnostics:
+                    r.emit("warning", f"NOT CONVERGED: {d}")
+            keep = os.path.join(self.folder, "restart.result")
+            src = os.path.join(self.work, "mesh", "restart.result")
+            if os.path.exists(src):
+                shutil.copyfile(src, keep)
+                self.prev_restart = keep
+            self.nsolves += 1
+            self.lines = rs.lines
+            if ctrl.node is None:
+                break
+            current = ctrl.measure(self.work, self.mesh)
+            if ctrl.update(current):
+                break
         sol = Solution(self.work)
         bind_results(self.model, sol, self.geo)
         return sol
@@ -275,7 +290,7 @@ class DeformingRun:
         os.makedirs(os.path.join(self.folder, "results"), exist_ok=True)
         topology_to_npz(self.mesh, os.path.join(self.folder, "mesh.npz"))
         nodes = np.array(self.mesh.nodes, float)
-        frames, saved_times, frame_mesh = {}, [], []
+        frames, saved_times, frame_mesh, frame_params = {}, [], [], []
         t = times[0]
         t_start = time.time()
         nsteps = 0
@@ -288,6 +303,8 @@ class DeformingRun:
             frames[f"f{n_out - 1}"] = nodes.copy()
             saved_times.append(t / tfac)
             frame_mesh.append(self.mesh_index)
+            fp = {self.ctrl.param: self.ctrl.phi} if self.ctrl.node is not None else {}
+            frame_params.append(fp)
 
         sol = self._solve(nodes, t, f"t = {t / tfac:.6g}")
         save(sol)
@@ -323,13 +340,17 @@ class DeformingRun:
             t = t_end
             save(sol)
         np.savez_compressed(os.path.join(self.folder, "frames.npz"), **frames)
+        final_params = dict(self.model.parameters(self.overrides))
+        if self.ctrl.node is not None:
+            final_params[self.ctrl.param] = self.ctrl.phi
         meta = {"kind": "study.time", "times": saved_times, "t0": saved_times[0], "tunit": tunit,
-                "moving_mesh": True, "frame_mesh": frame_mesh, "physics": list(self.setup["physics"]), "axi": self.axi,
+                "moving_mesh": True, "frame_mesh": frame_mesh, "frame_params": frame_params,
+                "physics": list(self.setup["physics"]), "axi": self.axi,
                 "selections": self._selections(), "sweep_param": self.sweep[0], "sweep_value": self.sweep[1],
                 "sweep_params": dict(self.combo), "solves": self.nsolves, "steps": nsteps, "remeshes": self.remeshes,
                 "elapsed": time.time() - t_start, "integrator": "heun" if heun else "euler",
                 "status": "not converged" if self.diagnostics else "converged", "diagnostics": self.diagnostics,
-                "params": dict(self.model.parameters(self.overrides))}
+                "params": final_params}
         write_solution_meta(self.folder, meta)
         with open(os.path.join(self.folder, "model.json"), "w") as f:
             f.write(self.model.to_json())

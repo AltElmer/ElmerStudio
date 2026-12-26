@@ -8,6 +8,11 @@ Couplings between two physics interfaces. They appear under Multiphysics in the 
 
 * *Joule Heating* in the Model Wizard adds xref:physics-ec.adoc[Electric Currents] and xref:physics-ht.adoc[Heat Transfer in Solids] with the coupling below.
 * *Thermal Stress* in the Model Wizard adds xref:physics-ht.adoc[Heat Transfer in Solids] and xref:physics-solid.adoc[Solid Mechanics] with the coupling below.
+* *Primary Current Distribution (cd)* in the Model Wizard adds xref:physics-cd.adoc[Secondary Current Distribution] with the coupling below.
+* *Tertiary Current Distribution, Nernst-Planck (cd + tds)* in the Model Wizard adds xref:physics-cd.adoc[Secondary Current Distribution] and xref:physics-tds.adoc[Transport of Diluted Species] with the coupling below.
+* *Electropolishing / Electrodeposition, Secondary (cd + Deforming)* in the Model Wizard adds xref:physics-cd.adoc[Secondary Current Distribution] with the coupling below.
+* *Electropolishing / Electrodeposition, Tertiary (cd + tds + Deforming)* in the Model Wizard adds xref:physics-cd.adoc[Secondary Current Distribution] and xref:physics-tds.adoc[Transport of Diluted Species] with the coupling below.
+* *Electrochemical Heating (cd + ht)* in the Model Wizard adds xref:physics-cd.adoc[Secondary Current Distribution] and xref:physics-ht.adoc[Heat Transfer in Solids] with the coupling below.
 
 [#multiphysics]
 == Multiphysics
@@ -26,6 +31,23 @@ Selection: Domains (all by default) · Home ribbon › Multiphysics
 latexmath:[Q_e = \mathbf{J}\cdot\mathbf{E}]
 
 No settings.
+
+[#mp-ech]
+== Electrochemical Heating
+
+Electrolyte Joule heating and optional electrode overpotential boundary heating act as heat sources in Heat Transfer.
+
+Selection: Domains (all by default) · Home ribbon › Multiphysics
+
+latexmath:[Q_l = -\mathbf{i}_l\cdot\nabla\phi_l = \sigma_l|\nabla\phi_l|^2,\quad q_s = i_{loc}\,\eta]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Heat Source
+|Include electrode boundary heat source (i_loc · η) +
+_Adds irreversible activation overpotential heat flux q_s = i_loc * eta on active Electrode Surface boundaries (zero for primary electrodes)_ | | |On |Check box
+|===
 
 [#mp-te]
 == Thermal Expansion

@@ -11,7 +11,9 @@ register(NodeType("root", "Root", "root", "root", deletable=False, can_disable=F
                       Prop("description", "Description:", "text", "", section="Presentation"),
                   ]))
 register(NodeType("global", "Global Definitions", "global", "global_defs", label="Global Definitions", numbered=False,
-                  deletable=False, can_disable=False, children=["params", "func.analytic", "func.interp", "constants"]))
+                  deletable=False, can_disable=False,
+                  children=["params", "func.analytic", "func.interp", "func.step", "func.ramp", "func.rect", "func.pw",
+                            "constants"]))
 register(NodeType("constants", "Physical Constants", "const", "constants", props=[
     Prop("values", "", "table", [], section="Physical Constants",
          columns=[("name", "Name"), ("expr", "Value"), ("descr", "Description")]),
@@ -30,6 +32,52 @@ register(NodeType("func.interp", "Interpolation", "int", "functions", props=[
     Prop("table", "", "table", [{"x": "0", "y": "0"}, {"x": "1", "y": "1"}], section="Definition",
          columns=[("x", "t"), ("y", "f(t)")]),
 ]))
+register(NodeType("func.step", "Step", "step", "functions",
+                  description="Smooth (C2 quintic) or sharp step transition from From to To at Location.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "step1", section="Definition"),
+                      Prop("loc", "Location:", default="0", section="Parameters"),
+                      Prop("from_v", "From:", default="0", section="Parameters"),
+                      Prop("to_v", "To:", default="1", section="Parameters"),
+                      Prop("smooth_on", "Smoothing (C2 transition zone)", "bool", True, section="Smoothing"),
+                      Prop("smooth", "Size of transition zone:", default="0.1", section="Smoothing",
+                           visible=lambda p: bool(p.get("smooth_on", True))),
+                  ]))
+register(NodeType("func.ramp", "Ramp", "rm", "functions",
+                  description="Linear ramp starting at Location with the given Slope and optional Cutoff.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "rm1", section="Definition"),
+                      Prop("loc", "Location:", default="0", section="Parameters"),
+                      Prop("slope", "Slope:", default="1", section="Parameters"),
+                      Prop("cutoff_on", "Cutoff", "bool", False, section="Parameters"),
+                      Prop("cutoff", "Cutoff value:", default="1", section="Parameters",
+                           visible=lambda p: bool(p.get("cutoff_on"))),
+                  ]))
+register(NodeType("func.rect", "Rectangle", "rect", "functions",
+                  description="Rectangular pulse (or periodic square wave / pulse train for pulsed processes) between "
+                              "Lower limit and Upper limit.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "rect1", section="Definition"),
+                      Prop("lower", "Lower limit:", default="0", section="Parameters"),
+                      Prop("upper", "Upper limit:", default="0.5", section="Parameters"),
+                      Prop("val_in", "Value inside:", default="1", section="Parameters"),
+                      Prop("val_out", "Value outside:", default="0", section="Parameters"),
+                      Prop("periodic", "Periodic pulse train", "bool", False, section="Periodic",
+                           tip="Repeat with Period T_p (for pulsed or pulse-reverse electropolishing/plating)"),
+                      Prop("period", "Period:", default="1", section="Periodic",
+                           visible=lambda p: bool(p.get("periodic"))),
+                      Prop("smooth_on", "Smoothing (C2 transition zone)", "bool", False, section="Smoothing"),
+                      Prop("smooth", "Size of transition zone:", default="0.05", section="Smoothing",
+                           visible=lambda p: bool(p.get("smooth_on"))),
+                  ]))
+register(NodeType("func.pw", "Piecewise", "pw", "functions",
+                  description="Piecewise function defined by an expression on each [Start, End) interval.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "pw1", section="Definition"),
+                      Prop("arg", "Argument:", "string", "x", section="Definition"),
+                      Prop("table", "", "table", [{"start": "0", "end": "1", "expr": "1"}], section="Intervals",
+                           columns=[("start", "Start"), ("end", "End"), ("expr", "Function")]),
+                  ]))
 register(NodeType("component", "Component", "comp", "component", deletable=True, can_disable=False,
                   children=[], props=[
                       Prop("sdim", "Space dimension:", "choice", "3D",
@@ -129,6 +177,8 @@ def bind_results(model, sol, geo=None):
         params[sol.meta["sweep_param"]] = sol.meta["sweep_value"]
     params.update(sol.meta.get("sweep_params") or {})          # every swept parameter of this run
     sol.params = params
+    from .sif import global_eval_funcs
+    sol.user_funcs = global_eval_funcs(model.global_defs, params)
     comp = model.component
     sol.comp_tag = comp.tag if comp is not None else ""
     sol.comp_tags = tuple(c.tag for c in model.components())
