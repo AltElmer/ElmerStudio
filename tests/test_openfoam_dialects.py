@@ -150,6 +150,9 @@ def test_a_heat_source_reaches_a_solver_that_reads_it():
     P = heat_plan(sources={1: 100.0})
     assert FOUNDATION_VERSIONS[4].command(P) == "scalarTransportFoam" and FOUNDATION_VERSIONS[4].command(heat_plan()) == "laplacianFoam"
     assert FOUNDATION_VERSIONS[5].command(P) == "laplacianFoam"
+    assert [dialect_for("OpenCFD", v).command(P) for v in ("v1606", "v1612")] == ["scalarTransportFoam", "laplacianFoam"]
+    coeffs = [v for v in ("v1606", "v1612", "v1712", "v2606") if "SemiImplicitSourceCoeffs" in dialect_for("OpenCFD", v).sources(P)[2]]
+    assert coeffs == ["v1606", "v1612"]             # fvOption.C: subDict before v1712, optionalSubDict after
     extend = dialect_for("foam-extend", "5.0")
     assert extend.own_solver(P) and extend.command(P) == "laplacianFoamWithHeatSource" and extend.sources(P) is None
     assert not extend.own_solver(heat_plan()) and extend.command(heat_plan()) == "laplacianFoam"

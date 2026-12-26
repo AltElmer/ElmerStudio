@@ -17,8 +17,9 @@ Every statement on this page has one of three marks:
 |===
 |Distribution |Versions |Mark |Note
 |OpenCFD |v1912, v2006, v2012, v2106, v2112, v2206, v2212, v2306, v2312, v2406, v2412, v2506, v2512, v2606 |run |
-|OpenCFD |v1606, v1612, v1706, v1712 |source |The solvers, the boundary conditions and the names of the dictionaries were read. In v1606 `laplacianFoam` has no source term, so do not use it with a Heat Source
-|OpenCFD |v1806, v1812, v1906, v2612 |unknown |Written as for the versions around them
+|OpenCFD |v1606, v1612, v1706, v1712 |source |Single files were read: the solvers, the boundary conditions, the sources and the names of the dictionaries
+|OpenCFD |v1806, v1812, v1906 |source |The same files
+|OpenCFD |v2612 |source |The same files without the boundary conditions, whose place has changed
 |Foundation |9, 10, 11, 12, 13, 14 |run |
 |Foundation |4, 5, 6, 7, 8 |source |No package for a current Linux at hand when this was tested
 |Foundation |development version |source |Written as for version 14
@@ -49,7 +50,7 @@ The solver that runs for each kind of study.
 [cols="3,3,2,2,2,3",options="header"]
 |===
 |Study |OpenCFD |Foundation 4 to 6 |Foundation 7 to 10 |Foundation 11 and later |foam-extend
-|Heat Transfer |`laplacianFoam` |`laplacianFoam`; version 4 with a heat source: `scalarTransportFoam` with zero velocity |`laplacianFoam` |`laplacianFoam` |`laplacianFoam`; with a heat source a copy that Studio compiles
+|Heat Transfer |`laplacianFoam`; v1606 with a heat source: `scalarTransportFoam` with zero velocity |`laplacianFoam`; version 4 with a heat source: `scalarTransportFoam` with zero velocity |`laplacianFoam` |`laplacianFoam` |`laplacianFoam`; with a heat source a copy that Studio compiles
 |Laminar Flow and turbulence, stationary |`simpleFoam` |`simpleFoam` |`simpleFoam` |`foamRun`, module `incompressibleFluid` |`simpleFoam`; with a turbulence model a copy that Studio compiles
 |Laminar Flow and turbulence, time dependent |`pimpleFoam` |`pimpleFoam` |`pimpleFoam` |`foamRun`, module `incompressibleFluid` |`pimpleFoam`
 |Nonisothermal Flow, stationary |`buoyantBoussinesqSimpleFoam` |`buoyantBoussinesqSimpleFoam` |7 to 9: `buoyantSimpleFoam`; 10: `buoyantFoam` |`foamRun`, module `fluid` |`buoyantBoussinesqSimpleFoam`
@@ -66,7 +67,7 @@ The solver that runs for each kind of study.
 |Fluid of a buoyant flow |`transportProperties` |`transportProperties`; 7 to 9 `thermophysicalProperties`; from 10 `physicalProperties` |`transportProperties`
 |Turbulence model |`turbulenceProperties` |`turbulenceProperties`; from 8 `momentumTransport` |`turbulenceProperties` and `RASProperties`
 |Heat and momentum sources |`system/fvOptions` |`system/fvOptions` (4 ignores it in `laplacianFoam`); from 9 `constant/fvModels` |none in the solvers
-|Source type |`scalarSemiImplicitSource`, `injectionRateSuSp` |the same up to 7 (4 in a sub-dictionary); from 8 `semiImplicitSource` with `explicit` and `implicit` |none
+|Source type |`scalarSemiImplicitSource`, `injectionRateSuSp` (up to v1706 in a sub-dictionary) |the same up to 7 (4 in a sub-dictionary); from 8 `semiImplicitSource` with `explicit` and `implicit` |none
 |No-slip wall |`noSlip` |`noSlip` |`fixedValue` with zero
 |Pressure of a buoyant flow at a wall |`fixedFluxPressure` |`fixedFluxPressure` |`buoyantPressure`
 |Buoyant equation of pressure |`p_rgh` |`p_rgh` |`p` in 4.0 and 4.1, `p_rgh` in 5.0
@@ -118,4 +119,4 @@ runs the whole OpenFOAM test suite once for every version found on the computer,
 
 The runs are recorded in `docs/openfoam-versions.json`: per version the number of tests that passed, and the names of those that did not apply.
 
-The release trees `OpenFOAM/OpenFOAM-4.x` to `OpenFOAM-14` and `OpenFOAM-dev` on GitHub (Foundation), the installed source of v2606 and single files of v1606 to v1712 (OpenCFD), and the release trees of foam-extend 4.0, 4.1 and 5.0.
+The release trees `OpenFOAM/OpenFOAM-4.x` to `OpenFOAM-14` and `OpenFOAM-dev` on GitHub (Foundation), the installed source of v2606 and single files of v1606 to v1906 and v2612 (OpenCFD), and the release trees of foam-extend 4.0, 4.1 and 5.0.

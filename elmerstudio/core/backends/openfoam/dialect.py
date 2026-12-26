@@ -11,7 +11,8 @@ never compares versions itself.  What changed when, in the Foundation's releases
     10  constant/physicalProperties replaces transportProperties and thermophysicalProperties; one buoyantFoam
     11  foamRun with solver modules (incompressibleFluid, fluid) replaces the solver applications
 
-OpenCFD kept the names of 2016 throughout, up to v2606.  foam-extend has older ones: RASProperties, no noSlip condition, no
+OpenCFD kept the names of 2016 throughout, up to v2606.  Its laplacianFoam has a source term since v1612, and the sources need
+no sub-dictionary since v1712 (v1706 was not read).  foam-extend has older ones: RASProperties, no noSlip condition, no
 "bounded" convection schemes, one grading per block, and no source terms in its solvers (build.py adds one).  Its buoyant
 solvers solve for p up to 4.1, and for p_rgh, without writing p, from 5.0 on.
 """
@@ -138,8 +139,10 @@ class FoamDialect:
         return P.app
 
     def passive_scalar(self, P) -> bool:
-        """Heat conduction by scalarTransportFoam with a zero velocity: Foundation 4's laplacianFoam ignores fvOptions."""
-        return self.family == "Foundation" and self.version < 5 and P.physics == "ht" and any(P.sources.values())
+        """Heat conduction by scalarTransportFoam with a zero velocity: the laplacianFoam of Foundation 4 and OpenCFD v1606
+        ignores fvOptions."""
+        old = {"Foundation": 5, "OpenCFD": 1612}.get(self.family, 0)
+        return self.version < old and P.physics == "ht" and any(P.sources.values())
 
     def module(self, P) -> str | None:
         if not self.modular or P.physics != "spf":
@@ -350,7 +353,8 @@ class FoamDialect:
                       f"            explicit    {rate};\n            implicit    0;\n        }}\n    }}\n}}\n\n")
         entry = ("    selectionMode   cellZone;\n" + zone + "    volumeMode      specific;\n    injectionRateSuSp\n"
                  f"    {{\n        {name:<7} ({rate} 0);\n    }}\n")
-        if self.family == "Foundation":             # version 4 wants the settings in a sub-dictionary, 5 to 7 accept it
+        # Foundation 4 and OpenCFD v1606 and v1612 want the settings in a sub-dictionary; the later ones accept it
+        if self.family == "Foundation" or self.version < 1712:
             entry = (f"    {kind}SemiImplicitSourceCoeffs\n    {{\n"
                      + "".join(f"    {line}\n" for line in entry.splitlines()) + "    }\n")
         return f"{label}\n{{\n    type            {kind}SemiImplicitSource;\n" + entry + "}\n\n"
