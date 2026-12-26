@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Solving without a mesh: pdae-asymp :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/tutorials/pdae.html">
+    <link rel="prev" href="nastran.html">
+    <link rel="next" href="scripting.html">
+    <meta name="description" content="Solve heat conduction, a plate with a hole and a time dependent problem with Taylor polynomials instead of finite elements, read the error estimate, and run a .pmo model by hand.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/openfoam.html">OpenFOAM backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-guide/pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Laminar Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>Tutorials</li>
+    <li><a href="pdae.html">Solving without a mesh: pdae-asymp</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/tutorials/pages/pdae.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Solving without a mesh: pdae-asymp</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Elmer Studio can hand a study to <strong>pdae-asymp</strong>, a solver that writes the solution as Taylor polynomials.
+It needs no mesh, keeps circles round, and estimates its own error.
+In this tutorial you solve four models with it and compare them with exact answers, see what it does when it cannot reach the tolerance, and edit its model file by hand.</p>
+</div>
+<div class="ulist">
+<div class="title">What you will learn</div>
+<ul>
+<li>
+<p>Install pdae-asymp and choose it for a study.</p>
+</li>
+<li>
+<p>Read the estimated error, and recognise a solution that did not converge.</p>
+</li>
+<li>
+<p>Get heat flows from the exact outline.</p>
+</li>
+<li>
+<p>Open, change and run a <code>.pmo</code> model.</p>
+</li>
+</ul>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<caption class="title">Table 1. Models at a glance</caption>
+<colgroup>
+<col style="width: 14.2857%;">
+<col style="width: 28.5714%;">
+<col style="width: 28.5714%;">
+<col style="width: 28.5715%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Model</th>
+<th class="tableblock halign-left valign-top">Physics and study</th>
+<th class="tableblock halign-left valign-top">Check</th>
+<th class="tableblock halign-left valign-top">pdae-asymp</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Hollow cylinder</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heat Transfer in Solids, Stationary</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">heat flow 36258.881 W/m</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">36258.881 W/m</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Two materials</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heat Transfer in Solids, Stationary</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">356.5217 K between them</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">356.5217 K</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Plate with a hole</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Solid Mechanics, Stationary</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">33.38 MPa (Elmer)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">33.46 MPa</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heating up</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heat Transfer in Solids, Time Dependent</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">301.852 K after 2 s</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">301.852 K</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Each of them takes between a few seconds and a minute.
+They are also in <code>examples/pdae</code>, as functions that build the models in Python.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="before-you-start-install-pdae-asymp"><a class="anchor" href="#before-you-start-install-pdae-asymp"></a>Before you start: install pdae-asymp</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Open <span class="menuseq"><b class="menu">File</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Preferences&#8230;&#8203;</b></span>.</p>
+</li>
+<li>
+<p>In the row <strong>pdae-asymp environment</strong>, click <strong>Install</strong>, then <strong>OK</strong>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The Messages window says when it is done.
+This needs an internet connection and Python 3.10 or newer.
+You can skip this step: <strong>Compute</strong> offers the installation when it is missing.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="part-1-heat-through-a-pipe-wall"><a class="anchor" href="#part-1-heat-through-a-pipe-wall"></a>Part 1: Heat through a pipe wall</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A steel pipe has an inner radius of 10 mm at 373.15 K and an outer radius of 20 mm at 293.15 K.
+The temperature between them is a logarithm of the radius, and the heat flow per metre of pipe is 2πk ΔT / ln 2.</p>
+</div>
+<div class="sect2">
+<h3 id="build-the-model"><a class="anchor" href="#build-the-model"></a>Build the model</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <span class="menuseq"><b class="menu">File</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">New</b></span> and choose <strong>Model Wizard</strong>. Choose <strong>2D</strong>, add <strong>Heat Transfer › Heat Transfer in Solids (ht)</strong>, and choose the <strong>Stationary</strong> study.</p>
+</li>
+<li>
+<p>Click <strong>Geometry 1</strong> and set <em>Length unit</em> to <code>mm</code>. Add a <strong>Circle</strong> with <em>Radius</em> <code>20</code>, a second one with <code>10</code>, and a <strong>Difference</strong> that subtracts the second from the first. Press <kbd>F8</kbd>.</p>
+</li>
+<li>
+<p>Click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Add Material</b></span>, add <strong>Built-in › Structural steel</strong>, and set its <em>Thermal conductivity</em> to <code>50</code>.</p>
+</li>
+<li>
+<p>Click <span class="menuseq"><b class="menu">Physics</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="submenu">Boundaries</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Temperature</b></span>, click the four inner edges and set <em>Temperature</em> to <code>373.15[K]</code>. Add a second <strong>Temperature</strong> on the four outer edges with <code>293.15[K]</code>.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="choose-pdae-asymp"><a class="anchor" href="#choose-pdae-asymp"></a>Choose pdae-asymp</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Study 1</strong> and set <strong>Solver backend</strong> to <code>pdae-asymp (Taylor polynomials, no mesh)</code>.</p>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_1_solver_backend.png" alt="Settings of Study 1 with the solver backend pdae-asymp and the section Taylor Polynomials">
+</div>
+<div class="title">Figure 1. Study 1 solved with Taylor polynomials</div>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The section <strong>Taylor Polynomials</strong> holds the relative tolerance and the time limit. Keep both.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Mesh 1</strong>. It is grey, and its settings begin with a remark: this solver does not need it.</p>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_2_no_mesh.png" alt="Settings of Mesh 1 with the remark that pdae-asymp solves without a mesh">
+</div>
+<div class="title">Figure 2. The mesh is not needed</div>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="read-the-model"><a class="anchor" href="#read-the-model"></a>Read the model</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <strong>Study 1</strong>, then <span class="menuseq"><b class="menu">Study</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Show Taylor Model (.pmo)</b></span>.</p>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_3_model.png" alt="The .pmo model: a STEP file as domain D1, the heat equation, and one condition for each boundary">
+</div>
+<div class="title">Figure 3. The model that pdae-asymp reads</div>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>It is short: the outline comes from a STEP file, then follow the heat equation and one condition for each boundary, <code>b1</code> to <code>b8</code>.
+The unknown <code>T1</code> is the temperature above <code>ht_ref</code>, the colder of the two temperatures.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="solve"><a class="anchor" href="#solve"></a>Solve</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Compute</b></span>.</p>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_4_temperature.png" alt="Temperature (ht): a smooth ring, 373 K inside and 293 K outside, with the estimated relative error in the title">
+</div>
+<div class="title">Figure 4. Temperature in the pipe wall</div>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The second line of the title is the solver&#8217;s estimate of its relative error, here at the level of rounding.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="check-the-heat-flow"><a class="anchor" href="#check-the-heat-flow"></a>Check the heat flow</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <span class="menuseq"><b class="menu">Results</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Line Integration</b></span>, select the four outer edges only, and enter the expression <code>ht.ndflux</code>, the outward heat flux.</p>
+</li>
+<li>
+<p>Click <strong>Evaluate</strong>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The table shows 36258.881 W/m, the exact value to all these digits.
+The solver integrated its polynomial over the exact circle, not over the picture.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="part-2-two-materials"><a class="anchor" href="#part-2-two-materials"></a>Part 2: Two materials</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A wall has 10 mm of insulation (k = 1 W/(m·K)) and 30 mm of ceramic (k = 10 W/(m·K)).
+Its inside is at 400 K, and air at 300 K cools the outside with h = 100 W/(m²·K).</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Start a new 2D model as in Part 1, with the length unit mm. Draw a <strong>Rectangle</strong> of <code>10</code> by <code>20</code> and a second one of <code>30</code> by <code>20</code> at <em>x</em> = <code>10</code>.</p>
+</li>
+<li>
+<p>Add a material for each of the two domains, with the conductivities above.</p>
+</li>
+<li>
+<p>Add a <strong>Temperature</strong> of <code>400[K]</code> on the left edge and a <strong>Heat Flux</strong> on the right edge. Set its <em>Flux type</em> to <code>Convective heat flux</code>, with <code>100</code> and <code>300[K]</code>.</p>
+</li>
+<li>
+<p>Choose <strong>pdae-asymp</strong> for the study and click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Compute</b></span>.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_5_two_materials.png" alt="Temperature in a wall of two materials with a steep fall in the insulation and a flat one in the ceramic">
+</div>
+<div class="title">Figure 5. Two materials: the slope changes at the common edge</div>
+</div>
+<div class="paragraph">
+<p>Each domain has its own polynomial.
+On the common edge they have the same temperature and the same heat flux, so the kink there is sharp.
+Click the plot on the common edge: the temperature is 356.52 K, as three thermal resistances in series give.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="part-3-a-plate-with-a-hole"><a class="anchor" href="#part-3-a-plate-with-a-hole"></a>Part 3: A plate with a hole</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A steel plate of 100 mm by 100 mm with a hole of 20 mm diameter is pulled with 10 MPa.
+A quarter of it is enough.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Start a new 2D model with <strong>Structural Mechanics › Solid Mechanics (solid)</strong> and the <strong>Stationary</strong> study, and the length unit mm. Set <em>2D approximation</em> to <code>Plane stress</code>.</p>
+</li>
+<li>
+<p>Draw a <strong>Rectangle</strong> of <code>50</code> by <code>50</code> and a <strong>Circle</strong> of radius <code>10</code>, and subtract the circle.</p>
+</li>
+<li>
+<p>Add <strong>Structural steel</strong>.</p>
+</li>
+<li>
+<p>Add <strong>Symmetry</strong> on the left and the bottom edge, and a <strong>Boundary Load</strong> on the right edge with <em>F_A x</em> <code>10[MPa]</code>.</p>
+</li>
+<li>
+<p>Choose <strong>pdae-asymp</strong> for the study, set <em>Relative tolerance</em> to <code>2e-3</code>, and click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Compute</b></span>.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_6_stress.png" alt="Stress (solid): von Mises stress with its peak at the top of the hole">
+</div>
+<div class="title">Figure 6. Stress around the hole</div>
+</div>
+<div class="paragraph">
+<p>The stress at the top of the hole is 33.46 MPa.
+Elmer gives 33.38 MPa with 11605 nodes.
+Around a hole the polynomials need a high degree, here 50, and 1e-3 is about what you can expect: with the default tolerance of <code>1e-4</code> this study would end as not converged.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="part-4-in-time"><a class="anchor" href="#part-4-in-time"></a>Part 4: In time</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A ceramic slab, 20 mm thick, is heated evenly from the moment t = 0, while its two faces stay at 300 K.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Start a new 2D model with <strong>Heat Transfer in Solids</strong> and the <strong>Time Dependent</strong> study, and the length unit mm. Draw a <strong>Rectangle</strong> of <code>20</code> by <code>5</code>.</p>
+</li>
+<li>
+<p>Add a material with k = <code>10</code>, ρ = <code>2000</code> and C<sub>p</sub> = <code>500</code>.</p>
+</li>
+<li>
+<p>Set <em>Temperature</em> in <strong>Initial Values 1</strong> to <code>300[K]</code>, add <strong>Temperature</strong> <code>300[K]</code> on the left and the right edge, and a <strong>Heat Source</strong> of <code>1e6</code> on the domain.</p>
+</li>
+<li>
+<p>In <strong>Step 1: Time Dependent</strong>, set <em>Output times</em> to <code>range(0,1,20)</code>.</p>
+</li>
+<li>
+<p>Choose <strong>pdae-asymp</strong>, set <em>Relative tolerance</em> to <code>1e-2</code>, and click <span class="menuseq"><b class="menu">Home</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Compute</b></span>.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_7_heating_up.png" alt="Temperature (ht) after 20 s: 305 K in the middle, 300 K at both faces">
+</div>
+<div class="title">Figure 7. The slab after 20 s</div>
+</div>
+<div class="paragraph">
+<p>Time is one more variable of the polynomials, so there is no time step to choose.
+In the middle the slab reaches 301.852 K after 2 s and 304.963 K after 20 s, as the Fourier series does.</p>
+</div>
+<div class="sect2">
+<h3 id="when-it-does-not-converge"><a class="anchor" href="#when-it-does-not-converge"></a>When it does not converge</h3>
+<div class="paragraph">
+<p>Now let the slab start at 400 K and cool one face suddenly: a convective <strong>Heat Flux</strong> with <code>500</code> and <code>300[K]</code> in place of the temperatures and the source.
+At t = 0 the slab is evenly warm and at the same time has a heat flow at its face.
+No smooth function does both.</p>
+</div>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_8_not_converged.png" alt="Temperature (ht) of the cooled slab, with NOT CONVERGED in the title of the plot and in the Messages window">
+</div>
+<div class="title">Figure 8. This solution did not reach its tolerance</div>
+</div>
+<div class="paragraph">
+<p><strong>Compute</strong> stops with an error.
+To see the solution anyway, as here, set <em>When nonlinear or coupling iterations do not converge</em> to <code>Keep the solution, marked not converged</code> and compute again.
+The mark stays in every plot of it.
+The temperatures after the start are off by about 0.1 K, but the solver cannot promise that.
+Elmer is the better choice for this problem.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="part-5-edit-the-model-by-hand"><a class="anchor" href="#part-5-edit-the-model-by-hand"></a>Part 5: Edit the model by hand</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><code>examples/pdae/cooling_fin.pmo</code> describes a cooling fin in the language of pdae-asymp.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Click <span class="menuseq"><b class="menu">File</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Open</b></span> and choose the file. It opens in its own window.</p>
+</li>
+<li>
+<p>Enter <code>at(x=0): -k*pder(T, x)</code> in <em>Integral of</em>: the heat that the wall gives to the fin.</p>
+</li>
+<li>
+<p>Click <strong>Run</strong>.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock screenshot">
+<div class="content">
+<img src="../_images/screenshots/tutorial_pdae_10_pmo_editor.png" alt="The editor with the cooling fin on the left, the options, the verdict and the picture on the right">
+</div>
+<div class="title">Figure 9. A .pmo model with its verdict</div>
+</div>
+<div class="paragraph">
+<p>The line above the report says whether the model was solved.
+Try <code>h = 200</code> in <em>Parameters</em>, or delete the condition at <code>x=0</code> and see what the solver says.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="where-to-go-from-here"><a class="anchor" href="#where-to-go-from-here"></a>Where to go from here</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../user-guide/pdae.html" class="xref page">pdae-asymp backend</a>: everything it supports and refuses, and more comparisons with Elmer.</p>
+</li>
+<li>
+<p><a href="nastran.html" class="xref page">NASTRAN-95: one model, two solvers</a>.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="nastran.html">NASTRAN-95: one model, two solvers</a></span>
+  <span class="next"><a href="scripting.html">Scripting a model in Python</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>
