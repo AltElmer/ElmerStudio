@@ -14,7 +14,7 @@ from . import geometry as _geometry  # noqa: F401
 from . import meshing as _meshing  # noqa: F401
 from . import probes as _probes  # noqa: F401
 from .model import Model, Node, node_type
-from .physics import BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, physics_def
+from .physics import BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, configure_bundle, physics_def
 
 
 def _component_children(node):
@@ -131,6 +131,7 @@ def add_bundle(m: Model, key: str):
             add_physics(m, pid)
     for k in couplings:
         add_coupling(m, k)
+    configure_bundle(m, key)
 
 
 def physics_nodes(m: Model, comp: Node | None = None) -> list[Node]:

@@ -282,6 +282,95 @@ def loudspeaker_setup(freqs="200 400 700 1000", Rs=0.5):
     return m, geo, piston, outer
 
 
+def hull_cell():
+    """267 mL Hull cell (2D): secondary current distribution with a slanted cathode and acidic CuSO4 bath."""
+    m = B.new_model("2D", ["cd"], "stationary")
+    m.root.label = "hull_cell"
+    _params(m, [("Vcell", "0.5[V]", "Applied cell voltage"), ("i0_c", "20[A/m^2]", "Exchange current density")])
+    g = m.component.child("geometry")
+    g.props["unit"] = "mm"
+    # Standard 267 mL Hull cell plan view: short wall (anode) 64 mm, long wall 127 mm, base 48 mm -> slanted cathode
+    m.create("geom.polygon", g, index=0, ptype="solid", xs="0 64 127 0", ys="0 0 100 100")
+    B.add_material(m, "Copper sulfate bath (acidic CuSO4)", all_domains=True)
+    geo = build_geometry(m, display=False)
+    cd = m.component.child("physics.cd")
+    anode = geo.select("boundary", xmax=1e-6)
+    # Slanted cathode: the boundary whose xmin >= 64 - tol and xmax >= 127 - tol
+    cathode = [b for b in geo.numbers["boundary"]
+               if geo.bbox_of["boundary"][b][0] > 60 and geo.bbox_of["boundary"][b][3] > 120]
+    B.add_feature(m, cd, "cd.es", anode, phis="Vcell", kin="bv", i0="i0_c")
+    B.add_feature(m, cd, "cd.es", cathode, phis="0[V]", kin="bv", i0="i0_c")
+    return m
+
+
+def electropolishing_levelling():
+    """Electropolishing roughness levelling (2D deforming anode): galvanostatic average current density."""
+    m = B.new_model("2D", ["@ep_sec"], "time")
+    m.root.label = "electropolishing_levelling"
+    _params(m, [("lam", "200[um]", "Surface roughness wavelength"),
+                ("L_gap", "300[um]", "Electrode gap"),
+                ("a0", "5[um]", "Initial roughness amplitude"),
+                ("i_avg", "2000[A/m^2]", "Average anodic current density (0.2 A/cm^2)")])
+    g = m.component.child("geometry")
+    g.props["unit"] = "um"
+    pc = m.create("geom.paramcurve", g, index=0, xexpr="lam*s", yexpr="a0*cos(2*pi*s)", npts=61)
+    rest = m.create("geom.polygon", g, index=1, ptype="open", xs="lam lam 0 0", ys="a0 L_gap L_gap a0")
+    cs = m.create("geom.tosolid", g, index=2)
+    cs.props["input"] = [pc.tag, rest.tag]
+    b_an = m.create("geom.boxsel", g, index=3, level="boundary", ymax="L_gap/2")
+    b_ca = m.create("geom.boxsel", g, index=4, level="boundary", ymin="L_gap/2")
+    b_l = m.create("geom.boxsel", g, index=5, level="boundary", xmax="lam/10")
+    b_r = m.create("geom.boxsel", g, index=6, level="boundary", xmin="0.9*lam")
+    B.add_material(m, "Phosphoric-sulfuric acid (EP, typical)", all_domains=True)
+    build_geometry(m, display=False)
+    cd = m.component.child("physics.cd")
+    cd.props["dist"] = "primary"
+    an = m.create("cd.es", cd, control="avg_current", iavg="i_avg", phis="0.05[V]", kin="primary", moving=True,
+                  M="55.845[g/mol]", nel="2", rhom="7930[kg/m^3]")
+    an.selection.named = b_an.tag
+    m.create("cd.pot", cd, phil0="0[V]").selection.named = b_ca.tag
+    m.create("cd.sym", cd).selection.named = b_l.tag
+    m.create("cd.sym", cd).selection.named = b_r.tag
+    defs = m.component.child("definitions")
+    for kind, opname in (("cpl.maximum", "maxop1"), ("cpl.minimum", "minop1"), ("cpl.average", "aveop1")):
+        op = m.create(kind, defs, opname=opname, level="boundary")
+        op.selection.level = "boundary"
+        op.selection.all = False
+        op.selection.named = b_an.tag
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    for sel_tag, n in ((b_an.tag, 20), (b_ca.tag, 20), (b_l.tag, 16), (b_r.tag, 16)):
+        m.create("mesh.distribution", mesh, n=n).selection.named = sel_tag
+    build_geometry(m, display=False)
+    B.study_steps(m.studies()[0])[0].props["times"] = "range(0, 60, 180)"
+    return m
+
+
+def electrochemical_heating_cell():
+    """Electrolyte Joule heating and electrode overpotential heat with temperature-dependent conductivity."""
+    m = B.new_model("2D", ["@ech"], "stationary")
+    m.root.label = "electrochemical_heating"
+    _params(m, [("Vcell", "2.0[V]", "Applied cell voltage"),
+                ("T0", "293.15[K]", "Cooled electrode temperature"),
+                ("alpha_s", "0.02[1/K]", "Conductivity temperature coefficient")])
+    g = m.component.child("geometry")
+    g.props["unit"] = "mm"
+    m.create("geom.rectangle", g, index=0, w="10", h="5")
+    B.add_material(m, "Sodium nitrate (NaNO3, 15 wt%)", all_domains=True)
+    geo = build_geometry(m, display=False)
+    cd = m.component.child("physics.cd")
+    cd.child("cd.elyte").props.update(sigma_src="user", sigma="11[S/m]*(1+alpha_s*(T-T0))")
+    bot = geo.select("boundary", ymax=1e-6)
+    top = geo.select("boundary", ymin=5 - 1e-6)
+    B.add_feature(m, cd, "cd.es", bot, phis="Vcell", kin="bv", i0="50[A/m^2]", film_on=True, Rfilm="1e-4[ohm*m^2]")
+    B.add_feature(m, cd, "cd.pot", top, phil0="0[V]")
+    ht = m.component.child("physics.ht")
+    ht.child("ht.init").props["T0"] = "T0"
+    B.add_feature(m, ht, "ht.temperature", bot + top, T0="T0")
+    return m
+
+
 EXAMPLES = {
     "busbar": ("Busbar - Joule heating (electric currents + heat transfer)", busbar),
     "heat_sink": ("Heat sink - conduction with convective cooling", heat_sink),
@@ -294,4 +383,9 @@ EXAMPLES = {
     "loudspeaker": ("Loudspeaker radiation - 3D acoustics, exterior field and radiation patterns",
                     lambda: loudspeaker_setup()[0]),
     "scatterer": ("Spherical scatterer - acoustic scattering benchmark (2D axisymmetric)", lambda: scatterer_setup()[0]),
+    "hull_cell": ("Hull cell - secondary current distribution in a 267 mL cell (2D electrochemistry)", hull_cell),
+    "electropolishing": ("Electropolishing - galvanostatic roughness levelling (2D deforming anode)",
+                         electropolishing_levelling),
+    "electrochemical_heating": ("Electrochemical heating - Joule heating with sigma(T) and film resistance (2D)",
+                                electrochemical_heating_cell),
 }

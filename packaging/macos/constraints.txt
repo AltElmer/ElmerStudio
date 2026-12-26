@@ -1,0 +1,2 @@
+# Limits for requirements.lock beyond requirements.txt (see its first lines)
+PySide6<6.12      # the modules of 6.12.1 need macOS 26, whatever the name of its wheel says; those of 6.11.3 need macOS 15

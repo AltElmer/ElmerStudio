@@ -74,6 +74,12 @@ Variables available in result expressions (plots, datasets, derived values). A v
 |`+acpr.Lp+` |Sound pressure level |`+dB+` |scalar
 |`+c+` |Concentration |`+mol/m^3+` |scalar
 |`+cd.phil+` |Electrolyte potential |`+V+` |scalar
+|`+cd.phis+` |Electrode potential (solid phase) |`+V+` |scalar
+|`+cd.Is+` |Electrode current density vector |`+A/m^2+` |vector
+|`+cd.IsMag+` |Electrode current density magnitude |`+A/m^2+` |scalar
+|`+cd.Isx+` |Electrode current density, x component |`+A/m^2+` |scalar
+|`+cd.Isy+` |Electrode current density, y component |`+A/m^2+` |scalar
+|`+cd.Isz+` |Electrode current density, z component |`+A/m^2+` |scalar
 |`+cd.Il+` |Electrolyte current density vector |`+A/m^2+` |vector
 |`+cd.IlMag+` |Electrolyte current density magnitude |`+A/m^2+` |scalar
 |`+cd.Ilx+` |Electrolyte current density, x component |`+A/m^2+` |scalar
@@ -81,6 +87,7 @@ Variables available in result expressions (plots, datasets, derived values). A v
 |`+cd.Ilz+` |Electrolyte current density, z component |`+A/m^2+` |scalar
 |`+cd.iloc+` |Local current density into the electrolyte (from the reaction) |`+A/m^2+` |scalar
 |`+cd.nIl+` |Normal electrolyte current density (outward) |`+A/m^2+` |scalar
+|`+cd.Qjh+` |Electrolyte Joule heating |`+W/m^3+` |scalar
 |`+tds.tflux+` |Diffusive flux |`+mol/(m^2*s)+` |vector
 |`+tds.tfluxMag+` |Diffusive flux magnitude |`+mol/(m^2*s)+` |scalar
 |`+tds.ntflux+` |Normal total flux (outward) |`+mol/(m^2*s)+` |scalar
@@ -107,6 +114,7 @@ These short names are accepted in result expressions as well:
 * `+Qrh+` = `+ec.Qrh+`
 * `+tflux+` = `+ht.tfluxMag+`
 * `+phil+` = `+cd.phil+`
+* `+phis+` = `+cd.phis+`
 * `+mf_wm+` = `+mf.Wm+`
 * `+magnetic_field_energy+` = `+mf.W_mag+`
 * `+mf_w_mag+` = `+mf.W_mag+`
@@ -120,9 +128,12 @@ A plot or evaluation can show a quantity in any unit of its family (the *Unit* l
 * `+m+`, `+cm+`, `+mm+`, `+um+`, `+nm+`
 * `+V+`, `+mV+`, `+kV+`
 * `+V/m+`, `+kV/m+`, `+V/mm+`, `+kV/mm+`
-* `+m/s+`, `+mm/s+`, `+cm/s+`, `+km/h+`
+* `+m/s+`, `+mm/s+`, `+cm/s+`, `+um/s+`, `+um/min+`, `+mm/min+`, `+km/h+`
 * `+W/m^2+`, `+kW/m^2+`, `+W/cm^2+`, `+mW/m^2+`
-* `+A/m^2+`, `+A/mm^2+`, `+kA/m^2+`, `+MA/m^2+`
+* `+A/m^2+`, `+A/cm^2+`, `+mA/cm^2+`, `+A/dm^2+`, `+A/mm^2+`, `+kA/m^2+`, `+MA/m^2+`
+* `+A+`, `+mA+`, `+uA+`, `+kA+`
+* `+S/m+`, `+S/cm+`, `+mS/cm+`
+* `+ohm*m^2+`, `+ohm*cm^2+`
 * `+T+`, `+mT+`, `+uT+`, `+G+`
 * `+W/m^3+`, `+kW/m^3+`, `+MW/m^3+`, `+W/cm^3+`, `+W/mm^3+`
 * `+mol/m^3+`, `+mmol/m^3+`, `+mol/L+`, `+mmol/L+`

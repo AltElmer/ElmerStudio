@@ -2,7 +2,8 @@
 
 This test catches:
 - YAML syntax errors (e.g., unquoted colon in step name)
-- Missing or wrong solver requirements per OS (Linux=elmer+nastran, Windows=nastran, macOS=none)
+- Missing or wrong solver requirements per OS (Linux=elmer+nastran, Windows=nastran)
+- A pull request that would wait for a macOS runner
 - Missing install steps (asset names, checksums, NASTRAN_HOME export)
 """
 import os
@@ -26,8 +27,7 @@ def test_ci_requires_solvers_per_os():
 
     Linux: elmer,nastran (both installed in the workflow)
     Windows: nastran (NASTRAN-95 installed, no Elmer)
-    macOS: neither of them
-    All three: pdae (a Python package, installed from the pinned commit)
+    Both: pdae (a Python package, installed from the pinned commit)
     """
     path = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "ci.yml")
     with open(path, "r") as f:
@@ -38,16 +38,16 @@ def test_ci_requires_solvers_per_os():
 
     # Find the test steps by their names
     linux_step = None
-    nonlinux_step = None
+    windows_step = None
     for step in steps:
         name = step.get("name", "")
         if name.startswith("Engine and solver tests (Linux, with Elmer)"):
             linux_step = step
-        elif "Engine tests (no Elmer on this runner" in name:
-            nonlinux_step = step
+        elif name.startswith("Engine tests (Windows"):
+            windows_step = step
 
     assert linux_step is not None, "Linux test step not found"
-    assert nonlinux_step is not None, "Non-Linux test step not found"
+    assert windows_step is not None, "Windows test step not found"
 
     # Linux step: requires elmer AND nastran
     linux_env = linux_step.get("env", {})
@@ -55,14 +55,31 @@ def test_ci_requires_solvers_per_os():
     assert "elmer" in linux_require.lower(), f"Linux step missing 'elmer' in ELMERSTUDIO_TEST_REQUIRE: {linux_require}"
     assert "nastran" in linux_require.lower(), f"Linux step missing 'nastran' in ELMERSTUDIO_TEST_REQUIRE: {linux_require}"
 
-    # Non-Linux step: requires nastran on Windows only
-    nonlinux_env = nonlinux_step.get("env", {})
-    nonlinux_require = nonlinux_env.get("ELMERSTUDIO_TEST_REQUIRE", "")
-    # The YAML uses a conditional: ${{ runner.os == 'Windows' && 'nastran,pdae' || 'pdae' }}
-    # We just verify the expression is present (yaml loads it as a string)
-    assert "Windows" in nonlinux_require and "nastran" in nonlinux_require, \
-        f"Non-Linux step missing conditional nastran for Windows: {nonlinux_require}"
-    assert "pdae" in linux_require and nonlinux_require.count("pdae") == 2, (linux_require, nonlinux_require)
+    # Windows step: requires nastran, and not Elmer, which is not installed there
+    windows_require = windows_step.get("env", {}).get("ELMERSTUDIO_TEST_REQUIRE", "")
+    assert windows_step["if"] == "runner.os == 'Windows'"
+    assert set(windows_require.split(",")) == {"nastran", "pdae"}, windows_require
+    assert "pdae" in linux_require, linux_require
+
+
+def test_no_pull_request_waits_for_a_macos_runner():
+    """GitHub often has no macOS runner to give; a pull request check on one then ends 'cancelled' and blocks the merge."""
+    folder = os.path.dirname(CI)
+    for fn in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, fn), encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        on = data.get("on", data.get(True))          # YAML 1.1 reads the key "on" as true
+        if "pull_request" not in (on if isinstance(on, (dict, list)) else [on]):
+            continue
+        for name, job in data["jobs"].items():
+            runners = [job["runs-on"]] + [str(m) for m in job.get("strategy", {}).get("matrix", {}).get("include", [])]
+            assert not any("macos-" in str(r) for r in runners), f"{fn}: job {name} runs on macOS"
+    assert _ci_job("macos-on-linux")["runs-on"].startswith("ubuntu-")
+
+
+def _ci_job(name):
+    with open(CI, encoding="utf-8") as f:
+        return yaml.safe_load(f)["jobs"][name]
 
 
 def test_ci_installs_the_pinned_pdae_asymp():

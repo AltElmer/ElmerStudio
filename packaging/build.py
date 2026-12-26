@@ -7,6 +7,9 @@ Output, the only file in dist/release/ (download and run, nothing to unpack or i
   macOS    ElmerStudio-<v>-macos-<arch>         (PyInstaller onefile, a command-line executable)
   Linux    ElmerStudio-<v>-linux-<arch>.AppImage (needs appimagetool)
 The self-test runs on that file itself, so what is released is what was tested.
+
+The released macOS package is not made here: PyInstaller would need a Mac for it.  packaging/macos/package.py makes it
+on Linux; --clean-only and --smoke-only test it on a Mac (.github/workflows/macos-package.yml).
 """
 from __future__ import annotations
 
@@ -289,9 +292,13 @@ def main():
     ap.add_argument("--skip-pyinstaller", action="store_true")
     ap.add_argument("--no-smoke", action="store_true")
     ap.add_argument("--clean-only", metavar="FILE", help="only run the clean-machine self-test on a release file")
+    ap.add_argument("--smoke-only", metavar="FILE", help="only run the example, plot and window self-test on a release file")
     args = ap.parse_args()
     if args.clean_only:
         clean_selftest(os.path.abspath(args.clean_only))
+        return
+    if args.smoke_only:
+        smoke(os.path.abspath(args.smoke_only))
         return
     make_icons()
     if not args.skip_pyinstaller:

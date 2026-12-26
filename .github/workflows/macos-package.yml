@@ -1,0 +1,78 @@
+name: macOS package on a Mac
+
+# Runs the finished macOS package on a real Mac.  Started by hand; no release, pull request or required check waits for
+# it, because GitHub often has no macOS runner to give (the job is then cancelled after about 15 minutes).
+# release.yml builds the package on Linux and checks there what can be checked without running it.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Number of a Packages run whose macOS package to test (from its web address)"
+        required: false
+      tag:
+        description: "Or the tag of a published release, for example v1.4.0"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  run:
+    name: The package runs on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUNBUFFERED: "1"
+      RUN: ${{ inputs.run }}
+      TAG: ${{ inputs.tag }}
+      APP: /Applications/Elmer Studio.app
+    steps:
+      - name: Download the package
+        run: |
+          mkdir package
+          if [ -n "$RUN" ]; then
+            gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name ElmerStudio-macos-arm64 --dir package
+            commit=$(gh run view "$RUN" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          elif [ -n "$TAG" ]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*-macos-arm64.dmg' --dir package
+            commit=$TAG
+          else
+            echo "::error::give the number of a Packages run or the tag of a release"; exit 1
+          fi
+          mv package/*.dmg "$RUNNER_TEMP/ElmerStudio.dmg"
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+
+      # the self-tests of the commit that the package was built from
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install it as a user does
+        run: |
+          sw_vers
+          hdiutil verify "$RUNNER_TEMP/ElmerStudio.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/volume" "$RUNNER_TEMP/ElmerStudio.dmg"
+          ls -la "$RUNNER_TEMP/volume"
+          cp -R "$RUNNER_TEMP/volume/Elmer Studio.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/volume"
+
+      - name: Apple's own check of the signature
+        run: codesign --verify --deep --strict --verbose=2 "$APP"
+
+      # The hosted macOS images carry Homebrew's gcc, Open MPI and more: hide them, so that a library the package lacks
+      # is missed here as on any other Mac.
+      - name: Solve and plot with the package's own Elmer
+        run: |
+          prefix=$(brew --prefix)
+          for d in Cellar opt lib; do if [ -e "$prefix/$d" ]; then sudo mv "$prefix/$d" "$prefix/$d.hidden"; fi; done
+          python packaging/build.py --clean-only "$APP/Contents/MacOS/ElmerStudio"
+          python packaging/build.py --smoke-only "$APP/Contents/MacOS/ElmerStudio"
+
+      - name: The application is unchanged after running
+        run: codesign --verify --deep --strict "$APP"
