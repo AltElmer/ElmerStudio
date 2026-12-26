@@ -39,7 +39,7 @@ INSTALLS = {f"{i.dialect.family} {i.version}": i for i in installed()}
 def _run(name: str) -> dict:
     inst, tag = INSTALLS[name], re.sub(r"\W+", "-", name)
     REPORT.mkdir(parents=True, exist_ok=True)
-    junit, tmp = REPORT / f"{tag}.xml", REPORT / "tmp" / tag
+    junit, tmp = REPORT / f"{tag}.xml", Path(tempfile.gettempdir()) / f"openfoam-{tag}"
     tmp.mkdir(parents=True, exist_ok=True)
     root = f"wsl:{inst.root}" if inst.kind == "wsl" else inst.root
     env = dict(os.environ, OPENFOAM_ROOT=root, ELMERSTUDIO_TEST_REQUIRE="openfoam", ELMERSTUDIO_SKIP_BUDGET="off",
