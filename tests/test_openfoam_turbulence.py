@@ -77,7 +77,8 @@ def _channel(turbulence: str):
 
 
 def _postprocess(inst, case, func):
-    r = subprocess.run(inst.argv(f"simpleFoam -postProcess -func {func} -latestTime", case), cwd=case, env=inst.env(),
+    launcher = "foamPostProcess -solver incompressibleFluid" if inst.dialect.modular else "simpleFoam -postProcess"
+    r = subprocess.run(inst.argv(f"{launcher} -func {func} -latestTime", case), cwd=case, env=inst.env(),
                        capture_output=True, text=True, errors="replace", timeout=300)
     assert r.returncode == 0, r.stdout[-800:]
     return r.stdout
@@ -153,7 +154,8 @@ def _dean(re_b: float) -> float:
 @pytest.mark.parametrize("model", ["k_epsilon", "k_omega_sst"])
 def test_ras_channel_friction_follows_dean(openfoam, model):
     r = _measure(model)
-    assert f"RASModel        {'kEpsilon' if model == 'k_epsilon' else 'kOmegaSST'};" in r["log"]
+    name = "kEpsilon" if model == "k_epsilon" else "kOmegaSST"
+    assert re.search(rf"(?:RASModel|Selecting RAS turbulence model)\s+{name}\b", r["log"])
     assert r["meta"]["status"] == "converged", r["meta"]["diagnostics"]
     assert r["re_b"] == pytest.approx(RE_B, rel=1e-3)                       # the flow has the intended Reynolds number
     dean = _dean(r["re_b"])

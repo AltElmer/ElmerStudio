@@ -248,6 +248,8 @@ def _sif(m, geo, nproc=1):
 def _interface_cases():
     iters = [v for v, _ in next(p for p in REGISTRY["study.solver"].props if p.key == "iter").choices]
     for pid, pd in PHYSICS.items():
+        if not pd.elmer:        # traced by its own backend (Ray Optics): writes no SIF
+            continue
         kinds = list(dict.fromkeys(pd.domain + pd.boundary + pd.edge + pd.point + [d[0] for d in pd.defaults]))
         for sdim in pd.dims:
             for study in pd.studies:
@@ -326,14 +328,16 @@ def test_the_cases_cover_every_feature_and_study_kind():
     seen = set().union(*(c.features for c in cases))
     parents = {"ht.fluid.eq": "ht.fluid", "cd.elyte.eq": "cd.elyte", "tds.tp.eq": "tds.tp",
                "tds.reac.mat": "tds.reac", "pde.cfeq.src": "pde.cfeq"}
-    expected = {parents.get(k, k) for k in FEATURES}
+    no_sif = {k for pd in PHYSICS.values() if not pd.elmer
+              for k in pd.domain + pd.boundary + pd.edge + pd.point + [d[0] for d in pd.defaults]}
+    expected = {parents.get(k, k) for k in FEATURES if k not in no_sif}
     assert not expected - seen, f"feature kinds no case builds: {sorted(expected - seen)}"
     grid = {c.physics_study for c in cases if c.physics_study}
-    want = {(pid, s) for pid, pd in PHYSICS.items() for s in pd.studies}
+    want = {(pid, s) for pid, pd in PHYSICS.items() if pd.elmer for s in pd.studies}
     assert grid == want, f"interface/study pairs not built: {sorted(want ^ grid)}"
     labels = [c.label for c in cases]
     for pid, pd in PHYSICS.items():
-        for sdim in pd.dims:
+        for sdim in pd.dims if pd.elmer else ():
             for study in pd.studies:
                 assert f"{pid} {sdim} {study}" in labels, f"{pid} not built in {sdim} / {study}"
     for kind in COUPLINGS:

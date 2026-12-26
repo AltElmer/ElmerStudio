@@ -1,0 +1,43 @@
+= Biological and photochemical response
+:description: Evaluate user-calibrated processes from saved physical or effective optical dose.
+
+Choose *Process Response…* on a completed xref:optical-dose.adoc[Optical Dose Analysis]. The calculation uses saved dose and requires no CFD, particle or optical rerun. The source archive, optical run and case, calibration snapshots and population are recorded. The application keeps one saved derivative per response type per dose node. Create separate dose nodes to keep separate historical comparisons. Reopen the dialog to export CSV with JSON metadata, JSON alone or NPZ, or to map a saved static or surface field.
+
+== Biological response
+
+. Open *Survival Calibration Library…* in the Biological dialog. Enter the endpoint, calibration conditions, reference, exposure unit and calibrated dose range. Choose a log-linear model with D10 or enter a monotone table of survival fractions or log reductions. The table is interpolated in log reduction. Tabulated zero survival is undefined as a finite log reduction. Record detection limits separately.
+. Select a calibration using physical radiant exposure, or first evaluate an xref:spectral-response.adoc[energy-weighted spectral response] and select *Use saved energy-weighted response for this exact dose*. An effective-dose calibration requires the specific response revision, including its spectral normalization.
+. Optionally choose a RED reference with the same endpoint, conditions and exposure basis. Exposure units can differ. Evaluate and inspect the modeled curves, aggregate statistics and outlet results. For static and surface analyses, map local survival fraction or log reduction.
+
+For each eligible observation, the selected model gives survival +s(H)+. The population survival is the weighted mean of those fractions. The aggregate log reduction is the negative base-ten logarithm of that mean. Evaluating a heterogeneous population at its mean dose can produce a different answer. Static and surface survival statistics use volume and area weights and assume initially uniform specimen density. Independent voxel scores represent whole voxels, including any mixed material or void.
+
+Aggregate survival is conditional on the eligible calibrated observations. Particle statistics include recovered trajectories with complete exposure, restricted to the selected outlets when applicable. The report carries the selected denominator, released and recovered weights, coverage, weight outside the calibration range, and excluded fraction. It also reports per-outlet results. An unavailable exposure is undefined. The whole released population needs separate accounting before inferring a system-wide response.
+
+Model-predicted RED is the dose at which the explicitly selected reference curve produces the aggregate modeled survival. The application rejects incompatible references and reports unavailable RED outside the reference range. On a plateau it chooses the lowest calibrated dose giving the result. A measured RED requires a separate experimentally established dose-response relationship and measured response. See the https://www.epa.gov/system/files/documents/2022-10/ultraviolet-disinfection-guidance-manual-2006.pdf#page=22[EPA guidance on measured RED].
+
+Where independent optical batches are available, a joint delete-one-batch jackknife reevaluates the population with each batch removed. Each replicate uses the same observations and spectral bands, preserving shared optical uncertainty. If a replicate leaves calibration, the corresponding uncertainty is unavailable. Calibration, transport discretization and population sampling uncertainty require separate assessment.
+
+== Photon quantities and fixed-field photochemistry
+
+Photon fluence uses the energy and calculation wavelength of each transported band, with the factor λ/(hc). An absorbed-energy input yields *absorbed* photon counts. An incident surface or volumetric fluence input yields incident surface or local photon fluence, respectively. Finite bands use a calculation-wavelength approximation that requires explicit acceptance. Check convergence by refining the optical spectrum where photon energy or the response changes appreciably.
+
+To predict the amount associated with a specified photochemical event:
+
+. Compute *Absorbed volumetric energy density* or *Absorbed surface energy per area* in Dose Analysis.
+. In *Optical Property Library → Photochemical*, define a *Species absorption share* from independent attribution, between zero and one, and a *Quantum yield*. Record matching species, calibration conditions and the source of the share.
+. Open *Process Response… → Photochemical*, select the profiles, identify the absorbing species and event, and confirm the share applies throughout the selected field. Use the map and report to inspect the result.
+
+For each band, the calculation multiplies total absorbed photon fluence by the species' share of absorption and the number of events per absorbed photon. It divides the sum by the Avogadro constant to obtain mol/m³ for volume or mol/m² for surface. This follows the https://goldbook.iupac.org/terms/view/Q04991[IUPAC definition of quantum yield]. A local share of unity requires independent evidence that the species accounts for all absorption. The reference library can store cross-sections and molar absorption coefficients for future models. The current calculation requires an independently specified spectral share rather than inferring it from those coefficients. Spatially varying shares, depletion, competing kinetics, diffusion and chemical feedback require an extended physical model.
+
+== Python and reproducible example
+
+Use +elmerstudio.core.biological_response.evaluate_biological+ and +elmerstudio.core.photochemistry.evaluate_photochemistry+. Results expose +statistics()+, +save()+, +load()+ and +export()+. The survival result also exposes +outlet_statistics()+ and +field()+. Survival revisions can be moved independently as JSON. The local calibration database is +survival_models.sqlite3+ alongside the optical property library. A saved project carries the used revisions.
+
+Run +python -m tools.spectral_process_demo /path/to/new-directory+. The example builds a synthetic two-band project, computes its physical dose, derives effective exposure and modeled survival, and maps a synthetic absorbed-energy photochemical response. Pass +--dose-project /path/to/synthetic-dose.esm+ to reuse an archive produced by the M6 dose demo without running optical transport again. The example uses invented calibrations for numerical verification.
+
+
+== Published reference properties
+
+From *Survival Models → Import Properties*, choose *Laboratory yeast reference* to review and load the https://doi.org/10.1371/journal.pgen.1010085.s014[WY499 control data of Selvam et al.]. The record preserves three trials of the colony-formation assay, the mean survival at each exposure and the assay conditions. ElmerStudio plots the trials with the calibration and interpolates between means in log-reduction space. The model accepts monochromatic 254 nm exposure within the measured dose range for that assay. The model describes the laboratory control under the documented conditions. Reactor performance requires independent validation.
+
+From *Photochemical → Import Properties*, choose *Aqueous hydrogen peroxide references*. The two records are the aqueous decadic molar absorptivity sampled in https://doi.org/10.1088/1361-6463/ad31e1[Petković et al., Table 2] and the hydroxyl radical quantum yield reported by https://doi.org/10.1021/es071379t[Goldstein et al.]. The absorptivity describes the chemical species and can be inspected as reference data. Fixed-field response also requires an independently established species absorption share and does not solve chemical kinetics.

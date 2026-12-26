@@ -201,14 +201,17 @@ def own_elmer(allow_download=False, progress=None) -> ElmerInstall | None:
     return inst
 
 
-def find_elmer(preferred: str | None = None, own: bool = True) -> ElmerInstall | None:
+def find_elmer(preferred: str | None = None, own: bool = True, *, fallback: bool = True) -> ElmerInstall | None:
     """The Elmer to run: an explicit folder (the preference or --elmer-home), ELMER_HOME, Elmer Studio's own Elmer,
-    then one installed on the system.  inst.source says which: setting | ELMER_HOME | own | system."""
+    then one installed on the system.  inst.source says which: setting | ELMER_HOME | own | system.
+    With fallback=False validate only the explicitly entered Preferences folder."""
     for h, src in ((preferred, "setting"), (os.environ.get("ELMER_HOME"), "ELMER_HOME")):
         inst = _probe(h)
         if inst is not None:
             inst.source = src
             return inst
+        if not fallback:
+            return None
     if own:
         inst = own_elmer()
         if inst is not None:

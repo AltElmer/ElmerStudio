@@ -5,7 +5,7 @@ import io
 import re
 from functools import lru_cache
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QCompleter,
                                QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -14,10 +14,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColo
                                QVBoxLayout, QWidget)
 
 from ..core import units
+from ..core.builder import study_steps
 from ..core.geometry import named_selections
 from ..core.materials import MATPROPS
 from ..core.model import REGISTRY, Node, Prop, level_plural, space_dim, type_title
-from ..core.physics import PHYSICS, physics_def
+from ..core.physics import PHYSICS, flow_title, physics_def
 from . import icons
 
 FIELD_SYMBOLS = {"T", "x", "y", "z", "t", "r", "V", "u", "v", "w", "p", "c", "Az"}
@@ -294,6 +295,15 @@ class PasteTable(QTableWidget):
         self.readonly_cols = set(readonly_cols)
 
     def keyPressEvent(self, ev):
+        if ev.matches(QKeySequence.Copy) and self.state() != QAbstractItemView.EditingState:
+            cells = {(index.row(), index.column()) for index in self.selectedIndexes()}
+            if cells:
+                rows, columns = zip(*cells)
+                QApplication.clipboard().setText("\n".join(
+                    "\t".join(self.item(r, c).text() if (r, c) in cells and self.item(r, c) else ""
+                              for c in range(min(columns), max(columns) + 1))
+                    for r in range(min(rows), max(rows) + 1)))
+            return
         if ev.matches(QKeySequence.Paste) and self.state() != QAbstractItemView.EditingState:
             self.paste(QApplication.clipboard().text())
             return
@@ -328,12 +338,73 @@ class PasteTable(QTableWidget):
                     c += 1
                 if c >= self.columnCount():
                     break
-                it = self.item(r, c) or QTableWidgetItem()
-                it.setText(txt.strip())
-                self.setItem(r, c, it)
+                it = self.item(r, c)
+                if it is None:
+                    self.setItem(r, c, QTableWidgetItem(txt.strip()))
+                else:
+                    it.setText(txt.strip())
                 c += 1
         self.blockSignals(False)
         self.on_bulk()
+
+
+class RevisionTable(PasteTable):
+    """An editable table with bounded, dialog-local undo for complete spreadsheet operations."""
+
+    historyChanged = Signal()
+
+    def __init__(self, cols, on_change, parent=None):
+        super().__init__(0, cols, self.record, parent=parent)
+        self.on_change = on_change
+        self.history = [()]
+        self.index = 0
+        self.itemChanged.connect(lambda _item: self.record())
+
+    def snapshot(self):
+        return tuple(tuple(item.text() if (item := self.item(r, c)) else ""
+                           for c in range(self.columnCount())) for r in range(self.rowCount()))
+
+    def reset_history(self):
+        self.history = [self.snapshot()]
+        self.index = 0
+        self.historyChanged.emit()
+
+    def record(self):
+        state = self.snapshot()
+        if state != self.history[self.index]:
+            self.history = (self.history[:self.index + 1] + [state])[-32:]
+            self.index = len(self.history) - 1
+            self.historyChanged.emit()
+        self.on_change()
+
+    def step(self, offset):
+        target = self.index + offset
+        if not 0 <= target < len(self.history):
+            return
+        self.index = target
+        row, col = self.currentRow(), self.currentColumn()
+        state = self.history[target]
+        with QSignalBlocker(self):
+            self.clearContents()
+            self.setRowCount(len(state))
+            for r, values in enumerate(state):
+                for c, text in enumerate(values):
+                    if text:
+                        self.setItem(r, c, QTableWidgetItem(text))
+            if state and row >= 0 and col >= 0:
+                self.setCurrentCell(min(row, len(state) - 1), col)
+        self.historyChanged.emit()
+        self.on_change()
+
+    def keyPressEvent(self, event):
+        if self.state() != QAbstractItemView.EditingState:
+            if event.matches(QKeySequence.Undo):
+                self.step(-1)
+                return
+            if event.matches(QKeySequence.Redo):
+                self.step(1)
+                return
+        super().keyPressEvent(event)
 
 
 class SettingsWindow(QWidget):
@@ -359,8 +430,9 @@ class SettingsWindow(QWidget):
         top.addWidget(self.h_icon)
         top.addWidget(self.h_title, 1)
         hv.addLayout(top)
-        self.h_buttons = QHBoxLayout()
+        self.h_buttons = QGridLayout()
         self.h_buttons.setSpacing(4)
+        self.h_buttons.setAlignment(Qt.AlignLeft)
         hv.addLayout(self.h_buttons)
         v.addWidget(self.header)
         line = QFrame(self)
@@ -374,6 +446,9 @@ class SettingsWindow(QWidget):
         v.addWidget(self.scroll, 1)
         self.body = None
         self._sel_widgets = []
+        self._action_notice = None
+        self._action_buttons = []
+        self._action_columns = 0
 
     # ------------------------------------------------------------------ public
     def show_node(self, node: Node | None, keep_scroll=False):
@@ -389,9 +464,13 @@ class SettingsWindow(QWidget):
         self.sections: list[Section] = []
         self._names_cache = None
         self._sel_widgets = []
+        self._action_buttons = []
+        self._action_notice = None
+        self._action_columns = 0
         while self.h_buttons.count():
             it = self.h_buttons.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         body = QWidget()
         body.setObjectName("SettingsBody")
@@ -404,15 +483,21 @@ class SettingsWindow(QWidget):
             self._swap_body(body)
             return
         nt = REGISTRY.get(node.kind)
-        self.h_icon.setPixmap(icons.pixmap(nt.icon if nt else "info", 20))
-        self.h_title.setText(type_title(node.kind, space_dim(self.ctx.model.component)) if nt else node.kind)
+        self.h_icon.setPixmap(icons.pixmap(icons.node_icon(node, nt.icon if nt else "info"), 20))
+        title = type_title(node.kind, space_dim(self.ctx.model.component)) if nt else node.kind
+        self.h_title.setText(flow_title(node) if node.kind == "physics.spf" else title)
         for name, icon_name, tip in self.ctx.header_actions(node):
             b = QPushButton(icons.icon(icon_name), name)
             b.setIconSize(QSize(16, 16))
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, n=name: self.actionRequested.emit(n, self.node))
-            self.h_buttons.addWidget(b)
-        self.h_buttons.addStretch(1)
+            self._action_buttons.append((name, b, tip))
+        self._layout_actions()
+        if self._action_buttons:
+            self._action_notice = QLabel()
+            self._action_notice.setWordWrap(True)
+            self.form.addWidget(self._action_notice)
+        self.refresh_actions()
         note = getattr(self.ctx, "node_note", lambda _n: "")(node)
         if note:
             lab = QLabel(note)
@@ -444,6 +529,36 @@ class SettingsWindow(QWidget):
 
     def refresh(self):
         self.show_node(self.node, keep_scroll=True)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layout_actions()
+
+    def _layout_actions(self):
+        if not self._action_buttons:
+            return
+        width = max(button.sizeHint().width() for _, button, _ in self._action_buttons)
+        columns = max(1, min(len(self._action_buttons), (self.width() - 16 + 4) // (width + 4)))
+        if columns == self._action_columns:
+            return
+        self._action_columns = columns
+        for i, (_, button, _) in enumerate(self._action_buttons):
+            self.h_buttons.removeWidget(button)
+            self.h_buttons.addWidget(button, i//columns, i%columns)
+
+    def refresh_actions(self):
+        if self._action_notice is None:
+            return
+        self._action_notice.clear()
+        reasons = []
+        for name, button, tip in self._action_buttons:
+            reason = self.ctx.action_unavailable(self.node, name)
+            button.setEnabled(reason is None)
+            button.setToolTip(f"{tip}\nUnavailable: {reason}" if reason else tip)
+            if reason and name not in ("Stop", "Flow Study", "Optical Setup", "Particle Setup") and reason not in reasons:
+                reasons.append(reason)
+        self._action_notice.setText("\n".join(reasons))
+        self._action_notice.setVisible(bool(self._action_notice.text()))
 
     def editor(self, key: str) -> QWidget | None:
         """The editor of a setting (by its property key) in the form now shown."""
@@ -492,6 +607,14 @@ class SettingsWindow(QWidget):
         d["__axi"] = self.ctx.is_axi()
         ph = node.ancestor("physics.")                 # a feature's fields may depend on its interface's settings
         d["__physics"] = dict(ph.props) if ph is not None else {}
+        flow = node if node.kind == "physics.spf" else ph
+        if flow is not None and flow.kind == "physics.spf":
+            backends = {st.get("backend", "elmer") for st in self.ctx.model.studies()
+                        if st.enabled and any(step.kind in ("study.stationary", "study.time")
+                                              and step.get("physics", {}).get(flow.tag, True)
+                                              for step in study_steps(st))}
+            d["__flow_backend"] = next(iter(backends)) if len(backends) == 1 else None
+            d["__physics"]["__flow_backend"] = d["__flow_backend"]
         return d
 
     def _build(self, node: Node, nt):
@@ -533,6 +656,10 @@ class SettingsWindow(QWidget):
         vis = self._vis_props(node)
         sections: dict[str, list[Prop]] = {}
         for p in nt.props:
+            if node.kind == "study" and p.key in ("np", "nonconv", "convplot", "plots"):
+                from ..core.backends import study_backend
+                if study_backend(node) == "optical":
+                    continue
             if p.visible is not None:
                 try:
                     if not p.visible(vis):
@@ -746,13 +873,90 @@ class SettingsWindow(QWidget):
             e._reported = e.text()
             msgs.add(f"{p.label.rstrip(':')} not applied: {e.toolTip()}", "warning", node=self.node)
 
+    def _quantity_editor(self, sec, node, p, value, commit):
+        from ..core import quantity_units
+
+        family = "m" if p.unit == "LEN" else p.unit
+        canonical = self.ctx.length_unit() if p.unit == "LEN" else p.unit
+        choices = quantity_units.CHOICES[family]
+        if canonical not in dict((code, label) for label, code in choices):
+            choices = (*choices, (pretty_unit(canonical), canonical))
+        # A per-family preference is independent of the project and of its geometry unit.
+        preference = f"quantity_display/{family.replace('/', '_per_')}"
+        preferences = getattr(self.ctx, "qs", None)
+        selected = preferences.value(preference, canonical) if preferences is not None else canonical
+        if selected not in {code for _, code in choices}:
+            selected = canonical
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        picker = QComboBox()
+        picker.setAccessibleName(f"{p.label.rstrip(':')} display unit")
+        picker.setProperty("quantity_unit_for", p.key)
+        picker.setToolTip("Sets units for bare numbers. Expressions and explicit bracketed units retain their meaning.")
+        for label, code in choices:
+            picker.addItem(label, code)
+        picker.setCurrentIndex(picker.findData(selected))
+        validate = self._validator(node, p)
+
+        def stored(text):
+            return quantity_units.convert_literal(text, selected, canonical)
+
+        def check(text):
+            try:
+                ok, detail = validate(stored(text))
+                if ok and detail.startswith("Unit:"):
+                    return False, detail.replace(" (the SI value is used as it is)", "")
+                return ok, detail
+            except (ValueError, OverflowError) as exc:
+                return False, str(exc)
+
+        e = ExprEdit(quantity_units.convert_literal(value, canonical, selected), check, names=self._names())
+        e.setProperty("prop_key", p.key)
+        e.setAccessibleName(p.label.rstrip(": ") or p.key)
+        row.addWidget(e, 1)
+        row.addWidget(picker)
+        layout.addWidget(e.note)
+
+        def change_unit():
+            nonlocal selected
+            old = selected
+            selected = picker.currentData()
+            if preferences is not None:
+                preferences.setValue(preference, selected)
+            try:
+                e.committed = quantity_units.convert_literal(e.committed, old, selected)
+                e.setText(quantity_units.convert_literal(e.text(), old, selected))
+            except (ValueError, OverflowError):
+                pass
+            e._check(e.text())
+
+        def apply():
+            if e.text() != e.committed:
+                self._commit_expr(e, p, lambda _: commit(stored(e.text())))
+
+        e.editingFinished.connect(apply)
+        picker.currentIndexChanged.connect(change_unit)
+        sec.add_row(p.label, box, symbol=p.symbol)
+
     def _editor(self, sec: Section, node: Node, p: Prop):
         k = p.kind
         val = node.props.get(p.key, p.default)
         lu = self.ctx.length_unit()
         unit = pretty_unit(p.unit, lu)
         commit = lambda v, key=p.key, rebuild=False: self.ctx.set_prop(node, key, v, rebuild)  # noqa: E731
-        if k == "expr":
+        from ..core.quantity_units import CHOICES
+        scalar_wavelength = p.unit == "nm" and p.key in {
+            "line_nm", "monochromatic_nm", "range_min_nm", "range_max_nm", "band_max_nm",
+        }
+        geometry_length = p.unit == "LEN" and node.kind.startswith("geom.")
+        if ((k == "expr" and p.unit in CHOICES) or (k == "expr" and geometry_length) or
+                (k == "string" and (scalar_wavelength or (p.unit in CHOICES and
+                 node.kind in ("spf.inlet", "spf.outlet", "optics.surfsrc", "optics.regsrc", "results.dose"))))):
+            self._quantity_editor(sec, node, p, val, commit)
+        elif k == "expr":
             e = ExprEdit(val, self._validator(node, p), names=self._names())
             e.setProperty("prop_key", p.key)
             e.setAccessibleName(p.label.rstrip(": ") or p.key)
@@ -769,10 +973,37 @@ class SettingsWindow(QWidget):
             e.setProperty("prop_key", p.key)
             e.setAccessibleName(p.label.rstrip(": ") or p.key)
             e.setReadOnly(p.readonly)
+            if p.enabled_if is not None:
+                e.setEnabled(p.enabled_if(self._vis_props(node)))
             if p.tip:
                 e.setToolTip(p.tip)
-            e.editingFinished.connect(lambda: (commit(e.text()), e.mark_committed()))
+            e.editingFinished.connect(lambda: (commit(e.text(), rebuild=node.kind == "study.raytrace" and
+                                                                    p.section == "Spectrum"), e.mark_committed()))
             sec.add_row(p.label, e, unit, p.symbol)
+        elif k == "spectral":
+            from .spectral_editor import SpectralEditor, spectral_summary
+            box = QWidget()
+            row = QHBoxLayout(box)
+            row.setContentsMargins(0, 0, 0, 0)
+            e = FieldEdit(str(val))
+            e.setProperty("prop_key", p.key)
+            e.setAccessibleName(p.label.rstrip(": ") or p.key)
+            e.setToolTip((p.tip + "\n" if p.tip else "") + spectral_summary(val))
+            e.editingFinished.connect(lambda: (commit(e.text()), e.mark_committed()))
+            b = QPushButton("Table…")
+            b.setToolTip("Edit as a constant, a wavelength table (paste from a spreadsheet, import CSV) or a formula")
+
+            def edit_spectral(_=False, e=e, p=p, unit=unit):
+                dlg = SpectralEditor(p.label.rstrip(": "), e.text(), unit, self,
+                                     allow_transmittance=p.key in ("opt_absorption", "absorption") and p.unit == "1/m")
+                if dlg.exec():
+                    e.setText(dlg.value())
+                    commit(dlg.value())
+                    e.mark_committed()
+            b.clicked.connect(edit_spectral)
+            row.addWidget(e, 1)
+            row.addWidget(b)
+            sec.add_row(p.label, box, unit, p.symbol)
         elif k == "int":
             sb = QSpinBox()
             sb.setRange(0, 10_000_000)
@@ -828,12 +1059,18 @@ class SettingsWindow(QWidget):
                 if save:
                     fn, _f = QFileDialog.getSaveFileName(self, p.label, e.text())
                 else:
+                    file_filter = ("CSV files (*.csv);;All files (*)"
+                                   if node.kind == "results.particles" and p.key == "coordinates"
+                                   else "Ray files (*.txt *.csv *.dat *.ray *.npz);;All files (*)"
+                                   if node.kind == "optics.raysrc"
+                                   else "CAD files (*.step *.stp *.iges *.igs *.brep);;All files (*)")
                     fn, _f = QFileDialog.getOpenFileName(self, p.label, e.text(),
-                                                         "CAD files (*.step *.stp *.iges *.igs *.brep);;All files (*)")
+                                                         file_filter)
                 if fn:
                     e.setText(fn)
                     commit(fn)
             b.clicked.connect(browse)
+            e.setProperty("prop_key", p.key)
             e.editingFinished.connect(lambda: commit(e.text()))
             row.addWidget(e, 1)
             row.addWidget(b)
@@ -874,6 +1111,48 @@ class SettingsWindow(QWidget):
                 if p.default == "" and st is own:
                     continue
                 cb.addItem(st.label, st.tag)
+            cb.setCurrentIndex(max(0, cb.findData(val)))
+            cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
+            sec.add_row(p.label, cb)
+        elif k == "optical_run":
+            from datetime import datetime
+            from ..core.ray_optics import dataset_study, production_runs
+
+            cb = QComboBox()
+            cb.setProperty("prop_key", p.key)
+            cb.addItem("Latest production run", "")
+            study = dataset_study(self.ctx.model, node)
+            if study is not None:
+                for run_id, timestamp in production_runs(self.ctx.workdir, study):
+                    label = datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+                    cb.addItem(f"{label} · {run_id[:8]}", run_id)
+            if val and cb.findData(val) < 0:
+                cb.addItem(f"Unavailable ({val[:8]})", val)
+            cb.setCurrentIndex(max(0, cb.findData(val)))
+            cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
+            sec.add_row(p.label, cb)
+        elif k in ("optical_dataset", "raytrace_dataset", "particle_trace"):
+            cb = QComboBox()
+            cb.setProperty("prop_key", p.key)
+            cb.addItem("None", "")
+            kinds = {"optical_dataset": ("dset.optical", "results.optical"),
+                     "raytrace_dataset": ("dset.optical",), "particle_trace": ("results.particles",)}[k]
+            for optical in self.ctx.model.results.walk():
+                if optical.kind in kinds:
+                    labels = [optical.label]
+                    if optical.kind == "dset.optical":
+                        study = self.ctx.model.by_tag(optical.get("study"))
+                        if study and study.label not in optical.label:
+                            labels.append(study.label)
+                        run_id = optical.get("run_id")
+                        labels.append(f"Pinned {run_id[:8]}" if run_id else "Latest production")
+                        case = optical.get("sweep_case")
+                        if case:
+                            labels.append(f"Case {case}")
+                    cb.addItem(" · ".join(labels), optical.tag)
+                    cb.setItemData(cb.count() - 1, " · ".join(labels), Qt.ToolTipRole)
+            if val and cb.findData(val) < 0:
+                cb.addItem(f"Unavailable ({val})", val)
             cb.setCurrentIndex(max(0, cb.findData(val)))
             cb.currentIndexChanged.connect(lambda i: commit(cb.itemData(i), rebuild=True))
             sec.add_row(p.label, cb)

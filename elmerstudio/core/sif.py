@@ -345,7 +345,7 @@ class SifContext:
         sel = self.step.props.get("physics", {})
         out = []
         for ph in physics_nodes(self.model):
-            if ph.enabled and sel.get(ph.tag, True):
+            if ph.enabled and sel.get(ph.tag, True) and physics_def(ph.kind).elmer:
                 pd = physics_def(ph.kind)
                 skind = self.step.kind.split(".", 1)[1]
                 if skind not in pd.studies and not (skind == "time" and "time" in pd.studies):

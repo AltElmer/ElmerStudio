@@ -230,7 +230,10 @@ class Ribbon(QWidget):
         v.addWidget(top)
         self.stack = QStackedWidget(self)
         self.stack.setObjectName("RibbonPanel")
-        self.stack.setFixedHeight(m.ribbon_panel)
+        # The platform can give tool buttons a taller font than QApplication.font().
+        # Keep the three-row minimum and let Qt fit the actual pages' size hints.
+        self.stack.setMinimumHeight(m.ribbon_panel)
+        self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         v.addWidget(self.stack)
         self.tabs: dict[str, RibbonTab] = {}
         self.minimized = False

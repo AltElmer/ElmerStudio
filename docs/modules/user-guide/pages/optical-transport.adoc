@@ -1,0 +1,559 @@
+= Optical ray tracing and radiative transport
+
+ElmerStudio includes a TracePro-style optical workbench: the *Ray Optics* physics interface
+(optical media from a material library, surface and region sources, surface finishes and
+detectors), a *Ray Tracing* study and linked optical results. The engine is a quantitative,
+steady, incoherent, unpolarised, three-dimensional Monte Carlo transport solver,
+not a rendering engine. It is not claimed to be equivalent to TracePro or COMSOL.
+The optical mesh is a conforming linear tetrahedral discretization in metres.
+By default the exterior is a void: a ray leaving the outer mesh has escaped. Setting
+*Ray Optics -> Exterior* to *Ambient* instead gives a homogeneous exterior of the
+*Exterior refractive index*. In that mode rays cross the gaps between disjoint objects and
+re-enter them, which TracePro calls an implicit "air" scene. Air that should absorb or scatter
+must still be meshed as a domain.
+
+== Ray Optics workflow
+
+. *New model* -> Model Wizard -> 3D -> *Optics -> Ray Optics* -> study *Ray Tracing*.
+  An existing model gets it by right-clicking the component -> *Add Physics -> Ray Optics*,
+  and the study by right-clicking the root -> *Add Study -> Ray Tracing*.
+. Build the geometry, including the air or other media rays travel through.
+. *Materials*: Add Material -> category *Optical* (Vacuum, Fused silica, N-BK7,
+  Sapphire (ordinary ray), PMMA, Polycarbonate), the built-in Air and Water, liquid (which carry
+  optical data too) or *User Optical Library*. Each material has an
+  *Optical Properties* section: refractive index, absorption and scattering coefficients
+  and anisotropy g, each a spectral value. The material browser shows n at 486.1, 589.3 and 656.3 nm, the validity
+  range and the data source. Right-click a material -> *Save Optical Properties to User Library*
+  to reuse your own (stored in `~/.config/elmerstudio/optical_materials.json`).
+. *Ray Optics* features (right-click the interface):
+  ** *Optical Medium* (domains, default): *From material*, or *User defined* n, absorption,
+     scattering, g or extinction coefficient κ, and phase function (automatic, isotropic,
+     Henyey-Greenstein, Rayleigh, tabulated).
+  ** *Surface Source* (boundaries): emits from the selected CAD faces in proportion to area,
+     into a domain. With the ambient exterior, domain 0 emits outwards from an exterior face. Lambertian, normal, collimated or isotropic hemisphere.
+     Power is a total flux, a radiant exitance (W/m²) or one power per band, distributed by a relative spectrum.
+  ** *Region Source* (Global): a point, line, rectangle or box emitter for lamps not in the CAD.
+  ** *Ray File Source* (Global): measured or exported rays from a text/CSV or NPZ file
+     (see <<ray-files>>).
+  ** *Surface Finish* (boundaries): mirror or diffuse reflector with reflectance R(λ), perfect
+     absorber, or specular/Lambertian/absorbed fractions followed by Fresnel. Faces without
+     a finish are smooth Fresnel dielectric interfaces. A finish can also carry a *Thin-Film Coating*
+     and *ABg Scatter* (see <<coatings-abg>>).
+  ** *Detector* (boundaries): non-perturbing power tally. It can measure escaped power, incident power (all
+     crossings), power entering from the ambient, or forward, backward or net power across interior
+     faces along an axis, with a spectral response. *Exterior refractive index* on the interface sets the medium outside the model.
+. *Ray Tracing* study step: wavelengths (band centres) and optional band widths, rays per
+  wavelength, independent batches (standard errors come from the batch spread), seed, event
+  limit, rays saved for display, CPU threads and memory limit. *Optical Mesh* is either physics-controlled
+  (sizes 1–9) or the component mesh sequence. *Voxel Grid* sets independent Cartesian scoring
+  voxels fitted to the geometry or to a box, by counts or pitch. *Path sorting depth*
+  records up to this many events per ray for the path sort (0 = off).
+. Study header: *Compute*, *Preview* (2000 rays, flagged PREVIEW, not converged) and
+  *Estimate Resources* (optical mesh, rays, memory; nothing is traced). Compute runs in
+  the normal cancellable job. A stopped trace keeps its completed batches, marked PARTIAL.
+. Results: a *Ray Tracing* dataset and *Optical Plot* nodes are created: *Fluence Rate* (field
+  slice), *Surface Irradiance* (incident, absorbed, escaped and transmitted face maps) and
+  *Ray Paths*. The *Optical Report* covers the energy balance, diagnostics, source band powers
+  and detector powers with standard errors. Optical Plot also shows voxel-grid slices, any single
+  band, error fields and a logarithmic colour scale. *Export* writes VTU or CSV cell averages, VTI voxels and VTP
+  surface tallies or rays. The report exports as CSV. The Optical Report's *Report* setting also
+  offers *Path sort* and the *Parametric sweep / optimization* table.
+
+=== Spectral values
+
+Every spectral property (n, coefficients, reflectance, source spectrum, detector response)
+is one of the following:
+
+* a constant (or parameter expression);
+* a wavelength table `[[nm, value], ...]`, linearly interpolated;
+* a formula `{"formula": "...", "range_nm": [lo, hi]}` in `lambda_um` / `lambda_nm`.
+
+The *Table…* button next to the field opens the spectral editor. It has a constant, table or
+formula mode, spreadsheet paste (Ctrl+V), CSV/TSV import, sorting, live validation and a plot.
+Values are never extrapolated outside the table or formula range: such a trace is refused.
+
+The built-in indices are dispersion formulas with stated validity ranges and references
+(Ciddor for air, Daimon & Masumura for water, Malitson for fused silica, SCHOTT for N-BK7, and
+published Sellmeier fits for sapphire, PMMA and polycarbonate). Their absorption is zero:
+supply measured internal transmittance data for absorbing glasses.
+
+=== Worked check: two-line absorbing slab
+
+A 100 × 20 × 20 mm block with n = 1 has a 1 W normal *Surface Source* on x = 0 with spectrum
+`[[450,0.6],[650,0.4]]`. Absorption is `[[450,10],[650,0]]` 1/m, a *Detector* sits on x = 100 mm, and
+the voxel grid is 10 × 1 × 1. The detector reads 0.6 e^-1^ + 0.4 = 0.620728 W, and the voxel fluence rate
+matches 2500 [0.6 e^-10x^ + 0.4] W/m² averaged over each voxel. `tests/test_ray_optics.py`
+checks this to 1e-9 through the full model -> mesh -> trace -> report path.
+
+[#tracepro-features]
+=== Coatings, scatter, ray files, sweeps and optimization
+
+These features follow TracePro's workflow. They are implemented and tested as described here,
+but ElmerStudio does not claim to be equivalent to TracePro.
+
+[#coatings-abg]
+==== Thin-film coatings and ABg scatter
+
+*Surface Finish -> Thin-film coating* replaces the bare Fresnel interface with a layer stack.
+Each layer is a row of n, k and thickness in nm. n and k may be spectral, and a blank k means 0.
+Layers are listed from the *Front (incidence) domain* side. On exterior faces, leave that field
+blank to mean the exterior side.
+
+The stack is solved with the characteristic (transfer) matrix method. For each band it is
+tabulated over 257 incidence cosines. The kernel uses the s/p-averaged reflectance and
+absorptance, because rays carry no polarization state. Total internal reflection and absorbing
+layers are included. An absorbing stack reports its loss as surface absorption.
+
+Checks: a quarter-wave MgF~2~ layer on glass gives R = ((n~s~ − n~f~^2^)/(n~s~ + n~f~^2^))^2^ at
+normal incidence, and a bare stack gives Fresnel.
+
+*ABg Scatter* adds the isotropic BSDF A/(B + |β − β~0~|^g^) per steradian. Here β is the
+projection of the ray direction onto the surface plane, and β~0~ is that of the specular or
+refracted direction. It can be applied in reflection (BRDF), in transmission (BTDF) or both.
+
+The total integrated scatter TIS(β~0~) is integrated numerically over the hemisphere of real
+directions. That fraction is removed from the specular power and sampled from the same density.
+Coefficients whose TIS exceeds 1 are refused. With g = 0, ABg is Lambertian with
+TIS = πA/(B + 1).
+
+[#ray-files]
+==== Ray File Source
+
+A *Ray File Source* launches rays from a file. It suits measured source models and rays exported
+by other tools.
+
+* Text, CSV, `.dat` or `.ray` files have one ray per row: `x y z dx dy dz power [wavelength_nm]`.
+  Values may be separated by whitespace, commas or semicolons. Non-numeric lines, such as headers
+  and comments, are skipped, and every numeric row must have 7 or 8 columns.
+* NPZ files hold arrays `position` (N×3), `direction` (N×3), `power` (N) and an optional `wavelength_nm` (N).
+
+*Length unit* scales the coordinates. Directions are normalised.
+
+Each study band receives the rays whose wavelength falls in that band. Without band widths, a
+ray matches the nearest band centre within 0.5 nm. A file without wavelengths needs a single-band
+study. Rays outside every band are an error, not something that is silently dropped.
+
+Packets are drawn in proportion to ray power, and the total is the file power times
+*Power scale factor*. Starting points outside the mesh need the ambient exterior.
+
+==== Path sorting
+
+With *Path sorting depth* > 0, every packet records its sequence of events (up to that depth),
+including the boundary or domain at each event:
+
+* transmitted, specular, Lambertian, ABg reflected or transmitted;
+* volume scatter;
+* escaped, entered or absorbed.
+
+*Optical Report -> Report: Path sort* ranks distinct paths by the power they deliver. For each
+path it shows the power, its batch standard error, the fraction of emitted power, the number of
+rays and events, and how the path ended. Boundaries are named after the features that select
+them, and domains after their media. This is TracePro's "path sort" for stray-light and ghost
+analysis.
+
+Power is attributed where a path ends: it escapes, enters a detector boundary or is absorbed
+completely at a surface. Partial surface absorption along a path and volume absorption are
+not attributed to paths. Paths longer than the depth end in `... (truncated)`.
+
+==== Parametric sweeps
+
+Select the Ray Tracing study, then menu:Study[Parametric Sweep]. Any global parameter can be swept,
+including geometry. The optical mesh is rebuilt only when the swept parameter affects the
+geometry or mesh. Each case is stored in
+`sweep_NNN/result.npz`. The *Parametric sweep / optimization table* report shows a table with one row
+per case: parameter values, energy balance, and detector power ± standard error.
+
+Set *Parameter case* in the Ray Tracing dataset to view an individual case. 0 means the last
+case.
+
+==== Optical Optimization
+
+Study ribbon -> *Optical Optimization* (available for a Ray Tracing study). It varies global
+parameters within bounds to maximise, minimise or reach a target power on a Ray Optics *Detector*.
+The current parameter values are the starting point.
+
+* One parameter uses golden-section search; several use bounded Nelder–Mead in the normalised box.
+  The search stops at *Parameter tolerance* (a fraction of each range) or after *Maximum evaluations*.
+* Every evaluation traces *Rays per evaluation* with the same seed (common random numbers). This
+  keeps design differences from being dominated by Monte Carlo noise. The optical mesh is reused
+  unless a parameter changes the geometry or the mesh.
+* The optimum is then traced with the study step's full settings. The evaluation history is in the
+  *Parametric sweep / optimization table* report and in `optimization.json`.
+
+A sweep and an optimization cannot be combined in one study. Optimization is local: try
+several starting points for multimodal designs.
+
+=== Headless
+
+`.venv/bin/python -m elmerstudio run model.esm --study std2 --export table:report.csv` runs a Ray Tracing study
+without the GUI. The JSON summary's `derived` rows are the Optical Report.
+
+=== Legacy Results node
+
+Models made with the earlier *Results -> Optical Transport* node still open and compute. Right-click
+it -> *Convert to Ray Optics Physics and Study* to create an equivalent interface and study.
+The node itself is left unchanged.
+
+== Installation and headless API
+
+The extended Linux AppImage includes the native C++17/OpenMP library.
+It uses the packaged binary and ignores development cache entries.
+Ray Tracing does not request an Elmer download. Desktop startup can unpack the bundled
+FEM archive locally. Headless `run` on a Ray Tracing study skips Elmer discovery entirely.
+A headless preview reports `solve.status` as `preview`. Check the returned `run_id` and
+`case_index` before comparing fields. Only a completed production calculation updates
+the current production dataset.
+
+For a source or wheel installation on Linux, install a GCC C++ compiler,
+then run from the existing Studio environment:
+
+[source,shell]
+----
+.venv/bin/python -m elmerstudio.optical build
+.venv/bin/python -m elmerstudio.optical capabilities
+.venv/bin/python -m pytest tests/test_optics.py -q -s
+----
+
+Importing or starting Studio does not compile anything. Builds go to the user's
+cache directory, keyed by source digest; no native binary is committed.
+Set `CXX` to a compiler executable if necessary. MinGW/OpenMP is intended for Windows
+but has not been verified there. GPU execution is unsupported.
+
+`elmerstudio.core.optics` exposes `OpticalMesh`, `Material`, `Source`, `Surface`,
+`Settings`, `EvaluationGrid`, `Case`, `solve` and `OpticalResult`, without importing Qt.
+`Case.save/load` records a versioned reproducible case. The CLI supports `validate`
+and `run CASE.npz NEW_OUTPUT_DIRECTORY`. Results include CSV, VTU, NPZ and JSON metadata.
+
+== Legacy Results node workflow
+
+. Create a Cartesian 3D component and build its geometry, including optical ambient spaces.
+. In Results, add *Optical Transport* using the ribbon or the Results context menu.
+. Enter the geometry component tag and independent optical mesh preset.
+. Add *Optical Material* children and select their domains. Every domain must have exactly
+  one material. Parameters may be constants/Studio expressions or JSON spectral tables.
+. Add *Radiation Source* children. Power is per wavelength band. Position and emitting
+  extent vectors are in metres, even when the CAD uses mm. Source samples must lie inside
+  the optical domain; place surface sources just inside the appropriate medium.
+. Optionally add selected *Optical Surface* coatings and non-perturbing *Optical Detector* nodes.
+. Compute in the normal cancellable worker. *Plot* displays a volume-field slice;
+  *Statistics* opens energy and detector values in the Table window. *Export* writes cell
+  averages, band values and uncertainties. Optional *Rays* shows stored first-band
+  histories, not the quantitative estimator. Export also offers independent-grid VTI
+  and surface-tally VTP. Save the `.esm` to retain results and settings.
+
+The CFD mesh and solutions are not modified. The optical mesher uses a model snapshot,
+Gmsh and linear tetrahedra. Changes to geometry, imported CAD content, optical properties,
+sources or numerical settings invalidate stored optical results. Display choices do not.
+Cancellation is checked between batch waves; a long single batch can delay cancellation.
+
+== Particle exposure
+
+In the existing Particle Tracing settings, enter the Ray Tracing dataset tag (for example `dset3`)
+or a legacy optical node tag (for example `opt1`) in *Exposure -> Optical result tag*, then compute particle trajectories as usual.
+The additional integral is `optical_fluence` in J/m^2. Set trajectory colour to
+`integral_optical_fluence` to view accumulation. Existing CSV/VTP exports and weighted,
+censored residence-time statistics retain particle IDs, weights and termination statuses.
+
+For scripting or already-computed trajectories:
+
+[source,python]
+----
+from elmerstudio.core.optical_fields import OpticalExposure, add_exposure
+coupled = add_exposure(trajectories, {"fluence": OpticalExposure(optical_result)})
+# Optional one-band exposure: OpticalExposure(optical_result, band=0)
+# Optional dimensionless action spectrum: OpticalExposure(optical_result, action_weights=[1, 0.2])
+coupled.export_csv("trajectories.csv")
+distribution = coupled.statistics(integral="fluence")
+----
+
+Every saved trajectory chord is split at every crossed optical face; piecewise-constant
+cell exposure is integrated exactly in segment time, without projection onto CFD nodes.
+A thin illuminated cell cannot be skipped because the CFD trajectory lacks a point in it.
+This does not remove trajectory curvature error: refine particle `max_step` and compare doses.
+Stationary optics can be used with stationary or transient flow. Time-dependent optics
+are not supported. Leaving the optical domain raises an explicit coupling error.
+Optical-batch standard errors of final particle exposure are retained in tracking metadata;
+they account for spatial correlation of the optical field, not uncertain hydrodynamics.
+Mean-RANS pathlines still omit turbulent particle dispersion.
+Exposure statistics use the same released-weight normalization and censored/outlet
+accounting as the residence-time distribution. Moments are conditional on recovered
+outlet particles; unsuccessful trajectories and their accumulated doses remain in exports.
+
+== Estimator and physical definitions
+
+Packets carry steady radiant power in W. Each independent batch launches the full
+specified power and produces one field estimate. Published values are batch means;
+standard errors are `sample_std/sqrt(number_of_batches)`, not independent segment errors.
+Repeated visits and multiple scattering/reflections remain in the same batch.
+
+For a segment of length l in one material:
+
+* `integral P ds = P0 * (-expm1(-mu_a*l))/mu_a`, or `P0*l` when `mu_a=0`.
+* Scalar fluence rate is the summed integral divided by tetrahedron volume, in W/m^2.
+* Absorbed power density is the independently accumulated absorbed power divided by volume,
+  in W/m^3.
+* Radiation flux is the direction-weighted track-length estimator, in W/m^2.
+
+These are *cell averages*, not pointwise values or surface irradiance. Evaluation
+returns the containing cell average without cross-interface smoothing or extrapolation.
+The implementation does not derive fluence by division of absorption tallies.
+See https://doi.org/10.1364/BOE.477339[Sassaroli (2023)].
+
+Wavelengths are in nm with no visible-only restriction. Source powers are integrated
+over user-defined discrete bands/lines, in W, *not* W/nm. Their sum is the spectral integral.
+For continuous spectra, the caller must perform explicit spectral quadrature.
+Optional `Case.bandwidths_nm` defines positive, non-overlapping finite band widths.
+`result.spectral_density()` then gives band-average W/(m^2 nm), not an inferred line
+width or a continuously resolved spectrum.
+Properties accept constants or increasing wavelength/value tables; extrapolation is rejected.
+Absorption can be supplied directly or derived from kappa, never both.
+No measured liquid/gas/solid property values are invented or bundled.
+
+Volume scattering uses exponential *scattering* optical depth with continuous absorption.
+Isotropic, Henyey-Greenstein, Rayleigh and tabulated angular laws are supported.
+Tabulated rows are `[cos(theta), density_per_steradian]`, covering [-1,1] and normalized
+under `2*pi*dcos(theta)`. The piecewise-linear density is sampled directly.
+Mie preprocessing and inelastic processes are not implemented.
+Elastic optical depth is carried across material interfaces.
+
+Interfaces use Snell and unpolarised Fresnel power probabilities including total internal
+reflection. An optional surface coating first absorbs its specified fraction and routes
+specified specular/diffuse fractions; the remaining branch sees the dielectric interface.
+Do not supply measured total reflection as this coating and count Fresnel a second time.
+Lambertian directions follow a cosine-weighted hemisphere distribution.
+
+== Independent evaluation grids and surface measurements
+
+An optional `EvaluationGrid(origin, spacing, shape)` directly scores every crossing
+segment into Cartesian voxels, independently of tetrahedral geometry resolution.
+It is not a resampling of tetrahedral averages. `grid_values()` returns integrated-band
+fluence or absorbed power density and batch standard errors; `export_grid()` writes VTI.
+The GUI's grid-shape setting covers the optical mesh bounding box.
+
+Grid values are *full-voxel volume averages*, with zero contribution outside the meshed
+domain. A voxel can contain void or multiple materials. Use tetrahedral fields for
+material identification, discontinuity-preserving coordinate queries and particle coupling.
+Refine both geometry and scoring resolution separately.
+
+`surface_mesh()` exports labelled/internal and exterior triangle tallies with boundary
+IDs, areas, incident/absorbed/escaped W, W/m^2 and standard errors in W.
+Internal incident tallies sum crossings from *both sides*, including repeat visits;
+they are not oriented irradiance or net transmitted power. `detector()` is a virtual,
+non-perturbing selected-face measurement, optionally weighted by spectral response.
+Angular acceptance, general planar detector geometry and numerical aperture are not
+implemented. Surface absorption must be requested explicitly as a physical coating.
+
+== Validity and limitations
+
+Energy records distinguish escape, volume/surface absorption, event-limited packets and
+numerically lost packets. No roulette or arbitrary weight cutoff is used. Event-limited
+power is *not absorption*. Closed non-absorbing fully reflective cases are rejected;
+other trapped configurations are detected by unresolved-power diagnostics.
+Field evaluation rejects cancelled or insufficient-batch results and unresolved power
+above 1e-8 of emitted power. This threshold is a diagnostic, not a proof of convergence.
+
+Statistical error does not include geometric error, spatial averaging error, material-data
+uncertainty or spectral quadrature error. Zero-tally cells have undefined relative error:
+zero samples do not establish zero radiation. Perform independent resolution/packet studies.
+Faceted refractive normals are those of the mesh, not exact CAD normals.
+Thick layers must be explicitly resolved by a conforming mesh. Thin films are modelled only as
+interface coatings (see <<coatings-abg>>).
+Not implemented:
+
+* polarization state tracking (coatings are s/p averaged per interaction);
+* diffraction and other coherent effects beyond thin-film interference;
+* measured tabulated BSDF data (only ABg, Lambertian and specular);
+* importance sampling, ray splitting or Russian roulette;
+* GRIN media, fluorescence, photon time-of-flight and moving geometry;
+* GPU execution;
+* automatic enclosure of CAD assemblies (the ambient exterior must be enabled explicitly).
+
+Region sources support points, lines, parallelograms and parallelepipeds with uniform spatial
+sampling, plus collimated, isotropic or Lambertian directions. Surface sources emit from CAD
+faces, and ray files supply arbitrary measured rays. Gaussian beam profiles and
+source-correlated spectral sampling are not implemented.
+General conservative mapping into heat/species solvers is not supplied; exported
+absorbed power density alone is not a validated conservative multiphysics coupling.
+Resource figures are allocation estimates, not operating-system memory/time quotas.
+
+== Reproducible verification and demonstration
+
+[source,shell]
+----
+.venv/bin/python tools/optical_demo.py --output /tmp/new-optical-demo
+.venv/bin/python tools/optical_benchmark.py --output /tmp/new-optical-scaling.json
+.venv/bin/python -m pytest tests/test_optics.py tests/test_optical_exposure.py tests/test_optical_demo.py -q -s
+----
+
+The demo requires ElmerSolver and writes a reopenable `optical_channel.esm`, independent
+optical/CFD meshes, source case, optical fields, trajectories and `verification.json`.
+Its 0.1 x 0.02 x 0.02 m plug-flow channel has speed 0.01 m/s, slip walls, a 1 W collimated
+beam and *synthetic* index-matched absorption 10/m. It is not measured water optics or
+a biologically validated reactor. The exact residence time is 10 s and exact fluence
+is 15803.01397 J/m^2. A 100-particle run recovered every particle at the outlet and
+gave mean fluence relative error 0.00833%.
+
+Verification includes zero-absorption/Beer-Lambert slab cell integrals (errors below
+3.5e-10 W m), Fresnel/Snell/TIR histories, multiple-scattering mean-path invariance,
+local uniform-radiance equilibrium, inverse-square voxel averages, angular moments,
+independent narrow-sheet exposure and mesh/packet convergence. These are analytical
+checks, not an independent comparison against MMC, MCX or commercial software.
+
+Three seeds with 8000 versus 128000 packets gave standard-error reduction factors
+3.85--4.18, consistent with the expected factor 4. Spatial averaging and faceted
+geometry errors are separate: the central-emitter dielectric sphere check refines
+640 to 15225 tetrahedra against the exact repeated-diameter path sum, reducing relative
+error from 1.19% to 0.28% with no numerically lost power. This bounded
+curved-surface check is not validation of arbitrary lenses, thin windows or rough optics.
+
+On the four-core development workstation, a 256000-packet, 384-tetrahedron,
+strongly scattering case took approximately 27.1/14.8/10.3 s at 1/2/4 threads
+(2.63x four-thread speedup). Fixed-batch tallies were bitwise identical.
+These measurements include Python orchestration; they do not guarantee scaling on
+other machines or cases. Run the benchmark locally rather than assuming a GPU is present.
+
+== Optional local agent interface
+
+The deterministic `elmerstudio.optical_jobs.OpticalJobs` service accepts saved cases
+within an explicitly scoped workspace. It provides validation/resource estimates,
+queued study execution, job IDs/progress/cancellation, energy accounting, field queries,
+exports and exposure integration of saved Particle Tracing NPZ files.
+The optional MCP adapter exposes these operations over *local stdio only*:
+
+[source,shell]
+----
+.venv/bin/pip install '.[optical-agent]'
+.venv/bin/python -m elmerstudio.optical_mcp /absolute/path/to/authorised-workspace
+----
+
+This optional dependency is the MIT-licensed Python MCP SDK (tested with 1.30.0);
+neither Qt, an LLM nor MCP is required for headless optics.
+Configure a client to launch that command with the project virtual environment.
+`run_study` returns a job ID immediately. Query `get_job_status` and physical diagnostics;
+completion does not establish statistical or spatial convergence.
+Identical active/completed cases are reused within the current process.
+
+Defaults limit jobs to one million packets across bands, four native threads,
+1024 MiB estimated memory, 10000 events per packet and eight queued/running jobs.
+Paths are workspace-relative, symlink escapes are rejected, inputs use pickle-free NPZ
+and exports refuse overwrites. Field queries and exposure input sizes are bounded.
+Failures are recorded explicitly. Cancellation waits for the current batch wave.
+Status/results persist, but workers do not survive process exit; abandoned records
+are reported as interrupted. This is a trusted single-user local integration, not
+a hardened multi-tenant sandbox, remote API, authentication service or autonomous optimizer.
+
+== Backend decision and licenses
+
+Reviewed sources:
+
+* https://github.com/fangq/mmc[MMC]: tetrahedral scientific photon transport, CPU SSE/OpenMP
+  and optional GPU backends, mesh/dual-grid fluence output and Python integration.
+  GPL-3.0-or-later per its actual LICENSE.txt. A strong independent comparison/future backend;
+  not integrated or benchmarked in this milestone.
+* https://github.com/fangq/mcx[MCX]: established voxel fluence solver, primarily GPU-oriented;
+  not selected as the essential CPU path for this workstation.
+* https://www.raysect.org/[Raysect]: spectral scientific tracing with compiled Cython loops,
+  extensible materials and observers. Its published license is BSD-3-Clause. A suitable
+  candidate for detector-oriented optics; a forward volume estimator would require evaluation.
+* https://geant4.web.cern.ch/[Geant4]: general optical-photon physics; substantial installation
+  and application-specific scoring integration. Its own Geant4 license requires separate
+  redistribution review; no dependency is added.
+* https://www.embree.org/[Embree]: geometric intersection acceleration, not a complete
+  radiative-transfer solver. It does not supply the required physical estimator by itself.
+
+Selected initial implementation: a small, original C++/OpenMP tetrahedral power-packet kernel,
+with explicit track-length scoring, independent-batch accounting and the existing NumPy/VTK
+integration. This avoids adapting renderer pixel estimators and makes the zero-absorption limit
+directly verifiable. It also creates a verification obligation: this is a new reference backend,
+not automatically as validated as mature MC software.
+
+No candidate solver source is copied, linked or redistributed. New code uses Studio's
+GPL-2.0-or-later license. Existing NumPy (BSD-3-Clause) and VTK (BSD-3-Clause) are reused.
+The GCC OpenMP runtime has its own GPL/runtime-exception licensing; distributors must retain
+the relevant runtime notices. Process separation is not treated as a license exemption.
+
+== Optical property libraries
+
+Open *Materials → Optical Library* to browse bulk, surface and source properties. The bulk tab also appears under *Add Material*. *Manage* creates, edits, duplicates,
+renames and deletes user properties, and imports or exports native bulk JSON catalogs.
+Duplicate a built-in to edit its copy. *Compare* shows refractive index, absorption or
+calculated internal transmittance at a selected optical path. *Apply Optical Data* copies
+spectra and provenance to the existing material selected in the model tree while preserving
+its engineering fields.
+
+*Water UVT presets* describe internal transmittance at 254 nm through 10 mm.
+*Water UVT…* generates a user material at the specified wavelength and path.
+These spectra are restricted to their reference wavelength and assume zero scattering.
+Use supplied spectral data for broadband sources.
+
+On an absorption coefficient, open *Table…* and choose *Import internal transmittance…*.
+Supply fractions, percentages or decadic absorbance and enter the optical path in mm.
+Use data corrected for interface loss with negligible scattering. Treat zero or saturated
+transmission as a measurement bound. The editor rejects conversion of zero transmission
+to an infinite coefficient. Use *Export…* to save the active table.
+
+Right-click a *Surface Finish* or *Surface Source* to apply or save an optical library
+profile. The finish picker includes ideal laws and a mixed opaque reflector generator.
+The source picker includes illustrative monochromatic Lambertian emitters. Add the
+selected line to the study wavelengths. Geometry, power, exitance and receiving media
+remain settings of the assigned feature.
+
+=== TracePro catalogs
+
+xref:optical-catalog.adoc[Optical catalog import and reuse] describes the private bulk store, qualification labels and a complete spectral workflow.
+
+Choose *Import TracePro…* from *Add Material* and open a closed, checkpointed SQLite
+database. Browse catalogs, select properties and review their spectra. Supported
+material inputs are isotropic tables and a qualified Sellmeier 1 index with separate
+tabulated absorption. Confirm the selected reference temperature and zero bulk
+scattering assumption. A multi-selection uses that temperature for each record.
+Incompatible records are reported in the import summary.
+
+The adapter converts wavelength in µm to nm and bulk absorption in inverse
+millimetres to inverse metres. It preserves original data and provenance, bounds
+the compiled model to its supported spectral coverage and assigns distinct names
+to duplicates. Applied properties can be reused after the original database is
+unavailable. The browser converts complete scalar surface R/A/T tables when polarization, angles,
+side-dependent behavior, coatings and BSDF scattering are absent. Confirm applying the same
+data on both sides and over the model's incidence angles. Nonzero absolute transmission
+requires equal refractive indices on both sides. Opaque user-made mixed Lambertian/specular
+profiles remain available. The browser warns when another single-row surface in the catalog
+has identical numerical data. TracePro Fresnel-relative scatter and unqualified BSDFs
+remain reference only.
+
+For a separable physical source table, explicitly choose *Discrete line weights* or
+*Piecewise-linear spectral density* and choose the supported emission direction
+distribution for your model. Imported source weights remain relative. Enter physical
+watts or radiant exitance on the project feature. This mapping uses your interpretation
+of the data. It is distinct from a verified TracePro source equivalence. Spectra described
+as biologically weighted and measured joint spectral-angular tables cannot be activated.
+
+=== Setup and optical runs
+
+*Inspect Setup* draws emission axes and the independent measurement box and reports
+source areas, receiving media, band powers and voxel pitch. Tetrahedral, voxel and
+surface plots support wavelength selection where the corresponding tally is available.
+
+A dataset follows the latest successful production run by default. Use *Optical run*
+to pin a stored run and *Parameter case* for a sweep case. Preview, partial and
+failed executions preserve the previous production result. Particle Tracing selects
+an optical dataset by name and uses its exact run and sweep case. Quantitative
+exposure rejects preview and unresolved results.
+
+=== Spectral bands and convergence
+
+xref:optical-spectral-workflow.adoc[Spectral studies and optical volumes] covers automatic and explicit
+intervals, full-spectrum versus in-band normalization, and a runnable synthetic comparison.
+Existing legacy studies retain their original sampling or full-table integration behavior.
+
+Use *Estimate Resources* and the source property inspector to review actual solver band
+powers. Use finer bins where transmission, absorption or detector response changes rapidly,
+and retain exact wavelengths for important lines. Repeat at finer spectral resolution and
+compare your target observables. Batch standard error measures sampling uncertainty and
+does not include spectral or geometric discretization error.
+
+Select *Line Profile* on an optical dataset to sample cell-average fluence between two
+coordinates in metres. A second dataset can be overlaid at the same sample points and wavelength.
+Export preserves run identity and batch standard error.
+
+Use xref:optical-dose.adoc[Optical Dose Analysis] to evaluate saved trajectories or stationary optical fields without rerunning their solvers.

@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 # the solver backend without a mesh (elmerstudio/core/backends/pdae/install.py pins the same commit)
 pdae = ["pdae-asymp[plot] @ https://github.com/Foadsf/pdae-asymp/archive/23b123569485075154bea1a0db9735c3d0b3134c.zip"]
+optical-agent = ["mcp>=1.30,<2"]
 
 [project.gui-scripts]
 elmerstudio = "elmerstudio.app:main"
@@ -32,4 +33,4 @@ include = ["elmerstudio*"]
 
 [tool.setuptools.package-data]
 # the STEP file of the capacitance example and tutorial
-"elmerstudio.core" = ["cad/*.step"]
+"elmerstudio.core" = ["cad/*.step", "optical_kernel.cpp"]

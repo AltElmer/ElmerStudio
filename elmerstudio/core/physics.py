@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from .model import NodeType, Prop, register
@@ -56,6 +56,8 @@ class PhysicsDef:
     # (prop, default) of an interface that may be added more than once: each instance names its own dependent
     # variable.  Other interfaces solve a fixed Elmer variable and exist once per component.
     instance_var: tuple = ()
+    # False: solved outside ElmerSolver (Ray Optics); no .sif section, element order or solver configuration
+    elmer: bool = True
 
     @property
     def kind(self):
@@ -70,6 +72,25 @@ COUPLINGS: dict[str, dict] = {}
 def physics_def(kind_or_id: str) -> PhysicsDef:
     key = kind_or_id.split(".", 1)[1] if kind_or_id.startswith("physics.") else kind_or_id
     return PHYSICS[key]
+
+
+TURBULENT_FLOW_PRESET = "spf_turbulent"
+
+
+def physics_choice(pid: str) -> PhysicsDef:
+    """Creation choice. The flow presets share one persisted physics kind and velocity field."""
+    if pid == TURBULENT_FLOW_PRESET:
+        return replace(PHYSICS["spf"], name="Turbulent Flow",
+                       description="Incompressible Reynolds-averaged flow. OpenFOAM supports k-epsilon and "
+                                   "k-omega SST in stationary and time-dependent studies in 2D and 3D. "
+                                   "Elmer k-epsilon is available for stationary planar and axisymmetric 2D studies.")
+    if pid == "spf":
+        return replace(PHYSICS[pid], name="Laminar Flow")
+    return PHYSICS[pid]
+
+
+def flow_title(node):
+    return "Laminar Flow" if node.get("turbulence_model", "laminar") == "laminar" else "Turbulent Flow"
 
 
 def matprop_props(keys, section="Model Inputs"):
@@ -100,7 +121,7 @@ def _phys_children(pd: PhysicsDef):
 
 def define_physics(pd: PhysicsDef, extra_props=()):
     PHYSICS[pd.id] = pd
-    props = [Prop("disc", "Element order:", "choice", pd.order,
+    props = list(extra_props) if not pd.elmer else [Prop("disc", "Element order:", "choice", pd.order,
                   choices=[(o, {"1": "Linear", "2": "Quadratic"}[o]) for o in pd.orders], section="Discretization"),
              *extra_props,
              Prop("solver_extra", "Additional Elmer solver keywords:", "text", "", section="Elmer Solver",
@@ -1613,7 +1634,8 @@ define_physics(PhysicsDef(
 # Launder and Spalding (1974), which are also KESolver's defaults.
 KE_CONSTANTS = {"KE SigmaK": 1.0, "KE SigmaE": 1.3, "KE C1": 1.44, "KE C2": 1.92, "KE Cmu": 0.09, "KE Clip": 1.0e-6}
 def SPF_TURBULENT(vis):
-    return (vis.get("__physics") or {}).get("turbulence_model", "laminar") == "k_epsilon"
+    properties = vis.get("__physics") or {}
+    return properties.get("turbulence_model") == "k_epsilon" and properties.get("__flow_backend") != "openfoam"
 
 
 def _spf_turbulent(node) -> bool:
@@ -1692,13 +1714,85 @@ feature("spf.wall", "Wall", "wall", "default_feature", "boundary", "bc", _spf_wa
         equation=r"$\mathbf{u} = \mathbf{0}$")
 
 
-def _spf_inlet_turbulence(n, ctx):
+INLET_RATE_UNITS = {"volume_rate": "m^3/s", "mass_rate": "kg/s"}
+
+
+def inlet_rate_value(node, ctx):
+    """A positive rate for the entire inlet group, evaluated once per parameter case."""
+    from . import units
+    from .sif import SifError
+
+    key = node.get("type")
+    raw = str(node.get(key) or "")
+    expression = ctx._inline_funcs(ctx._expand(raw))
+    try:
+        dimension, pure, warnings = units.expr_dims(expression, units.parameter_dims(ctx.model.parameter_rows()))
+        if warnings:
+            raise ValueError("; ".join(warnings))
+        if dimension is not None and not pure and dimension != units.unit_dims(INLET_RATE_UNITS[key]):
+            raise ValueError(f"expected a rate in {INLET_RATE_UNITS[key]}")
+        value = float(units.evaluate(expression, ctx.params))
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("enter a positive finite rate into the fluid domain")
+    except (TypeError, ValueError) as exc:
+        raise SifError(f"{node.label}: {exc}.") from exc
+    return value
+
+
+def _spf_rate_speed(n, ctx):
+    from .sif import SifError, _entities, _features
+    from . import units
+
+    ph = n.parent
+    domains = set(_entities(ctx, ph, "domain"))
+    boundaries = set(_entities(ctx, n, "boundary"))
+    if not boundaries:
+        raise SifError(f"{n.label}: select at least one exterior inlet boundary.")
+    adjacency = ctx.geo.adj_up["boundary"]
+    adjacent = [domains.intersection(adjacency.get(b, ())) for b in boundaries]
+    if any(len(a) != 1 for a in adjacent):
+        raise SifError(f"{n.label}: select boundaries with exactly one adjacent flow domain.")
+    for other in _features(ph, "boundary"):
+        if other is not n and not other.meta.get("default") and boundaries.intersection(
+                _entities(ctx, other, "boundary")):
+            raise SifError(f"{n.label} overlaps {other.label}. Use disjoint flow boundary conditions.")
+    areas = ctx.geo.revolved_boundary_measure if ctx.axi else ctx.geo.measure["boundary"]
+    area = sum(areas.get(b, float("nan")) for b in boundaries)
+    if not math.isfinite(area) or area <= 0:
+        raise SifError(f"{n.label}: selected inlet area is invalid.")
+    rate = inlet_rate_value(n, ctx)
+    if n.get("type") == "mass_rate":
+        densities = []
+        for d in sorted(set.union(*adjacent)):
+            fp = next((f for f in reversed(ph.children) if f.enabled and f.kind == "spf.fp" and
+                       d in _entities(ctx, f, "domain")), None)
+            if fp is None:
+                raise SifError(f"{n.label}: domain {d} has no Fluid Properties.")
+            try:
+                expression = ctx._inline_funcs(ctx._expand(ctx._mat_expr(fp, "rho", d)))
+                densities.append(float(units.evaluate(expression, ctx.params)))
+            except (TypeError, ValueError) as exc:
+                raise SifError(f"{n.label}: mass flow requires constant density at the selected inlets.") from exc
+        density = densities[0]
+        if not math.isfinite(density) or density <= 0 or any(
+                not math.isclose(rho, density, rel_tol=1e-12) for rho in densities):
+            raise SifError(f"{n.label}: mass flow requires one positive constant density across the inlet group.")
+        rate /= density
+    speed = rate / area
+    if not math.isfinite(speed):
+        raise SifError(f"{n.label}: the specified flow and area do not yield a finite inlet velocity.")
+    ctx.warnings.append(f"{n.label}: prescribed normal speed {speed:.6g} m/s from the nominal inlet rate "
+                        f"and CAD area {area:.6g} m². Check the integrated mesh flux, especially at shared wall nodes.")
+    return repr(speed)
+
+
+def _spf_inlet_turbulence(n, ctx, normal_speed=None):
     """k and epsilon of an inlet from the turbulence intensity I and length scale L:
     k = 3/2 (U I)^2,  epsilon = C_mu^(3/4) k^(3/2) / L."""
     if n.get("type", "velocity") == "pressure":
         speed = _spf_need(n, "Uref", "a reference velocity at a pressure inlet")
-    elif n.get("spec", "normal") == "normal":
-        speed = n.get("U0", "0")
+    elif normal_speed is not None:
+        speed = normal_speed
     else:
         speed = "sqrt(" + "+".join(f"({n.get(f'u{c}', '0')})^2" for c in "xyz"[:ctx.sdim]) + ")"
     k = f"1.5*(({speed})*({_spf_need(n, 'turb_I', 'a turbulence intensity at the inlet')}))^2"
@@ -1708,20 +1802,29 @@ def _spf_inlet_turbulence(n, ctx):
 
 
 def _spf_inlet(n, ctx, d=None):
-    turb = _spf_inlet_turbulence(n, ctx) if _spf_turbulent(n) else {}
+    normal_speed = (_spf_rate_speed(n, ctx) if n.get("type") in INLET_RATE_UNITS else
+                    n.get("U0", "0") if n.get("spec", "normal") == "normal" else None)
+    turb = _spf_inlet_turbulence(n, ctx, normal_speed) if _spf_turbulent(n) else {}
     if n.get("type", "velocity") == "pressure":
         return {"External Pressure": ctx.value(n.get("p0")), **turb}
-    if n.get("spec", "normal") == "normal":
-        out = {"Normal-Tangential Velocity": True, "Velocity 1": ctx.value(f"-({n.get('U0', '0')})")}
+    if normal_speed is not None:
+        out = {"Normal-Tangential Velocity": True, "Velocity 1": ctx.value(f"-({normal_speed})")}
         for i in range(1, ctx.sdim):
             out[f"Velocity {i + 1}"] = 0.0
         return {**out, **turb}
     return {**{f"Velocity {i + 1}": ctx.value(n.get(f"u{c}", "0")) for i, c in enumerate("xyz"[:ctx.sdim])}, **turb}
 
 
-feature("spf.inlet", "Inlet", "inl", "feature_boundary", "boundary", "bc", _spf_inlet,
+feature("spf.inlet", "Inlet", "inl", "flow_inlet", "boundary", "bc", _spf_inlet,
         props=[Prop("type", "Boundary condition:", "choice", "velocity",
-                    choices=[("velocity", "Velocity"), ("pressure", "Pressure")], section="Boundary Condition"),
+                    choices=[("velocity", "Velocity"), ("pressure", "Pressure"),
+                             ("volume_rate", "Volumetric flow rate"), ("mass_rate", "Mass flow rate")],
+                    section="Boundary Condition"),
+               *[Prop(key, label, default="", unit=unit, section="Flow Rate",
+                      visible=lambda p, k=key: p.get("type") == k,
+                      tip="Total into this inlet group. In planar 2D the rate is for one metre of depth. "
+                          "Enter units in brackets, e.g. 60[L/min] or 360[kg/h].")
+                 for (key, unit), label in zip(INLET_RATE_UNITS.items(), ("Volumetric flow rate:", "Mass flow rate:"))],
                Prop("spec", "Specification:", "choice", "normal",
                     choices=[("normal", "Normal inflow velocity"), ("field", "Velocity field")], section="Velocity",
                     visible=lambda p: p.get("type", "velocity") == "velocity"),
@@ -1753,7 +1856,7 @@ def _spf_outlet(n, ctx, d=None):
     return out
 
 
-feature("spf.outlet", "Outlet", "out", "feature_boundary", "boundary", "bc", _spf_outlet,
+feature("spf.outlet", "Outlet", "out", "flow_outlet", "boundary", "bc", _spf_outlet,
         props=[Prop("p0", "Pressure:", default="0", unit="Pa", section="Pressure Conditions", symbol="p₀"),
                Prop("normal", "Normal flow", "bool", False, section="Pressure Conditions",
                     tip="The tangential velocity is zero at the outlet: a parallel outflow, which keeps a fully "
@@ -1841,7 +1944,7 @@ def _spf_solvers(ph, ctx):
 
 
 define_physics(PhysicsDef(
-    "spf", "Laminar Flow", "physics_spf", "Fluid Flow", "Single-Phase Flow",
+    "spf", "Single-Phase Flow", "physics_spf", "Fluid Flow", "Single-Phase Flow",
     depvars={"u": ("Velocity 1", "Velocity field, x component", "m/s"),
              "v": ("Velocity 2", "Velocity field, y component", "m/s"),
              "w": ("Velocity 3", "Velocity field, z component", "m/s"),
@@ -1853,32 +1956,38 @@ define_physics(PhysicsDef(
     plots=lambda ph, sd, st: [
         {"label": "Velocity (spf)", "type": "slice" if sd == 3 else "surface", "expr": "U", "cmap": "RainbowLight", "dims": sd},
         {"label": "Pressure (spf)", "type": "surface" if sd == 3 else "contour", "expr": "p", "cmap": "RainbowLight", "dims": sd}],
-    description="Incompressible laminar Navier-Stokes flow (P1-P1 stabilized). Elmer FlowSolve.",
+    description="Incompressible single-phase Navier-Stokes flow. Starts with the laminar model. "
+                "OpenFOAM and Elmer use the same flow interface and study steps.",
     equation=r"$\rho\frac{\partial\mathbf{u}}{\partial t}+\rho(\mathbf{u}\cdot\nabla)\mathbf{u} = \nabla\cdot[-p\mathbf{I}+\mu(\nabla\mathbf{u}+\nabla\mathbf{u}^T)]+\mathbf{F},\ \ \nabla\cdot\mathbf{u}=0$"),
-    extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model"),
-                 Prop("turbulence_model", "Turbulence model:", "choice", "laminar",
+    extra_props=[Prop("stokes", "Neglect inertial term (Stokes flow)", "bool", False, section="Physical Model",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "laminar" or p.get("stokes")),
+                 Prop("turbulence_model", "Flow model:", "choice", "laminar",
                       choices=[("laminar", "Laminar (none)"), ("k_epsilon", "RANS k-epsilon (kEpsilon)"),
                                ("k_omega_sst", "RANS k-omega SST (kOmegaSST)")],
-                      section="Turbulence Model",
+                      section="Physical Model",
                       tip="A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary "
                           "studies, 2D and 2D axisymmetric) and OpenFOAM. k-omega SST: OpenFOAM only."),
-                 Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="Turbulence Model",
+                 Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="OpenFOAM Turbulence",
                       symbol="I", tip="OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet "
                                       "k = 1.5 (U I)^2.",
-                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
-                 Prop("turb_length", "Turbulence length scale:", "expr", "", unit="m", section="Turbulence Model",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"
+                          and p.get("__flow_backend") != "elmer"),
+                 Prop("turb_length", "Turbulence length scale:", "expr", "", unit="m", section="OpenFOAM Turbulence",
                       symbol="L", tip="OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and "
                                       "omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length "
                                       "(the channel height in 2D, the hydraulic diameter in 3D).",
-                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"),
-                 Prop("turb_relax", "Under-relaxation factor:", default="0.75", section="Turbulence Model",
-                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon",
+                      visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"
+                          and p.get("__flow_backend") != "elmer"),
+                 Prop("turb_relax", "Under-relaxation factor:", default="0.75", section="Elmer Turbulence",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon"
+                          and p.get("__flow_backend") != "openfoam",
                       tip="Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. "
                           "k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.75 "
                           "is the value verified to converge the segregated channel at 1e-5 coupling tolerance; a "
                           "damping factor other than 1 in the study's Solver Configurations takes its place."),
-                 Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Turbulence Model",
-                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon",
+                 Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Elmer Turbulence",
+                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon"
+                          and p.get("__flow_backend") != "openfoam",
                       tip="Elmer backend. Largest number of flow and turbulence solves in turn. Segregated k-epsilon "
                           "converges only tenths of a percent per iteration once wall functions are valid, so a "
                           "well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 "
@@ -2336,7 +2445,7 @@ coupling("mp.nitf", "Nonisothermal Flow", "nitf", ("spf", "ht"),
           "bodyforce": lambda n, ctx, d: ({"Boussinesq": True} if n.get("buoy", False) else {}),
           "material": lambda n, ctx, d: ({"Heat Expansion Coefficient": ctx.matval(n, "alpha", d),
                                           "Reference Temperature": ctx.value(n.get("Tref"))} if n.get("buoy", False) else {})},
-         "Convective heat transport by the Laminar Flow velocity, optionally Boussinesq buoyancy.",
+         "Convective heat transport by the single-phase flow velocity, optionally Boussinesq buoyancy.",
          r"$\rho C_p\mathbf{u}\cdot\nabla T,\quad \mathbf{F} = -\rho\alpha(T-T_{ref})\mathbf{g}$",
          props=[Prop("buoy", "Include buoyancy (Boussinesq)", "bool", False, section="Buoyancy"),
                 *matprop_props(["alpha"], "Buoyancy"),
@@ -2352,10 +2461,11 @@ WIZARD_TREE = [
         ("Electrodeposition and Electropolishing", ["@ep_sec", "@ep_ter"]),
         ("Electrochemical Heating", ["@ech"]),
     ]),
-    ("Fluid Flow", [("Single-Phase Flow", ["spf"])]),
+    ("Fluid Flow", [("Single-Phase Flow", ["spf", TURBULENT_FLOW_PRESET])]),
     ("Heat Transfer", [("", ["ht"]), ("Electromagnetic Heating", ["@jh"]), ("Thermal-Structure Interaction", ["@te"])]),
     ("Structural Mechanics", [("", ["solid", "plate"])]),
     ("Mathematics", [("PDE Interfaces", ["pde"])]),
+    ("Optics", [("Ray Optics", ["optics"])]),
 ]
 # preset multiphysics bundles offered by the Model Wizard: key -> (title, icon, physics_ids, coupling_kinds)
 BUNDLES = {
@@ -2392,4 +2502,7 @@ STUDY_TYPES = {
     "time": ("Time Dependent", "time_dependent"),
     "eigen": ("Eigenfrequency", "eigenfrequency"),
     "freq": ("Frequency Domain", "frequency_domain"),
+    "raytrace": ("Ray Tracing", "optical_trace"),
 }
+
+from . import ray_optics as _ray_optics  # noqa: E402,F401  (registers Ray Optics; needs the above)

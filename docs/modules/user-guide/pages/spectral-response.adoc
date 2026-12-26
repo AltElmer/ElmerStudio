@@ -1,0 +1,50 @@
+= Spectral response profiles
+:description: Reusable response spectra and linear postprocessing of saved physical dose.
+
+Open *Optical Property Library → Spectral Responses*. Use *New* or *Import Properties → Response revision (JSON)* to create a profile. The spectral editor accepts a wavelength/value table in nanometres, with spreadsheet paste, CSV or TSV import, and a preview. The library stores the source metadata and the original table. Enter calibration conditions, applicability, uncertainty and the license or redistribution terms with the data. Several compatible profiles can be compared in the preview.
+
+Every profile has a stable identifier and immutable numbered revisions. Edit the latest revision to update it, or duplicate an older revision to start an independent profile. Export one revision as JSON and import the same file elsewhere. Matching imports are idempotent. Conflicting content under an existing ID and revision is refused. Profiles are stored in +spectral_response.sqlite3+ next to the local optical material library. Saved responses contain their own profile snapshot.
+
+== Choose the physical quantity
+
+[cols="2,2,2",options="header"]
+|===
+|Profile |Ordinate |Interpretation in this version
+|Relative energy-based sensitivity |Dimensionless |Multiplies each band of radiant exposure.
+|Relative photon-based sensitivity |Dimensionless |Multiplies each band after conversion from energy to photon number.
+|Absolute response coefficient |Explicit user-specified unit |Reference data. Application needs a model for the measured quantity and normalization.
+|Absorption cross-section |m² or cm² per absorber |Reference data. A bulk absorption model requires an absorber density and the appropriate optical assumptions.
+|Molar absorption coefficient |Napierian m²/mol or decadic L/(mol cm) or m²/mol |Reference data with the logarithm convention recorded. The same units can describe distinct conventions.
+|Quantum yield |Events per absorbed photon, or mol/mol of absorbed photons |Used in fixed-field photochemical response with independently attributed absorption.
+|Species absorption share |Dimensionless fraction between zero and one |The fraction of total absorption attributable to the specified species.
+|===
+
+Choose linear interpolation or linear interpolation of the log of positive ordinates. Evaluation is limited to the recorded validity interval. Preserve raw ordinates with *Use tabulated values*. *Scale to unity at the reference wavelength* is available for relative sensitivities with a positive reference response. It divides the evaluated values by the response at the reference wavelength. It preserves the original samples.
+
+See the IUPAC definitions for https://goldbook.iupac.org/terms/view/A00037.html[absorption coefficient] and https://goldbook.iupac.org/terms/view/Q04991[quantum yield].
+
+== Evaluate a saved dose
+
+. Open a completed xref:optical-dose.adoc[Optical Dose Analysis] and choose *Spectral Response…*.
+. Select a relative profile, or choose unweighted conversion to photon count. Confirm that the input is a physical spectrum without earlier response weighting.
+. For finite bands, explicitly accept using the band's actual calculation wavelength. The profile must cover the band edges as well as the evaluation wavelengths. Refine the original optical bands to check spectral convergence.
+. Evaluate and inspect the response table. Reopen the dialog to export the saved derivative as NPZ, CSV with JSON metadata, or JSON. Keep separate Dose Analysis nodes when retaining several response results.
+
+A relative energy result has units J/m², labeled *Energy-weighted radiant exposure*. A photon calculation converts joules using λ/(hc), with wavelength in metres. Standard photon fluence is in photons/m². A photon-weighted exposure preserves its relative sensitivity convention. Unweighted conversion of absorbed volumetric energy gives absorbed photons/m³. The conversion uses the exact https://www.bipm.org/en/measurement-units/si-defining-constants[SI defining constants].
+
+Physical dose remains available independently. Calculation bands already contain integrated energy. There is no second band-width factor and no reconstruction from the lamp spectrum. The linear derivative retains the original observation weights, coverage and termination statuses. Exported statistics apply the same M6 population definitions and retain joint optical batch uncertainty. Profile calibration, spectral quadrature and other non-optical uncertainties remain separate.
+
+== Python and reproducible archives
+
+Use +elmerstudio.core.spectral_response.ResponseProfile+ or +ResponseLibrary+ for typed records. Call +evaluate_response(dose, profile, physical_spectrum_confirmed=True)+ with the original physical DoseResult. Pass +use_band_centres=True+ when deliberately approximating finite bands. Passing no profile requests photon conversion. +ResponseResult.values()+ and +statistics()+ expose the linear outputs. +save()+, +load()+ and +export()+ support portable results without a local library or native transport kernel.
+
+A response archive contains the resolved optical and physical-dose identities, profile snapshot and SHA-256, calculation wavelengths, conversion factors, band-resolved optical batches and observation metadata. Preview/canceled optical source calculations remain subject to M6 production-dose validation. Use xref:optical-process-response.adoc[Biological and photochemical response] to apply a calibrated model to a saved dose. TracePro records described as already biologically weighted remain reference-only. An unknown spectral basis requires confirmation before response evaluation.
+
+*Import Properties → CIE photopic response (CSV)* accepts the official https://www.cie.co.at/datatable/cie-spectral-luminous-efficiency-photopic-vision[CIE photopic CSV]. The importer checks the published SHA-256 and converts the wavelength coordinate from standard air to vacuum using https://doi.org/10.1088/0026-1394/2/2/002[Edlén's standard-air relation]. It leaves relative ordinates unchanged. The response is a relative photopic weight, with the CIE CC BY-SA 4.0 attribution stored with the revision. The derived analysis retains the M7 energy-weighted exposure units and applies no luminous-efficacy multiplier.
+
+*Import Properties → CIE scotopic response (CSV)* also accepts the official https://cie.co.at/datatable/cie-spectral-luminous-efficiency-scotopic-vision[CIE scotopic CSV]. It checks the CIE SHA-256 and uses the same standard-air to vacuum conversion. The saved relative energy response covers the actual 380–780 nm air-wavelength samples. Both profiles keep CIE attribution and their CC BY-SA 4.0 terms. The importer ships without the CSV files.
+
+
+== Cell-free DNA damage reference
+
+From *Spectral Responses → Import Properties*, choose *Setlow TUV naked DNA response*. Download the https://raw.githubusercontent.com/aphalo/photobiologyWavebands/5be5cd9195df5ff8af694b69394a63183d7788f7/data-raw/doserates_SetlowTUV.txt[exact numerical source file] and review the import. It is the TUV parameterization of https://doi.org/10.1073/pnas.71.9.3363[Setlow's reference curve] for cell-free DNA damage. Organism survival requires a separate calibration. The verified table is already energy-based and unity normalized at 300 nm. The importer keeps the ordinates and the stated 256–364 nm interval and omits the out-of-interval cutoff sample. A spectrum containing 254 nm or shorter wavelengths needs another appropriate profile.

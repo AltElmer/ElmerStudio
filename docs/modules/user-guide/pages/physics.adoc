@@ -31,7 +31,7 @@ Each feature's Settings window has:
 |xref:reference:physics-es.adoc[Electrostatics] (es) |Charge Conservation, Space Charge Density, Ground, Electric Potential, Surface Charge Density, Zero Charge |StatElecSolver
 |xref:reference:physics-ec.adoc[Electric Currents] (ec) |Current Conservation, Ground, Electric Potential, Normal Current Density, Electric Insulation |StatCurrentSolver
 |xref:reference:physics-mf.adoc[Magnetic Fields] (mf), 2D and 2D axisymmetric |Ampère's Law, External Current Density, Magnetic Insulation, Magnetic Potential, Perfect Magnetic Conductor |MagnetoDynamics2D + CalcFields
-|xref:reference:physics-spf.adoc[Laminar Flow] (spf) |Fluid Properties, Volume Force, Gravity, Wall (no slip or slip), Inlet (velocity or pressure), Outlet (optionally normal flow), Symmetry, Open Boundary; Stokes flow option |FlowSolve (stabilized P1-P1)
+|xref:reference:physics-spf.adoc[Single-Phase Flow] (spf) |Fluid Properties, Volume Force, Gravity, Wall (no slip or slip), Inlet (velocity or pressure), Outlet (optionally normal flow), Symmetry, Open Boundary; Stokes flow option |FlowSolve (stabilized P1-P1)
 |xref:reference:physics-acpr.adoc[Pressure Acoustics, Frequency Domain] (acpr) |Pressure Acoustics (domain), Sound Hard Boundary (Wall), Sound Soft Boundary, Pressure, Normal Acceleration, Impedance, Plane Wave Radiation, Spherical Wave Radiation (with incident plane wave), Exterior Field Calculation |HelmholtzSolver
 |xref:reference:physics-tds.adoc[Transport of Diluted Species] (tds) |Transport Properties (diffusion, convection by a given or Laminar-Flow velocity), Reactions, Concentration, Flux (including mass transfer), Electrode Surface Coupling, No Flux, Symmetry, Outflow; migration in the electrolyte potential |AdvectionDiffusion with streamline diffusion (default), or ModelPDE
 |xref:reference:physics-cd.adoc[Secondary Current Distribution] (cd) |Electrolyte, Current Source, Electrode Surface (primary, Butler–Volmer, linearized, Tafel, limiting current, user-defined kinetics), Electrolyte Potential, Electrolyte Current Density, Insulation, Symmetry |StatCurrentSolve, HeatSolve or ModelPDE, + FluxSolver. See xref:electrochemistry.adoc[Electrochemistry].
@@ -80,6 +80,12 @@ The plate carries bending only. In-plane (membrane) forces, stresses and moments
 
 The tests solve a clamped and a simply supported square plate, a cantilever strip, prescribed edge deflections and rotations, a plate on an elastic foundation and the eigenfrequencies, each against thin-plate theory (`tests/test_plate.py`, and the table in xref:ROOT:verification.adoc[Verification]).
 
+== Laminar and turbulent flow
+
+In *Fluid Flow → Single-Phase Flow*, choose *Laminar Flow* to start with the laminar model or *Turbulent Flow* to start with RANS k-epsilon. These are presets for the same physics interface (`physics.spf`). Use *Physical Model → Flow model* to switch models on an existing interface while preserving its boundaries, material assignments and result variable names. Existing projects retain their saved physics and backend.
+
+A new wizard model with only Turbulent Flow in 2D or 3D starts with OpenFOAM when a stationary or time-dependent study is added. Supported block geometries can use either k-epsilon or k-omega SST. Elmer k-epsilon requires a stationary planar or axisymmetric 2D study. A transient RANS calculation evolves the modeled mean flow. Particle Tracing along that solution follows the mean velocity and does not automatically add stochastic turbulent dispersion. See xref:openfoam.adoc#Turbulence[OpenFOAM turbulence settings].
+
 [#stabilization]
 == Convection-dominated transport
 
@@ -88,7 +94,7 @@ When convection dominates diffusion over an element, a Galerkin discretization m
 * Untick *Streamline diffusion* on the interface node for the plain Galerkin form (Elmer ModelPDE). Models saved before this option existed open with it unticked, and their results stay as they were.
 * A *Reactions* feature with a first-order rate constant k needs the Galerkin form: the interface falls back to it, with a warning in the log.
 
-Heat Transfer and Laminar Flow are always stabilized.
+Heat Transfer and Single-Phase Flow are always stabilized in Elmer.
 
 The flow itself matters as much. A thin boundary layer at an outlet needs a velocity field that stays parallel there. Tick *Normal flow* on the Laminar Flow *Outlet* to set the tangential velocity to zero. Without it, the pressure outlet on stretched near-wall elements distorts the flow over the last few element columns.
 
@@ -101,7 +107,7 @@ menu:Home[Multiphysics] adds couplings between two interfaces in the model. They
 |Coupling |Couples |Effect
 |Electromagnetic Heating |Electric Currents → Heat Transfer |The Joule heat Q = J·E is a heat source.
 |Thermal Expansion |Heat Transfer → Solid Mechanics |Thermal strain α(T − T~ref~).
-|Nonisothermal Flow |Laminar Flow ↔ Heat Transfer |Convection of heat by the flow, and Boussinesq buoyancy.
+|Nonisothermal Flow |Single-Phase Flow ↔ Heat Transfer |Convection of heat by the flow, and Boussinesq buoyancy.
 |===
 
 The Model Wizard entries *Joule Heating* and *Thermal Stress* add both interfaces with their coupling. Coupled physics are solved together in one Elmer run, iterating between the solvers until the coupling converges (xref:studies.adoc#coupling[Studies › Coupled physics]).

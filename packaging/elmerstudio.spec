@@ -17,6 +17,31 @@ ONEFILE = not sys.platform.startswith("linux")
 # gmsh.py looks for its shared library next to itself; in the bundle that is the bundle root
 binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
+# Build on the target runner. Include the exact source for kernel_sha256 in saved results.
+# PyInstaller examines the shared library for dependencies, including the OpenMP runtime.
+core = os.path.join("elmerstudio", "core")
+datas += [(os.path.join(ROOT, core, "optical_kernel.cpp"), core), (os.path.join(ROOT, "LICENSE"), ".")]
+if sys.platform in ("win32", "linux") or os.environ.get("CXX"):
+    from elmerstudio.core import optical_native
+    native = optical_native.build()
+    binaries.append((str(native), core))
+    if sys.platform == "win32":
+        binaries += [(str(native.with_name(name)), core) for name in optical_native.WINDOWS_RUNTIME]
+        notices = optical_native.compiler_path().parent.parent / "share" / "licenses"
+        gpl_runtime = ("COPYING3", "COPYING.RUNTIME")
+        for component, files in (("libgomp", gpl_runtime), ("libgcc", gpl_runtime),
+                                 ("libstdc++", gpl_runtime), ("libwinpthread", ("COPYING",))):
+            for name in files:
+                notice = notices / component / name
+                if not notice.is_file():
+                    raise RuntimeError(f"Missing MinGW runtime notice: {notice}. Use the documented MSYS2 toolchain.")
+                datas.append((str(notice), f"licenses/{component}"))
+    # Debian/Ubuntu builders ship the GCC runtime exception in the libgomp package notice.
+    for notice in ("/usr/share/doc/libgomp1/copyright", "/usr/share/common-licenses/GPL-3"):
+        if sys.platform.startswith("linux") and os.path.isfile(notice):
+            datas.append((notice, "licenses/libgomp"))
+else:
+    print("Ray Optics unavailable in this package: set CXX to an OpenMP-capable GCC compiler to enable it.")
 # the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
 datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
 # the script that pdae-asymp's own Python runs (core/backends/pdae/runner.py starts it): it must be a file

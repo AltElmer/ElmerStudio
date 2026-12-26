@@ -102,3 +102,8 @@ A probe watches one quantity at every output time, frequency or parameter value 
 |===
 
 When a study is computed, its *Probe Table* (under Results > Tables) gets one column per probe, and a *Probe Plot Group* draws them against time, frequency or the swept parameter. While a time-dependent study runs, the table and plot follow the output steps written so far. Computing again updates the same table and plot group. An expression that cannot be evaluated gives a blank (NaN) column rather than stopping the others.
+
+
+== Engineering display units
+
+Scalar Settings fields with a unit picker remember the selected display unit for the quantity in the desktop profile. Bare numbers convert on entry to the field's stored units. Geometry fields retain the model's geometry unit internally and single-wavelength optics fields retain nanometres. Explicit units in expressions, parameters and sweep definitions retain their original interpretation. Dose display units are selected in the analysis and stored with the project so numerical thresholds, plots and exports can use the same basis.

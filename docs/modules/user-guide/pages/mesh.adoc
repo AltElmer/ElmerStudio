@@ -7,7 +7,7 @@ Elmer Studio meshes the geometry with gmsh (or, for rectangle and block layouts,
 
 By default *Mesh 1* is *physics-controlled*: pick an _Element size_ from *Extremely fine* to *Extremely coarse* (menu:Home[Element Size] does the same), and Elmer Studio chooses the sizes. Two physics refine it automatically:
 
-* *Laminar Flow* uses a finer, fluid-calibrated size;
+* *Single-Phase Flow* uses a finer, fluid-calibrated size;
 * *Pressure Acoustics* uses at most a fifth of the wavelength (λ/5) at the highest frequency of the study.
 
 == User-controlled mesh

@@ -50,3 +50,18 @@ def test_pyinstaller_spec_collects_the_cad_folder():
     with open(os.path.join(ROOT, "packaging", "elmerstudio.spec"), encoding="utf-8") as f:
         text = f.read()
     assert '"elmerstudio", "core", "cad"' in text and 'os.path.join("elmerstudio", "core", "cad")' in text
+
+
+def test_frozen_optics_requires_its_packaged_binary(tmp_path, monkeypatch):
+    """A frozen build must not use a development binary, even with a warm cache."""
+    from elmerstudio.core import optical_native as native
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(native, "__file__", str(tmp_path / "optical_native.py"))
+    assert native.library_path().parent == tmp_path
+    with pytest.raises(RuntimeError, match="No optical CPU backend"):
+        native._library()
+    with pytest.raises(RuntimeError, match="build from source"):
+        native.build()
+    native.library_path().write_bytes(b"not a shared library")
+    with pytest.raises(RuntimeError, match="OpenMP runtime"):
+        native._library()

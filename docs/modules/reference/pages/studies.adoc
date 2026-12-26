@@ -15,7 +15,7 @@ Study ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
 |Solver backend +
-_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh)
+_OpenFOAM solves laminar or RANS single-phase flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh), Ray Optics (Monte Carlo ray tracing)
 |Generate default plots | | |On |Check box
 |Generate convergence plots | | |On |Check box
 5+h|Parallel Computing
@@ -184,5 +184,85 @@ _0 = interface default_ | | |`+0+` |Integer
 |Damping (relaxation) factor | | |`+1+` |Expression
 5+h|Advanced
 |Additional SIF keywords | | | |Text (multi-line)
+|===
+
+[#study-raytrace]
+== Ray Tracing
+
+Study ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Study Settings
+|Trace +
+_Preview checks the model quickly; its fields are marked PREVIEW and are not converged_ | | |Production (all packets) |Production (all packets), Preview (2000 packets, 100 rays)
+5+h|Spectrum
+|Spectral mode | | |Legacy study spectrum |Legacy study spectrum, Monochromatic, Automatic wavelength range, Explicit band edges, Manual centres or exact lines
+|Monochromatic wavelength | |`+nm+` |`+550+` |Text
+|Minimum wavelength | |`+nm+` |`+200+` |Text
+|Maximum wavelength | |`+nm+` |`+310+` |Text
+|Maximum band width | |`+nm+` |`+5+` |Text
+|Wavelength centres +
+_Increasing, space separated. Include exact line wavelengths if you want each traced separately._ | |`+nm+` |`+550+` |Text
+|Band edges +
+_Increasing edges. The solver traces at bin midpoints and integrates source power over each bin._ | |`+nm+` | |Text
+|Manual band widths (optional) +
+_One width per centre. Applies to relative spectra sampled at the study centres._ | |`+nm+` | |Text
+5+h|Rays
+|Rays per wavelength | | |`+100000+` |Integer
+|Independent batches +
+_Statistical batches; the standard error comes from their spread_ | | |`+16+` |Integer
+|Random seed | | |`+1+` |Integer
+|Maximum events per ray | | |`+10000+` |Integer
+|Rays saved for display | | |`+200+` |Integer
+|Path sorting depth (0 = off) +
+_Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the power they deliver; see Optical Report > Path sort_ | | |`+16+` |Integer
+5+h|Computation
+|CPU threads | | |`+8+` |Integer
+|Memory budget +
+_Estimate Resources reports the current budget. Preview and Compute measure it again._ | | |Automatic (runtime headroom) |Automatic (runtime headroom), Manual limit
+|Minimum memory reserve +
+_Leave at least this much available memory, or 10% of measured headroom when greater._ | |`+MiB+` |`+512+` |Integer
+|Manual memory limit | |`+MiB+` |`+2048+` |Integer
+5+h|Optical Mesh
+|Optical mesh | | |Physics-controlled size |Physics-controlled size, Component mesh sequence (linear)
+|Element size (1 extremely fine – 9 extremely coarse) | | |`+5+` |Integer
+5+h|Voxel Grid
+|Voxel grid +
+_Independent Cartesian scoring voxels: direct track-length estimates, not interpolated_ | | |None (tetrahedral cells only) |None (tetrahedral cells only), Fit to geometry bounds, Box (corners)
+|Lower corner +
+_x y z in metres_ | | |`+0 0 0+` |Text
+|Upper corner +
+_x y z in metres_ | | |`+1 1 1+` |Text
+|Resolution by | | |Voxel counts |Voxel counts, Voxel pitch
+|Voxels (nx ny nz) | | |`+20 20 20+` |Text
+|Voxel pitch +
+_Cubic pitch, or three values; counts round up so the grid covers the box_ | |`+m+` |`+1e-3+` |Text
+5+h|Physics and Variables Selection
+|Physics and Variables Selection | | | |Table
+|===
+
+[#study-opticopt]
+== Optical Optimization
+
+Study ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Optimization
+|Parameters +
+_Global parameters varied within bounds; their current values are the starting point_ | | | |Table (columns: Parameter name, Lower bound, Upper bound)
+5+h|Objective
+|Objective detector +
+_Label (or tag) of a Ray Optics Detector; its measured power is the objective_ | | | |Text
+|Goal | | |Maximize |Maximize, Minimize, Reach target
+|Target power | |`+W+` |`+1+` |Text
+5+h|Method
+|Maximum evaluations | | |`+30+` |Integer
+|Rays per evaluation +
+_Every evaluation uses the same random seed (common random numbers), so differences between designs are not dominated by Monte Carlo noise; the optimum is then traced with the step's rays_ | | |`+20000+` |Integer
+|Parameter tolerance (fraction of range) | | |`+0.01+` |Text
 |===
 

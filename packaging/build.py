@@ -81,7 +81,7 @@ def make_icons():
 # --------------------------------------------------------------------------- packaging
 def _current_commit():
     try:
-        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+        return subprocess.check_output(["git", "describe", "--always", "--dirty", "--exclude", "*"], cwd=ROOT,
                                        stderr=subprocess.DEVNULL, text=True).strip() or "unknown"
     except Exception:
         return "unknown"
@@ -151,8 +151,8 @@ def appimage(dest):
     shutil.copy(os.path.join(PKG, "icons", "elmerstudio.png"), os.path.join(appdir, "elmerstudio.png"))
     apprun = os.path.join(appdir, "AppRun")
     with open(apprun, "w") as f:
-        f.write('#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\n'
-                'exec "$HERE/usr/lib/elmerstudio/ElmerStudio" "$@"\n')
+        # clean_env can omit /usr/bin when it contains a system ElmerSolver.
+        f.write('#!/bin/sh\nexec "${0%/*}/usr/lib/elmerstudio/ElmerStudio" "$@"\n')
     os.chmod(apprun, 0o755)
     # APPIMAGE_EXTRACT_AND_RUN=1 (set in CI) lets appimagetool run without FUSE
     run([tool, appdir, dest], env=dict(os.environ, ARCH=platform.machine()))
@@ -231,6 +231,27 @@ def clean_selftest(exe, example="busbar"):
     return report
 
 
+def optical_selftest(exe):
+    """Exercise the bundled native library with the build toolchain off PATH."""
+    if sys.platform not in ("win32", "linux"):
+        return
+    output = os.path.join(DIST, "selftest-optical.json")
+    if os.path.isfile(output):
+        os.remove(output)
+    env = dict(os.environ)
+    env.pop("CXX", None)
+    if sys.platform == "win32":
+        system = env.get("SystemRoot", r"C:\Windows")
+        env["PATH"] = os.pathsep.join((os.path.join(system, "System32"), system))
+    proc = subprocess.run([exe, "--selftest-optical", output], env=env, timeout=180)
+    with open(output, encoding="utf-8") as stream:
+        report = json.load(stream)
+    print("Bundled optical self-test:", report, flush=True)
+    library = "transport.dll" if sys.platform == "win32" else "transport.so"
+    if proc.returncode or report.get("ok") is not True or report.get("library") != library:
+        raise SystemExit("The bundled native optical backend did not pass its execution check.")
+
+
 def smoke(exe):
     """Start the release file on an example, build its geometry and mesh, quit; fail unless it reports OK."""
     res = os.path.join(DIST, "selftest.txt")
@@ -295,6 +316,7 @@ def main():
     ap.add_argument("--smoke-only", metavar="FILE", help="only run the example, plot and window self-test on a release file")
     args = ap.parse_args()
     if args.clean_only:
+        optical_selftest(os.path.abspath(args.clean_only))
         clean_selftest(os.path.abspath(args.clean_only))
         return
     if args.smoke_only:
@@ -307,6 +329,7 @@ def main():
         run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", DIST,
              "--workpath", os.path.join(ROOT, "build"), os.path.join(PKG, "elmerstudio.spec")])
     out = release_file()
+    optical_selftest(out)
     if not args.no_smoke:
         if own_elmer_supported():
             clean_selftest(out)      # first: the release file installs its own Elmer into an empty data folder

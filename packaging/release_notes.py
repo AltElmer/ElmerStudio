@@ -11,7 +11,8 @@ AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into E
 nothing else has to be installed.
 
 **Windows x64 and Linux x86_64:** each file solved an example from a clean environment before this release was made. Linux: glibc \
-2.35 or newer (Ubuntu 22.04 or later)."""
+2.35 or newer (Ubuntu 22.04 or later). Both include the native optical backend, verified by a small packaged transport and \
+dose check."""
 
 MACOS = """**macOS on Apple silicon (macOS 15 or newer): this package was not run on a Mac before the release.** It was built on Linux, \
 where these points were checked: every program file in it is for arm64 and signed, and finds its libraries in the package or in \
