@@ -62,8 +62,7 @@ def analyse(model: Model, overrides=None) -> BlockLayout:
     import gmsh
     comp = model.component
     if is_axisymmetric(comp):
-        raise BlockRefusal("2D axisymmetric components are not supported by the OpenFOAM backend (a wedge mesh is "
-                           "not verified yet); use Elmer.")
+        raise BlockRefusal("A 2D axisymmetric component needs a wedge, which is made from the component's own mesh.")
     with session("blockmesh"):
         gb = GeometryBuilder(model, comp.child("geometry"), overrides)
         geo = gb.build(display=False)

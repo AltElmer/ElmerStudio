@@ -4,15 +4,18 @@ OpenFOAM describes a mesh by its faces: points, faces, the cell on each side (ow
 boundary and the cell zones.  This module writes those files itself instead of calling gmshToFoam, whose names and options
 differ between the versions, so patches, zones and numbers are Studio's own: bnd<N> for boundary N, dom<N> for domain N.
 
-A 2D mesh becomes one layer of cells, its front and back faces an ``empty`` patch.
+A 2D mesh becomes one layer of cells, its front and back faces an ``empty`` patch; an axisymmetric one a thin wedge, its two
+sides ``wedge`` patches.
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 
 import numpy as np
 
+from ...model import is_axisymmetric
 from . import dicts
 from .blocks import BlockLayout, BlockRefusal, analyse
 from .polymesh import PolyMesh
@@ -26,7 +29,8 @@ FACES = {
 }
 NODES = {4: 4, 5: 8, 6: 6, 7: 5}
 _FLIP = {4: [0, 2, 1, 3], 5: [4, 5, 6, 7, 0, 1, 2, 3], 6: [3, 4, 5, 0, 1, 2], 7: [0, 3, 2, 1, 4]}
-_EXTRUDED = {2: (6, 3), 3: (5, 4)}                      # triangle -> prism, quadrilateral -> hexahedron
+CORNERS_2D = {2: 3, 3: 4}                               # triangle, quadrilateral
+WEDGE = math.tan(math.radians(1.0))                     # half the opening of the wedge of an axisymmetric model
 
 
 @dataclass
@@ -36,6 +40,7 @@ class MeshLayout:
     sdim: int
     mesh: object                                        # MeshResult, first-order elements
     why: str = ""                                       # why blockMesh was not used
+    axi: bool = False                                   # 2D axisymmetric: x is the radius, y the axis
 
 
 def lay_out(model, study, overrides=None, inst=None) -> BlockLayout | MeshLayout:
@@ -51,33 +56,68 @@ def lay_out(model, study, overrides=None, inst=None) -> BlockLayout | MeshLayout
             why = str(exc)
     from ...meshing import build_mesh
     m = build_mesh(model, overrides, inst=inst, order=1)
-    return MeshLayout(m.geometry, m.sdim, m, why)
+    return MeshLayout(m.geometry, m.sdim, m, why, is_axisymmetric(model.component))
 
 
-def _solid_cells(L: MeshLayout):
-    """(points in metres, [(domain, 3D element type, connectivity)]); a 2D mesh is extruded by one cell."""
+def _side_faces(a, b, up):
+    """The faces that the edges a-b sweep: quadrilaterals, triangles where one end lies on the axis, none where both do.
+    Returns (faces, which edges have one)."""
+    A, B = up[a], up[b]
+    f = np.column_stack([a, b, B, A])
+    f[A == a] = np.column_stack([a, b, B, np.full_like(a, -1)])[A == a]
+    f[B == b] = np.column_stack([a, b, A, np.full_like(a, -1)])[B == b]
+    return f, (A != a) | (B != b)
+
+
+def _swept(L: MeshLayout):
+    """A 2D mesh as one layer of cells: (points, for every point the one behind it, [(domain, cells, [(faces, cell of each)])]).
+
+    Plane: a layer as thick as the cells are wide.  Axisymmetric (x = r, y = z): a wedge around the axis, whose points keep
+    their radius, so that areas and volumes are in the ratio of the full turn; points on the axis have no copy."""
     m = L.mesh
     pts = m.nodes * L.geo.scale
-    cells = []
-    if L.sdim == 3:
-        for dom, blocks in sorted(m.bulk.items()):
-            cells += [(dom, t, c) for t, c in blocks if len(c)]
-        return pts, cells
-    pts = pts.copy()
     pts[:, 2] = 0.0
     n = len(pts)
-    area = count = 0.0
-    for _dom, blocks in m.bulk.items():
-        for t, c in blocks:
-            p = pts[c[:, :_EXTRUDED[t][1]]]
-            x, y = p[:, :, 0], p[:, :, 1]
-            area += 0.5 * np.abs(np.sum(x * np.roll(y, -1, 1) - y * np.roll(x, -1, 1), axis=1)).sum()
-            count += len(c)
-    back = pts.copy()
-    back[:, 2] = np.sqrt(area / count)                 # as thick as the cells are wide
+    back, up = pts.copy(), np.arange(n) + n
+    if L.axi:
+        pts[:, 2], back[:, 2] = -WEDGE * pts[:, 0], WEDGE * pts[:, 0]
+        axis = pts[:, 0] <= 1e-9 * np.ptp(pts[:, :2], axis=0).max()
+        pts[axis, 0], pts[axis, 2] = 0.0, 0.0
+        back[axis] = pts[axis]
+        up[axis] = np.nonzero(axis)[0]
+    out, area, count = [], 0.0, 0
     for dom, blocks in sorted(m.bulk.items()):
-        cells += [(dom, _EXTRUDED[t][0], np.hstack([c, c + n])) for t, c in blocks if len(c)]
-    return np.vstack([pts, back]), cells
+        for t, c in blocks:
+            if not len(c):
+                continue
+            c = c[:, :CORNERS_2D[t]].astype(np.int64)
+            x, y = pts[c, 0], pts[c, 1]
+            signed = 0.5 * np.sum(x * np.roll(y, -1, 1) - y * np.roll(x, -1, 1), axis=1)
+            c[signed < 0] = c[signed < 0][:, ::-1]
+            area, count = area + np.abs(signed).sum(), count + len(c)
+            ids = np.arange(len(c))
+            pad = np.full((len(c), 4 - c.shape[1]), -1, np.int64)
+            faces = [(np.hstack([c[:, ::-1], pad]), ids), (np.hstack([up[c], pad]), ids)]
+            for k in range(c.shape[1]):
+                f, has = _side_faces(c[:, k], c[:, (k + 1) % c.shape[1]], up)
+                faces.append((f[has], ids[has]))
+            out.append((dom, len(c), faces))
+    if not L.axi:
+        back[:, 2] = np.sqrt(area / count)
+    return np.vstack([pts, back]), up, out
+
+
+def _solids(L: MeshLayout):
+    """The same for a 3D mesh."""
+    m = L.mesh
+    pts, out = m.nodes * L.geo.scale, []
+    for dom, blocks in sorted(m.bulk.items()):
+        for t, c in blocks:
+            if len(c):
+                c = _oriented(pts, t, c[:, :NODES[t]].astype(np.int64))
+                faces = [(np.where(np.array(f) < 0, -1, c[:, np.maximum(f, 0)]), np.arange(len(c))) for f in FACES[t]]
+                out.append((dom, len(c), faces))
+    return pts, None, out
 
 
 def _oriented(pts, t, conn):
@@ -97,17 +137,14 @@ def _key(faces) -> np.ndarray:
 
 def write_mesh(L: MeshLayout, case: str, patch_types: dict) -> "PolyMesh":
     """constant/polyMesh of the component; returns it read back, as OpenFOAM will see it."""
-    pts, blocks = _solid_cells(L)
+    pts, up, blocks = _swept(L) if L.sdim == 2 else _solids(L)
     faces, cell, zones, n = [], [], {}, 0
-    for dom, t, conn in blocks:
-        conn = _oriented(pts, t, conn[:, :NODES[t]])
-        ids = np.arange(n, n + len(conn))
-        n += len(conn)
-        zones.setdefault(dom, []).append(ids)
-        for f in FACES[t]:
-            fc = np.where(np.array(f) < 0, -1, conn[:, np.maximum(f, 0)])
-            faces.append(fc)
-            cell.append(ids)
+    for dom, count, sides in blocks:
+        zones.setdefault(dom, []).append(np.arange(n, n + count))
+        for f, ids in sides:
+            faces.append(f)
+            cell.append(ids + n)
+        n += count
     faces, cell = np.vstack(faces).astype(np.int64), np.concatenate(cell)
     # number the cells along the longest side of the model: neighbours get close numbers, which the solvers converge by
     axis = int(np.argmax(np.ptp(pts, axis=0)))
@@ -132,13 +169,15 @@ def write_mesh(L: MeshLayout, case: str, patch_types: dict) -> "PolyMesh":
     # the patches: Studio's boundary elements, found among the faces
     outer, patch_of = np.nonzero(count == 1)[0], np.full(len(key), -1, np.int64)
     m = L.mesh
-    np2 = len(m.nodes)
     for b, bl in sorted(m.bnd.items()):
         for _t, c in bl:
             if not len(c):
                 continue
             if L.sdim == 2:
-                f = np.column_stack([c[:, 0], c[:, 1], c[:, 1] + np2, c[:, 0] + np2])
+                f, has = _side_faces(c[:, 0].astype(np.int64), c[:, 1].astype(np.int64), up)
+                f = f[has]                                  # a boundary on the axis has no faces
+                if not len(f):
+                    continue
             else:
                 f = np.full((len(c), 4), -1, np.int64)
                 f[:, :min(4, c.shape[1])] = c[:, :4]
@@ -159,12 +198,22 @@ def write_mesh(L: MeshLayout, case: str, patch_types: dict) -> "PolyMesh":
     for b in sorted({int(x) for x in patch_of[outer] if x >= 0}):
         patch(f"bnd{b}", patch_types.get(b, "patch"), outer[patch_of[outer] == b])
     rest = outer[patch_of[outer] < 0]
-    if L.sdim == 2:
+    if L.axi:
+        side = np.einsum("ij,ij->i", np.cross(pts[face[rest, 1]] - pts[face[rest, 0]], pts[face[rest, 2]] - pts[face[rest, 0]]),
+                         [[0.0, 0.0, 1.0]]) > 0
+        patch("front", "wedge", rest[~side])
+        patch("back", "wedge", rest[side])
+    elif L.sdim == 2:
         patch("frontAndBack", "empty", rest)
     elif len(rest):
         patch("unassigned", "patch", rest)
     seq = np.concatenate(groups)
     F, O, N = face[seq], own[seq], other[inner]
+    if L.axi:                                                  # the points on the axis have no copy: close the gaps
+        used = np.ones(len(pts), bool)
+        used[len(up):] = up != np.arange(len(up))
+        new = np.append(np.cumsum(used) - 1, -1)
+        pts, F = pts[used], new[F]
     d = os.path.join(case, "constant", "polyMesh")
     note = f"nPoints:{len(pts)}  nCells:{n}  nFaces:{len(F)}  nInternalFaces:{len(N)}"
 

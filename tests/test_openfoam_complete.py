@@ -201,13 +201,13 @@ def test_ras_inlet_turbulence_follows_the_user_intensity_and_length_scale(tmp_pa
     assert abs(turbulence_scales(P, _specs())["L"] - 0.07 * 0.01) < 1e-15
 
 # --------------------------------------------------------------------- geometry / mesh
-def test_axisymmetric_component_is_refused():
-    """The wedge mesh is not implemented: blockMesh emitted flat z-faces, which OpenFOAM v2606 rejects
-    ("wedge wedgeLower plane aligns with a coordinate plane"), so axisymmetric studies must be refused up front."""
+def test_blockmesh_refuses_an_axisymmetric_component():
+    """An axisymmetric model needs a wedge: OpenFOAM rejects flat z-faces ("wedge plane aligns with a coordinate plane").
+    The component's own mesh becomes one (gmshmesh.py); blockMesh refuses."""
     from elmerstudio.core.backends.openfoam.blocks import BlockRefusal
     import pytest
     m, _g, st = _channel_model(axi=True)
-    assert "axisymmetric" in check_model(m, st)
+    assert check_model(m, st) is None
     with pytest.raises(BlockRefusal, match="axisymmetric"):
         analyse(m)
 

@@ -225,6 +225,64 @@ def test_the_heated_cavity_on_triangles(openfoam):
     assert hot == pytest.approx(2.243, rel=0.015) and hot == pytest.approx(cool, rel=2e-4)
 
 
+# =========================================================================== axisymmetric models: a wedge
+def rod(dim="2Daxi", mapped=False):
+    """r < 0.02 m, 0.05 m long, k = 5, Q = 1e6 W/m^3, 300 K outside: T = 300 + Q (R^2 - r^2)/(4 k), 320 K on the axis."""
+    m = B.new_model(dim, ["ht"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.02", h="0.05")
+    B.add_material(m, "Copper", all_domains=True)
+    mn = size(m, 0.0015)
+    if mapped:
+        m.create("mesh.mapped", mn)
+    ph = m.component.child("physics.ht")
+    next(f for f in ph.children if f.kind == "ht.solid").props.update(k_src="user", k="5", rho_src="user", rho="1000",
+                                                                      Cp_src="user", Cp="1000")
+    rim = build_geometry(m, display=False).select("boundary", xmin=0.02)
+    B.add_feature(m, ph, "ht.temperature", rim, T0="300[K]")
+    B.add_feature(m, ph, "ht.source", [1], Q0="1e6")
+    return m, rim
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_an_axisymmetric_rod_with_a_heat_source(openfoam, mapped):
+    m, rim = rod(mapped=mapped)
+    sol = run(m)
+    r, T = xyz(sol)[:, 0], last(sol)["T"]
+    err = np.abs(T - (300 + 5e4 * (0.02 ** 2 - r ** 2))).max()
+    heat = sol.integrate("ht.ntflux", 0, "boundary", rim, revolved=True)
+    made = 1e6 * math.pi * 0.02 ** 2 * 0.05
+    print(f"rod, {sol.meta['mesh_stats']['types']}: error {err:.3f} K of 20, heat {heat:.5f} of {made:.5f} W")
+    assert err < 0.12 and heat == pytest.approx(made, rel=1e-3)
+
+
+def test_a_plane_slab_is_not_the_rod(openfoam):
+    """Control: the same rectangle as a plane model gives twice the temperature difference."""
+    sol = run(rod("2D")[0], "component")
+    print(f"plane: {last(sol)['T'].max():.2f} K")
+    assert last(sol)["T"].max() == pytest.approx(340, abs=0.2)
+
+
+def test_the_flow_in_an_axisymmetric_pipe(openfoam):
+    """Hagen and Poiseuille again, from a uniform inflow: dp/dz = 8 mu U / R^2 where the flow is developed."""
+    m = B.new_model("2Daxi", ["spf"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.005", h="0.04")
+    B.add_material(m, "Water, liquid", all_domains=True)
+    size(m, 0.0004)
+    geo = build_geometry(m, display=False)
+    ph = m.component.child("physics.spf")
+    next(f for f in ph.children if f.kind == "spf.fp").props.update(rho_src="user", rho="1000[kg/m^3]", mu_src="user",
+                                                                    mu="0.001[Pa*s]")
+    B.add_feature(m, ph, "spf.inlet", geo.select("boundary", ymax=0), U0="0.001[m/s]")
+    B.add_feature(m, ph, "spf.outlet", geo.select("boundary", ymin=0.04))
+    sol = run(m)
+    P, v = xyz(sol), last(sol)
+    dev = (P[:, 1] > 0.015) & (P[:, 1] < 0.035)
+    slope = -np.polyfit(P[dev, 1], v["p"][dev], 1)[0]
+    err = np.abs(v["v"][dev] - 0.002 * (1 - (P[dev, 0] / 0.005) ** 2)).max() / 0.002
+    print(f"axisymmetric pipe: {sol.meta['foam']['cells']} cells, dp/dz = {slope:.4f} Pa/m (0.32), velocity error {err:.4f}")
+    assert slope == pytest.approx(0.32, rel=0.02) and err < 0.02
+
+
 # =========================================================================== time, and several processes
 def quenched(nproc=1, substeps=8):
     """A copper disc of radius 0.05 m at 400 K whose rim is held at 300 K from t = 0 on."""

@@ -109,8 +109,6 @@ def test_refusals_without_geometry_name_the_reason():
     assert "Eigenfrequency" in check_model(m, m.studies()[0])
     m = B.new_model("2D", ["acpr"], "freq")
     assert "Frequency Domain" in check_model(m, m.studies()[0])
-    m = B.new_model("2Daxi", ["ht"], "stationary")
-    assert "axisymmetric" in check_model(m, m.studies()[0])
     m = B.new_model("2D", ["spf"], "stationary")
     B.add_feature(m, m.component.child("physics.spf"), "spf.vf", [1])
     assert "Volume Force" in check_model(m, m.studies()[0])

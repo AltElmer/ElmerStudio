@@ -19,7 +19,7 @@ import numpy as np
 
 from ... import units
 from ...builder import explicit_step_refusal, physics_nodes, step_components, study_steps
-from ...model import Model, Node, is_axisymmetric
+from ...model import Model, Node
 from ...physics import COUPLINGS, FEATURES, physics_def
 from ...sif import SifContext, SifError, _entities, _features, gravity_constant, parse_list, time_groups
 from .dialect import OPENCFD, FoamDialect
@@ -84,9 +84,6 @@ def _check(model: Model, study: Node):
 def _check_component(model: Model, study: Node, comp: Node):
     from ...study_runner import cross_references
     where = f" ({comp.label})" if len(model.components()) > 1 else ""
-    if is_axisymmetric(comp):
-        _fail(f"2D axisymmetric components{where} are not supported by the OpenFOAM backend (a wedge mesh is not "
-              "verified).")
     refs = cross_references(model, comp)
     if refs:
         _fail(f"{comp.label} uses another component's results ({refs[0][0]}); values passed between components "
@@ -172,6 +169,7 @@ class FoamPlan:
     ddt: str = "steadyState"
     labels: dict = field(default_factory=dict)      # boundary -> feature label (for messages)
     sdim: int = 2
+    axi: bool = False                         # 2D axisymmetric: a wedge, x is r and y is z
     # Nonisothermal Flow: this plan is the flow, *heat* the plan of the temperature on the same mesh
     heat: "FoamPlan | None" = None
     beta: float = 0.0                         # thermal expansion (1/K); 0 without buoyancy
@@ -184,6 +182,17 @@ class FoamPlan:
     @property
     def DT(self) -> float:
         return self.k / (self.rho * self.cp)
+
+    def values(self, expr: str, pts: np.ndarray) -> np.ndarray:
+        """An expression of the model at points (N, 3)."""
+        return evaluate_at(expr, self.params, pts, self.axi)
+
+    @property
+    def planes(self) -> str:
+        """The boundaryField entries of the two planes that a 2D model lies between."""
+        if self.axi:
+            return _entry("front", "type wedge;") + _entry("back", "type wedge;")
+        return _entry("frontAndBack", "type empty;") if self.sdim == 2 else ""
 
     @property
     def correctors(self) -> int:
@@ -208,13 +217,14 @@ class _Expr:
             _fail(f"{what}: {exc}.")
         if "t" in syms:
             _fail(f"{what} depends on time ('{expr}'); time-dependent values are not mapped to OpenFOAM.")
-        extra = syms - ({"x", "y", "z"} if space else set())
+        coordinates = {"x", "y", "z", "r"} if ctx.axi else {"x", "y", "z"}
+        extra = syms - (coordinates if space else set())
         if extra:
-            dep = "space" if extra <= {"x", "y", "z"} else "the solution or an unknown symbol"
+            dep = "space" if extra <= coordinates else "the solution or an unknown symbol"
             _fail(f"{what} depends on {dep} ('{expr}': {', '.join(sorted(extra))}); the OpenFOAM backend needs "
                   f"{'a constant' if not space else 'parameters and x, y, z only'} here.")
         try:
-            units.evaluate(s, {**ctx.params, "x": 0.0, "y": 0.0, "z": 0.0})
+            units.evaluate(s, {**ctx.params, "x": 0.0, "y": 0.0, "z": 0.0, "r": 0.0})
         except Exception as exc:
             _fail(f"{what}: cannot evaluate '{expr}' ({exc}).")
         return s
@@ -223,9 +233,11 @@ class _Expr:
         return float(np.real(units.evaluate(self.text(expr, what, space=False), self.ctx.params)))
 
 
-def evaluate_at(expr: str, params: dict, pts: np.ndarray) -> np.ndarray:
-    """An expression of parameters and x, y, z (SI) at points (N, 3): an array of N values."""
-    v = units.evaluate(expr, {**params, "x": pts[:, 0], "y": pts[:, 1], "z": pts[:, 2]})
+def evaluate_at(expr: str, params: dict, pts: np.ndarray, axi: bool = False) -> np.ndarray:
+    """An expression of parameters and x, y, z (SI) at points (N, 3): an array of N values.  In an axisymmetric model r is
+    the first coordinate and z the second."""
+    v = units.evaluate(expr, {**params, "x": pts[:, 0], "y": pts[:, 1], "z": pts[:, 1 if axi else 2],
+                              **({"r": pts[:, 0]} if axi else {})})
     return np.broadcast_to(np.real(np.asarray(v, float)), (len(pts),)).copy()
 
 
@@ -281,6 +293,8 @@ def _couple(P: FoamPlan, ctx: SifContext, ex: _Expr, nitf: Node, layout: BlockLa
         P.beta = betas[doms[0]]
         P.Tref = ex.const(nitf.get("Tref", "293.15[K]"), f"{lab}: reference temperature")
         gx, gy, gz, gm = gravity_constant(ctx.model, layout.sdim)
+        if P.axi and gx * gm:
+            _fail(f"{lab}: gravity must point along the axis of an axisymmetric model.")
         P.g = (gx * gm, gy * gm, gz * gm)
         for b, (kind, _e) in P.bcs.items():
             if kind in ("pressure", "pressure_normal"):
@@ -307,7 +321,7 @@ def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: B
               "and needs the physics on all of them.")
     transient = step.kind == "study.time"
     app = {"spf": "pimpleFoam" if transient else "simpleFoam", "ht": "laplacianFoam"}[pid]
-    P = FoamPlan(pid, app, transient, dict(ctx.params), sdim=layout.sdim)
+    P = FoamPlan(pid, app, transient, dict(ctx.params), sdim=layout.sdim, axi=ctx.axi)
 
     # ---- RANS turbulence (OpenFOAM RAS): kEpsilon or kOmegaSST; None => laminar
     P.turbulence = ph.get("turbulence_model", "laminar")
@@ -643,7 +657,8 @@ def turbulence_scales(P: FoamPlan, specs: dict, speed_init: float = 0.0) -> dict
 
     U is the inflow speed; with no velocity inlet it is the largest initial speed, else the Bernoulli speed of the
     largest pressure difference between the open boundaries.  L defaults to 7 % of the inlet's hydraulic length: the
-    channel height in 2D, 4 A / P of the (rectangular) inlet in 3D.  Returns per-patch arrays for the velocity
+    channel height in 2D, the diameter of a pipe (2 (r_o - r_i) of a ring) in an axisymmetric model, 4 A / P of the
+    (rectangular) inlet in 3D.  Returns per-patch arrays for the velocity
     inlets ("k_in", "eps_in", "omega_in") and the reference values for everything else."""
     vel = {b: s for b, s in specs.items() if s["kind"] in ("inlet_normal", "inlet_field")}
     if vel:
@@ -659,7 +674,7 @@ def turbulence_scales(P: FoamPlan, specs: dict, speed_init: float = 0.0) -> dict
         size = []
         for s in ref.values():
             ext = np.sort(np.asarray(s["extent"])[:P.sdim])[::-1]          # in-plane extents, largest first
-            size.append(float(ext[0]) if P.sdim == 2 else 2 * ext[0] * ext[1] / (ext[0] + ext[1]))
+            size.append(float(ext[0]) * (2 if P.axi else 1) if P.sdim == 2 else 2 * ext[0] * ext[1] / (ext[0] + ext[1]))
         L = 0.07 * max(size) if size and max(size) > 0 else 1.0
     I = P.turb_intensity
 
@@ -745,7 +760,7 @@ def boundary_specs(P: FoamPlan, pm) -> dict:
             # OpenFOAM takes the heat flux from the difference to the cell centre over the distance d along the normal: the
             # temperature belongs to the foot of that normal.  The flux of a linear temperature is then exact.
             C = pm.cell_centres[own] + d[:, None] * n
-        vals = {k: evaluate_at(e, P.params, C) for k, e in ex.items()}
+        vals = {k: P.values(e, C) for k, e in ex.items()}
         corners = np.unique(pm.faces[fl])
         pts = pm.points[corners[corners >= 0]]
         out[b] = {"kind": kind, "expr": ex, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
@@ -767,14 +782,14 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
     dom = pm.cell_zone()
     cc = pm.cell_centres
     tdir = os.path.join(case, start_name)
-    empty = _entry("frontAndBack", "type empty;") if P.sdim == 2 else ""
+    empty = P.planes
 
     def internal(name):
         v = np.zeros(pm.n_cells)
         for d, ex in P.init.items():
             sel = dom == d
             if name in ex and np.any(sel):
-                v[sel] = evaluate_at(ex[name], P.params, cc[sel])
+                v[sel] = P.values(ex[name], cc[sel])
         return v
 
     if P.physics == "spf":

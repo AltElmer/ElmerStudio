@@ -309,7 +309,7 @@ def preview_files(model, study, inst=None) -> list[tuple[str, str]]:
         vals = ", ".join(f"{k} = {v}" for k, v in ex.items())
         rows.append(f"bnd{b:<4} {P.patch_types[b]:<14} {kind:<16} {vals}   // {P.labels.get(b, 'default')}")
     if P.sdim == 2:
-        rows.append("frontAndBack empty")
+        rows += ["front, back wedge"] if P.axi else ["frontAndBack empty"]
     out.append((f"{time_name(P.t0) if P.transient else '0'}/ (boundary conditions)", "\n".join(rows) + "\n"))
     return out
 
@@ -322,6 +322,8 @@ def own_mesh(P: FoamPlan, layout, case: str) -> PolyMesh:
     for Q in (P, P.heat):
         if Q is not None:
             Q.non_orth = pm.non_orthogonality()
+            for b in [b for b in Q.bcs if pm.patch(f"bnd{b}") is None]:      # on the axis of an axisymmetric model
+                del Q.bcs[b], Q.patch_types[b]
     if iterates(P) and P.app == "laplacianFoam":
         P.maxit = max(P.maxit, 200)
     return pm
@@ -617,7 +619,7 @@ class FoamStudy:
         meta = {"kind": step.kind, "times": [], "freqs": [], "neig": 0, "warnings": [],
                 "physics": [ph.tag for ph in r.model.component.children
                             if ph.kind in [f"physics.{Q.physics}" for Q in (P, P.heat) if Q is not None]],
-                "axi": False, "catalog": [], "var_domains": {}, "backend": "openfoam",
+                "axi": P.axi, "catalog": [], "var_domains": {}, "backend": "openfoam",
                 "foam": {"app": P.app, "executable": P.dialect.command(P), "family": P.dialect.family,
                          "version": self.inst.version, "launcher": self.inst.kind, "cells": pm.n_cells,
                          "rho": P.rho, "nu": P.mu / P.rho if P.physics == "spf" else None,

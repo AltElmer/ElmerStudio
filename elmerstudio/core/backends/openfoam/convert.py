@@ -17,7 +17,8 @@ import os
 import numpy as np
 
 from . import dicts
-from .case import FoamPlan, evaluate_at
+from .case import FoamPlan
+from .gmshmesh import WEDGE
 
 # boundary kinds whose face value is fixed, per field
 DIRICHLET = {"U": {"wall", "inlet_normal", "inlet_field"}, "p": {"pressure", "pressure_normal"}, "T": {"temp"}}
@@ -200,7 +201,7 @@ class Converter:
     def heat_loads(self, cell) -> np.ndarray:
         """Heat entering through the fixed-temperature faces, shared equally between the nodes of each face."""
         pm, out = self.pm, np.zeros(len(self.point_map))
-        depth = float(np.ptp(pm.points[:, 2])) if self.sd == 2 else 1.0
+        depth = 2 * WEDGE if self.P.axi else float(np.ptp(pm.points[:, 2])) if self.sd == 2 else 1.0     # axisymmetric: per radian
         for _b, s in sorted(self.specs.items()):
             if s["kind"] != "temp":
                 continue
@@ -393,7 +394,7 @@ class MeshConverter(Converter):
                 continue
             corners = self._node_of[self.pm.faces[s["faces"]]]
             on = np.unique(corners[corners >= 0])
-            v = {k: evaluate_at(e, P.params, xyz[on]) for k, e in s["expr"].items()}
+            v = {k: P.values(e, xyz[on]) for k, e in s["expr"].items()}
             if kind == "wall":
                 wall[on] = True
                 continue
