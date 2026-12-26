@@ -140,7 +140,7 @@ def test_the_names_of_each_foundation_version(version, transport, momentum, solv
     assert set(D.constant(flow)) == {transport, momentum} and D.command(flow) == solver
     hot = replace(buoyant_plan(sources={1: 100.0}), dialect=D)
     assert D.command(hot) == buoyant
-    folder, name, text = D.heat_source(hot)
+    folder, name, text = D.sources(hot)
     assert f"{folder}/{name}" == source and ("injectionRateSuSp" in text) == (version < 8)
 
 
@@ -151,7 +151,7 @@ def test_a_heat_source_reaches_a_solver_that_reads_it():
     assert FOUNDATION_VERSIONS[4].command(P) == "scalarTransportFoam" and FOUNDATION_VERSIONS[4].command(heat_plan()) == "laplacianFoam"
     assert FOUNDATION_VERSIONS[5].command(P) == "laplacianFoam"
     extend = dialect_for("foam-extend", "5.0")
-    assert extend.own_solver(P) and extend.command(P) == "laplacianFoamWithHeatSource" and extend.heat_source(P) is None
+    assert extend.own_solver(P) and extend.command(P) == "laplacianFoamWithHeatSource" and extend.sources(P) is None
     assert not extend.own_solver(heat_plan()) and extend.command(heat_plan()) == "laplacianFoam"
     assert not FOUNDATION_VERSIONS[14].own_solver(P)
 
@@ -199,7 +199,7 @@ def test_the_boussinesq_scaling_keeps_the_equations():
     assert g[1] * number("beta", fluid) == pytest.approx(-9.81 * 3e-3)
     conductivity = number("Cv", fluid) * number("mu", fluid) / number("Pr", fluid)
     assert conductivity / (number("rho0", fluid) * number("Cv", fluid)) == pytest.approx(3.0 / (2.0 * 5.0))
-    rate = float(re.search(r"explicit\s+([-+.\de]+);", P.dialect.heat_source(P)[2])[1])
+    rate = float(re.search(r"explicit\s+([-+.\de]+);", P.dialect.sources(P)[2])[1])
     assert rate / (number("rho0", fluid) * number("Cv", fluid)) == pytest.approx(100.0 / (2.0 * 5.0))
 
 

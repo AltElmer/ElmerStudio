@@ -282,30 +282,39 @@ class FoamDialect:
                   f"        Pr              {P.mu * Q.cp / Q.k:.15g};\n    }}\n}}\n")
 
     # ------------------------------------------------------------------------------------------------------ heat source
-    def heat_source(self, P) -> tuple[str, str, str] | None:
-        """(folder, file name, text) of the heat sources of the domains, None without any."""
+    def sources(self, P) -> tuple[str, str, str] | None:
+        """(folder, file name, text) of the heat sources and the volume forces of the domains, None without any."""
         Q = P.heat or P
-        src = {d: q for d, q in sorted(Q.sources.items()) if q != 0}
-        if not src or self.extend:
+        if self.extend:
             return None
-        per = self.boussinesq_scale(P)[1] if P.heat is not None and self.thermal_density else 1 / (Q.rho * Q.cp)
-        name, body = self.equation(P, "T"), ""
-        for d, q in src.items():
-            rate, zone = f"{q * per:.15g}", f"    cellZone        dom{d};\n"
-            if self._since(8):
-                body += (f"heatSource_dom{d}\n{{\n    type            semiImplicitSource;\n"
-                         + ("    selectionMode   cellZone;\n" if not self._since(13) else "") + zone
-                         + f"    volumeMode      specific;\n    sources\n    {{\n        {name}\n        {{\n"
-                           f"            explicit    {rate};\n            implicit    0;\n        }}\n    }}\n}}\n\n")
-                continue
-            entry = ("    selectionMode   cellZone;\n" + zone + "    volumeMode      specific;\n    injectionRateSuSp\n"
-                     f"    {{\n        {name:<7} ({rate} 0);\n    }}\n")
-            if self.family == "Foundation":         # version 4 wants the settings in a sub-dictionary, 5 to 7 accept it
-                entry = ("    scalarSemiImplicitSourceCoeffs\n    {\n"
-                         + "".join(f"    {line}\n" for line in entry.splitlines()) + "    }\n")
-            body += f"heatSource_dom{d}\n{{\n    type            scalarSemiImplicitSource;\n" + entry + "}\n\n"
+        body, heavy = "", P.heat is not None and self.thermal_density
+        for d, q in sorted(Q.sources.items()):
+            if q:
+                per = self.boussinesq_scale(P)[1] if heavy else 1 / (Q.rho * Q.cp)
+                body += self._source(f"heatSource_dom{d}", "scalar", d, self.equation(P, "T"), f"{q * per:.15g}")
+        for d, f in sorted(P.forces.items()):
+            if any(f):
+                value = "(" + " ".join(f"{x / (1 if heavy else P.rho):.15g}" for x in f) + ")"
+                body += self._source(f"volumeForce_dom{d}", "vector", d, "U", value)
+        if not body:
+            return None
         folder, f = ("constant", "fvModels") if self._since(9) else ("system", "fvOptions")
         return folder, f, dicts.header("dictionary", f, folder) + body
+
+    def _source(self, label: str, kind: str, domain: int, name: str, rate: str) -> str:
+        """An explicit source per volume in the equation *name* of one domain."""
+        zone = f"    cellZone        dom{domain};\n"
+        if self._since(8):
+            return (f"{label}\n{{\n    type            semiImplicitSource;\n"
+                    + ("    selectionMode   cellZone;\n" if not self._since(13) else "") + zone
+                    + f"    volumeMode      specific;\n    sources\n    {{\n        {name}\n        {{\n"
+                      f"            explicit    {rate};\n            implicit    0;\n        }}\n    }}\n}}\n\n")
+        entry = ("    selectionMode   cellZone;\n" + zone + "    volumeMode      specific;\n    injectionRateSuSp\n"
+                 f"    {{\n        {name:<7} ({rate} 0);\n    }}\n")
+        if self.family == "Foundation":             # version 4 wants the settings in a sub-dictionary, 5 to 7 accept it
+            entry = (f"    {kind}SemiImplicitSourceCoeffs\n    {{\n"
+                     + "".join(f"    {line}\n" for line in entry.splitlines()) + "    }\n")
+        return f"{label}\n{{\n    type            {kind}SemiImplicitSource;\n" + entry + "}\n\n"
 
     # ----------------------------------------------------------------------------------------- the pressure of a buoyant flow
     def pressure_unit(self, P) -> tuple[float, str]:
@@ -321,6 +330,23 @@ class FoamDialect:
         if self.extend:
             return "type buoyantPressure;\nrho rhok;\nvalue uniform 0;"
         return "type fixedFluxPressure;\nvalue uniform 0;"
+
+    @property
+    def open_buoyant_flow(self) -> bool:
+        """A pressure can be given on the boundary of a buoyant flow (foam-extend: where the solver solves for p itself)."""
+        return not self.extend or self.version < 5
+
+    def fixed_pressure(self, P, p, centres) -> str:
+        """The condition where the kinematic pressure p, without the weight of the fluid at rest, is given at the faces."""
+        unit = self.pressure_unit(P)[0]
+        if P.heat is None or not any(P.g):
+            return f"type fixedValue;\nvalue {dicts.field_value(p * unit, len(p))};"
+        total = (p + centres @ [x * self.boussinesq_scale(P)[0] for x in P.g]) * unit
+        if self.extend:
+            return f"type fixedValue;\nvalue {dicts.field_value(total, len(p))};"
+        # p_rgh = p - rho g.x with the density of the fluid on the boundary, which depends on its temperature
+        return (f"type prghPressure;\nrho {'rho' if self.thermal_density else 'rhok'};\np {dicts.field_value(total, len(p))};\n"
+                f"value {dicts.field_value(p * unit, len(p))};")
 
     def pressure_field(self, P) -> str:
         """The pressure field that the solver writes."""

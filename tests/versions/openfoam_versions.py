@@ -30,7 +30,7 @@ from elmerstudio.core.backends.openfoam.install import installed
 
 SUITE = ("tests/test_openfoam.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py "
          "tests/test_nonisothermal_flow.py tests/test_openfoam_dialects.py tests/test_openfoam_cancel.py "
-         "tests/test_openfoam_mesh.py")
+         "tests/test_openfoam_mesh.py tests/test_openfoam_forces.py")
 REPO = Path(__file__).resolve().parents[2]
 REPORT = Path(os.environ.get("ELMERSTUDIO_FOAM_REPORT") or Path(tempfile.gettempdir()) / "openfoam-versions")
 EXPECT = [x.strip() for x in os.environ.get("ELMERSTUDIO_FOAM_EXPECT", "").split(",") if x.strip()]

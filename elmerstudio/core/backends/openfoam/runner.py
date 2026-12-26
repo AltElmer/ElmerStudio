@@ -600,7 +600,8 @@ class FoamStudy:
 
         def temperature():
             T0, T1 = _read_field(os.path.join(tdir, "T"), 1, n), _read_field(os.path.join(nxt, "T"), 1, n)
-            return float(np.abs(T1 - T0).max()) / (float(np.ptp(T0)) or 1.0)
+            # of its range; a uniform temperature (a range of round-off) counts as 1e-6 of its value
+            return float(np.abs(T1 - T0).max()) / (max(float(np.ptp(T0)), 1e-6 * float(np.abs(T0).max())) or 1.0)
         if P.physics == "ht":
             return {"T": temperature()}
         U0, U1 = _read_field(os.path.join(tdir, "U"), 3, n), _read_field(os.path.join(nxt, "U"), 3, n)

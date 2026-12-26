@@ -110,8 +110,8 @@ def test_refusals_without_geometry_name_the_reason():
     m = B.new_model("2D", ["acpr"], "freq")
     assert "Frequency Domain" in check_model(m, m.studies()[0])
     m = B.new_model("2D", ["spf"], "stationary")
-    B.add_feature(m, m.component.child("physics.spf"), "spf.vf", [1])
-    assert "Volume Force" in check_model(m, m.studies()[0])
+    m.component.child("physics.spf").props.update(stokes=True, turbulence_model="k_epsilon")
+    assert "Stokes" in check_model(m, m.studies()[0])
     m = B.new_model("2D", ["ht"], "stationary")
     B.add_feature(m, m.component.child("physics.ht"), "ht.radiation", [1])
     assert "Radiation" in check_model(m, m.studies()[0])
@@ -484,6 +484,7 @@ def test_distribution_sets_cells_and_grading(openfoam):
             geo.select("boundary", ymax=0)
         gm = build_mesh(m)                                     # Gmsh reads the same Distribution (direction)
         gx = np.sort(gm.nodes[np.isclose(gm.nodes[:, 1], 0), 0])
+        m.studies()[0].props["foam_mesh"] = "blocks"
         sol = run(m)[0]
         P = sol.topo.nodes * sol.scale
         xs = np.sort(P[np.isclose(P[:, 1], 0), 0])

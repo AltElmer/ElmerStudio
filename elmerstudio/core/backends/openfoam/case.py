@@ -28,13 +28,9 @@ from .blocks import BlockLayout
 
 SUPPORTED_PHYSICS = {"spf": "Laminar Flow", "ht": "Heat Transfer in Solids"}
 SUPPORTED_FEATURES = {
-    "spf": {"spf.fp", "spf.init", "spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry"},
+    "spf": {"spf.fp", "spf.init", "spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry", "spf.open", "spf.vf", "spf.gravity"},
     "ht": {"ht.solid", "ht.init", "ht.source", "ht.temperature", "ht.heatflux", "ht.insulation", "ht.symmetry"}}
 WHY_NOT = {
-    "spf.vf": "a Volume Force (a momentum source is not mapped yet)",
-    "spf.gravity": "Gravity (a momentum source is not mapped yet)",
-    "spf.open": "an Open Boundary (traction-free with backflow has no exact counterpart among OpenFOAM's standard "
-                "conditions; use an Outlet)",
     "ht.fluid": "a Fluid domain (convection by a velocity field is not part of laplacianFoam; couple Laminar Flow and "
                 "Heat Transfer with Nonisothermal Flow and set the Fluid's velocity field to spf)",
     "ht.radiation": "Surface-to-Ambient Radiation (nonlinear in T; not mapped)",
@@ -103,7 +99,11 @@ def _check_component(model: Model, study: Node, comp: Node):
                 _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves Laminar Flow and "
                       "Heat Transfer in Solids only.")
             if pid == "spf" and ph.get("stokes", False):
-                _fail(f"{ph.label}: Stokes flow (neglected inertia) is not mapped to OpenFOAM.")
+                why = ("in a time dependent study" if step.kind == "study.time" else
+                       "together with Nonisothermal Flow" if nitf is not None else
+                       "with a turbulence model" if ph.get("turbulence_model", "laminar") not in (None, "laminar") else "")
+                if why:
+                    _fail(f"{ph.label}: Stokes flow (neglected inertia) {why} is not mapped to OpenFOAM.")
             if nitf is not None and pid == "spf" and ph.get("turbulence_model", "laminar") not in (None, "laminar"):
                 _fail(f"{nitf.label}: only laminar flow is mapped to OpenFOAM (the turbulent heat flux is not verified).")
             for f in ph.children:
@@ -149,6 +149,8 @@ class FoamPlan:
     patch_types: dict = field(default_factory=dict)
     init: dict = field(default_factory=dict)  # domain -> {name: expression}
     sources: dict = field(default_factory=dict)  # domain -> Q (W/m^3)
+    force: tuple = (0.0, 0.0, 0.0)            # uniform volume force on the fluid (N/m^3)
+    forces: dict = field(default_factory=dict)   # domain -> volume force, where it differs between the domains
     rho: float = 1.0
     mu: float = 1.0
     k: float = 1.0
@@ -266,6 +268,14 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
         _couple(P, ctx, ex, nitf, layout, _solver_config(study, by_id["spf"]))
         P.heat.dialect = dialect
     P.dialect = dialect
+    if P.heat is not None and any(P.g) and not dialect.open_buoyant_flow:
+        for b, (kind, _e) in P.bcs.items():
+            if kind in PRESSURE:
+                _fail(f"{P.labels.get(b, 'A pressure condition')} sets a pressure in a buoyant flow. {dialect.name} has no "
+                      "boundary condition for it (its pressure would have to follow the temperature of the fluid that crosses "
+                      "the boundary); OpenFOAM of openfoam.com or openfoam.org has.")
+    if P.forces and dialect.extend:
+        _fail(f"The volume force differs between the domains, and the flow solvers of {dialect.name} have no momentum source.")
     return P
 
 
@@ -296,11 +306,6 @@ def _couple(P: FoamPlan, ctx: SifContext, ex: _Expr, nitf: Node, layout: BlockLa
         if P.axi and gx * gm:
             _fail(f"{lab}: gravity must point along the axis of an axisymmetric model.")
         P.g = (gx * gm, gy * gm, gz * gm)
-        for b, (kind, _e) in P.bcs.items():
-            if kind in ("pressure", "pressure_normal"):
-                _fail(f"{P.labels.get(b, 'A pressure condition')} sets a pressure in a buoyant flow: OpenFOAM's "
-                      "pressure there would have to follow the temperature of the fluid that crosses the boundary, "
-                      "which is not mapped.")
     for b, t in P.patch_types.items():
         if t == "symmetryPlane" and Q.bcs[b][0] != "zero":
             _fail(f"{Q.labels.get(b, 'A heat condition')} acts on the symmetry boundary {b} of the flow; no heat "
@@ -393,6 +398,20 @@ def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: B
             elif f.kind == "ht.source":
                 P.sources[d] = ex.const(f.get("Q0", "0"), f"{f.label}: heat source in domain {d}")
 
+            elif f.kind in ("spf.vf", "spf.gravity"):       # the last one wins, as in the .sif
+                name, by = ("F", 1.0) if f.kind == "spf.vf" else ("g", P.rho)
+                P.forces[d] = tuple(by * ex.const(f.get(f"{name}{c}", "0") or "0", f"{f.label}: {name}{c}")
+                                    if i < layout.sdim else 0.0 for i, c in enumerate("xyz"))
+    if P.forces:
+        values = {P.forces.get(d, (0.0, 0.0, 0.0)) for d in phd}
+        if len(values) == 1:                                # one force everywhere: it goes into the pressure (see write_fields)
+            P.force, P.forces = values.pop(), {}
+        if P.axi and (P.force[0] or any(v[0] for v in P.forces.values())):
+            _fail(f"{ph.label}: a radial volume force in an axisymmetric model is not mapped to OpenFOAM.")
+    if pid == "spf" and ph.get("stokes", False):
+        # inertia is rho (u.grad)u and nothing else in a stationary flow depends on rho: a density close to zero drops it
+        P.rho *= NO_INERTIA
+
     # ---- boundary conditions (default features on the exterior only; later features override earlier ones)
     pb = set(geo.boundaries_of_domains(phd))
     exterior = {b for b in pb if len(set(geo.adj_up["boundary"].get(b, [])) & set(phd)) == 1}
@@ -453,6 +472,8 @@ def _bc(f: Node, ex: _Expr, pid: str):
     if f.kind == "spf.outlet":
         kind = "pressure_normal" if f.get("normal", False) else "pressure"
         return (kind, {"p": ex.text(f.get("p0", "0"), f"{lab}: pressure")}), "patch"
+    if f.kind == "spf.open":
+        return ("open", {"p": "0"}), "patch"
     if f.kind == "spf.symmetry":
         return ("symmetry", {}), "symmetryPlane"
     if f.kind == "ht.temperature":
@@ -619,7 +640,7 @@ def write_case(P: FoamPlan, layout: BlockLayout, case: str):
     dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P))
     for name, text in P.dialect.constant(P).items():
         dicts.write(os.path.join(case, "constant", name), text)
-    if source := P.dialect.heat_source(P):
+    if source := P.dialect.sources(P):
         folder, name, text = source
         dicts.write(os.path.join(case, folder, name), text)
     if P.nproc > 1:
@@ -648,7 +669,9 @@ def iterates(P) -> bool:
 
 
 CMU = 0.09                                          # the k-epsilon / k-omega model constant C_mu
-_OPEN = ("inlet_normal", "inlet_field", "pressure", "pressure_normal")
+PRESSURE = ("pressure", "pressure_normal", "open")     # boundaries that fix the pressure
+_OPEN = ("inlet_normal", "inlet_field") + PRESSURE
+NO_INERTIA = 1e-12                                  # the density of a Stokes flow relative to the real one
 
 
 def turbulence_scales(P: FoamPlan, specs: dict, speed_init: float = 0.0) -> dict:
@@ -708,7 +731,7 @@ def _turb_bc(specs: dict, ref: dict, field: str) -> str:
             body += _entry(f"bnd{b}", f"type calculated;\nvalue uniform {dicts.fmt(v0)};")
         elif kind in ("inlet_normal", "inlet_field"):
             body += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(ref[b][field], nf)};")
-        elif kind in ("pressure", "pressure_normal"):
+        elif kind in PRESSURE:
             body += _entry(f"bnd{b}", f"type inletOutlet;\ninletValue uniform {dicts.fmt(v0)};\n"
                                       f"value uniform {dicts.fmt(v0)};")
         else:                                           # slip
@@ -796,7 +819,9 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         U = np.column_stack([internal(c) for c in "xyz"])
         if P.sdim == 2:
             U[:, 2] = 0.0
-        pk = internal("p") / P.rho
+        # A uniform volume force F is the gradient of F.x: the solver gets p - F.x and no force, which is exact on every
+        # mesh, and the conversion adds F.x again.
+        pk = (internal("p") - cc @ P.force) / P.rho
         unit, pdims = P.dialect.pressure_unit(P)
         ub, pbody = "", ""
         for b, s in sorted(specs.items()):
@@ -816,6 +841,8 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                 ub += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(val, nf)};")
             elif kind == "pressure":
                 ub += _entry(f"bnd{b}", "type zeroGradient;")
+            elif kind == "open":
+                ub += _entry(f"bnd{b}", "type pressureInletOutletVelocity;\nvalue uniform (0 0 0);")
             elif kind == "pressure_normal":
                 vf = np.eye(3) - n[:, :, None] * n[:, None, :]
                 vf = vf[:1] if np.allclose(n, n[0], rtol=0, atol=1e-9) else vf      # a plane boundary: one value
@@ -826,10 +853,10 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                 ub += _entry(f"bnd{b}", "type symmetryPlane;")
             if P.heat is not None and kind in ("wall", "slip", "inlet_normal", "inlet_field"):
                 pbody += _entry(f"bnd{b}", P.dialect.wall_pressure(P))
-            elif kind in ("pressure", "pressure_normal"):
-                pv = s["values"]["p"] / P.rho
+            elif kind in PRESSURE:
+                pv = (s["values"]["p"] - s["centres"] @ P.force) / P.rho
                 s["p"] = pv
-                pbody += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(pv * unit, nf)};")
+                pbody += _entry(f"bnd{b}", P.dialect.fixed_pressure(P, pv, s["centres"]))
             elif kind == "symmetry":
                 pbody += _entry(f"bnd{b}", "type symmetryPlane;")
             else:
@@ -838,6 +865,9 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                     + f"dimensions      [0 1 -1 0 0 0 0];\n\ninternalField   {dicts.field_value(U, len(U))};\n\n"
                       f"boundaryField\n{{\n{ub}{empty}}}\n")
         pname = "p" if P.heat is None else P.dialect.equation(P, "p_rgh")
+        if any(P.force):                                    # start from the fluid at rest, not from an unbalanced weight
+            given = [s["p"] for s in specs.values() if "p" in s]
+            pk = np.full(len(pk), np.concatenate(given).mean() if given else 0.0)
 
         def pressure(name, values, boundary):
             note = "" if unit != 1 else "// kinematic pressure p/rho (m^2/s^2); Studio converts it back to Pa\n"

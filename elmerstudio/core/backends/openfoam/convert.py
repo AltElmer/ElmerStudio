@@ -21,7 +21,7 @@ from .case import FoamPlan
 from .gmshmesh import WEDGE
 
 # boundary kinds whose face value is fixed, per field
-DIRICHLET = {"U": {"wall", "inlet_normal", "inlet_field"}, "p": {"pressure", "pressure_normal"}, "T": {"temp"}}
+DIRICHLET = {"U": {"wall", "inlet_normal", "inlet_field"}, "p": {"pressure", "pressure_normal", "open"}, "T": {"temp"}}
 # boundary kinds whose face value is a physical condition and enters the fit (flux, Robin, symmetry, slip)
 INFORMATIVE = {"U": {"slip", "symmetry"}, "p": {"symmetry"}, "T": {"flux", "conv"}}
 
@@ -128,12 +128,12 @@ class Converter:
             if field == "U":
                 n = s["normals"]
                 un = np.einsum("ij,ij->i", cv, n)[:, None] * n
-                v = {"wall": np.zeros_like(cv), "slip": cv - un, "symmetry": cv - un, "pressure": cv,
+                v = {"wall": np.zeros_like(cv), "slip": cv - un, "symmetry": cv - un, "pressure": cv, "open": cv,
                      "pressure_normal": un}.get(kind)
                 if kind in ("inlet_normal", "inlet_field"):
                     v = s["U"]
             elif field == "p":
-                v = s["p"] if kind in ("pressure", "pressure_normal") else cv
+                v = s["p"] if kind in DIRICHLET["p"] else cv
             else:
                 if kind == "temp":
                     v = s["values"]["T"]
@@ -190,7 +190,8 @@ class Converter:
             if self.sd == 2:
                 vel[:, 2] = 0.0
             out["velocity"] = vel
-            out["pressure"] = self.nodal("p", p) * P.rho          # kinematic -> Pa
+            # kinematic -> Pa, and the potential of a uniform volume force, which the solver did not see
+            out["pressure"] = self.nodal("p", p) * P.rho + self.pm.points[self.point_map] @ P.force
         else:
             T = _read_field(os.path.join(tdir, "T"), 1, nc)
             out["temperature"] = self.nodal("T", T)
@@ -403,7 +404,7 @@ class MeshConverter(Converter):
             elif kind == "inlet_field":
                 value = np.column_stack([v[c] for c in "xyz"])
             else:
-                value = (v["T"] if field == "T" else v["p"] / P.rho)[:, None]
+                value = (v["T"] if field == "T" else (v["p"] - xyz[on] @ P.force) / P.rho)[:, None]
             total[on] += value
             count[on] += 1
         on = count > 0
