@@ -219,6 +219,67 @@ def transient_sphere():
     return m
 
 
+def slot_convection(D="10[mm]", HD="10", WD="5", tD="0.1", yD="0", dT="10[K]", cells=1.0, grading=6, study="stationary",
+                    buoyancy=True):
+    """Air exchanged through a horizontal slot in a vertical wall between a warm and a cold chamber (2D).
+
+    The chamber height, the depth of each chamber, the wall thickness and the height of the slot above the middle are
+    given in slot heights (HD, WD, tD, yD), so a sweep of D changes the Rayleigh number and nothing else.  The outer
+    vertical walls are isothermal, all others insulated.  *cells* scales the number of cells in every direction,
+    *grading* is the ratio of the largest to the smallest cell in the chambers.  Above D = 10 mm Elmer needs the time
+    dependent study, above about 30 mm OpenFOAM too, although the flow still becomes steady at 50 mm.
+
+    The geometry is seven rectangles (three per chamber and the slot), so that Gmsh's mapped mesh, ElmerGrid and
+    blockMesh all make the same graded grid."""
+    m = B.new_model("2D", ["spf", "ht"], study)
+    m.root.label = "slot_convection"
+    _params(m, [("D", D, "Height of the slot"), ("HD", HD, "Chamber height / D"), ("WD", WD, "Chamber depth / D"),
+                ("tD", tD, "Wall thickness / D"), ("yD", yD, "Slot centre above the middle / D"),
+                ("dT", dT, "Temperature difference"), ("T0", "298[K]", "Mean temperature"),
+                ("mu0", "1.846e-5[Pa*s]", "Viscosity of air"), ("k0", "0.0262[W/(m*K)]", "Conductivity of air"),
+                ("Pr", "0.708", "Prandtl number of air"), ("cp0", "Pr*k0/mu0", "Heat capacity"),
+                ("rho0", "101325[Pa]/(287[J/(kg*K)]*T0)", "Density at the mean temperature"),
+                ("beta0", "1/T0", "Thermal expansion of an ideal gas"),
+                ("Ra", "g_const*beta0*dT*D^3*rho0^2*cp0/(mu0*k0)", "Rayleigh number of the slot"),
+                ("Q0", "k0*dT/(2*WD/HD+2/pi*log(1/sin(pi/(2*HD))))",
+                 "Heat flow without convection, thin wall and slot in the middle (W/m)")])
+    g = m.component.child("geometry")
+    ys = [("-HD*D/2", "(HD/2+yD-0.5)*D"), ("(yD-0.5)*D", "D"), ("(yD+0.5)*D", "(HD/2-yD-0.5)*D")]
+    for i, (x, w) in enumerate((("-(WD+tD/2)*D", "WD*D"), ("tD/2*D", "WD*D"))):
+        for j, (y, h) in enumerate(ys):
+            m.create("geom.rectangle", g, index=3 * i + j, w=w, h=h, x=x, y=y)
+    m.create("geom.rectangle", g, index=6, w="tD*D", h="D", x="-tD/2*D", y=ys[1][0])
+    B.add_material(m, "Air", all_domains=True)
+    m.component.child("materials").children[0].props.setdefault("values", {}).update(
+        {"rho": "rho0", "mu": "mu0", "k": "k0", "Cp": "cp0", "alpha": "beta0"})
+    geo = build_geometry(m, display=False)
+    P = m.parameters()
+    d, half_h, half_t = P["D"], P["HD"] * P["D"] / 2, P["tD"] * P["D"] / 2
+    x_out, y_lo, y_hi = half_t + P["WD"] * d, (P["yD"] - 0.5) * d, (P["yD"] + 0.5) * d
+    ht = m.component.child("physics.ht")
+    ht.child("ht.init").props["T0"] = "T0"
+    warm = B.add_feature(m, ht, "ht.temperature", geo.select("boundary", xmax=-x_out), T0="T0+dT/2")
+    cold = B.add_feature(m, ht, "ht.temperature", geo.select("boundary", xmin=x_out), T0="T0-dT/2")
+    warm.label, cold.label = "Warm wall", "Cold wall"
+    c = B.add_coupling(m, "mp.nitf")
+    c.props.update({"buoy": bool(buoyancy), "Tref": "T0"})
+    # graded grid: fine at the walls, at the lips of the slot and in its opening
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    n = lambda k: max(2, 2 * round(k * cells / 2))  # noqa: E731
+    tol = 1e-6 * d
+    spans = [("x", half_t, x_out, n(40), grading), ("x", -x_out, -half_t, n(40), grading), ("x", -half_t, half_t, n(6), 1),
+             ("y", -half_h, y_lo, n(36), grading), ("y", y_lo, y_hi, n(24), 3), ("y", y_hi, half_h, n(36), grading)]
+    for axis, lo, hi, count, ratio in spans:
+        box = {f"{axis}min": lo - tol, f"{axis}max": hi + tol}
+        other = 1 if axis == "x" else 0
+        ents = [b for b in geo.select("boundary", **box)
+                if geo.bbox_of["boundary"][b][other + 3] - geo.bbox_of["boundary"][b][other] < tol]
+        B.add_feature(m, mesh, "mesh.distribution", ents, n=count, ratio=str(ratio), symmetric=True)
+    return m
+
+
 AIR_C, AIR_RHO = 343.0, 1.2
 
 
@@ -380,6 +441,8 @@ EXAMPLES = {
     "capacitance_matrix": ("Capacitance matrix - two conductors with Electric Infinity BC", capacitance_matrix),
     "coil": ("Coil with iron core - 2D axisymmetric magnetic fields", coil_axi),
     "sphere": ("Sphere quenching - 2D axisymmetric transient heat transfer", transient_sphere),
+    "slot_convection": ("Slot in a wall - natural convection between two chambers (2D laminar flow + heat transfer)",
+                        lambda: slot_convection(cells=0.6)),
     "loudspeaker": ("Loudspeaker radiation - 3D acoustics, exterior field and radiation patterns",
                     lambda: loudspeaker_setup()[0]),
     "scatterer": ("Spherical scatterer - acoustic scattering benchmark (2D axisymmetric)", lambda: scatterer_setup()[0]),

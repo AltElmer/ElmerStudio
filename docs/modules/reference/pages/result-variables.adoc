@@ -14,6 +14,7 @@ Variables available in result expressions (plots, datasets, derived values). A v
 |`+ht.tfluxx+` |Conductive heat flux, x component |`+W/m^2+` |scalar
 |`+ht.tfluxy+` |Conductive heat flux, y component |`+W/m^2+` |scalar
 |`+ht.tfluxz+` |Conductive heat flux, z component |`+W/m^2+` |scalar
+|`+ht.ntflux+` |Normal total heat flux (outward) |`+W/m^2+` |scalar
 |`+solid.u_vec+` |Displacement field |`+m+` |vector
 |`+solid.disp+` |Displacement magnitude |`+m+` |scalar
 |`+u+` |Displacement field, x component |`+m+` |scalar

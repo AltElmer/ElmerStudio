@@ -35,6 +35,7 @@ This list is deliberately explicit.
 * Library materials have constant properties at 20 °C, unless you enter an expression.
 * The physics-controlled mesh refines automatically for laminar flow, acoustics, and electrochemistry/species transport (active electrode and concentration boundaries).
 * With an incident plane wave the acoustic solution is the total field. The exterior field is then most accurate when integrated over the scatterer's surface.
+* Nonisothermal Flow with buoyancy in a Stationary study on Elmer: flow and heat are solved in turn, which settles up to a Rayleigh number of about 1e6 with the height of the enclosure. Above that it may never converge, and Studio stops with an error that says so. Use a Time Dependent study until the flow is steady, or the OpenFOAM backend.
 * Coupling operators work in results, not inside the equations.
 * In the electrochemistry interfaces, there is no total-power electrode condition or double-layer capacitance. Solid-phase Electrode domains (`cd.electrode`, solving `cd.phis`) couple to the electrolyte across Internal Electrode Surface (`cd.ies`) boundaries. Total current and average current density control on an Electrode Surface work in Stationary and Deforming Domain Time Dependent studies, for one electrode per component: the study repeats the solve, adjusting the electrode potential (warm-started between time steps), until the current matches.
 
@@ -78,14 +79,13 @@ MPI runs need an MPI-enabled Elmer. The Windows `-nompi` builds of Elmer run ser
 
 The OpenFOAM backend (see xref:user-guide:openfoam.adoc[OpenFOAM backend]) is deliberately narrow:
 
-* Laminar Flow (with RANS k-epsilon or k-omega SST turbulence and wall functions) and Heat Transfer in Solids only, one physics per study step, stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
+* Laminar Flow (with RANS k-epsilon or k-omega SST turbulence and wall functions) and Heat Transfer in Solids only, one of them per study step or both coupled by Nonisothermal Flow (laminar, with or without buoyancy), stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
 * blockMesh only: unions of axis-aligned rectangles (2D) or blocks (3D). No `gmshToFoam` or `snappyHexMesh` for other shapes, and no 2D axisymmetric wedge;
-* no nonisothermal (buoyant) flow, conjugate heat transfer between regions, multiphase or species transport;
+* no buoyant flow with a pressure boundary or a turbulence model, conjugate heat transfer between regions, multiphase or species transport;
 * no turbulent viscosity, ω or wall y^+^ among Studio's results: run OpenFOAM's `yPlus` function on the case in `foam/`;
 * parallel runs (`decomposePar`, `mpirun`, `reconstructPar`) are compared with the serial result in the test suite; like the rest of the backend they are verified under WSL only;
 * one constant density and viscosity (or k, ρ, C~p~) for all domains;
 * the outlet sets p = p~0~ with a zero normal velocity gradient. It equals Studio's traction outlet only where the flow leaves parallel;
-* no conductive heat flux (`ht.tflux`) in the results;
 * equally spaced output times with a fixed time step;
 * verified with OpenFOAM v2606 under WSL. The Windows (msys) launcher for the ESI v2106 tree and a native Linux install are implemented but not verified.
 

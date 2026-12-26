@@ -427,6 +427,21 @@ class StudyNotConverged(StudyRunError):
         super().__init__(message, status, folder, diagnostics)
 
 
+def buoyancy_advice(folder: str) -> str:
+    """What to do when a stationary buoyant flow does not converge ('' for any other run).  Flow and temperature are
+    solved in turn; above a box Rayleigh number of some 1e6 the stratified fluid answers every change of the
+    temperature with a wave, which no damping factor removes, although the steady flow exists and is stable in time."""
+    try:
+        with open(os.path.join(folder, "case.sif"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    if "Boussinesq = Logical True" not in text or '"Steady State"' not in text:
+        return ""
+    return (" (strong buoyancy: a stationary solve in which flow and heat take turns may never settle; use a Time "
+            "Dependent study and run it until nothing changes, or the OpenFOAM backend)")
+
+
 def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
     """The status of one ElmerSolver run: ('failed', [message]) when Elmer stopped or wrote no result,
     ('not converged', [problems]) when nonlinear or coupling iterations ran out, else ('converged', [])."""
@@ -434,8 +449,10 @@ def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
     if getattr(rs, "returncode", 0) != 0 or not result_files(folder):
         said = [e for e in rs.errors if "ERROR::" in e or "Numerical Error" in e]   # Elmer's message
         err = (said or rs.errors or [f"ElmerSolver exited with code {getattr(rs, 'returncode', '?')}"])[-1]
-        return "failed", [f"{label}: {err}"]
+        return "failed", [f"{label}: {err}{buoyancy_advice(folder)}"]
     problems = convergence_problems(rs.conv, sif_meta.get("convergence"))
+    if problems:
+        problems[-1] += buoyancy_advice(folder)
     return ("not converged", [f"{label}: {p}" for p in problems]) if problems else ("converged", [])
 
 

@@ -27,6 +27,9 @@ CATALOG = [
     ("ht.tfluxx", "temperature flux", 0, "Conductive heat flux, x component", "W/m^2", "scalar"),
     ("ht.tfluxy", "temperature flux", 1, "Conductive heat flux, y component", "W/m^2", "scalar"),
     ("ht.tfluxz", "temperature flux", 2, "Conductive heat flux, z component", "W/m^2", "scalar"),
+    # at fixed-temperature boundaries, from the reaction loads: exact in total, where the gradient of the drawn
+    # temperature misses most of the flux through a boundary layer that the mesh does not resolve
+    ("ht.ntflux", "temperature loads", "-bflux", "Normal total heat flux (outward)", "W/m^2", "scalar"),
     ("solid.u_vec", "displacement", "vec", "Displacement field", "m", "vector"),
     ("solid.disp", "displacement", "mag", "Displacement magnitude", "m", "scalar"),
     ("u", "displacement", 0, "Displacement field, x component", "m", "scalar"),
@@ -739,9 +742,9 @@ class Solution:
                 v = np.sqrt(np.sum(np.atleast_2d(a.T).T ** 2, axis=1) + np.sum(np.atleast_2d(b.T).T ** 2, axis=1))
             elif comp in ("bflux", "-bflux"):       # reaction (Loads) -> boundary flux density
                 loads = (a if a.ndim == 1 else a[:, 0]) * self.load_scale(src, arr)
-                v = self.boundary_projection(loads) if self.sdim == 3 else None
+                v = self.boundary_projection(loads, self.reaction_boundaries(src)) if self.sdim == 3 else None
                 if v is None:
-                    A = self.boundary_lumped()
+                    A = self._reaction_measure(src)
                     with np.errstate(divide="ignore", invalid="ignore"):
                         v = np.where(A > 0, loads / np.where(A > 0, A, 1.0), np.nan)
                 if comp == "-bflux":
@@ -824,15 +827,31 @@ class Solution:
     efc: dict = {}             # exterior field calculations {efc1: acoustics.ExteriorField}
     globals: dict = {}         # {name: (array, boundary numbers, factor)}: sums of nodal reactions (electrode currents)
     flux_boundaries: set = set()   # boundaries where a reaction flux exists (others are insulating)
+    heat_boundaries: set = set()   # the same for the temperature: its boundaries are not those of the electrodes, and
+    #                                a corner node's load must not be spread over a boundary of another physics
 
-    def boundary_projection(self, loads):
+    def reaction_boundaries(self, src: str) -> set:
+        """The boundaries whose nodes carry the reaction of the array *src* ("temperature loads", "phil loads")."""
+        return self.heat_boundaries if src == "temperature loads" else self.flux_boundaries
+
+    def _reaction_measure(self, src: str):
+        """Lumped measure of the reaction boundaries of *src* (see boundary_lumped)."""
+        if src != "temperature loads":
+            return self.boundary_lumped()
+        if self._heat_lump is None:
+            self._heat_lump = self.boundary_lumped(self.heat_boundaries) if self.heat_boundaries \
+                else np.zeros(len(self.topo.nodes))
+        return self._heat_lump
+    _heat_lump = None
+
+    def boundary_projection(self, loads, boundaries=None):
         """Flux density j on the reaction boundaries of a 3D model from nodal loads L: solve M j = L with the
         consistent boundary mass matrix (matrix-free conjugate gradients).
 
         Dividing loads by a lumped measure is exact in total but, on 6-node triangles, a uniform flux has zero
         load at the corner nodes, so the corners read zero and a face looks spotted.  The consistent projection
         is smooth and still integrates to the sum of the loads.  None when the boundary is not triangulated."""
-        tm = self._tri_mass(self.flux_boundaries)
+        tm = self._tri_mass(self.flux_boundaries if boundaries is None else boundaries)
         if tm is None:
             return None
         nodes, conns, mats = tm
@@ -939,8 +958,8 @@ class Solution:
             return memo[src]
         scale = 1.0
         F, L = arr.get(src[: -len(" loads")] + " flux"), arr.get(src)
-        if F is not None and L is not None and self.flux_boundaries:
-            A = self.boundary_lumped()
+        if F is not None and L is not None and self.reaction_boundaries(src):
+            A = self._reaction_measure(src)
             on = A > 0
             est = float(np.sum(np.linalg.norm(np.atleast_2d(F.T).T, axis=1)[on] * A[on]))
             got = float(np.sum(np.abs(L if L.ndim == 1 else L[:, 0])[on]))
