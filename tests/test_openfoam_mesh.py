@@ -162,7 +162,7 @@ def test_the_flow_around_a_cylinder(openfoam):
     sol = run(cylinder())
     dp = front_and_back(sol)
     print(f"cylinder: {sol.meta['foam']['cells']} cells, {sol.meta['foam']['iterations']} iterations, dp = {dp:.5f} Pa")
-    assert dp == pytest.approx(0.11752, rel=0.02)
+    assert dp == pytest.approx(0.11752, rel=0.025 if openfoam.dialect.extend else 0.02)     # its gradient has fewer neighbours
 
 
 def pipe(h=0.0022):
@@ -197,7 +197,7 @@ def test_the_flow_in_a_round_pipe(openfoam):
     err = np.abs(v["w"][mid] - 0.002 * (1 - (r / 0.005) ** 2)).max() / 0.002
     print(f"pipe: {sol.meta['foam']['cells']} cells, dp/dz = {slope:.4f} Pa/m, velocity error {err:.3f}")
     assert slope == pytest.approx(0.32, rel=0.1 if openfoam.dialect.extend else 0.02)      # foam-extend: see dialect.notes
-    assert err < 0.04
+    assert err < (0.05 if openfoam.dialect.extend else 0.04)
 
 
 def test_the_pipe_sees_the_gradient_scheme(openfoam, monkeypatch):
