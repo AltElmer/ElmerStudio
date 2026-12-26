@@ -1,0 +1,52 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for ElmerSolver .sif (Solver Input File).
+   Covers top-level directives (Header, Check Keywords, Include, MATC $ lines), all standard
+   numbered and unnumbered sections, typed/untyped assignments, MATC expressions, Procedure
+   references, tabular Variable blocks, and comments (! or #). */
+
+Document        ::= TopItem*
+TopItem         ::= BlankLine | CommentLine | CheckKeywords | IncludeStmt | MatcLine | Section
+
+CheckKeywords   ::= WS? "Check Keywords" WS CheckMode WS? Comment? NL
+CheckMode       ::= "Warn" | "Abort" | "Ignore" | "Silent"
+IncludeStmt     ::= WS? "Include" WS ( StringLit | BareWord ) WS? Comment? NL
+MatcLine        ::= WS? "$" [^\r\n]* NL
+
+Section         ::= SectionHeader BodyItem* EndLine
+SectionHeader   ::= WS? ( NumberedKind WS IntLit | SingletonKind ) WS? Comment? NL
+SingletonKind   ::= "Header" | "Simulation" | "Constants" | "Run Control"
+NumberedKind    ::= "Boundary Condition" | "Initial Condition" | "Body Force"
+                  | "Material" | "Equation" | "Solver" | "Body" | "Component"
+EndLine         ::= WS? "End" WS? Comment? ( NL | EOF )
+
+BodyItem        ::= BlankLine | CommentLine | MatcLine | IncludeStmt | HeaderDirective | Assignment
+HeaderDirective ::= WS? ( "Mesh DB" | "Include Path" | "Results Directory" | "CHECK KEYWORDS" )
+                    WS ValueAtom ( WS ValueAtom )* WS? Comment? NL
+Assignment      ::= WS? KeyName ArraySuffix? WS? "=" WS? RhsValue WS? Comment? NL
+KeyName         ::= KeyWord ( WS KeyWord )*
+KeyWord         ::= [A-Za-z_] [A-Za-z0-9_.\-/]*
+ArraySuffix     ::= WS? "(" WS? IntLit ( WS? "," WS? IntLit )* WS? ")"
+
+RhsValue        ::= TableBlock | MatcValue | ProcedureValue | TypedValue | EqualsValue | RawValue
+TableBlock      ::= "Variable" WS ValueAtom+ NL TableRow* WS? "End"
+TableRow        ::= WS? NumLit ( WS NumLit )* WS? Comment? NL
+MatcValue       ::= TypeTag? WS? "MATC" WS StringLit
+ProcedureValue  ::= TypeTag? WS? "Procedure" WS StringLit WS StringLit
+EqualsValue     ::= "Equals" WS ValueAtom ( WS ValueAtom )*
+TypedValue      ::= TypeTag WS ValueAtom ( WS ValueAtom )*
+TypeTag         ::= "Real" | "Integer" | "Logical" | "String" | "File" | "Variable"
+RawValue        ::= ValueAtom ( WS ValueAtom )*
+ValueAtom       ::= StringLit | NumLit | BoolLit | BareToken
+
+StringLit       ::= '"' [^"\r\n]* '"' | "'" [^'\r\n]* "'"
+BoolLit         ::= "True" | "False"
+NumLit          ::= [+\-]? ( [0-9]+ ( "." [0-9]* )? | "." [0-9]+ ) ( [eEdD] [+\-]? [0-9]+ )? ![A-Za-z_]
+IntLit          ::= [0-9]+
+BareWord        ::= [^ \t\r\n!#"']+
+BareToken       ::= [^ \t\r\n!#]+
+
+CommentLine     ::= WS? Comment NL
+Comment         ::= ( "!" | "#" ) [^\r\n]*
+BlankLine       ::= WS? NL
+WS              ::= [ \t]+
+NL              ::= "\r"? "\n"
+EOF             ::= ![#x00-#xFF]

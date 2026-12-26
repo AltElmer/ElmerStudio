@@ -1,0 +1,15 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for OpenCourant / OpenRadioss
+   starter (_0000.rad) and engine (_0001.rad) input decks. */
+
+Document        ::= ( BlankLine | CommentLine | KeywordBlock )*
+CommentLine     ::= WS? "#" [^\r\n]* NL
+BlankLine       ::= WS? NL
+
+KeywordBlock    ::= HeaderLine DataLine*
+HeaderLine      ::= "/" KeywordPath WS? NL
+KeywordPath     ::= Segment ( "/" Segment )* "/"?
+Segment         ::= [A-Za-z0-9_.\-+]+
+
+DataLine        ::= !( WS? ( "/" | "#" ) ) [^\r\n]+ NL
+WS              ::= [ \t]+
+NL              ::= "\r"? "\n"

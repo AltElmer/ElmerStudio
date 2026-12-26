@@ -1,0 +1,31 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for NASTRAN BDF / DAT input decks.
+   Covers Executive Control (ID, SOL, TIME, DIAG, CEND), Case Control (TITLE, SPC, LOAD,
+   METHOD, SUBCASE, BEGIN BULK), and Bulk Data in small-field (8-char), large-field (16-char '*'),
+   and free-field (comma-separated) card formats, continuations, and $ comments. */
+
+Document        ::= ( ExecSection CaseSection )? BulkSection?
+ExecSection     ::= ( ExecComment | ExecLine )* CendLine
+ExecComment     ::= WS? "$" [^\r\n]* NL
+ExecLine        ::= !( WS? "CEND" ( WS | NL | "$" ) ) [^\r\n]+ NL
+CendLine        ::= WS? "CEND" [^\r\n]* NL
+
+CaseSection     ::= ( ExecComment | CaseLine )* BeginBulkLine
+CaseLine        ::= !( WS? "BEGIN" WS "BULK" ) [^\r\n]+ NL
+BeginBulkLine   ::= WS? "BEGIN" WS "BULK" [^\r\n]* NL
+
+BulkSection     ::= ( BulkComment | BlankLine | IncludeLine | BulkCard )* EndDataLine?
+BulkComment     ::= WS? "$" [^\r\n]* NL
+IncludeLine     ::= WS? "INCLUDE" WS ( "'" [^'\r\n]* "'" | '"' [^"\r\n]* '"' ) WS? NL
+EndDataLine     ::= WS? "ENDDATA" [^\r\n]* ( NL | EOF )
+
+BulkCard        ::= FreeFieldCard | FixedFieldCard
+FreeFieldCard   ::= CardName "," [^\r\n]* NL FreeCont*
+FreeCont        ::= ( "+" | "*" | "," ) [^\r\n]* NL
+FixedFieldCard  ::= !( WS? "CEND" ( WS | NL | "$" ) ) CardName "*"? [^\r\n,]* NL FixedCont*
+FixedCont       ::= ( "+" | "*" | "        " ) [^\r\n]* NL
+
+CardName        ::= [A-Za-z][A-Za-z0-9]*
+BlankLine       ::= WS? NL
+WS              ::= [ \t]+
+NL              ::= "\r"? "\n"
+EOF             ::= ![#x00-#xFF]
