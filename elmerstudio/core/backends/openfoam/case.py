@@ -12,8 +12,10 @@ density, Elmer's (and Studio's) does not: p_Studio = rho (p - g.x).
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 import numpy as np
 
@@ -447,16 +449,35 @@ def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: B
         times = [t * tfac for t in parse_list(step.get("times", "range(0,0.1,1)"), ctx.params)]
         if len(times) < 2:
             _fail(f"{step.label}: give at least two output times.")
-        groups = time_groups(times)
-        if len(groups) != 1:
-            _fail(f"{step.label}: the output times are not equally spaced; the OpenFOAM backend runs one fixed "
-                  "time step.")
-        dt, n = groups[0]
+        dt, hits = common_step(time_groups(times))
+        if hits is None:
+            _fail(f"{step.label}: the output times have no common time step (OpenFOAM runs with one fixed step, and "
+                  f"{MOST_STEPS} of the largest step that meets all of them do not reach the end). Choose rounder times.")
         P.sub = max(int(step.get("substeps", 1) or 1), 1)
-        P.t0, P.dt, P.nsteps = times[0], dt / P.sub, n * P.sub
-        P.out_times = [times[0] + (i + 1) * dt for i in range(n)]
+        P.t0, P.dt, P.nsteps = times[0], dt / P.sub, hits[-1] * P.sub
+        P.out_times = [times[0] + i * dt for i in hits]
         P.ddt = "backward" if str(step.get("bdf", "2")) == "2" else "Euler"
     return P
+
+
+MOST_STEPS = 10000
+
+
+def common_step(groups) -> tuple[float, list | None]:
+    """The largest time step that meets every output time of the *groups* [(dt, n), ...], and the number of steps from the
+    start to each of them; None when it takes more than MOST_STEPS of them, or there is none."""
+    small = min(dt for dt, _n in groups)
+    parts = [Fraction(dt / small).limit_denominator(1000) for dt, _n in groups]
+    if any(abs(float(p) - dt / small) > 1e-6 * float(p) for p, (dt, _n) in zip(parts, groups)):
+        return small, None
+    unit = Fraction(math.gcd(*(p.numerator * (math.lcm(*(q.denominator for q in parts)) // p.denominator) for p in parts)),
+                    math.lcm(*(q.denominator for q in parts)))
+    hits, at = [], 0
+    for p, (_dt, n) in zip(parts, groups):
+        for _ in range(n):
+            at += int(p / unit)
+            hits.append(at)
+    return small * float(unit), hits if at <= MOST_STEPS else None
 
 
 def _bc(f: Node, ex: _Expr, pid: str):

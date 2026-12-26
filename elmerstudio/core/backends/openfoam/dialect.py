@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 
 from . import dicts
-from .build import SUFFIX
+from .build import HEAT, STRESS
 
 RAS_MODEL = {"k_epsilon": "kEpsilon", "k_omega_sst": "kOmegaSST"}
 
@@ -112,12 +112,14 @@ class FoamDialect:
     # ------------------------------------------------------------------------------------------------------ the solver
     def command(self, P) -> str:
         """The executable that solves the plan (P.app is its name in OpenCFD's versions)."""
-        app = self._command(P)
-        return app + SUFFIX if self.own_solver(P) else app
+        return self._command(P) + self.own_solver(P)
 
-    def own_solver(self, P) -> bool:
-        """The version has no solver for this; Studio compiles one (build.py)."""
-        return self.extend and any((P.heat or P).sources.values())
+    def own_solver(self, P) -> str:
+        """The version has no solver for this, or one that fails: what the solver that Studio compiles (build.py) has instead,
+        as the ending of its name."""
+        if not self.extend:
+            return ""
+        return HEAT if any((P.heat or P).sources.values()) else STRESS if P.turbulence else ""
 
     def _command(self, P) -> str:
         if P.heat is not None:

@@ -128,23 +128,23 @@ def test_choose_openfoam_compute_plot(win, openfoam):
     _settle()
     w.update_actions()
     assert w.act["compute"].isEnabled(), w.act["compute"].toolTip()
-    # a feature OpenFOAM does not map: Compute says why, and so does the study's mark
+    # something OpenFOAM does not map: Compute says why, and so does the study's mark
     ph = w.model.component.child("physics.spf")
-    vf = B.add_feature(w.model, ph, "spf.vf", [1])
+    ph.props.update({"stokes": True, "turbulence_model": "k_epsilon"})
     w.tree.select(st)
     _settle()
     w.update_actions()
     tip = w.act["compute"].toolTip()
-    assert not w.act["compute"].isEnabled() and "Unavailable:" in tip and "Volume Force" in tip, tip
-    assert any(lvl == "error" and "Volume Force" in txt for lvl, txt in w.node_issues(st))
-    ph.children.remove(vf)
+    assert not w.act["compute"].isEnabled() and "Unavailable:" in tip and "Stokes flow" in tip, tip
+    assert any(lvl == "error" and "Stokes flow" in txt for lvl, txt in w.node_issues(st))
+    ph.props.update({"stokes": False, "turbulence_model": "laminar"})
     w.tree.refresh(select=st)
     w.update_actions()
     assert w.act["compute"].isEnabled()
     # Show Input Files: the dictionaries of a dry run
     w.show_sif(st)
     assert {"system/blockMeshDict", "system/controlDict", "system/fvSchemes", "system/fvSolution",
-            ("constant/physicalProperties" if openfoam.dialect.modular else "constant/transportProperties")} <= set(w._last_foam_files), w._last_foam_files
+            f"constant/{openfoam.dialect.transport_file}"} <= set(w._last_foam_files), w._last_foam_files
     assert ("foamRun" if openfoam.dialect.modular else "simpleFoam") in w._last_sif and "bnd" in w._last_sif
     # Compute: log, convergence plot, default plot, solved state
     w.compute(st)

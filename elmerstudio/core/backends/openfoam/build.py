@@ -1,8 +1,12 @@
 """Solvers that Elmer Studio adds to an OpenFOAM that lacks them.
 
-foam-extend's solvers for the temperature have no source term.  The source code comes with the installation, so Studio
-copies the solver, adds the term, and compiles it with foam-extend's own ``wmake``, once per installation, into Studio's
-data folder.  Nothing in the installation itself is changed.
+foam-extend's solvers for the temperature have no source term (HEAT).  Its turbulence models write the transposed part of
+the stress as grad(U) & grad(nuEff), a product of two cell gradients.  With wall functions simpleFoam then diverges, for
+k-epsilon and SST, at every relaxation and with every limiter tried on 5.0; without the term it converges.  STRESS puts the divergence of nuEff dev(grad(U)^T) there, the same term in conservative form, as
+OpenCFD and the Foundation have it.
+
+The source code comes with the installation, so Studio copies the solver, changes the equation, and compiles it with
+foam-extend's own ``wmake``, once per installation, into Studio's data folder.  Nothing in the installation is changed.
 """
 from __future__ import annotations
 
@@ -12,7 +16,8 @@ import shlex
 
 from ... import solvers
 
-SUFFIX = "WithHeatSource"
+HEAT, STRESS = "WithHeatSource", "WithConservativeStress"
+STRESS_SCHEME = "div((nuEff*dev(T(grad(U)))))"
 
 FIELD = """
     // added by Elmer Studio: Q/(rho Cp), K/s, per cell
@@ -38,9 +43,18 @@ def program(inst, name: str) -> str | None:
 
 def write_script(inst, name: str) -> str:
     """The shell script that makes *name* from the installation's own solver; the command that runs it."""
-    app, d = name.removesuffix(SUFFIX), folder(inst)
+    heat, d = name.endswith(HEAT), folder(inst)
+    app = name.removesuffix(HEAT).removesuffix(STRESS)
+    if heat:
+        what, mark = "a heat source", "- heatSource"
+        edit = r"s/(- *fvm::laplacian\((DT|kappaEff), *T\))/\1 - heatSource/"
+        more = f"cat >> createFields.H <<'END'\n{FIELD}END\n"
+    else:
+        what, mark, more = "the turbulent stress in conservative form", "fvc::div(turbulence->nuEff", ""
+        edit = (r"s/turbulence->divDevReff\(\)/(- fvm::laplacian(turbulence->nuEff(), U) "
+                rf'- fvc::div(turbulence->nuEff()*dev(fvc::grad(U)().T()), "{STRESS_SCHEME}"))/')
     os.makedirs(os.path.join(d, "bin"), exist_ok=True)
-    text = f'''# made by Elmer Studio: {app} of this installation, with a heat source
+    text = f'''# made by Elmer Studio: {app} of this installation, with {what}
 set -e
 out={shlex.quote(inst.posix_path(d))}
 src=$(find "$WM_PROJECT_DIR/applications/solvers" -type d -name {app} | head -1)
@@ -49,11 +63,9 @@ rm -rf "$out/{name}"
 cp -r "$src" "$out/{name}"
 cd "$out/{name}"
 rm -rf Make/linux* Make/darwin*
-sed -i -E 's/(- *fvm::laplacian\\((DT|kappaEff), *T\\))/\\1 - heatSource/' *.C *.H
-if ! grep -q -- '- heatSource' *.C *.H; then echo "--> FOAM FATAL ERROR:"; echo "the equation of {app} is not the expected one"; echo; exit 1; fi
-cat >> createFields.H <<'END'
-{FIELD}END
-sed -i -E "s|^EXE *=.*|EXE = $out/bin/{name}|" Make/files
+sed -i -E '{edit}' *.C *.H
+if ! grep -qF -- '{mark}' *.C *.H; then echo "--> FOAM FATAL ERROR:"; echo "the equation of {app} is not the expected one"; echo; exit 1; fi
+{more}sed -i -E "s|^EXE *=.*|EXE = $out/bin/{name}|" Make/files
 wmake
 test -x "$out/bin/{name}"
 '''

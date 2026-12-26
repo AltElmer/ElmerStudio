@@ -692,7 +692,8 @@ def test_heat_flux_and_convection_are_exact(openfoam):
     assert out["flux-"][1] < 0 < out["flux"][1]                   # control: the sign of the inward flux
 
 
-def test_transient_conduction_against_the_series_solution(openfoam):
+@pytest.mark.parametrize("spacing", ["equal", "growing"])
+def test_transient_conduction_against_the_series_solution(openfoam, spacing):
     """Bar 0 < x < L, insulated except T(0) = T1 from t = 0, initially T0: the Fourier series solution at
     t = 0.1, 0.25 and 0.5 s.  Control: the same comparison one output step late fails the tolerance."""
     L, T0, T1 = 0.01, 293.15, 393.15
@@ -707,7 +708,8 @@ def test_transient_conduction_against_the_series_solution(openfoam):
     next(f for f in ph.children if f.kind == "ht.init").props["T0"] = f"{T0}[K]"
     B.add_feature(m, ph, "ht.temperature", geo.select("boundary", xmax=0), T0=f"{T1}[K]")
     step = B.study_steps(m.studies()[0])[0]
-    step.props.update({"times": "range(0,0.05,0.5)", "substeps": 10})
+    step.props.update({"times": "range(0,0.05,0.5)", "substeps": 10} if spacing == "equal" else
+                      {"times": "0 0.025 0.05 0.1 0.25 0.5", "substeps": 5})
     sol = run(m)[0]
     assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
     a = sol.meta["foam"]["DT"]
@@ -720,7 +722,7 @@ def test_transient_conduction_against_the_series_solution(openfoam):
             th += 4 / ((2 * n + 1) * math.pi) * np.sin(lam * x) * math.exp(-lam ** 2 * a * t)
         return T1 + (T0 - T1) * th
     times = [fr.value for fr in sol.frames]
-    assert len(times) == 10 and abs(times[-1] - 0.5) < 1e-12
+    assert np.allclose(times, np.arange(1, 11) * 0.05 if spacing == "equal" else [0.025, 0.05, 0.1, 0.25, 0.5], rtol=1e-12)
     errs, late = {}, {}
     for t in (0.1, 0.25, 0.5):
         i = int(np.argmin(np.abs(np.array(times) - t)))
@@ -731,6 +733,14 @@ def test_transient_conduction_against_the_series_solution(openfoam):
                                                               for t, e in errs.items()))
     assert all(e < 2e-3 for e in errs.values()) and all(v > 2e-3 for v in late.values())
 
+
+def test_the_common_step_of_output_times():
+    """Unequal output times get the largest step that meets them all; times without one are refused, not rounded."""
+    from elmerstudio.core.backends.openfoam.case import common_step
+    assert common_step([(1, 2), (3, 1), (5, 1)]) == (1, [1, 2, 5, 10])
+    step, hits = common_step([(0.3, 1), (0.2, 2)])
+    assert step == pytest.approx(0.1) and hits == [3, 5, 7]
+    assert common_step([(1e-6, 1), (1, 1)])[1] is None and common_step([(1, 1), (math.sqrt(2) * 7919, 1)])[1] is None
 
 def test_startup_flow_develops_to_poiseuille(openfoam):
     """pimpleFoam: a channel started from rest with a developed inflow; nu = 1e-3 m^2/s so the viscous time
