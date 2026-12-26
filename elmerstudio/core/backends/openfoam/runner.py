@@ -428,6 +428,8 @@ class FoamStudy:
         if not blocks:
             pm = own_mesh(P, layout, case)
         write_case(P, layout, case)
+        for note in P.dialect.notes(P):
+            r.emit("warning", note)
         if blocks:
             rs_mesh = self._run("blockMesh", case, logs, job, total, step)
             if rs_mesh.returncode != 0 or rs_mesh.fatal:

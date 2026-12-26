@@ -17,6 +17,7 @@ import pytest
 
 from elmerstudio.core import builder as B
 from elmerstudio.core.backends.openfoam.case import FoamRefusal, check_model, plan_case
+from elmerstudio.core.backends.openfoam.dialect import FoamDialect
 from elmerstudio.core.examples import slot_convection
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.nodes import bind_results
@@ -260,19 +261,20 @@ def test_openfoam_accepts_the_coupling_and_refuses_what_it_does_not_map():
     assert refusal(m) != ""
 
 
-def plan(m, geo):
+def plan(m, geo, **kw):
     from elmerstudio.core.backends.openfoam.blocks import analyse
     st = m.studies()[0]
-    return plan_case(m, st, B.study_steps(st)[0], analyse(m))
+    return plan_case(m, st, B.study_steps(st)[0], analyse(m), **kw)
 
 
-def test_openfoam_refuses_a_pressure_boundary_in_a_buoyant_flow_and_unequal_densities():
+def test_openfoam_takes_a_pressure_boundary_in_a_buoyant_flow_and_refuses_unequal_densities():
     m, geo, *_ = cavity()
     P = plan(m, geo)
     assert P.app == "buoyantBoussinesqSimpleFoam" and P.g == pytest.approx((0, -9.80665, 0)) and P.beta > 0
     B.add_feature(m, m.component.child("physics.spf"), "spf.outlet", geo.select("boundary", ymax=0))
-    with pytest.raises(FoamRefusal, match="buoyant flow"):
-        plan(m, geo)
+    assert plan(m, geo).g == P.g                                               # solved: test_openfoam_forces.py
+    with pytest.raises(FoamRefusal, match="buoyant flow"):                      # its solver has no such condition
+        plan(m, geo, dialect=FoamDialect("foam-extend", 5.0))
     m.component.child("multiphysics").children[0].props["buoy"] = False          # forced convection may leave
     P = plan(m, geo)
     assert P.g == (0.0, 0.0, 0.0) and P.beta == 0

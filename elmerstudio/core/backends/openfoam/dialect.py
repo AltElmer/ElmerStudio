@@ -33,7 +33,7 @@ RAN = {"OpenCFD": {1912, 2006, 2012, 2106, 2112, 2206, 2212, 2306, 2312, 2406, 2
 DEV = 9999                                          # a development version: newer than every release
 
 # Boussinesq flow with a variable-density solver: see FoamDialect.boussinesq_scale
-LIGHT, HEAVY = 1e4, 1e6
+LIGHT, HEAVY = 1e4, 1e6             # per unit of beta dT; of the heat capacity
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,17 @@ class FoamDialect:
                     f"({FoamDialect(self.family, OLDEST[self.family]).name}). Install a newer OpenFOAM, or point "
                     "OPENFOAM_ROOT to one.")
         return None
+
+    def notes(self, P) -> list[str]:
+        """What this version does less well than the others for the plan."""
+        out = []
+        if self.extend and P.physics == "spf" and P.transient and P.ddt == "backward":
+            out.append(f"{self.name}: the flow is solved with a time scheme of first order (Euler). Its second-order schemes do "
+                       "not work in its flow solvers. Take smaller time steps for the same accuracy.")
+        if self.extend and P.physics == "spf" and P.sdim == 3 and P.non_orth is not None:
+            out.append(f"{self.name} loses about 10 % of accuracy in the pressure drop on tetrahedra: it has no gradient scheme "
+                       "that uses all neighbours of a cell. Use a geometry of axis-aligned blocks, or another OpenFOAM.")
+        return out
 
     def note(self) -> str | None:
         """What the user should know before trusting a result: a version the backend was never run with."""
@@ -156,17 +167,32 @@ class FoamDialect:
                 return "PISO"
         return "PIMPLE" if P.transient and P.physics == "spf" else "SIMPLE"
 
-    def time_scheme(self, name: str) -> str:
+    def time_scheme(self, P) -> str:
         """foam-extend's `backward` is Euler in disguise: backwardDdtScheme takes every step for the first one, because the
-        field's old time index is overwritten before it is compared.  Its Crank-Nicolson scheme is of second order."""
-        return "CrankNicolson 1" if self.extend and name == "backward" else name
+        field's old time index is overwritten before it is compared.  Its Crank-Nicolson scheme is of second order, for
+        conduction; pimpleFoam stops with it (the dimensions of its flux correction do not match)."""
+        if self.extend and P.ddt == "backward":
+            return "CrankNicolson 1" if P.physics == "ht" else "Euler"
+        return P.ddt
 
-    @property
-    def wide_gradient(self) -> str:
+    def conduction_correctors(self, P) -> int:
+        """Non-orthogonal correctors of the conduction in one time step.
+
+        The Foundation's `backward` knows its first step by the number of stored old fields, which the first solve of that
+        step already raises: every further solve of the step takes a made-up history for a real one, and the whole result
+        lags half a step.  So it gets one solve per step there; the correction then comes from the step before."""
+        if not P.transient or (self.family == "Foundation" and self.time_scheme(P) == "backward"):
+            return 0
+        return P.correctors
+
+    def wide_gradient(self, P) -> str:
         """The least-squares gradient from all cells that share a corner with a cell, for unstructured meshes: exact for a
         linear field.  The neighbours across the faces alone are too few on tetrahedra: the pressure drop of a round pipe is
-        then 17 % too large, on any mesh."""
-        return "extendedLeastSquares 8" if self.extend else "pointCellsLeastSquares"
+        then 17 % too large, on any mesh.  foam-extend's own wide stencil overflows in 2D ("nAddCells exceeds maxNaddCells"),
+        where the neighbours across the faces do, and still leaves 8 % of the pipe's error in 3D."""
+        if self.extend:
+            return "extendedLeastSquares 8" if P.sdim == 3 else "leastSquares"
+        return "pointCellsLeastSquares"
 
     def pressure_reference(self, P) -> str:
         """The settings that fix the level of the pressure in a closed domain."""
@@ -176,6 +202,12 @@ class FoamDialect:
     def pressure_relaxation(self) -> str:
         """foam-extend's SIMPLE diverges with the consistent (SIMPLEC) settings of the others."""
         return "    fields\n    {\n        p               0.3;\n    }\n" if self.extend else ""
+
+    @property
+    def pressure_reltol(self) -> str:
+        """How far one SIMPLE iteration solves the pressure.  foam-extend's simpleFoam has no term that takes the remaining
+        mass error out of the momentum equation, and diverges in a fast channel at the 0.01 of the others."""
+        return "0" if self.extend else "0.01"
 
     def steady_relaxation(self, P) -> float:
         if self.extend:
@@ -259,8 +291,13 @@ class FoamDialect:
 
         Gravity is multiplied by S and the thermal expansion divided by it: the buoyancy, their product, stays, and the
         density varies S times less everywhere else.  Heat capacity and conductivity are multiplied by M: the diffusivity
-        stays, and the work of the pressure and of gravity, and the kinetic energy, vanish from the energy equation."""
-        return (LIGHT, HEAVY) if P.heat is not None and self.thermal_density else (1.0, 1.0)
+        stays, and the work of the pressure and of gravity, and the kinetic energy, vanish from the energy equation.
+
+        S follows from the temperature difference dT of the model (P.dT): S = 1e4 beta dT lets the density vary by 1e-4.
+        A fixed large S would drown a weak buoyancy in the rounding error of S g h, and the iteration would not settle."""
+        if P.heat is None or not self.thermal_density:
+            return 1.0, 1.0
+        return max(1.0, LIGHT * abs(P.beta) * P.dT), HEAVY
 
     def _boussinesq_fluid(self, P, name: str) -> str:
         S, M = self.boussinesq_scale(P)

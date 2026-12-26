@@ -196,14 +196,14 @@ def test_the_flow_in_a_round_pipe(openfoam):
     r = np.hypot(P[mid, 0], P[mid, 1])
     err = np.abs(v["w"][mid] - 0.002 * (1 - (r / 0.005) ** 2)).max() / 0.002
     print(f"pipe: {sol.meta['foam']['cells']} cells, dp/dz = {slope:.4f} Pa/m, velocity error {err:.3f}")
-    assert slope == pytest.approx(0.32, rel=0.02)
+    assert slope == pytest.approx(0.32, rel=0.1 if openfoam.dialect.extend else 0.02)      # foam-extend: see dialect.notes
     assert err < 0.04
 
 
 def test_the_pipe_sees_the_gradient_scheme(openfoam, monkeypatch):
     """Control: with the gradient from the neighbours across the faces only, the pressure drop is far off."""
     real = foam_case._schemes
-    monkeypatch.setattr(foam_case, "_schemes", lambda P: real(P).replace(P.dialect.wide_gradient, "leastSquares"))
+    monkeypatch.setattr(foam_case, "_schemes", lambda P: real(P).replace(P.dialect.wide_gradient(P), "leastSquares"))
     slope = pressure_slope(run(pipe(0.0011)))
     print(f"pipe, narrow stencil: dp/dz = {slope:.4f} Pa/m")
     assert slope > 1.08 * 0.32

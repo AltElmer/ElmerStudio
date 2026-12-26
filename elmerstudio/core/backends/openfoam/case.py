@@ -178,6 +178,7 @@ class FoamPlan:
     Tref: float = 293.15
     g: tuple = (0.0, 0.0, 0.0)                # gravity (m/s^2); zero without buoyancy
     heat_specs: dict = field(default_factory=dict)   # boundary_specs of *heat*, set by write_fields
+    dT: float = 100.0                         # largest distance of the temperature from Tref (K), set by write_fields
     dialect: FoamDialect = OPENCFD            # the OpenFOAM version the case is written for
     non_orth: float | None = None             # largest non-orthogonality (degrees) of an unstructured mesh; None: blocks
 
@@ -506,7 +507,7 @@ def _control(P: FoamPlan) -> str:
 
 
 def _schemes(P: FoamPlan) -> str:
-    ddt = P.dialect.time_scheme(P.ddt) if P.transient else "steadyState"
+    ddt = P.dialect.time_scheme(P) if P.transient else "steadyState"
     if P.physics == "spf":
         div = ("    default         none;\n"
                f"    div(phi,U)      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad(U);\n"
@@ -530,7 +531,7 @@ def _schemes(P: FoamPlan) -> str:
     wall_dist = "\nwallDist\n{\n    method          meshWave;\n}\n" if P.physics == "spf" and P.turbulence else ""
     # Unstructured cells: the least-squares gradient is exact for a linear field, Gauss's is not.  Beyond 70 degrees the
     # explicit part of the surface-normal gradient is limited, or it can outgrow the implicit part and diverge.
-    grad = "Gauss linear" if P.non_orth is None else P.dialect.wide_gradient
+    grad = "Gauss linear" if P.non_orth is None else P.dialect.wide_gradient(P)
     sn = "corrected" if (P.non_orth or 0) < 70 else "limited 0.5"
     return P.dialect.schemes(
         dicts.header("dictionary", "fvSchemes", "system")
@@ -551,7 +552,7 @@ def _solution_text(P: FoamPlan) -> str:
         return (dicts.header("dictionary", "fvSolution", "system")
                 + f"solvers\n{{\n    T\n    {{\n        solver          {cg[0]};\n        preconditioner  {cg[1]};\n"
                   f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
-                  f"SIMPLE\n{{\n    nNonOrthogonalCorrectors {P.correctors if P.transient else 0};\n"
+                  f"SIMPLE\n{{\n    nNonOrthogonalCorrectors {P.dialect.conduction_correctors(P)};\n"
                 + (f"    residualControl\n    {{\n        T               {P.tol:.6g};\n    }}\n" if iterates(P) else "")
                 + "}\n")
     if P.heat is not None:
@@ -575,7 +576,7 @@ def _solution_text(P: FoamPlan) -> str:
                       f"        {tkey}          {relax:g};\n")
         return (dicts.header("dictionary", "fvSolution", "system")
                 + f"solvers\n{{\n    p\n    {{\n        solver          GAMG;\n        smoother        GaussSeidel;\n"
-                  f"        tolerance       {tol};\n        relTol          0.01;\n        maxIter         {mi};\n    }}\n"
+                  f"        tolerance       {tol};\n        relTol          {P.dialect.pressure_reltol};\n        maxIter         {mi};\n    }}\n"
                   f"    U\n    {{\n        solver          smoothSolver;\n        smoother        symGaussSeidel;\n"
                   f"        tolerance       {tol};\n        relTol          0.1;\n        maxIter         {mi};\n    }}\n"
                   f"{tsol}}}\n\n"
@@ -638,13 +639,29 @@ def write_case(P: FoamPlan, layout: BlockLayout, case: str):
     dicts.write(os.path.join(case, "system", "controlDict"), _control(P))
     dicts.write(os.path.join(case, "system", "fvSchemes"), _schemes(P))
     dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P))
-    for name, text in P.dialect.constant(P).items():
-        dicts.write(os.path.join(case, "constant", name), text)
+    write_constant(P, case)
     if source := P.dialect.sources(P):
         folder, name, text = source
         dicts.write(os.path.join(case, folder, name), text)
     if P.nproc > 1:
         dicts.write(os.path.join(case, "system", "decomposeParDict"), _decompose_par_dict(P))
+
+
+def write_constant(P: FoamPlan, case: str):
+    for name, text in P.dialect.constant(P).items():
+        dicts.write(os.path.join(case, "constant", name), text)
+
+
+def temperature_difference(P: FoamPlan, pm, start) -> float:
+    """The largest distance of the temperature from Tref (K), as far as the model tells: from the temperatures it gives,
+    and for the given heat from conduction over the size of the model, which is more than a flow leaves."""
+    Q = P.heat
+    given = [start] + [s["values"][k] for s in P.heat_specs.values() for k in ("T", "Text") if k in s["values"]]
+    dT = max(float(np.abs(v - P.Tref).max()) for v in given if len(v))
+    size = float(np.ptp(pm.points, axis=0).max())
+    q = max([float(np.abs(s["values"]["q"]).max()) for s in P.heat_specs.values() if "q" in s["values"]], default=0.0)
+    heat = (q + size * max([abs(x) for x in Q.sources.values()], default=0.0)) * size / Q.k
+    return max(dT, min(heat, 100.0))
 
 
 def _decompose_par_dict(P: FoamPlan) -> str:
@@ -815,6 +832,12 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                 v[sel] = P.values(ex[name], cc[sel])
         return v
 
+    if P.heat is not None and P.dialect.thermal_density:    # the fluid of write_case, now with the scale of this model
+        start = np.concatenate([P.heat.values(ex["T"], cc[dom == d]) for d, ex in P.heat.init.items()
+                                if "T" in ex and np.any(dom == d)] or [np.zeros(0)])
+        P.dT = temperature_difference(P, pm, start)
+        write_constant(P, case)
+
     if P.physics == "spf":
         U = np.column_stack([internal(c) for c in "xyz"])
         if P.sdim == 2:
@@ -878,9 +901,16 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         if P.heat is not None:
             calc = "".join(_entry(f"bnd{b}", "type symmetryPlane;" if s["kind"] == "symmetry" else
                                   "type calculated;\nvalue uniform 0;") for b, s in sorted(specs.items()))
-            if P.dialect.thermal_density:               # the density needs a pressure field; the solver computes it
-                S = P.dialect.boussinesq_scale(P)[0]
-                pressure("p", (pk + cc @ np.asarray(P.g, float) * S) * unit, calc)
+            if P.dialect.thermal_density:
+                # The density needs a pressure field, which the solver computes from now on.  It starts with
+                # p_rgh = p - rho g.x, on the boundary, too: a zero there would leave the whole weight in p_rgh, which the
+                # least-squares gradient of the non-orthogonal correction reads.
+                weight = np.asarray(P.g, float) * P.dialect.boussinesq_scale(P)[0]
+                start = float(np.mean(pk))
+                pressure("p", (pk + cc @ weight) * unit, "".join(
+                    _entry(f"bnd{b}", "type symmetryPlane;" if s["kind"] == "symmetry" else "type calculated;\nvalue "
+                           + dicts.field_value((start + s["centres"] @ weight) * unit, len(s["faces"])) + ";")
+                    for b, s in sorted(specs.items())))
             dims = "[1 -1 -1 0 0 0 0]" if P.dialect.thermal_density else "[0 2 -1 0 0 0 0]"
             dicts.write(os.path.join(tdir, "alphat"), dicts.header("volScalarField", "alphat", start_name)
                         + f"// laminar: no turbulent heat conduction\ndimensions      {dims};\n\n"
