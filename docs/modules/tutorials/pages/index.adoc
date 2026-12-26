@@ -94,6 +94,15 @@ The same models solved by NASTRAN-95 and by Elmer: an axial bar, cantilever eige
 xref:nastran.adoc[Open →]
 ****
 
+.Solving without a mesh
+****
+image::ROOT:screenshots/tutorial_pdae_6_stress.png[Stress around a hole, solved with Taylor polynomials]
+
+Heat conduction, a plate with a hole and a time dependent problem with pdae-asymp: Taylor polynomials instead of elements, and an estimate of the error with every result.
+
+xref:pdae.adoc[Open →]
+****
+
 .Scripting
 ****
 Build and solve the same models from Python, headless or inside the GUI.

@@ -498,6 +498,13 @@ class SettingsWindow(QWidget):
             self._action_notice.setWordWrap(True)
             self.form.addWidget(self._action_notice)
         self.refresh_actions()
+        note = getattr(self.ctx, "node_note", lambda _n: "")(node)
+        if note:
+            lab = QLabel(note)
+            lab.setObjectName("NodeNote")
+            lab.setWordWrap(True)
+            lab.setContentsMargins(10, 6, 10, 6)
+            self.form.addWidget(lab)
         self._build(node, nt)
         self.form.addStretch(1)
         self._swap_body(body)

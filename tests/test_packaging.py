@@ -30,6 +30,18 @@ def test_wheel_contains_the_step_file_of_the_capacitance_example(tmp_path):
     with zipfile.ZipFile(out / wheel) as z:
         assert STEP in z.namelist(), [n for n in z.namelist() if "/cad/" in n]
         assert z.read(STEP) == open(os.path.join(ROOT, STEP), "rb").read()
+        assert "elmerstudio/core/backends/pdae/worker.py" in z.namelist()
+
+
+def test_pyinstaller_spec_ships_the_pdae_worker_as_a_file():
+    """Another Python runs worker.py, so the packaged application needs the file, where runner.py looks for it."""
+    from elmerstudio.core.backends.pdae import runner
+    assert os.path.isfile(runner.WORKER)
+    assert os.path.relpath(runner.WORKER, ROOT) == os.path.join("elmerstudio", "core", "backends", "pdae", "worker.py")
+    with open(os.path.join(ROOT, "packaging", "elmerstudio.spec"), encoding="utf-8") as f:
+        text = f.read()
+    assert 'PDAE = os.path.join("elmerstudio", "core", "backends", "pdae")' in text
+    assert 'datas += [(os.path.join(ROOT, PDAE, "worker.py"), PDAE)]' in text
 
 
 def test_pyinstaller_spec_collects_the_cad_folder():

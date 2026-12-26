@@ -304,6 +304,8 @@ def run_headless(argv: list[str] | None = None) -> int:
             "diagnostics": last.meta.get("diagnostics"),
             "folders_kept": args.keep,
         }
+        if last.meta.get("pdae"):               # a solver that estimates its own error (pdae-asymp)
+            summary["solve"]["accuracy"] = {k: last.meta["pdae"].get(k) for k in ("estimated_error", "tolerance", "degree")}
         derr: list[str] = []
         cols, rows = _derived_table(last, derr)
         summary["derived"] = {"columns": cols, "rows": rows, "errors": derr}

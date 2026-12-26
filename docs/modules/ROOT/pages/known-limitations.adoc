@@ -33,10 +33,10 @@ This list is deliberately explicit.
 * Clicking a result plot to read its value (*Evaluation 2D* / *Evaluation 3D*) works in 2D and 3D plot groups only. 1D and polar graphs are matplotlib figures: for a value at a point there, use a Point Evaluation or a Point Graph. A click reports the plots of the group that use the clicked plot's dataset; plots on another dataset are left out of that row.
 * Imported IGES files hold surfaces, not solids: with *Repair imported geometry* on, closed surfaces are sewn into solids, but a sphere broken by the repair (as in the two-ball cavity file) encloses nothing, and the import then has no domain and says so in Messages. Export solids as STEP or BREP for those.
 * Library materials have constant properties at 20 °C, unless you enter an expression.
-* The physics-controlled mesh refines automatically only for laminar flow and acoustics.
+* The physics-controlled mesh refines automatically for laminar flow, acoustics, and electrochemistry/species transport (active electrode and concentration boundaries).
 * With an incident plane wave the acoustic solution is the total field. The exterior field is then most accurate when integrated over the scatterer's surface.
 * Coupling operators work in results, not inside the equations.
-* In the electrochemistry interfaces, there is no electrode (solid-phase) domain, total-power electrode condition, or double-layer capacitance. A total current on an Electrode Surface works in Stationary studies, for one electrode per component: the study repeats the solve, adjusting the electrode potential, until the current matches (a few solves).
+* In the electrochemistry interfaces, there is no total-power electrode condition or double-layer capacitance. Solid-phase Electrode domains (`cd.electrode`, solving `cd.phis`) couple to the electrolyte across Internal Electrode Surface (`cd.ies`) boundaries. Total current and average current density control on an Electrode Surface work in Stationary and Deforming Domain Time Dependent studies, for one electrode per component: the study repeats the solve, adjusting the electrode potential (warm-started between time steps), until the current matches.
 
 == ElmerGrid mesher
 

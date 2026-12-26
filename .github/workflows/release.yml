@@ -2,7 +2,9 @@ name: Packages
 
 # One self-contained executable per platform and architecture: download it and run it, nothing to unpack or install.
 # Each carries Elmer Studio's own pinned Elmer (elmerstudio/core/solvers.py; packaging/build.py fetches and checks it),
-# and each is checked by solving an example in a clean environment with that Elmer.
+# and the Windows and Linux files are checked by solving an example in a clean environment with that Elmer.
+# The macOS package is built and checked on Linux (packaging/macos): GitHub often has no Mac to give, so nothing here
+# waits for one.  Running it on a Mac is macos-package.yml, started by hand.
 # No ARM builds for Windows or Linux: PyPI has no VTK wheel for Windows ARM64 and no gmsh wheel for Linux aarch64
 # (checked again 14-12-2026: vtk 9.7.2, gmsh 4.15.2).  Windows on ARM runs the windows-x64 file under emulation.
 # Push a tag  v1.2.3  to publish a GitHub Release; run manually to get workflow artifacts only.
@@ -18,18 +20,12 @@ jobs:
   bundle:
     name: Executable (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    # macOS is best effort (nobody we build for uses it): a failing macOS job never holds back Windows and Linux,
-    # and its file is published only when its build and self-tests passed (the upload is the last step)
-    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: windows-x64
             os: windows-latest
-          - name: macos-arm64
-            os: macos-latest
-            best-effort: true
           - name: linux-x86_64
             os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
             appimagetool: appimagetool-x86_64.AppImage
@@ -90,8 +86,8 @@ jobs:
           Get-Content optical-smoke.json
           if ((Get-Content optical-smoke.json | ConvertFrom-Json).ok -ne $true) { exit 1 }
 
-      - name: Build and self-test the executable (Windows / macOS)
-        if: runner.os != 'Linux'
+      - name: Build and self-test the executable (Windows)
+        if: runner.os == 'Windows'
         run: python packaging/build.py
 
       - name: Build and self-test the executable (Linux)
@@ -102,22 +98,41 @@ jobs:
           QT_QPA_PLATFORM: xcb
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python packaging/build.py
 
-      # The hosted macOS images carry Homebrew's gcc, Open MPI and more, and dyld finds a library the bundled Elmer
-      # lacks by its build-machine path there, so the check above can pass where a clean Mac fails.  Again, with
-      # Homebrew's packages out of reach.
-      - name: Solve with Homebrew hidden (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          prefix=$(brew --prefix)
-          for d in Cellar opt lib; do [ -e "$prefix/$d" ] && sudo mv "$prefix/$d" "$prefix/$d.hidden-for-selftest"; done
-          status=0
-          python packaging/build.py --clean-only dist/release/ElmerStudio-* || status=$?
-          for d in Cellar opt lib; do [ -e "$prefix/$d.hidden-for-selftest" ] && sudo mv "$prefix/$d.hidden-for-selftest" "$prefix/$d"; done
-          exit $status
-
       - uses: actions/upload-artifact@v4
         with:
           name: ElmerStudio-${{ matrix.name }}
+          path: dist/release/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # Best effort (nobody we build for uses a Mac): when this job fails, the release goes out without a macOS package.
+  # The package is not run here, only its files are checked (packaging/macos/verify.py); the release notes say so.
+  macos:
+    name: macOS package (built on Linux)
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"      # the Python in the package: this one writes its bytecode
+
+      - name: Headers for the disk image tool, 7-Zip for the check
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake zlib1g-dev libbz2-dev liblzma-dev libssl-dev 7zip
+
+      - name: Build and sign the package
+        run: python packaging/macos/package.py
+
+      - name: Check the package without running it
+        run: python packaging/macos/verify.py dist/release/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ElmerStudio-macos-arm64
           path: dist/release/*
           if-no-files-found: error
           compression-level: 0
@@ -128,8 +143,6 @@ jobs:
   verify-linux:
     name: Solves on a clean Linux (${{ matrix.name }})
     needs: [bundle]
-    # also when the best-effort macOS job failed or never got a runner; the Linux artifact must exist either way
-    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -170,11 +183,12 @@ jobs:
   release:
     name: GitHub Release
     # Windows and Linux are required (their files must be there and Linux must have solved on a clean machine);
-    # macOS ships only if its job produced its file
+    # macOS ships only if its job, which runs on Linux too, produced its file
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.verify-linux.result == 'success' }}
-    needs: [bundle, verify-linux]
+    needs: [bundle, verify-linux, macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -185,7 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l artifacts
-          ls artifacts/ElmerStudio-*-windows-x64.exe artifacts/ElmerStudio-*-linux-x86_64.AppImage
+          python3 packaging/release_notes.py artifacts > notes.md     # stops when the Windows or the Linux file is missing
+          cat notes.md
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
-            --title "Elmer Studio ${GITHUB_REF_NAME}" \
-            --notes "Windows and Linux include the native optical backend, verified by a small packaged transport and dose check. One executable per platform: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer Studio's own data folder on first start): nothing else has to be installed. Each file solved an example from a clean environment before this release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."
+            --title "Elmer Studio ${GITHUB_REF_NAME}" --notes-file notes.md

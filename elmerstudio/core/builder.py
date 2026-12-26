@@ -18,7 +18,7 @@ from . import particle_nodes as _particle_nodes  # noqa: F401
 from . import optical_nodes as _optical_nodes  # noqa: F401
 from .model import Model, Node, node_type
 from .physics import (BUNDLES, COUPLINGS, PHYSICS, STUDY_TYPES, TURBULENT_FLOW_PRESET,
-                      physics_choice, physics_def)
+                      configure_bundle, physics_choice, physics_def)
 
 
 def _component_children(node):
@@ -145,6 +145,7 @@ def add_bundle(m: Model, key: str):
             add_physics(m, pid)
     for k in couplings:
         add_coupling(m, k)
+    configure_bundle(m, key)
 
 
 def physics_nodes(m: Model, comp: Node | None = None) -> list[Node]:

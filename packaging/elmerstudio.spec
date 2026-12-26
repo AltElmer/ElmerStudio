@@ -44,6 +44,9 @@ else:
     print("Ray Optics unavailable in this package: set CXX to an OpenMP-capable GCC compiler to enable it.")
 # the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
 datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
+# the script that pdae-asymp's own Python runs (core/backends/pdae/runner.py starts it): it must be a file
+PDAE = os.path.join("elmerstudio", "core", "backends", "pdae")
+datas += [(os.path.join(ROOT, PDAE, "worker.py"), PDAE)]
 # Elmer Studio's own solvers: the pinned archive(s) packaging/build.py fetched and checked (core/solvers.py unpacks
 # them into the user's data folder on first start)
 SOLVERS = os.path.join(SPECPATH, "solvers")

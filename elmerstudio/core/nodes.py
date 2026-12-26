@@ -11,7 +11,9 @@ register(NodeType("root", "Root", "root", "root", deletable=False, can_disable=F
                       Prop("description", "Description:", "text", "", section="Presentation"),
                   ]))
 register(NodeType("global", "Global Definitions", "global", "global_defs", label="Global Definitions", numbered=False,
-                  deletable=False, can_disable=False, children=["params", "func.analytic", "func.interp", "constants"]))
+                  deletable=False, can_disable=False,
+                  children=["params", "func.analytic", "func.interp", "func.step", "func.ramp", "func.rect", "func.pw",
+                            "constants"]))
 register(NodeType("constants", "Physical Constants", "const", "constants", props=[
     Prop("values", "", "table", [], section="Physical Constants",
          columns=[("name", "Name"), ("expr", "Value"), ("descr", "Description")]),
@@ -30,6 +32,52 @@ register(NodeType("func.interp", "Interpolation", "int", "functions", props=[
     Prop("table", "", "table", [{"x": "0", "y": "0"}, {"x": "1", "y": "1"}], section="Definition",
          columns=[("x", "t"), ("y", "f(t)")]),
 ]))
+register(NodeType("func.step", "Step", "step", "functions",
+                  description="Smooth (C2 quintic) or sharp step transition from From to To at Location.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "step1", section="Definition"),
+                      Prop("loc", "Location:", default="0", section="Parameters"),
+                      Prop("from_v", "From:", default="0", section="Parameters"),
+                      Prop("to_v", "To:", default="1", section="Parameters"),
+                      Prop("smooth_on", "Smoothing (C2 transition zone)", "bool", True, section="Smoothing"),
+                      Prop("smooth", "Size of transition zone:", default="0.1", section="Smoothing",
+                           visible=lambda p: bool(p.get("smooth_on", True))),
+                  ]))
+register(NodeType("func.ramp", "Ramp", "rm", "functions",
+                  description="Linear ramp starting at Location with the given Slope and optional Cutoff.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "rm1", section="Definition"),
+                      Prop("loc", "Location:", default="0", section="Parameters"),
+                      Prop("slope", "Slope:", default="1", section="Parameters"),
+                      Prop("cutoff_on", "Cutoff", "bool", False, section="Parameters"),
+                      Prop("cutoff", "Cutoff value:", default="1", section="Parameters",
+                           visible=lambda p: bool(p.get("cutoff_on"))),
+                  ]))
+register(NodeType("func.rect", "Rectangle", "rect", "functions",
+                  description="Rectangular pulse (or periodic square wave / pulse train for pulsed processes) between "
+                              "Lower limit and Upper limit.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "rect1", section="Definition"),
+                      Prop("lower", "Lower limit:", default="0", section="Parameters"),
+                      Prop("upper", "Upper limit:", default="0.5", section="Parameters"),
+                      Prop("val_in", "Value inside:", default="1", section="Parameters"),
+                      Prop("val_out", "Value outside:", default="0", section="Parameters"),
+                      Prop("periodic", "Periodic pulse train", "bool", False, section="Periodic",
+                           tip="Repeat with Period T_p (for pulsed or pulse-reverse electropolishing/plating)"),
+                      Prop("period", "Period:", default="1", section="Periodic",
+                           visible=lambda p: bool(p.get("periodic"))),
+                      Prop("smooth_on", "Smoothing (C2 transition zone)", "bool", False, section="Smoothing"),
+                      Prop("smooth", "Size of transition zone:", default="0.05", section="Smoothing",
+                           visible=lambda p: bool(p.get("smooth_on"))),
+                  ]))
+register(NodeType("func.pw", "Piecewise", "pw", "functions",
+                  description="Piecewise function defined by an expression on each [Start, End) interval.",
+                  props=[
+                      Prop("fname", "Function name:", "string", "pw1", section="Definition"),
+                      Prop("arg", "Argument:", "string", "x", section="Definition"),
+                      Prop("table", "", "table", [{"start": "0", "end": "1", "expr": "1"}], section="Intervals",
+                           columns=[("start", "Start"), ("end", "End"), ("expr", "Function")]),
+                  ]))
 register(NodeType("component", "Component", "comp", "component", deletable=True, can_disable=False,
                   children=[], props=[
                       Prop("sdim", "Space dimension:", "choice", "3D",
@@ -129,6 +177,8 @@ def bind_results(model, sol, geo=None):
         params[sol.meta["sweep_param"]] = sol.meta["sweep_value"]
     params.update(sol.meta.get("sweep_params") or {})          # every swept parameter of this run
     sol.params = params
+    from .sif import global_eval_funcs
+    sol.user_funcs = global_eval_funcs(model.global_defs, params)
     comp = model.component
     sol.comp_tag = comp.tag if comp is not None else ""
     sol.comp_tags = tuple(c.tag for c in model.components())
@@ -163,23 +213,29 @@ register(NodeType("variables", "Variables", "var", "variables", props=[
 
 # --------------------------------------------------------------------------- study
 STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit", "study.raytrace"]
+_PDAE = lambda p: p.get("backend") == "pdae"  # noqa: E731
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
                   children=lambda st: STEP_KINDS + ["study.sweep"] + (
                       ["study.opticopt"] if any(c.kind == "study.raytrace" for c in st.children) else []), props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
                            choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
+                                    ("pdae", "pdae-asymp (Taylor polynomials, no mesh)"),
                                     ("optical", "Ray Optics (Monte Carlo ray tracing)")],
                            section="Study Settings",
                            tip="OpenFOAM solves laminar or RANS single-phase flow and Heat Transfer in Solids on unions of axis-aligned "
                                "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
-                               "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); Ray "
-                               "Optics traces a Ray Tracing step (chosen automatically when the study has one); "
+                               "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
+                               "pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, "
+                               "elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; "
+                               "Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); "
                                "anything else is refused at Compute."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
-                      Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings"),
+                      Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings",
+                           visible=lambda p: not _PDAE(p)),
                       Prop("np", "Number of MPI processes:", "int", 1, section="Parallel Computing",
+                           visible=lambda p: not _PDAE(p),
                            tip="Elmer: requires an MPI-enabled Elmer (ElmerSolver_mpi and mpiexec). OpenFOAM: the "
                                "case is decomposed over this many ranks (decomposePar, mpirun, reconstructPar)."),
                       Prop("nonconv", "When nonlinear or coupling iterations do not converge:", "choice", "stop",
@@ -189,6 +245,15 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                            tip="A linear solver that runs out of iterations always stops the study. Nonlinear (Newton) "
                                "and segregated coupling iterations that reach their maximum without meeting the "
                                "tolerance stop it too, unless kept: then the solution is shown, marked not converged."),
+                      Prop("pdae_tol", "Relative tolerance:", default="1e-4", section="Taylor Polynomials", visible=_PDAE,
+                           tip="The degree of the polynomials rises until the solver's own error estimate, relative to the "
+                               "size of each unknown, is below this. Temperatures count from a level of the problem, not "
+                               "from 0 K. Corners, holes and jumps slow the convergence down: 1e-3 is often enough there."),
+                      Prop("pdae_time", "Time limit:", default="300", unit="s", section="Taylor Polynomials", visible=_PDAE,
+                           tip="The solver stops raising the degree after this time and returns its best solution, marked "
+                               "not converged. A degree it has begun is finished first, so a run can take longer."),
+                      Prop("pdae_degree", "Polynomial degree (0: automatic):", "int", 0, section="Taylor Polynomials", visible=_PDAE,
+                           tip="A fixed degree instead of raising it until the tolerance is met."),
                   ]))
 _phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variables Selection")
 # COMSOL: Values of Dependent Variables > Initial values of variables solved for: Solution of another study
