@@ -3,6 +3,7 @@ import re
 import subprocess
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from elmerstudio.core.backends.openfoam import dicts
@@ -145,13 +146,43 @@ def test_the_names_of_each_foundation_version(version, transport, momentum, solv
 
 def test_a_heat_source_reaches_a_solver_that_reads_it():
     """The laplacianFoam of Foundation 4 has no source term and does not read fvOptions: it would solve without the source
-    and say nothing.  foam-extend has no solver for it at all."""
+    and say nothing.  foam-extend has no solver for it at all: Studio compiles one."""
     P = heat_plan(sources={1: 100.0})
     assert FOUNDATION_VERSIONS[4].command(P) == "scalarTransportFoam" and FOUNDATION_VERSIONS[4].command(heat_plan()) == "laplacianFoam"
     assert FOUNDATION_VERSIONS[5].command(P) == "laplacianFoam"
     extend = dialect_for("foam-extend", "5.0")
-    assert "Heat Source" in extend.cannot(P) and extend.cannot(heat_plan()) is None
-    assert FOUNDATION_VERSIONS[14].cannot(P) is None
+    assert extend.own_solver(P) and extend.command(P) == "laplacianFoamWithHeatSource" and extend.heat_source(P) is None
+    assert not extend.own_solver(heat_plan()) and extend.command(heat_plan()) == "laplacianFoam"
+    assert not FOUNDATION_VERSIONS[14].own_solver(P)
+
+
+def test_a_symmetric_grading_is_cut_into_blocks_for_foam_extend(openfoam, tmp_path):
+    """blockMesh must make the same points from both forms."""
+    from elmerstudio.core.backends.openfoam.blocks import analyse, block_mesh_dict, one_grading_per_block
+    from test_nonisothermal_flow import cavity
+    m, *_ = cavity(n=10, ratio=4)
+    L, points = analyse(m), []
+    for name, layout in (("sections", L), ("blocks", one_grading_per_block(L))):
+        if name == "sections" and openfoam.dialect.extend:
+            continue
+        text = block_mesh_dict(layout, {})
+        assert text.count("hex (") == (1 if name == "sections" else 4)
+        case = tmp_path / name
+        for place in ("system", "constant/polyMesh"):
+            dicts.write(str(case / place / "blockMeshDict"), text)
+        dicts.write(str(case / "system" / "controlDict"), dicts.header("dictionary", "controlDict") + "application blockMesh;\n"
+                    "startFrom startTime;\nstartTime 0;\nstopAt endTime;\nendTime 1;\ndeltaT 1;\nwriteControl timeStep;\n"
+                    "writeInterval 1;\nwriteFormat ascii;\nwritePrecision 12;\n")
+        if openfoam.dialect.extend:
+            (case / "system" / "blockMeshDict").unlink()
+        r = subprocess.run(openfoam.argv("blockMesh", str(case)), cwd=case, env=openfoam.env(), capture_output=True, text=True,
+                           errors="replace", timeout=120)
+        assert r.returncode == 0, r.stdout[-1500:]
+        p = dicts.read_list(str(case / "constant" / "polyMesh" / "points"), 3)
+        points.append(p[np.lexsort(np.round(p, 9).T)])
+    x = np.unique(np.round(points[-1][:, 0], 9))
+    assert len(x) == 11 and np.allclose(x + x[::-1], 0.1) and x[5] - x[4] == pytest.approx(4 * x[1], rel=1e-6)
+    assert all(np.allclose(p, points[0], atol=1e-9) for p in points)
 
 
 def test_the_boussinesq_scaling_keeps_the_equations():

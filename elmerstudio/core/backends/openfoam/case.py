@@ -246,8 +246,6 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
         _couple(P, ctx, ex, nitf, layout, _solver_config(study, by_id["spf"]))
         P.heat.dialect = dialect
     P.dialect = dialect
-    if why := dialect.cannot(P):
-        _fail(f"{study.label} has {why}.")
     return P
 
 
@@ -462,7 +460,7 @@ def _control(P: FoamPlan) -> str:
 
 
 def _schemes(P: FoamPlan) -> str:
-    ddt = P.ddt if P.transient else "steadyState"
+    ddt = P.dialect.time_scheme(P.ddt) if P.transient else "steadyState"
     if P.physics == "spf":
         div = ("    default         none;\n"
                f"    div(phi,U)      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad(U);\n"
@@ -532,7 +530,7 @@ def _solution_text(P: FoamPlan) -> str:
                   f"SIMPLE\n{{\n    nNonOrthogonalCorrectors 0;\n    consistent      yes;\n    pRefCell        0;\n"
                   f"    pRefValue       0;\n    residualControl\n    {{\n        p               {P.tol:.6g};\n"
                   f"        U               {P.tol:.6g};\n{tres}}}\n}}\n\n"
-                  f"relaxationFactors\n{{\n    equations\n    {{\n        U               {relax:g};\n"
+                  f"relaxationFactors\n{{\n{P.dialect.pressure_relaxation()}    equations\n    {{\n        U               {relax:g};\n"
                   f"{trelax}        \".*\"            {relax:g};\n"
                   "    }\n}\n")
     # PIMPLE solves every transported field twice (name and nameFinal); the RAS fields need entries as well
@@ -576,10 +574,12 @@ def _solution_buoyant(P: FoamPlan) -> str:
 
 def write_case(P: FoamPlan, layout: BlockLayout, case: str):
     """system/ and constant/ (the fields in 0/ need the mesh: write_fields after blockMesh)."""
-    from .blocks import block_mesh_dict
-    dicts.write(os.path.join(case, "system", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
+    from .blocks import block_mesh_dict, one_grading_per_block
     if P.dialect.extend:                                # the place its blockMesh reads
-        dicts.write(os.path.join(case, "constant", "polyMesh", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
+        dicts.write(os.path.join(case, "constant", "polyMesh", "blockMeshDict"),
+                    block_mesh_dict(one_grading_per_block(layout), P.patch_types))
+    else:
+        dicts.write(os.path.join(case, "system", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
     dicts.write(os.path.join(case, "system", "controlDict"), _control(P))
     dicts.write(os.path.join(case, "system", "fvSchemes"), _schemes(P))
     dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P))
@@ -819,6 +819,15 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         dicts.write(os.path.join(tdir, "T"), dicts.header("volScalarField", "T", start_name)
                     + f"dimensions      [0 0 0 1 0 0 0];\n\ninternalField   {dicts.field_value(T, len(T))};\n\n"
                       f"boundaryField\n{{\n{tb}{empty}}}\n")
+        if P.dialect.own_solver(P):
+            q = np.zeros(pm.n_cells)
+            for d, power in P.sources.items():
+                q[dom == d] = power / (P.rho * P.cp)
+            zero = "".join(_entry(f"bnd{b}", "type symmetryPlane;" if P.patch_types.get(b) == "symmetryPlane"
+                                  else "type zeroGradient;") for b in sorted(specs))
+            dicts.write(os.path.join(tdir, "heatSource"), dicts.header("volScalarField", "heatSource", start_name)
+                        + f"// Q/(rho Cp)\ndimensions      [0 0 -1 1 0 0 0];\n\n"
+                          f"internalField   {dicts.field_value(q, len(q))};\n\nboundaryField\n{{\n{zero}{empty}}}\n")
         if P.dialect.passive_scalar(P):                 # scalarTransportFoam: a fluid at rest
             zero = "".join(_entry(f"bnd{b}", "type fixedValue;\nvalue uniform (0 0 0);") for b in sorted(specs))
             dicts.write(os.path.join(tdir, "U"), dicts.header("volVectorField", "U", start_name)

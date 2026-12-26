@@ -8,7 +8,7 @@ rectangle, a curved face) is refused: the grid cells inside a domain must add up
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -296,6 +296,42 @@ def _grading_text(g) -> str:
     if isinstance(g, (list, tuple)):
         return "(" + " ".join(f"({a:g} {b:g} {r:.12g})" for a, b, r in g) + ")"
     return f"{float(g):.12g}"
+
+
+def one_grading_per_block(L: BlockLayout) -> BlockLayout:
+    """The same mesh from blocks with one expansion ratio per direction: an interval graded in sections (a symmetric
+    Distribution) is cut into them.  foam-extend's blockMesh does not know sections."""
+    coords, counts, grading, first = [], [], [], []         # first[a][i]: the new index of grid line i along axis a
+    for a in range(3):
+        x, n, g, at = [L.coords[a][0]], [], [], [0]
+        for q in range(len(L.coords[a]) - 1):
+            lo, hi, total, given = L.coords[a][q], L.coords[a][q + 1], L.counts[a][q], L.grading[a][q]
+            sections = given if isinstance(given, (list, tuple)) else [(1.0, 1.0, given)]
+            left, done = total, 0.0
+            for k, (length, cells, ratio) in enumerate(sections):
+                c = left if k == len(sections) - 1 else min(max(int(round(total * cells)), 1), left - 1)
+                left, done = left - c, done + length
+                x.append(hi if k == len(sections) - 1 else lo + (hi - lo) * done)
+                n.append(c)
+                g.append(ratio)
+            at.append(len(x) - 1)
+        coords.append(np.array(x))
+        counts.append(n)
+        grading.append(g)
+        first.append(at)
+    if all(len(first[a]) == len(coords[a]) for a in range(3)):
+        return L
+    widths = [np.diff(first[a]) for a in range(3)]
+    cells = L.cells
+    for a in range(3):
+        cells = np.repeat(cells, widths[a], axis=a)
+    faces = {}
+    for b, items in L.faces.items():
+        faces[b] = []
+        for a, p in items:
+            span = [[first[k][p[k]]] if k == a else range(first[k][p[k]], first[k][p[k] + 1]) for k in range(3)]
+            faces[b] += [(a, (i, j, k)) for i in span[0] for j in span[1] for k in span[2]]
+    return replace(L, coords=coords, counts=counts, grading=grading, cells=cells, faces=faces)
 
 
 def block_mesh_dict(L: BlockLayout, patch_types: dict) -> str:

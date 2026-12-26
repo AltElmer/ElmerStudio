@@ -12,7 +12,7 @@ never compares versions itself.  What changed when, in the Foundation's releases
     11  foamRun with solver modules (incompressibleFluid, fluid) replaces the solver applications
 
 OpenCFD kept the names of 2016 throughout, up to v2612.  foam-extend has older ones: RASProperties, no noSlip condition,
-no p_rgh, no "bounded" convection schemes and no source terms in its solvers.
+no p_rgh, no "bounded" convection schemes, one grading per block, and no source terms in its solvers (build.py adds one).
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass
 
 from . import dicts
+from .build import SUFFIX
 
 RAS_MODEL = {"k_epsilon": "kEpsilon", "k_omega_sst": "kOmegaSST"}
 
@@ -98,6 +99,14 @@ class FoamDialect:
     # ------------------------------------------------------------------------------------------------------ the solver
     def command(self, P) -> str:
         """The executable that solves the plan (P.app is its name in OpenCFD's versions)."""
+        app = self._command(P)
+        return app + SUFFIX if self.own_solver(P) else app
+
+    def own_solver(self, P) -> bool:
+        """The version has no solver for this; Studio compiles one (build.py)."""
+        return self.extend and any((P.heat or P).sources.values())
+
+    def _command(self, P) -> str:
         if P.heat is not None:
             if self.modular:
                 return "foamRun"
@@ -126,13 +135,6 @@ class FoamDialect:
         module = self.module(P)
         return f"application     {self.command(P)};\n" + (f"solver          {module};\n" if module else "")
 
-    def cannot(self, P) -> str | None:
-        """What this version has no means to solve."""
-        if self.extend and any((P.heat or P).sources.values()):
-            return (f"a Heat Source: the solvers of {self.name} have no source term. Use an OpenFOAM from openfoam.com or "
-                    "openfoam.org")
-        return None
-
     # ------------------------------------------------------------------------------ equations and fields in the solver
     def equation(self, P, name: str) -> str:
         """The name the solver gives to an equation: the log, fvSolution and residualControl use it."""
@@ -152,7 +154,18 @@ class FoamDialect:
                 return "PISO"
         return "PIMPLE" if P.transient and P.physics == "spf" else "SIMPLE"
 
+    def time_scheme(self, name: str) -> str:
+        """foam-extend's `backward` is Euler in disguise: backwardDdtScheme takes every step for the first one, because the
+        field's old time index is overwritten before it is compared.  Its Crank-Nicolson scheme is of second order."""
+        return "CrankNicolson" if self.extend and name == "backward" else name
+
+    def pressure_relaxation(self) -> str:
+        """foam-extend's SIMPLE diverges with the consistent (SIMPLEC) settings of the others."""
+        return "    fields\n    {\n        p               0.3;\n    }\n" if self.extend else ""
+
     def steady_relaxation(self, P) -> float:
+        if self.extend:
+            return 0.7
         # The SST channel oscillates at 0.9 with the Foundation's versions.  Stronger relaxation of the equations keeps the
         # fixed point and the residual targets.
         return 0.7 if self.family == "Foundation" and P.turbulence == "k_omega_sst" else 0.9

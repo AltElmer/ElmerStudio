@@ -18,6 +18,7 @@ import numpy as np
 
 from ...builder import step_components, study_steps, study_sweep
 from ...results import topology_to_npz, write_solution_meta
+from . import build
 from .blocks import analyse
 from .case import (STEADY_FLOW, FoamPlan, FoamRefusal, check_model, plan_case, time_name, write_case,
                    write_fields)
@@ -426,6 +427,8 @@ class FoamStudy:
         topo.comp_tag = comp.tag
         topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
         executable = P.dialect.command(P)
+        if P.dialect.own_solver(P):
+            executable = self._own_solver(executable, case, logs, job, total, step, folder)
         solver_cmd = mpi_command(executable, P.nproc)
         r.emit("message", f"blockMesh: {pm.n_cells} cells, {len(pm.points)} points; "
                           f"{step.label}: solving {solver_cmd} (case folder {case})")
@@ -489,7 +492,7 @@ class FoamStudy:
                                      bufsize=1, **self.inst.popen_kwargs())
         r._killer = self.kill
         t0 = time.time()
-        with open(os.path.join(case, f"log.{command.split()[0]}"), "w", errors="replace") as logf:
+        with open(os.path.join(case, f"log.{os.path.basename(command.split()[0])}"), "w", errors="replace") as logf:
             for line in self.proc.stdout:
                 line = line.rstrip("\n")
                 logf.write(line + "\n")
@@ -524,6 +527,23 @@ class FoamStudy:
             raise StudyCancelled()
         return rs
 
+    def _own_solver(self, name, case, logs, job, total, step, folder) -> str:
+        """The path of a solver that Studio compiles for this installation (build.py), compiled when it is not there."""
+        from ...study_runner import StudyRunError
+        if (path := build.program(self.inst, name)) is None:
+            self.r.emit("message", f"{self.inst.dialect.name} has no solver for this. Compiling {name} from its source "
+                                   "code, once; it takes a minute or two")
+            rs = self._run(build.write_script(self.inst, name), case, logs, job, total, step)
+            path = build.program(self.inst, name)
+            if rs.returncode != 0 or path is None:
+                with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
+                    f.write("\n".join(logs))
+                why = fatal_message(rs) or next((x for x in reversed(rs.lines) if "rror" in x or "not found" in x), "see the log")
+                msg = (f"{step.label}: {name} could not be compiled ({why}). It needs the source code and the C++ compiler that "
+                       f"{self.inst.dialect.name} was built with")
+                raise StudyRunError(msg, "failed", folder, [msg])
+        return path
+
     def _last_change(self, case, P: FoamPlan, logs, job, total, step) -> dict | None:
         """Run one more SIMPLE iteration from the last one; the relative change of U (of max |U|) and of p (of
         max(|p|, |U|^2), the kinematic dynamic-pressure scale); in a nonisothermal flow also of T (of its range).
@@ -541,7 +561,8 @@ class FoamStudy:
         text = re.sub(r"writeInterval\s+[^;]+;", "writeInterval   1;", text)
         with open(ctl, "w", newline="\n") as f:
             f.write(text)
-        rs2 = self._run(P.dialect.command(P), case, logs, job, total, step, P)
+        app = P.dialect.command(P)
+        rs2 = self._run(build.program(self.inst, app) or app, case, logs, job, total, step, P)
         nxt = os.path.join(case, time_name(int(t) + 1))
         if rs2.returncode != 0 or rs2.fatal or not os.path.isdir(nxt):
             return None
