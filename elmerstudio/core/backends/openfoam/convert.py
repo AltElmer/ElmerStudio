@@ -185,8 +185,7 @@ class Converter:
         if P.physics == "spf":
             U = _read_field(os.path.join(tdir, "U"), 3, nc)
             p = _read_field(os.path.join(tdir, "p"), 1, nc)
-            if P.heat is not None:                                # without the hydrostatic pressure of rho_ref, as Elmer
-                p = p - self.pm.cell_centres @ np.asarray(P.g, float)
+            p = P.dialect.kinematic_pressure(P, p, self.pm.cell_centres)   # without the weight of rho_ref, as Elmer
             vel = self.nodal("U", U)
             if self.sd == 2:
                 vel[:, 2] = 0.0

@@ -31,7 +31,7 @@ TIMEOUT = float(os.environ.get("ELMERSTUDIO_FOAM_TIMEOUT", "3600"))   # seconds 
 RE_TIME = re.compile(r"^Time = (\S+)")
 RE_SOLVE = re.compile(r"(\w+):\s+Solving for (\w+), Initial residual = (\S+), Final residual = (\S+), "
                       r"No Iterations (\d+)")
-RE_SIMPLE = re.compile(r"SIMPLE solution converged in (\S+) iterations")
+RE_SIMPLE = re.compile(r"(?:SIMPLE|PIMPLE) solution converged in (\S+) iterations")
 RE_CONT = re.compile(r"time step continuity errors : sum local = (\S+), global = (\S+), "
                      r"cumulative = (\S+)")
 RE_FATAL = re.compile(r"FOAM FATAL|Floating point exception(?! trapping)|FOAM aborting|"
@@ -124,8 +124,9 @@ def fatal_message(rs: FoamRunState) -> str:
 
 
 def expected_equations(P: FoamPlan) -> list[str]:
-    """The equations the solver of this case must report a solve for."""
-    return list(EXPECTED_EQUATIONS.get(getattr(P, "app", ""), ()))
+    """The equations the solver of this case must report a solve for, under the names of its OpenFOAM version."""
+    return [P.dialect.equation(P, e) if hasattr(P, "dialect") else e
+            for e in EXPECTED_EQUATIONS.get(getattr(P, "app", ""), ())]
 
 
 def missing_equations(rs: FoamRunState, P: FoamPlan) -> list[str]:
@@ -288,10 +289,10 @@ def preview_files(model, study, inst=None) -> list[tuple[str, str]]:
     if not steps:
         raise RuntimeError(f"{study.label} has no study steps")
     layout = analyse(model)
-    P = plan_case(model, study, steps[0], layout)
+    P = plan_case(model, study, steps[0], layout, dialect=inst.dialect if inst else OPENCFD)
     out = []
     with tempfile.TemporaryDirectory(prefix="es_foam_preview_") as d:
-        write_case(P, layout, d, inst.dialect if inst else OPENCFD)
+        write_case(P, layout, d)
         for sub in ("system", "constant"):
             for fn in sorted(os.listdir(os.path.join(d, sub))):
                 with open(os.path.join(d, sub, fn)) as f:
@@ -369,6 +370,8 @@ class FoamStudy:
         total = max(1, len(combos) * sum(len(p) for p in plan))
         self.job, t_start = 0, time.time()
         r.emit("message", f"Solver backend: {self.inst.describe()}")
+        if note := self.inst.dialect.note():
+            r.emit("warning", note)
         for vi, combo in enumerate(combos):
             overrides = dict(combo) if combo else None
             if pname:
@@ -398,8 +401,8 @@ class FoamStudy:
         val = combo.get(pname) if pname else None
         case = os.path.join(folder, "foam")
         os.makedirs(case, exist_ok=True)
-        P = plan_case(r.model, r.study, step, layout, overrides)
-        write_case(P, layout, case, self.inst.dialect)
+        P = plan_case(r.model, r.study, step, layout, overrides, self.inst.dialect)
+        write_case(P, layout, case)
         logs = []
         rs_mesh = self._run("blockMesh", case, logs, job, total, step)
         if rs_mesh.returncode != 0 or rs_mesh.fatal:
@@ -422,7 +425,7 @@ class FoamStudy:
         topo, pmap = topology(pm, layout)
         topo.comp_tag = comp.tag
         topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
-        executable = self.inst.dialect.command(P)
+        executable = P.dialect.command(P)
         solver_cmd = mpi_command(executable, P.nproc)
         r.emit("message", f"blockMesh: {pm.n_cells} cells, {len(pm.points)} points; "
                           f"{step.label}: solving {solver_cmd} (case folder {case})")
@@ -523,8 +526,8 @@ class FoamStudy:
 
     def _last_change(self, case, P: FoamPlan, logs, job, total, step) -> dict | None:
         """Run one more SIMPLE iteration from the last one; the relative change of U (of max |U|) and of p (of
-        max(|p|, |U|^2), the kinematic dynamic-pressure scale); in a nonisothermal flow also of T (of its range), and
-        of p_rgh for p, whose hydrostatic part would hide the change."""
+        max(|p|, |U|^2), the kinematic dynamic-pressure scale); in a nonisothermal flow also of T (of its range).
+        The weight of the fluid at rest is taken out of p, or it would hide the change."""
         from .convert import _read_field
         last = output_dirs(case, P)
         if not last:
@@ -538,15 +541,16 @@ class FoamStudy:
         text = re.sub(r"writeInterval\s+[^;]+;", "writeInterval   1;", text)
         with open(ctl, "w", newline="\n") as f:
             f.write(text)
-        rs2 = self._run(self.inst.dialect.command(P), case, logs, job, total, step, P)
+        rs2 = self._run(P.dialect.command(P), case, logs, job, total, step, P)
         nxt = os.path.join(case, time_name(int(t) + 1))
         if rs2.returncode != 0 or rs2.fatal or not os.path.isdir(nxt):
             return None
         from .polymesh import PolyMesh
-        n = PolyMesh(case).n_cells
+        pm = PolyMesh(case)
+        n = pm.n_cells
         U0, U1 = _read_field(os.path.join(tdir, "U"), 3, n), _read_field(os.path.join(nxt, "U"), 3, n)
-        pn = "p" if P.heat is None else "p_rgh"
-        p0, p1 = _read_field(os.path.join(tdir, pn), 1, n), _read_field(os.path.join(nxt, pn), 1, n)
+        x = pm.cell_centres
+        p0, p1 = (P.dialect.kinematic_pressure(P, _read_field(os.path.join(d, "p"), 1, n), x) for d in (tdir, nxt))
         us = float(np.linalg.norm(U0, axis=1).max()) or 1e-300
         ps = max(float(np.abs(p0).max()), us ** 2)
         out = {"U": float(np.linalg.norm(U1 - U0, axis=1).max()) / us, "p": float(np.abs(p1 - p0).max()) / ps}
@@ -562,7 +566,8 @@ class FoamStudy:
                 "physics": [ph.tag for ph in r.model.component.children
                             if ph.kind in [f"physics.{Q.physics}" for Q in (P, P.heat) if Q is not None]],
                 "axi": False, "catalog": [], "var_domains": {}, "backend": "openfoam",
-                "foam": {"app": P.app, "executable": self.inst.dialect.command(P), "family": self.inst.dialect.family, "version": self.inst.version, "launcher": self.inst.kind, "cells": pm.n_cells,
+                "foam": {"app": P.app, "executable": P.dialect.command(P), "family": P.dialect.family,
+                         "version": self.inst.version, "launcher": self.inst.kind, "cells": pm.n_cells,
                          "rho": P.rho, "nu": P.mu / P.rho if P.physics == "spf" else None,
                          "DT": (P.heat or P).DT if P.physics == "ht" or P.heat is not None else None,
                          "iterations": rs.steps,

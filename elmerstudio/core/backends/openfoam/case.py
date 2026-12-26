@@ -22,7 +22,7 @@ from ...builder import explicit_step_refusal, physics_nodes, step_components, st
 from ...model import Model, Node, is_axisymmetric
 from ...physics import COUPLINGS, FEATURES, physics_def
 from ...sif import SifContext, SifError, _entities, _features, gravity_constant, parse_list, time_groups
-from .dialect import OPENCFD
+from .dialect import OPENCFD, FoamDialect
 from . import dicts
 from .blocks import BlockLayout
 
@@ -178,6 +178,7 @@ class FoamPlan:
     Tref: float = 293.15
     g: tuple = (0.0, 0.0, 0.0)                # gravity (m/s^2); zero without buoyancy
     heat_specs: dict = field(default_factory=dict)   # boundary_specs of *heat*, set by write_fields
+    dialect: FoamDialect = OPENCFD            # the OpenFOAM version the case is written for
 
     @property
     def DT(self) -> float:
@@ -225,8 +226,11 @@ def _solver_config(study: Node, ph: Node) -> Node | None:
     return next((c for c in (sols.children if sols else []) if c.props.get("physics") == ph.tag), None)
 
 
-def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overrides=None) -> FoamPlan:
+def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overrides=None, dialect=OPENCFD) -> FoamPlan:
+    """What to solve, for the OpenFOAM version of *dialect*."""
     _check(model, study)
+    if why := dialect.refusal():
+        raise FoamRefusal(why)
     try:
         ctx = SifContext(model, study, step, layout.geo, 0, overrides)
     except SifError as exc:
@@ -234,11 +238,16 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
     ex = _Expr(ctx)
     nitf = nonisothermal(ctx.comp) if len(ctx.active) > 1 else None
     if nitf is None:
-        return _plan_physics(ctx, ex, study, step, layout, ctx.active[0])
-    by_id = {physics_def(p.kind).id: p for p in ctx.active}
-    P = _plan_physics(ctx, ex, study, step, layout, by_id["spf"])
-    P.heat = _plan_physics(ctx, ex, study, step, layout, by_id["ht"])
-    _couple(P, ctx, ex, nitf, layout, _solver_config(study, by_id["spf"]))
+        P = _plan_physics(ctx, ex, study, step, layout, ctx.active[0])
+    else:
+        by_id = {physics_def(p.kind).id: p for p in ctx.active}
+        P = _plan_physics(ctx, ex, study, step, layout, by_id["spf"])
+        P.heat = _plan_physics(ctx, ex, study, step, layout, by_id["ht"])
+        _couple(P, ctx, ex, nitf, layout, _solver_config(study, by_id["spf"]))
+        P.heat.dialect = dialect
+    P.dialect = dialect
+    if why := dialect.cannot(P):
+        _fail(f"{study.label} has {why}.")
     return P
 
 
@@ -436,7 +445,7 @@ def _bc(f: Node, ex: _Expr, pid: str):
 
 
 # --------------------------------------------------------------------------- dictionaries
-def _control(P: FoamPlan, dialect=OPENCFD) -> str:
+def _control(P: FoamPlan) -> str:
     if P.app in STEADY_FLOW:
         start, end, dt, wc, wi = 0, P.maxit, 1, "timeStep", P.maxit
     elif P.transient:
@@ -444,7 +453,7 @@ def _control(P: FoamPlan, dialect=OPENCFD) -> str:
     else:                                           # laplacianFoam, steady: one solve
         start, end, dt, wc, wi = 0, 1, 1, "timeStep", 1
     return (dicts.header("dictionary", "controlDict", "system")
-            + dialect.control(P)
+            + P.dialect.control(P)
             + f"startFrom       startTime;\nstartTime       {start:.15g};\n"
               f"stopAt          endTime;\nendTime         {end:.15g};\ndeltaT          {dt:.15g};\n"
               f"writeControl    {wc};\nwriteInterval   {wi};\npurgeWrite      0;\nwriteFormat     ascii;\n"
@@ -459,7 +468,10 @@ def _schemes(P: FoamPlan) -> str:
                f"    div(phi,U)      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad(U);\n"
                "    div((nuEff*dev2(T(grad(U))))) Gauss linear;\n")
         if P.heat is not None:
-            div += f"    div(phi,T)      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad(T);\n"
+            T = P.dialect.equation(P, "T")
+            div += f"    div(phi,{T})      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad({T});\n"
+            if P.dialect.thermal_density:           # the viscous term and the (vanishing) work terms have other names
+                div = div.replace("default         none;", "default         Gauss linear;")
         if P.turbulence:
             tkey = "epsilon" if P.turbulence == "k_epsilon" else "omega"
             # steady SIMPLE: the bounded form; transient pimpleFoam: no "bounded" (it removes div(phi) from a steady
@@ -469,27 +481,33 @@ def _schemes(P: FoamPlan) -> str:
                 s = "Gauss limitedLinear 1" if P.transient else f"bounded Gauss linearUpwind grad({q})"
                 div += f"    {f'div(phi,{q})':<15} {s};\n"
     else:
-        div = "    default         none;\n"
+        div = "    default         none;\n" + ("    div(phi,T)      Gauss linear;\n" if P.dialect.passive_scalar(P) else "")
     # kOmegaSST (and any wall-distance model) reads fvSchemes/wallDist at start-up
     wall_dist = "\nwallDist\n{\n    method          meshWave;\n}\n" if P.physics == "spf" and P.turbulence else ""
-    return (dicts.header("dictionary", "fvSchemes", "system")
+    return P.dialect.schemes(
+        dicts.header("dictionary", "fvSchemes", "system")
             + f"ddtSchemes\n{{\n    default         {ddt};\n}}\n\ngradSchemes\n{{\n    default         Gauss linear;\n}}\n\n"
               f"divSchemes\n{{\n{div}}}\n\nlaplacianSchemes\n{{\n    default         Gauss linear corrected;\n}}\n\n"
               "interpolationSchemes\n{\n    default         linear;\n}\n\nsnGradSchemes\n{\n    default         corrected;\n}\n"
             + wall_dist)
 
 
-def _solution(P: FoamPlan, dialect=OPENCFD) -> str:
+def _solution(P: FoamPlan) -> str:
+    return P.dialect.linear_solvers(_solution_text(P))
+
+
+def _solution_text(P: FoamPlan) -> str:
     tol, mi = f"{P.lin_tol:.6g}", P.lin_maxit
-    if P.physics == "ht":
+    if P.physics == "ht":                               # with a convection term the matrix is not symmetric
+        cg = ("PBiCGStab", "DILU") if P.dialect.passive_scalar(P) else ("PCG", "DIC")
         return (dicts.header("dictionary", "fvSolution", "system")
-                + f"solvers\n{{\n    T\n    {{\n        solver          PCG;\n        preconditioner  DIC;\n"
+                + f"solvers\n{{\n    T\n    {{\n        solver          {cg[0]};\n        preconditioner  {cg[1]};\n"
                   f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
                   "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n}\n")
     if P.heat is not None:
         return _solution_buoyant(P)
     if P.app == "simpleFoam":
-        relax = dialect.steady_relaxation(P)
+        relax = P.dialect.steady_relaxation(P)
         tkey = "epsilon" if P.turbulence == "k_epsilon" else ("omega" if P.turbulence == "k_omega_sst" else None)
         tsol = ""
         tres = ""
@@ -530,95 +548,48 @@ def _solution(P: FoamPlan, dialect=OPENCFD) -> str:
 
 
 def _solution_buoyant(P: FoamPlan) -> str:
-    """fvSolution of the buoyantBoussinesq solvers (p_rgh, U and T).  The stationary solver under-relaxes the pressure
-    and the velocity (plain SIMPLE); the temperature is transported by a conservative flux and needs less."""
+    """fvSolution of a nonisothermal flow (pressure, U and temperature or energy).  The stationary solver under-relaxes the
+    pressure and the velocity (plain SIMPLE); the temperature is transported by a conservative flux and needs less."""
+    D = P.dialect
+    p, T = D.equation(P, "p_rgh"), D.equation(P, "T")
     tol, mi = f"{P.lin_tol:.6g}", P.lin_maxit
     ttol, tmi = f"{P.heat.lin_tol:.6g}", P.heat.lin_maxit
-    rel = ("0", "0") if P.transient else ("0.01", "0.01")
-    head = dicts.header("dictionary", "fvSolution", "system")
+    rel = "0" if P.transient else "0.01"
 
-    def eq(name, solver, prec, t, r, m):
-        return (f"    {name}\n    {{\n        solver          {solver};\n        {prec};\n"
-                f"        tolerance       {t};\n        relTol          {r};\n        maxIter         {m};\n    }}\n")
-    s = ("solvers\n{\n" + eq('"(p_rgh|p_rghFinal)"', "GAMG", "smoother        DICGaussSeidel", tol, rel[0], mi)
-         + eq('"(U|UFinal)"', "PBiCGStab", "preconditioner  DILU", tol, rel[1], mi)
-         + eq('"(T|TFinal)"', "PBiCGStab", "preconditioner  DILU", ttol, rel[1], tmi) + "}\n\n")
+    def eq(name, solver, prec, t, m):
+        return (f"    \"({name}|{name}Final)\"\n    {{\n        solver          {solver};\n        {prec};\n"
+                f"        tolerance       {t};\n        relTol          {rel};\n        maxIter         {m};\n    }}\n")
+    s = (dicts.header("dictionary", "fvSolution", "system") + "solvers\n{\n"
+         + eq(p, "GAMG", "smoother        DICGaussSeidel", tol, mi) + eq("U", "PBiCGStab", "preconditioner  DILU", tol, mi)
+         + eq(T, "PBiCGStab", "preconditioner  DILU", ttol, tmi))
+    if D.thermal_density:                               # rho changes by the temperature only: its equation is explicit
+        s += "    \"rho.*\"\n    {\n        solver          diagonal;\n    }\n"
+    s += f"}}\n\n{D.algorithm(P)}\n{{\n"
+    ref = "    nNonOrthogonalCorrectors 0;\n    pRefCell        0;\n    pRefValue       0;\n"
     if P.transient:
-        return (head + s + "PIMPLE\n{\n    momentumPredictor yes;\n    nOuterCorrectors 1;\n    nCorrectors     3;\n"
-                           "    nNonOrthogonalCorrectors 0;\n    pRefCell        0;\n    pRefValue       0;\n}\n")
-    return (head + s + "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n    pRefCell        0;\n    pRefValue       0;\n"
-            f"    residualControl\n    {{\n        p_rgh           {P.tol:.6g};\n        U               {P.tol:.6g};\n"
-            f"        T               {P.heat.tol:.6g};\n    }}\n}}\n\n"
-            "relaxationFactors\n{\n    fields\n    {\n        p_rgh           0.7;\n    }\n"
-            "    equations\n    {\n        U               0.3;\n        T               1;\n    }\n}\n")
+        return s + "    momentumPredictor yes;\n    nOuterCorrectors 1;\n    nCorrectors     3;\n" + ref + "}\n"
+    return (s + ref + f"    residualControl\n    {{\n        {p:<15} {P.tol:.6g};\n        U               {P.tol:.6g};\n"
+            f"        {T:<15} {P.heat.tol:.6g};\n    }}\n}}\n\n"
+            f"relaxationFactors\n{{\n    fields\n    {{\n        {p:<15} 0.7;\n    }}\n"
+            f"    equations\n    {{\n        U               0.3;\n        {T:<15} 1;\n    }}\n}}\n")
 
 
-def _fv_options(P: FoamPlan) -> str | None:
-    P = P.heat or P
-    src = {d: q for d, q in P.sources.items() if q != 0}
-    if not src:
-        return None
-    body = ""
-    for d, q in sorted(src.items()):
-        body += (f"heatSource_dom{d}\n{{\n    type            scalarSemiImplicitSource;\n    selectionMode   cellZone;\n"
-                 f"    cellZone        dom{d};\n    volumeMode      specific;\n    injectionRateSuSp\n    {{\n"
-                 f"        T               ({q / (P.rho * P.cp):.15g} 0);\n    }}\n}}\n\n")
-    return dicts.header("dictionary", "fvOptions", "system") + body
-
-
-def write_case(P: FoamPlan, layout: BlockLayout, case: str, dialect=OPENCFD):
+def write_case(P: FoamPlan, layout: BlockLayout, case: str):
     """system/ and constant/ (the fields in 0/ need the mesh: write_fields after blockMesh)."""
     from .blocks import block_mesh_dict
     dicts.write(os.path.join(case, "system", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
-    dicts.write(os.path.join(case, "system", "controlDict"), _control(P, dialect))
+    if P.dialect.extend:                                # the place its blockMesh reads
+        dicts.write(os.path.join(case, "constant", "polyMesh", "blockMeshDict"), block_mesh_dict(layout, P.patch_types))
+    dicts.write(os.path.join(case, "system", "controlDict"), _control(P))
     dicts.write(os.path.join(case, "system", "fvSchemes"), _schemes(P))
-    dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P, dialect))
-    if dialect.modular and P.physics == "ht":
-        if source := dialect.heat_source(P):
-            dicts.write(os.path.join(case, "constant", "fvModels"), source)
-    elif fo := _fv_options(P):
-        dicts.write(os.path.join(case, "system", "fvOptions"), fo)
-    if P.heat is not None:
-        Q = P.heat
-        dicts.write(os.path.join(case, "constant", "transportProperties"),
-                    dicts.header("dictionary", "transportProperties", "constant")
-                    + f"transportModel  Newtonian;\n\n// nu = mu/rho = {P.mu:.15g}/{P.rho:.15g}\n"
-                      f"nu              {P.mu / P.rho:.15g};\n\n// thermal expansion (0: no buoyancy) and its reference "
-                      f"temperature\nbeta            {P.beta:.15g};\nTRef            {P.Tref:.15g};\n\n"
-                      f"// Pr = mu Cp/k = {P.mu:.15g}*{Q.cp:.15g}/{Q.k:.15g}\nPr              {P.mu * Q.cp / Q.k:.15g};\n"
-                      "Prt             0.85;                // not used in laminar flow\n")
-        dicts.write(os.path.join(case, "constant", "turbulenceProperties"), _turbulence_properties(P))
-        dicts.write(os.path.join(case, "constant", "g"),
-                    dicts.header("uniformDimensionedVectorField", "g", "constant")
-                    + "dimensions      [0 1 -2 0 0 0 0];\nvalue           (" + " ".join(f"{x:.15g}" for x in P.g) + ");\n")
-    elif P.physics == "spf" and dialect.modular:
-        for name, content in dialect.transport(P).items():
-            dicts.write(os.path.join(case, "constant", name), content)
-    elif P.physics == "spf":
-        dicts.write(os.path.join(case, "constant", "transportProperties"),
-                    dicts.header("dictionary", "transportProperties", "constant")
-                    + f"transportModel  Newtonian;\n\n// nu = mu/rho = {P.mu:.15g}/{P.rho:.15g}\n"
-                      f"nu              {P.mu / P.rho:.15g};\n")
-        dicts.write(os.path.join(case, "constant", "turbulenceProperties"),
-                    _turbulence_properties(P))
-    else:
-        thermal_properties = "physicalProperties" if dialect.modular else "transportProperties"
-        dicts.write(os.path.join(case, "constant", thermal_properties),
-                    dicts.header("dictionary", thermal_properties, "constant")
-                    + f"// DT = k/(rho Cp) = {P.k:.15g}/({P.rho:.15g}*{P.cp:.15g})\n"
-                      f"DT              DT [0 2 -1 0 0 0 0] {P.DT:.15g};\n")
+    dicts.write(os.path.join(case, "system", "fvSolution"), _solution(P))
+    for name, text in P.dialect.constant(P).items():
+        dicts.write(os.path.join(case, "constant", name), text)
+    if source := P.dialect.heat_source(P):
+        folder, name, text = source
+        dicts.write(os.path.join(case, folder, name), text)
     if P.nproc > 1:
         dicts.write(os.path.join(case, "system", "decomposeParDict"), _decompose_par_dict(P))
-
-
-def _turbulence_properties(P: FoamPlan) -> str:
-    """constant/turbulenceProperties: laminar or a RAS model (kEpsilon / kOmegaSST)."""
-    tm = {"k_epsilon": "kEpsilon", "k_omega_sst": "kOmegaSST"}.get(P.turbulence or "laminar", "laminar")
-    if tm == "laminar":
-        return (dicts.header("dictionary", "turbulenceProperties", "constant")
-                + "simulationType  laminar;\n")
-    return (dicts.header("dictionary", "turbulenceProperties", "constant")
-            + f"simulationType  RAS;\n\nRAS\n{{\n    RASModel      {tm};\n    turbulence    on;\n    printCoeffs   on;\n}}\n")
 
 
 def _decompose_par_dict(P: FoamPlan) -> str:
@@ -765,11 +736,12 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         if P.sdim == 2:
             U[:, 2] = 0.0
         pk = internal("p") / P.rho
+        unit, pdims = P.dialect.pressure_unit(P)
         ub, pbody = "", ""
         for b, s in sorted(specs.items()):
             kind, n, nf = s["kind"], s["normals"], len(s["faces"])
             if kind == "wall":
-                ub += _entry(f"bnd{b}", "type noSlip;")
+                ub += _entry(f"bnd{b}", P.dialect.no_slip)
             elif kind == "slip":
                 ub += _entry(f"bnd{b}", "type slip;")
             elif kind in ("inlet_normal", "inlet_field"):
@@ -792,11 +764,11 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
             elif kind == "symmetry":
                 ub += _entry(f"bnd{b}", "type symmetryPlane;")
             if P.heat is not None and kind in ("wall", "slip", "inlet_normal", "inlet_field"):
-                pbody += _entry(f"bnd{b}", "type fixedFluxPressure;\nvalue uniform 0;")
+                pbody += _entry(f"bnd{b}", P.dialect.wall_pressure(P))
             elif kind in ("pressure", "pressure_normal"):
                 pv = s["values"]["p"] / P.rho
                 s["p"] = pv
-                pbody += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(pv, nf)};")
+                pbody += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(pv * unit, nf)};")
             elif kind == "symmetry":
                 pbody += _entry(f"bnd{b}", "type symmetryPlane;")
             else:
@@ -804,17 +776,24 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         dicts.write(os.path.join(tdir, "U"), dicts.header("volVectorField", "U", start_name)
                     + f"dimensions      [0 1 -1 0 0 0 0];\n\ninternalField   {dicts.field_value(U, len(U))};\n\n"
                       f"boundaryField\n{{\n{ub}{empty}}}\n")
-        pname = "p" if P.heat is None else "p_rgh"
-        if P.heat is not None:                          # laminar: no turbulent heat conduction
-            alphat = "".join(_entry(f"bnd{b}", "type symmetryPlane;" if s["kind"] == "symmetry" else
-                                    "type calculated;\nvalue uniform 0;") for b, s in sorted(specs.items()))
+        pname = "p" if P.heat is None else P.dialect.equation(P, "p_rgh")
+
+        def pressure(name, values, boundary):
+            note = "" if unit != 1 else "// kinematic pressure p/rho (m^2/s^2); Studio converts it back to Pa\n"
+            dicts.write(os.path.join(tdir, name), dicts.header("volScalarField", name, start_name)
+                        + note + f"dimensions      {pdims};\n\ninternalField   {dicts.field_value(values, len(values))};\n\n"
+                                 f"boundaryField\n{{\n{boundary}{empty}}}\n")
+        pressure(pname, pk * unit, pbody)
+        if P.heat is not None:
+            calc = "".join(_entry(f"bnd{b}", "type symmetryPlane;" if s["kind"] == "symmetry" else
+                                  "type calculated;\nvalue uniform 0;") for b, s in sorted(specs.items()))
+            if P.dialect.thermal_density:               # the density needs a pressure field; the solver computes it
+                S = P.dialect.boussinesq_scale(P)[0]
+                pressure("p", (pk + cc @ np.asarray(P.g, float) * S) * unit, calc)
+            dims = "[1 -1 -1 0 0 0 0]" if P.dialect.thermal_density else "[0 2 -1 0 0 0 0]"
             dicts.write(os.path.join(tdir, "alphat"), dicts.header("volScalarField", "alphat", start_name)
-                        + "dimensions      [0 2 -1 0 0 0 0];\n\ninternalField   uniform 0;\n\n"
-                          f"boundaryField\n{{\n{alphat}{empty}}}\n")
-        dicts.write(os.path.join(tdir, pname), dicts.header("volScalarField", pname, start_name)
-                    + "// kinematic pressure p/rho (m^2/s^2); Studio converts it back to Pa\n"
-                      f"dimensions      [0 2 -2 0 0 0 0];\n\ninternalField   {dicts.field_value(pk, len(pk))};\n\n"
-                      f"boundaryField\n{{\n{pbody}{empty}}}\n")
+                        + f"// laminar: no turbulent heat conduction\ndimensions      {dims};\n\n"
+                          f"internalField   uniform 0;\n\nboundaryField\n{{\n{calc}{empty}}}\n")
         if P.turbulence:
             _turbulence_fields(P, tdir, pm.n_cells, specs, empty, float(np.linalg.norm(U, axis=1).max()))
     else:
@@ -840,6 +819,11 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         dicts.write(os.path.join(tdir, "T"), dicts.header("volScalarField", "T", start_name)
                     + f"dimensions      [0 0 0 1 0 0 0];\n\ninternalField   {dicts.field_value(T, len(T))};\n\n"
                       f"boundaryField\n{{\n{tb}{empty}}}\n")
+        if P.dialect.passive_scalar(P):                 # scalarTransportFoam: a fluid at rest
+            zero = "".join(_entry(f"bnd{b}", "type fixedValue;\nvalue uniform (0 0 0);") for b in sorted(specs))
+            dicts.write(os.path.join(tdir, "U"), dicts.header("volVectorField", "U", start_name)
+                        + f"dimensions      [0 1 -1 0 0 0 0];\n\ninternalField   uniform (0 0 0);\n\n"
+                          f"boundaryField\n{{\n{zero}{empty}}}\n")
     return specs
 
 
