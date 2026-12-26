@@ -224,12 +224,30 @@ def write_archive(s, path: str, what="DB"):
 
 
 # --------------------------------------------------------------------------- geometry
+def _occ_raw_units(gmsh):
+    """Context manager keeping OpenCASCADE CAD I/O in raw coordinates (1:1) even if a prior Gmsh session set
+    Geometry.OCCTargetUnit to 'M' (which otherwise scales OCCT's default MM IGES/STEP units by 1e-3)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        prev = gmsh.option.getString("Geometry.OCCTargetUnit")
+        gmsh.option.setString("Geometry.OCCTargetUnit", "MM")
+        try:
+            yield
+        finally:
+            gmsh.option.setString("Geometry.OCCTargetUnit", prev)
+
+    return _ctx()
+
+
 def write_geometry(s, path: str):
     import gmsh
     if s.db.solid is None:
         raise ApdlError("there is no solid model to write")
     s.db.solid.sync()
-    gmsh.write(path)
+    with _occ_raw_units(gmsh):
+        gmsh.write(path)
     s.out(f" geometry written to {path}")
 
 
@@ -240,13 +258,15 @@ def _igesout(s, a):
 
 @command("IGESIN", "~SATIN", "~PARAIN")
 def _igesin(s, a):
+    import gmsh
     if a.name != "IGESIN":
         raise Unsupported(f"{a.name}: this CAD format needs a licensed reader; export the part as STEP or IGES and use IGESIN")
     path = s.find_file(a.text(1), a.text(2) or "iges", a.text(3))
     if path is None:
         raise ApdlError(f"IGESIN: there is no file {a.text(1)}.{a.text(2) or 'iges'}")
     m = model(s)
-    got = m.occ.importShapes(path, highestDimOnly=True)
+    with _occ_raw_units(gmsh):
+        got = m.occ.importShapes(path, highestDimOnly=True)
     if got and all(d == 2 for d, _t in got):                             # IGES carries loose faces: sew them into a solid
         try:
             v = m.occ.addVolume([m.occ.addSurfaceLoop([t for _d, t in got], sewing=True)])
