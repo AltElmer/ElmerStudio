@@ -79,6 +79,44 @@ def _channel(w, N=8, Lf=2.0):
     return m
 
 
+def test_an_installed_version_is_chosen_in_the_preferences(win, monkeypatch):
+    """Two versions on the computer: the list names both, the chosen one is kept and used, a wrong folder changes nothing."""
+    from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
+
+    from elmerstudio.core.backends.openfoam import install
+    trees = [install.FoamInstall("/opt/openfoam14", "bash", "", "linux", "14", "Foundation"),
+             install.FoamInstall("/opt/openfoam15", "bash", "", "linux", "15", "Foundation")]
+    monkeypatch.setattr(install, "installed", lambda preferred=None: trees)
+    monkeypatch.setattr(install, "find_openfoam", lambda preferred=None: next((t for t in trees if t.root == preferred), trees[0]))
+    seen = {}
+
+    def choose(root):
+        def act(dlg, *_a, **_k):
+            box = next(c for c in dlg.findChildren(QComboBox) if "foam-extend" in c.toolTip())
+            next(b for b in dlg.findChildren(QPushButton) if "every OpenFOAM" in b.toolTip()).click()
+            seen["list"] = [box.itemText(i) for i in range(box.count())]
+            box.setEditText(root)
+            box.activated.emit(0)
+            seen["text"] = " ".join(x.text() for x in dlg.findChildren(QLabel))
+            return 1
+        return act
+    keep = getattr(win, "_foam", None)
+    try:
+        monkeypatch.setattr(QDialog, "exec", choose("/opt/openfoam15"))
+        win.preferences()
+        assert seen["list"] == ["/opt/openfoam14", "/opt/openfoam15"] and "newer than" in seen["text"]
+        assert win.foam is trees[1] and win.qs.value("openfoam_home") == "/opt/openfoam15"
+        monkeypatch.setattr(QDialog, "exec", choose("/opt/nothing"))
+        win.preferences()
+        assert "OpenFOAM not found" in seen["text"] and "not found in that folder" in OPENED[-1][1]
+        assert win.foam is trees[1] and win.qs.value("openfoam_home") == "/opt/openfoam15"
+    finally:
+        win.qs.remove("openfoam_home")
+        win.__dict__.pop("_foam", None)
+        if keep is not None:
+            win.foam = keep
+
+
 def test_choose_openfoam_compute_plot(win, openfoam):
     w = win
     _channel(w)

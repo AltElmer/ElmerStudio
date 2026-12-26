@@ -336,7 +336,7 @@ class FoamStudy:
 
     def __init__(self, r, inst: FoamInstall | None = None):
         self.r = r
-        self.inst = inst or find_openfoam()
+        self.inst = inst or getattr(r, "foam", None) or find_openfoam()
         self.proc = None
         self.case = None
 

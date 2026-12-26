@@ -237,6 +237,11 @@ def installed(preferred: str | None = None) -> list[FoamInstall]:
     return out
 
 
+def spec(inst: FoamInstall) -> str:
+    """What OPENFOAM_ROOT and the Preferences call this installation."""
+    return f"wsl:{inst.root}" if inst.kind == "wsl" else inst.root
+
+
 def find_openfoam(preferred: str | None = None) -> FoamInstall | None:
     for root in (preferred, os.environ.get("OPENFOAM_ROOT"), os.environ.get("WM_PROJECT_DIR")):
         if root and (t := _tree(root)):
