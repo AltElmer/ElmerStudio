@@ -11,7 +11,7 @@ never compares versions itself.  What changed when, in the Foundation's releases
     10  constant/physicalProperties replaces transportProperties and thermophysicalProperties; one buoyantFoam
     11  foamRun with solver modules (incompressibleFluid, fluid) replaces the solver applications
 
-OpenCFD kept the names of 2016 throughout, up to v2612.  foam-extend has older ones: RASProperties, no noSlip condition, no
+OpenCFD kept the names of 2016 throughout, up to v2606.  foam-extend has older ones: RASProperties, no noSlip condition, no
 "bounded" convection schemes, one grading per block, and no source terms in its solvers (build.py adds one).  Its buoyant
 solvers solve for p up to 4.1, and for p_rgh, without writing p, from 5.0 on.
 """
@@ -29,7 +29,7 @@ RAS_MODEL = {"k_epsilon": "kEpsilon", "k_omega_sst": "kOmegaSST"}
 OLDEST = {"OpenCFD": 1606, "Foundation": 4, "foam-extend": 4.0}
 NEWEST = {"OpenCFD": 2612, "Foundation": 14, "foam-extend": 5.0}
 RAN = {"OpenCFD": {1912, 2006, 2012, 2106, 2112, 2206, 2212, 2306, 2312, 2406, 2412, 2506, 2512, 2606},
-       "Foundation": {9, 10, 11, 12, 13, 14}, "foam-extend": set()}
+       "Foundation": {9, 10, 11, 12, 13, 14}, "foam-extend": {5.0}}
 DEV = 9999                                          # a development version: newer than every release
 
 # Boussinesq flow with a variable-density solver: see FoamDialect.boussinesq_scale

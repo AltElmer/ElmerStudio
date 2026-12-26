@@ -200,7 +200,7 @@ jobs:
         run: |
           set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
           command -v simpleFoam
-          xvfb-run -a pytest tests/test_openfoam.py tests/test_nonisothermal_flow.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py -v -rs
+          xvfb-run -a pytest tests/test_openfoam.py tests/test_nonisothermal_flow.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py tests/test_openfoam_dialects.py tests/test_openfoam_mesh.py tests/test_openfoam_forces.py -v -rs
 
       - name: "Engine tests (Windows; no Elmer on this runner: its solver tests skip; NASTRAN-95 runs)"
         if: runner.os == 'Windows'
