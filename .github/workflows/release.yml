@@ -169,6 +169,8 @@ jobs:
         run: |
           set -euo pipefail
           ls -l artifacts
+          (cd artifacts && sha256sum ElmerStudio-* > SHA256SUMS.txt)
+          cat artifacts/SHA256SUMS.txt
           python3 packaging/release_notes.py artifacts > notes.md     # stops when the Windows or the Linux file is missing
           cat notes.md
           gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" \
