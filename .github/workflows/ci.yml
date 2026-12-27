@@ -38,7 +38,7 @@ jobs:
                                     # is written for WSL); from this job's -rs list
           - os: windows-latest      # no Elmer, OpenFOAM or OpenCourant and no OpenGL driver here; NASTRAN-95 is installed
             backend: engine
-            skip_budget: "334"      # = the -rs list: 257 Elmer, 9 ElmerGrid, 49 OpenFOAM, 12 OpenCourant, 2 without a rendered
+            skip_budget: "336"      # = the -rs list: 259 Elmer, 9 ElmerGrid, 49 OpenFOAM, 12 OpenCourant, 2 without a rendered
                                     # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
     env:
       PYTHONUNBUFFERED: "1"
