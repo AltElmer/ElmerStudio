@@ -25,6 +25,8 @@ _ElmerGrid makes structured meshes of layouts of axis-aligned rectangles (2D) or
 5+h|Advanced
 |3D algorithm | | |Delaunay |Delaunay, Frontal (Netgen), HXT (parallel Delaunay)
 |2D algorithm | | |Frontal-Delaunay |Frontal-Delaunay, Delaunay, Frontal-Delaunay for quads, MeshAdapt
+|Curvature elements per 2pi (0 = auto) +
+_Sets Gmsh Mesh.MeshSizeFromCurvature directly (e.g. 24 or 36 for smooth spheres and curved CAD faces); 0 computes it from the Size curvature factor._ | | |`+0+` |Integer
 |Optimize element quality | | |On |Check box
 |===
 
