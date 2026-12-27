@@ -254,6 +254,179 @@ class Mirror(_View):
         return v if average else v * len(self.signs)
 
 
+class ArrayView(_View):
+    """Periodic 2D or 3D tiling of a dataset across (nx, ny, nz) shifted copies."""
+
+    def __init__(self, base, counts=(2, 2, 1), disp=(None, None, None)):
+        super().__init__(base)
+        self.sdim = base.sdim
+        nx = max(1, int(counts[0] or 1))
+        ny = max(1, int(counts[1] or 1))
+        nz = max(1, int(counts[2] or 1)) if self.sdim == 3 else 1
+        bt = base.topo
+        N = len(bt.nodes)
+        span = np.ptp(np.asarray(bt.nodes, float), axis=0)
+        dx = float(disp[0]) if disp[0] is not None else float(span[0] or 1.0)
+        dy = float(disp[1]) if disp[1] is not None else float(span[1] or 1.0)
+        dz = float(disp[2]) if disp[2] is not None else (float(span[2] or 1.0) if self.sdim == 3 else 0.0)
+        self.shifts = np.array(
+            [(ix * dx, iy * dy, iz * dz) for iz in range(nz) for iy in range(ny) for ix in range(nx)],
+            dtype=float,
+        )
+        self._bulk = None
+        self._bnd = None
+        if not isinstance(bt, Topology):
+            def copies(g):
+                parts = []
+                for sh in self.shifts:
+                    c = g.copy()
+                    c.points = np.asarray(g.points, float) + sh
+                    parts.append(c)
+                out = parts[0].merge(parts[1:], merge_points=False) if len(parts) > 1 else parts[0]
+                if out.n_points != N * len(self.shifts):
+                    raise ValueError("Array: unexpected point count after merging")
+                return out
+            self.topo = _Topo(np.vstack([np.asarray(bt.nodes, float) + sh for sh in self.shifts]))
+            self._bulk, self._bnd = copies(base.bulk_grid()), copies(base.boundary_grid())
+            return
+        t = Topology.__new__(Topology)
+        t.nodes = np.vstack([np.asarray(bt.nodes, float) + sh for sh in self.shifts])
+        t.sdim, t.scale, t.unit, t.order = bt.sdim, bt.scale, bt.unit, bt.order
+        t.quality, t.point_nodes = {}, {}
+        nc = len(self.shifts)
+        t.bulk = {num: [(gt, c + k * N) for k in range(nc) for gt, c in blocks] for num, blocks in bt.bulk.items()}
+        t.bnd = {num: [(gt, c + k * N) for k in range(nc) for gt, c in blocks] for num, blocks in bt.bnd.items()}
+        self.topo = t
+
+    def bulk_grid(self):
+        if self._bulk is None:
+            self._bulk = self.topo.bulk_grid()
+        return self._bulk
+
+    def boundary_grid(self):
+        if self._bnd is None:
+            self._bnd = self.topo.boundary_grid()
+        return self._bnd
+
+    def evaluate(self, expr, i=None):
+        v = np.asarray(self.base.evaluate(expr, i), float)
+        if v.ndim == 0 or v.size == 1:
+            v = np.full(len(self.base.topo.nodes), float(np.ravel(v)[0]))
+        return np.tile(v, len(self.shifts))
+
+    def evaluate_vector(self, expr, i=None):
+        vec = np.asarray(self.base.evaluate_vector(expr, i), float)
+        return np.vstack([vec for _ in range(len(self.shifts))])
+
+    def _node_mask(self, level, ents):
+        m = self.base._node_mask(level, ents)
+        return None if m is None else np.tile(m, len(self.shifts))
+
+    def integrate(self, expr, i, level="domain", entities=None, average=False, revolved=False):
+        v = self.base.integrate(expr, i, level, entities, average, revolved)
+        return v if average else v * len(self.shifts)
+
+
+class JoinView(_View):
+    """Combine two datasets (Difference, Sum, Product, Quotient, or General expression).
+
+    Uses direct point-by-point algebra when both meshes match, and spatial VTK interpolation onto Data 1's mesh
+    when the meshes or solvers differ (e.g. comparing mesh refinements or Elmer vs NASTRAN vs OpenFOAM).
+    """
+
+    def __init__(self, view1, view2, method="difference", expr="data1 - data2",
+                 solnum1="fromparent", solnum2="fromparent", params=None):
+        super().__init__(view1)
+        self.view2 = view2
+        self.method = method or "difference"
+        self.expr = str(expr or "data1 - data2")
+        self.solnum1 = solnum1 or "fromparent"
+        self.solnum2 = solnum2 or "fromparent"
+        self._params = dict(params or {})
+        self.sdim = view1.sdim
+        self.topo = view1.topo
+        P1 = np.asarray(view1.topo.nodes, float) * view1.scale
+        P2 = np.asarray(view2.topo.nodes, float) * view2.scale
+        self._same_mesh = P1.shape == P2.shape and bool(np.allclose(P1, P2, rtol=1e-6, atol=1e-9))
+
+    def bulk_grid(self):
+        return self.base.bulk_grid()
+
+    def boundary_grid(self):
+        return self.base.boundary_grid()
+
+    def _frame_for(self, view, sel, parent_i):
+        if sel == "first":
+            return 0
+        if sel == "last":
+            return max(0, len(view.frames) - 1)
+        return view.frame_index(parent_i)
+
+    def _sample_v2_scalar(self, expr, i2):
+        v2 = np.asarray(self.view2.evaluate(expr, i2), float)
+        if v2.ndim == 0 or v2.size == 1:
+            return np.full(len(self.base.topo.nodes), float(np.ravel(v2)[0]))
+        if self._same_mesh:
+            return v2
+        from .results import _probe
+        g2 = self.view2.bulk_grid().copy()
+        g2.point_data["f"] = v2
+        Q = np.asarray(self.base.topo.nodes, float) * (self.base.scale / self.view2.scale)
+        if Q.shape[1] == 2:
+            Q = np.column_stack([Q, np.zeros(len(Q))])
+        return np.asarray(_probe(g2, Q), float)
+
+    def _combine(self, v1, v2):
+        m = self.method
+        if m == "difference":
+            return v1 - v2
+        if m == "sum":
+            return v1 + v2
+        if m == "product":
+            return v1 * v2
+        if m == "quotient":
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return np.where(v2 != 0, v1 / np.where(v2 != 0, v2, 1.0), np.nan)
+        from . import units
+        out = units.evaluate(self.expr, {**self._params, "data1": v1, "data2": v2})
+        out = np.asarray(np.real(out), float)
+        if out.ndim == 0:
+            out = np.full_like(v1, float(out), dtype=float)
+        return out
+
+    def evaluate(self, expr, i=None):
+        i1 = self._frame_for(self.base, self.solnum1, i)
+        i2 = self._frame_for(self.view2, self.solnum2, i)
+        key = ("j", expr, i1, i2)
+        if key not in self._cache:
+            v1 = np.asarray(self.base.evaluate(expr, i1), float)
+            if v1.ndim == 0 or v1.size == 1:
+                v1 = np.full(len(self.base.topo.nodes), float(np.ravel(v1)[0]))
+            v2 = self._sample_v2_scalar(expr, i2)
+            self._cache[key] = self._combine(v1, v2)
+        return self._cache[key]
+
+    def evaluate_vector(self, expr, i=None):
+        i1 = self._frame_for(self.base, self.solnum1, i)
+        i2 = self._frame_for(self.view2, self.solnum2, i)
+        vec1 = np.asarray(self.base.evaluate_vector(expr, i1), float)
+        vec2_raw = np.asarray(self.view2.evaluate_vector(expr, i2), float)
+        if self._same_mesh:
+            vec2 = vec2_raw
+        else:
+            from .results import _probe
+            g2 = self.view2.bulk_grid().copy()
+            Q = np.asarray(self.base.topo.nodes, float) * (self.base.scale / self.view2.scale)
+            if Q.shape[1] == 2:
+                Q = np.column_stack([Q, np.zeros(len(Q))])
+            cols = []
+            for k in range(3):
+                g2.point_data["f"] = vec2_raw[:, k]
+                cols.append(np.asarray(_probe(g2, Q), float))
+            vec2 = np.column_stack(cols)
+        return np.column_stack([self._combine(vec1[:, k], vec2[:, k]) for k in range(3)])
+
+
 class ParametricExtrusion(_View):
     """Stack a 2D dataset over parameter values (frames or sweep solutions): z = value * level scale.
 
@@ -350,8 +523,9 @@ def root_dataset(model, dset):
     return dset
 
 
-def _parent(model, dset):
-    p = model.by_tag(dset.get("data", "") or "") if dset.get("data") not in (None, "", "fromparent") else None
+def _parent(model, dset, key="data"):
+    ref = dset.get(key, "") or (dset.get("data1", "") if key == "data" and dset.kind == "dset.join" else "")
+    p = model.by_tag(ref) if ref not in (None, "", "fromparent") else None
     if p is None or p is dset:
         dsets = model.results.child("results.datasets") if model.results else None
         p = next((d for d in (dsets.children if dsets else []) if d.kind == "dset.solution"), None)
@@ -390,6 +564,21 @@ def resolve(model, dset, load, sweep=None, base=None, _depth=0):
                 v, _ = resolve(model, parent, load, sweep, s, _depth + 1)
                 layers.append((v, v.frame_index("last"), float(val)))
         return ParametricExtrusion(layers, num("levelscale", "1")), post
+    if k == "dset.join":
+        p1 = _parent(model, dset, "data1")
+        p2 = _parent(model, dset, "data2")
+        v1, post1 = resolve(model, p1, load, sweep, base, _depth + 1)
+        v2, _post2 = resolve(model, p2, load, sweep, None, _depth + 1)
+        if v1 is None or v2 is None:
+            return None, None
+        return JoinView(
+            v1, v2,
+            method=dset.get("method", "difference"),
+            expr=dset.get("expr", "data1 - data2"),
+            solnum1=dset.get("solnum1", "fromparent"),
+            solnum2=dset.get("solnum2", "fromparent"),
+            params=model.parameters(),
+        ), post1
     view, post = resolve(model, parent, load, sweep, base, _depth + 1)
     if view is None:
         return None, None
@@ -410,6 +599,10 @@ def resolve(model, dset, load, sweep=None, base=None, _depth=0):
         return CutPlane(view, o, nrm), post
     if k == "dset.mirror":
         return Mirror(view, dset.get("axis", "x")), post
+    if k == "dset.array":
+        counts = (int(dset.get("nx", 2) or 1), int(dset.get("ny", 2) or 1), int(dset.get("nz", 1) or 1))
+        disp = tuple(glen(f"d{a}") if str(dset.get(f"d{a}", "")).strip() else None for a in "xyz")
+        return ArrayView(view, counts=counts, disp=disp), post
     if k in ("dset.grid3d", "dset.grid2d"):
         root = _root(view)
         X = np.asarray(root.topo.nodes, float)

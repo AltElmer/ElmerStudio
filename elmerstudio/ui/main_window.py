@@ -557,7 +557,7 @@ class MainWindow(QMainWindow):
         g = t.add_group("Attributes")
         g.add_large(self._a("r_def", "Deformation", "deformation", lambda: self.add_plot("plot.deform")))
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon, (lambda kk=k: self.add_plot(kk)))
-                     for k in ("plot.selection", "plot.colorexpr")])
+                     for k in ("plot.selection", "plot.filter", "plot.colorexpr")])
         g = t.add_group("Datasets")
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
                              (lambda kk=k: self.add_results_child("results.datasets", kk)))
@@ -567,7 +567,10 @@ class MainWindow(QMainWindow):
                      for k in ("dset.parext", "dset.revolution", "dset.mirror")])
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
                              (lambda kk=k: self.add_results_child("results.datasets", kk)))
-                     for k in ("dset.grid3d", "dset.grid2d", "dset.paramcurve")])
+                     for k in ("dset.array", "dset.join", "dset.paramcurve")])
+        g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
+                             (lambda kk=k: self.add_results_child("results.datasets", kk)))
+                     for k in ("dset.grid3d", "dset.grid2d")])
         g = t.add_group("Evaluation")
         g.add_large(self._a("r_glob", "Global\nEvaluation", "global_evaluation",
                             lambda: self.add_results_child("results.derived", "eval.global")))
@@ -609,7 +612,7 @@ class MainWindow(QMainWindow):
         g.add_small(plots[12:14] + plots[16:17])
         g = t.add_group("Attributes")
         g.add_large(self.act["r_def"])
-        g.add_small([self.act["r_plot.selection"], self.act["r_plot.colorexpr"]])
+        g.add_small([self.act["r_plot.selection"], self.act["r_plot.filter"], self.act["r_plot.colorexpr"]])
         r.set_tab_visible("Plot Group", False)
         for a in self.act.values():                    # a command chosen in a minimized ribbon folds it again
             a.triggered.connect(r.command_triggered)
@@ -1249,7 +1252,7 @@ class MainWindow(QMainWindow):
         sa(a["stop"], None if self.busy() else "Nothing is running")
         sa(a["mesh_clear"], nocomp or (None if self.mesh is not None else "There is no mesh"))
         pl = cur if cur is not None and cur.kind.startswith("plot.") else None
-        for kind in ("plot.deform", "plot.selection", "plot.colorexpr"):
+        for kind in ("plot.deform", "plot.selection", "plot.filter", "plot.colorexpr"):
             ok = pl is not None and kind in REGISTRY[pl.kind].child_kinds(pl)
             sa(a["r_def" if kind == "plot.deform" else f"r_{kind}"],
                None if ok else f"Select a plot that takes a {REGISTRY[kind].title} attribute")
@@ -2830,7 +2833,7 @@ class MainWindow(QMainWindow):
 
     def add_plot(self, kind):
         cur = self.tree.current()
-        if kind in ("plot.deform", "plot.selection", "plot.colorexpr"):
+        if kind in ("plot.deform", "plot.selection", "plot.filter", "plot.colorexpr"):
             if cur is not None and cur.kind.startswith("plot.") and kind in REGISTRY[cur.kind].child_kinds(cur):
                 self.create_node(kind, cur)
             else:

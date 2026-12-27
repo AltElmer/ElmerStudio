@@ -388,8 +388,8 @@ register(NodeType("results", "Results", "results", "results", label="Results", n
                                                "results.tables", "results.export"]))
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
-                                               "dset.parext", "dset.revolution", "dset.mirror", "dset.grid3d",
-                                               "dset.grid2d", "dset.paramcurve"]))
+                                               "dset.parext", "dset.revolution", "dset.mirror", "dset.array",
+                                               "dset.join", "dset.grid3d", "dset.grid2d", "dset.paramcurve"]))
 register(NodeType("results.derived", "Derived Values", "dvals", "derived_values", label="Derived Values", numbered=False,
                   deletable=False, can_disable=False,
                   children=["eval.point", "eval.volint", "eval.surfint", "eval.avg", "eval.max", "eval.min",
@@ -473,6 +473,36 @@ register(NodeType("dset.mirror", "Mirror", "mir", "mirror", props=[
     Prop("axis", "Plane/line of reflection:", "choice", "x",
          choices=[("x", "x = 0 (mirror in x)"), ("y", "y = 0 (mirror in y)"), ("z", "z = 0 (mirror in z)"),
                   ("xy", "x = 0 and y = 0 (four copies)")], section="Plane Data"),
+]))
+register(NodeType("dset.array", "Array", "arr", "array",
+                  description="Repeat a 2D or 3D dataset periodically in space (unit-cell tiling for heat sinks, "
+                              "electrode arrays, and periodic structures).", props=[
+    Prop("data", "Dataset:", "dataset", "", section="Data"),
+    Prop("nx", "Size in x (copies):", "int", 2, section="Array Size"),
+    Prop("ny", "Size in y (copies):", "int", 2, section="Array Size"),
+    Prop("nz", "Size in z (copies):", "int", 1, section="Array Size", visible=lambda p: p.get("__sdim", 3) == 3),
+    Prop("dx", "Displacement, x (empty = bounding box):", "string", "", unit="LEN", section="Displacement"),
+    Prop("dy", "Displacement, y (empty = bounding box):", "string", "", unit="LEN", section="Displacement"),
+    Prop("dz", "Displacement, z (empty = bounding box):", "string", "", unit="LEN", section="Displacement",
+         visible=lambda p: p.get("__sdim", 3) == 3),
+]))
+register(NodeType("dset.join", "Join", "join", "dataset",
+                  description="Combine two datasets (Difference, Sum, Product, Quotient, or General expression). "
+                              "Uses exact point-by-point algebra when meshes match and automatic spatial "
+                              "interpolation onto Data 1's mesh when meshes or solvers differ.", props=[
+    Prop("data1", "Data 1:", "dataset", "", section="Data 1"),
+    Prop("solnum1", "Solution selection (Data 1):", "choice", "fromparent",
+         choices=[("fromparent", "From plot"), ("first", "First"), ("last", "Last")], section="Data 1"),
+    Prop("data2", "Data 2:", "dataset", "", section="Data 2"),
+    Prop("solnum2", "Solution selection (Data 2):", "choice", "fromparent",
+         choices=[("fromparent", "From plot"), ("first", "First"), ("last", "Last")], section="Data 2"),
+    Prop("method", "Combination method:", "choice", "difference",
+         choices=[("difference", "Difference (data1 - data2)"), ("sum", "Sum (data1 + data2)"),
+                  ("product", "Product (data1 * data2)"), ("quotient", "Quotient (data1 / data2)"),
+                  ("general", "General expression")], section="Combination"),
+    Prop("expr", "General expression:", "string", "data1 - data2", section="Combination",
+         visible=lambda p: p.get("method") == "general",
+         tip="Expression in data1 and data2, e.g. abs(data1 - data2) or (data1 - data2)/max(abs(data2), 1e-12)"),
 ]))
 
 _expr_tbl = Prop("exprs", "", "expr_table", [{"expr": "", "unit": "", "descr": ""}], section="Expressions",
@@ -585,8 +615,8 @@ def _plot_props(extra=(), coloring=True, inherit=True):
     return p
 
 
-_PLOT_CHILD = ["plot.deform", "plot.selection"]
-_VEC_CHILD = ["plot.deform", "plot.selection", "plot.colorexpr"]
+_PLOT_CHILD = ["plot.deform", "plot.selection", "plot.filter"]
+_VEC_CHILD = ["plot.deform", "plot.selection", "plot.filter", "plot.colorexpr"]
 register(NodeType("plot.surface", "Surface", "surf", "surface_plot", children=_PLOT_CHILD, props=_plot_props(
     [Prop("edges", "Show element edges", "bool", False, section="Coloring and Style"),
      Prop("wireframe", "Wireframe", "bool", False, section="Coloring and Style")])))
@@ -648,10 +678,10 @@ register(NodeType("plot.streamline", "Streamline", "str", "streamline", children
          visible=lambda p: p.get("ltype", "line") != "line"),
     Prop("cmap", "Color table:", "choice", "RainbowLight", choices=CMAPS, section="Coloring and Style"),
     Prop("tube", "Line type: tube", "bool", False, section="Coloring and Style", visible=lambda p: False)]))
-register(NodeType("plot.mesh", "Mesh", "mesh", "mesh_plot", children=["plot.selection"], props=[
+register(NodeType("plot.mesh", "Mesh", "mesh", "mesh_plot", children=["plot.selection", "plot.filter"], props=[
     Prop("data", "Dataset:", "dataset", "fromparent", section="Data"),
     Prop("quality", "Color by element quality", "bool", False, section="Coloring and Style")]))
-register(NodeType("plot.line", "Line", "lin", "line_graph", children=["plot.selection", "plot.colorexpr", "plot.deform"], props=[
+register(NodeType("plot.line", "Line", "lin", "line_graph", children=["plot.selection", "plot.filter", "plot.colorexpr", "plot.deform"], props=[
     Prop("data", "Dataset:", "dataset", "fromparent", section="Data"),
     Prop("expr", "Expression (empty = uniform color):", "rexpr", "", section="Expression"),
     Prop("ltype", "Line type:", "choice", "line", choices=[("line", "Line"), ("tube", "Tube")], section="Coloring and Style"),
@@ -675,10 +705,20 @@ register(NodeType("plot.deform", "Deformation", "def", "deformation", props=[
 register(NodeType("plot.selection", "Selection", "sel", "selection_node", selection="boundary", props=[
     Prop("level", "Geometric entity level:", "choice", "boundary",
          choices=[("domain", "Domain"), ("boundary", "Boundary"), ("edge", "Edge")], section="Selection")]))
+register(NodeType("plot.filter", "Filter", "filt", "selection_node",
+                  description="Show only elements where a logical expression evaluates to nonzero (e.g. T > 320, "
+                              "x > 0.05 && y < 0.02, mises > 1e7).", props=[
+    Prop("expr", "Logical expression for inclusion:", "rexpr", "1", section="Element Selection",
+         tip="Nonzero keeps the point/element, e.g. T > 320, (x > 0) && (y < 0.05), mises > 1e7"),
+    Prop("element_nodes", "Element nodes to fulfill expression:", "choice", "all",
+         choices=[("all", "All"), ("any", "At least one")], section="Element Selection"),
+    Prop("invert", "Invert filter", "bool", False, section="Element Selection")]))
 register(NodeType("plot.colorexpr", "Color Expression", "col", "legend", props=[
     Prop("expr", "Expression:", "rexpr", "", section="Expression"),
     Prop("unit", "Unit:", "runit", "", section="Expression"),
     Prop("cmap", "Color table:", "choice", "RainbowLight", choices=CMAPS, section="Coloring and Style"),
+    Prop("reverse", "Reverse color table", "bool", False, section="Coloring and Style"),
+    Prop("symmetric", "Symmetrize color range", "bool", False, section="Coloring and Style"),
     Prop("colorleg", "Color legend", "bool", True, section="Coloring and Style")]))
 _LINESTYLE = [Prop("lstyle", "Line style:", "choice", "-", choices=[("-", "Solid"), ("--", "Dashed"), (":", "Dotted"),
                                                                     ("-.", "Dash-dot"), ("none", "None")], section="Coloring and Style"),

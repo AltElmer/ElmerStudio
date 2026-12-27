@@ -13,7 +13,6 @@ This list is deliberately explicit.
 * damped (complex) eigenfrequencies: the eigenfrequency study ignores Damping;
 * acoustic boundary elements (BEM) and perfectly matched layers. Open acoustic domains use Spherical Wave Radiation, and the field beyond the mesh comes from the Exterior Field Calculation;
 * exterior field calculation in 2D planar models (it would need Hankel functions);
-* result filters, dataset joins, and Combined/Array datasets;
 * adaptive mesh refinement;
 * LiveLink-style CAD synchronisation;
 * the Application Builder;

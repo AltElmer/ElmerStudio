@@ -1103,6 +1103,72 @@ class Solution:
             pos = j
         return "".join(out) + e[pos:], vals
 
+    def _side_operators(self, e: str, i: int) -> tuple[str, dict]:
+        """Evaluate COMSOL-style side(dom, expr), up(expr), and down(expr) interface operators.
+
+        - side(dom, expr): evaluates *expr* using domain *dom*'s per-body values on domain *dom*'s nodes (0 elsewhere).
+        - down(expr) / up(expr): across an interface shared by two or more domains, down() takes the lower-numbered
+          adjacent domain's side and up() takes the higher-numbered adjacent domain's side (matching COMSOL's upside /
+          downside disambiguation for thin layers and discontinuous fluxes).
+        """
+        vals: dict = {}
+        pat = re.compile(r"(?<![\w.])(up|down|side)\s*\(")
+        if not pat.search(e):
+            return e, vals
+        doms = sorted(int(d) for d in self.topo.bulk)
+        out, pos = [], 0
+        while True:
+            m = pat.search(e, pos)
+            if not m:
+                break
+            depth, j = 1, m.end()
+            while j < len(e) and depth:
+                depth += {"(": 1, ")": -1}.get(e[j], 0)
+                j += 1
+            if depth:
+                break
+            op = m.group(1)
+            raw_arg = e[m.end():j - 1]
+            key = f"sideop{len(vals)}_"
+            n = len(self.topo.nodes)
+            if op == "side":
+                # split top-level comma: side(domain_id, expr)
+                cdepth, split_at = 0, -1
+                for idx, ch in enumerate(raw_arg):
+                    if ch == "," and cdepth == 0:
+                        split_at = idx
+                        break
+                    cdepth += {"(": 1, ")": -1}.get(ch, 0)
+                if split_at < 0:
+                    raise units.ExprError("side() requires two arguments: side(domain, expr)")
+                dom_id = int(round(float(units.evaluate(raw_arg[:split_at], self.params))))
+                inner = raw_arg[split_at + 1:].strip()
+                arr = np.zeros(n, dtype=float)
+                if dom_id in self.topo.bulk:
+                    mask = self._node_mask("domain", [dom_id])
+                    ev = self.evaluate(inner, i, side=dom_id)
+                    if mask is not None:
+                        arr[mask] = ev[mask]
+                vals[key] = arr
+            else:
+                arr = np.zeros(n, dtype=float)
+                seen = np.zeros(n, dtype=bool)
+                order = doms if op == "down" else list(reversed(doms))
+                for d in order:
+                    mask = self._node_mask("domain", [d])
+                    if mask is None:
+                        continue
+                    take = mask & ~seen
+                    if not np.any(take):
+                        continue
+                    ev = self.evaluate(raw_arg, i, side=d)
+                    arr[take] = ev[take]
+                    seen |= take
+                vals[key] = arr
+            out.append(e[pos:m.start()] + key)
+            pos = j
+        return "".join(out) + e[pos:], vals
+
     def evaluate(self, expr: str, i: int | None = None, side: int | None = None) -> np.ndarray:
         """*expr* on the nodes.  *side*: a domain number; fields that jump at material interfaces then hold that
         domain's values at its nodes (see sides()), which is what an integral over the domain needs."""
@@ -1111,6 +1177,9 @@ class Solution:
         fparams = fp[i] if 0 <= i < len(fp) else {}
         names = {**self.params, **fparams, **self.names(i, side)}
         e = _dotted(self._expand(self._own(expr)))
+        if side is None:
+            e, svals = self._side_operators(e, i)
+            names.update(svals)
         if self.sides(i):
             e, vals = self._domain_operators(e, i)
             names.update(vals)

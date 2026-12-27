@@ -419,6 +419,23 @@ Selection: Boundaries · Results ribbon
 |Geometric entity level | | |Boundary |Domain, Boundary, Edge
 |===
 
+[#plot-filter]
+== Filter
+
+Show only elements where a logical expression evaluates to nonzero (e.g. T > 320, x > 0.05 && y < 0.02, mises > 1e7).
+
+Results ribbon
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Element Selection
+|Logical expression for inclusion +
+_Nonzero keeps the point/element, e.g. T > 320, (x > 0) && (y < 0.05), mises > 1e7_ | | |`+1+` |Result expression
+|Element nodes to fulfill expression | | |All |All, At least one
+|Invert filter | | |Off |Check box
+|===
+
 [#plot-colorexpr]
 == Color Expression
 
@@ -432,6 +449,8 @@ Results ribbon
 |Unit | | | |Unit
 5+h|Coloring and Style
 |Color table | | |RainbowLight |RainbowLight, Rainbow, ThermalLight, Thermal, Wave, WaveLight, Cyclic, GrayScale, Traffic, Viridis, Cividis, Plasma, Magma, Jupiter, Prism
+|Reverse color table | | |Off |Check box
+|Symmetrize color range | | |Off |Check box
 |Color legend | | |On |Check box
 |===
 
