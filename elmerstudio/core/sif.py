@@ -1155,9 +1155,27 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             sizes.append(fmt_num(dt / sub))
             counts.append((n - 1) * sub + 1)
             outs.append(sub)
-        sim.update({"Simulation Type": "Transient", "Timestepping Method": "BDF", "BDF Order": int(step.get("bdf", "2")),
+        tm = step.get("method", "bdf")
+        sim.update({"Simulation Type": "Transient",
                     "Timestep Sizes": sizes, "Timestep Intervals": counts, "Output Intervals": outs,
                     "Steady State Max Iterations": coupling if n_primary > 1 else 1})
+        if tm == "bossak":
+            try:
+                alpha = float(np.real(units.evaluate(str(step.get("bossak_alpha", "-0.05")), ctx.params)))
+            except Exception as exc:
+                raise SifError(f"Time Dependent: invalid Bossak alpha ({exc})") from exc
+            sim["Timestepping Method"] = "Bossak"
+            sim["Bossak Alpha"] = alpha
+        elif tm == "newmark":
+            try:
+                beta = float(np.real(units.evaluate(str(step.get("newmark_beta", "0.25")), ctx.params)))
+            except Exception as exc:
+                raise SifError(f"Time Dependent: invalid Newmark beta ({exc})") from exc
+            sim["Timestepping Method"] = "Newmark"
+            sim["Newmark Beta"] = beta
+        else:
+            sim["Timestepping Method"] = "BDF"
+            sim["BDF Order"] = int(step.get("bdf", "2"))
         meta["times"], t = [], times[0]
         for dt, n in groups:
             meta["times"] += [t + (i + 1) * dt for i in range(n)]
