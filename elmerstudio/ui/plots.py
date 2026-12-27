@@ -66,7 +66,7 @@ PLANES = {"xz": ((1, 0, 0), (0, 0, 1)), "xy": ((1, 0, 0), (0, 1, 0)), "yz": ((0,
 
 def _len(text, model, scale):
     """A length entry in the geometry unit; an explicit unit (``1[m]``) is converted."""
-    params = model.parameters() if model is not None else {}
+    params = model.results_parameters() if model is not None else {}
     v = float(units.evaluate(str(text), params))
     return v / scale if "[" in str(text) else v
 

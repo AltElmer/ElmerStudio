@@ -1,7 +1,6 @@
 """Messages, Progress, Log, Table and Convergence Plot windows; 1D plot canvas."""
 from __future__ import annotations
 
-import csv
 import datetime as _dt
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -157,53 +156,140 @@ class ProgressPane(QWidget):
 
 
 class TablePane(QWidget):
+    importRequested = Signal(str, list, list)
+    plotGraphRequested = Signal(str, list, list)
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._title = ""
+        self._cols: list[str] = []
+        self._rows: list[list] = []
+        self.full_precision = False
+        self.scientific = False
+
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        bar, h = _toolbar(self, [("copy", "Copy Table to Clipboard", self.copy), ("data_export", "Export (CSV)", self.export),
-                                 ("clear", "Clear", self.clear)])
+        bar, h = _toolbar(self, [
+            ("copy", "Copy Table to Clipboard", self.copy),
+            ("import", "Import Data File (CSV / TSV / TXT)", self.import_file),
+            ("data_export", "Export Table (CSV / TXT / Excel .xlsx)", self.export),
+            ("line_graph", "Table Graph (Plot in 1D Plot Group)", self._request_plot),
+            ("clear", "Clear", self.clear),
+        ])
+        self.btn_prec = QToolButton(bar)
+        self.btn_prec.setText("16d")
+        self.btn_prec.setToolTip("Full Precision (show all significant digits)")
+        self.btn_prec.setCheckable(True)
+        self.btn_prec.setAutoRaise(True)
+        self.btn_prec.toggled.connect(self.set_full_precision)
+        h.insertWidget(5, self.btn_prec)
+
+        self.btn_sci = QToolButton(bar)
+        self.btn_sci.setText("1e")
+        self.btn_sci.setToolTip("Scientific Notation")
+        self.btn_sci.setCheckable(True)
+        self.btn_sci.setAutoRaise(True)
+        self.btn_sci.toggled.connect(self.set_scientific)
+        h.insertWidget(6, self.btn_sci)
+
         self.title = QLabel("")
         self.title.setObjectName("TableTitle")
-        h.insertWidget(3, self.title)
+        h.insertWidget(7, self.title)
         v.addWidget(bar)
         self.table = QTableWidget(0, 0, self)
         self.table.verticalHeader().setVisible(False)
         v.addWidget(self.table, 1)
 
-    def show_table(self, title, cols, rows):
-        self.title.setText(title)
+    def set_full_precision(self, on: bool):
+        self.full_precision = bool(on)
+        self._render_cells()
+
+    def set_scientific(self, on: bool):
+        self.scientific = bool(on)
+        self._render_cells()
+
+    def _render_cells(self):
+        from ..core.table_io import format_cell
         self.table.clear()
-        self.table.setColumnCount(len(cols))
-        self.table.setRowCount(len(rows))
-        self.table.setHorizontalHeaderLabels(cols)
-        for i, r in enumerate(rows):
+        self.table.setColumnCount(len(self._cols))
+        self.table.setRowCount(len(self._rows))
+        self.table.setHorizontalHeaderLabels(self._cols)
+        for i, r in enumerate(self._rows):
             for j, v in enumerate(r):
-                txt = f"{v:.6g}" if isinstance(v, float) else str(v)
+                txt = format_cell(v, full_precision=self.full_precision, scientific=self.scientific)
                 it = QTableWidgetItem(txt)
                 it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(i, j, it)
         self.table.resizeColumnsToContents()
 
+    def show_table(self, title, cols, rows):
+        self._title = str(title or "")
+        self._cols = [str(c) for c in (cols or [])]
+        self._rows = [list(r) for r in (rows or [])]
+        self.title.setText(self._title)
+        self._render_cells()
+
     def copy(self):
-        out = ["\t".join(self.table.horizontalHeaderItem(j).text() for j in range(self.table.columnCount()))]
-        for i in range(self.table.rowCount()):
-            out.append("\t".join(self.table.item(i, j).text() if self.table.item(i, j) else ""
-                                 for j in range(self.table.columnCount())))
+        from ..core.table_io import format_cell
+        out = ["\t".join(self._cols)]
+        for r in self._rows:
+            out.append("\t".join(
+                format_cell(v, full_precision=self.full_precision, scientific=self.scientific) for v in r
+            ))
         QApplication.clipboard().setText("\n".join(out))
 
-    def export(self):
-        fn, _ = QFileDialog.getSaveFileName(self, "Export Table", "table.csv", "CSV (*.csv)")
+    def import_file(self, fn: str | None = None):
+        from ..core.table_io import parse_table_file
+        if fn is None:
+            fn, _ = QFileDialog.getOpenFileName(
+                self, "Import Table Data", "", "Data files (*.csv *.tsv *.txt *.dat);;All files (*)"
+            )
         if not fn:
-            return
-        with open(fn, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow([self.table.horizontalHeaderItem(j).text() for j in range(self.table.columnCount())])
-            for i in range(self.table.rowCount()):
-                w.writerow([self.table.item(i, j).text() if self.table.item(i, j) else "" for j in range(self.table.columnCount())])
+            return False
+        cols, rows = parse_table_file(fn)
+        import os
+        title = os.path.splitext(os.path.basename(fn))[0]
+        self.show_table(title, cols, rows)
+        self.importRequested.emit(title, cols, rows)
+        return True
+
+    def export(self, fn: str | None = None):
+        from ..core.table_io import write_delimited, write_xlsx
+        if fn is None:
+            fn, filt = QFileDialog.getSaveFileName(
+                self, "Export Table", "table.csv",
+                "CSV (*.csv);;Excel Workbook (*.xlsx);;Tab-delimited Text (*.txt)"
+            )
+        else:
+            filt = ""
+        if not fn:
+            return False
+        low = fn.lower()
+        if low.endswith(".xlsx") or "xlsx" in filt.lower():
+            if not low.endswith(".xlsx"):
+                fn += ".xlsx"
+            write_xlsx(fn, self._cols, self._rows, sheet_name=self._title or "Table")
+        elif low.endswith(".txt") or low.endswith(".tsv") or "txt" in filt.lower():
+            if not low.endswith((".txt", ".tsv")):
+                fn += ".txt"
+            write_delimited(fn, self._cols, self._rows, delimiter="\t",
+                            full_precision=True, scientific=self.scientific)
+        else:
+            if not low.endswith(".csv"):
+                fn += ".csv"
+            write_delimited(fn, self._cols, self._rows, delimiter=",",
+                            full_precision=True, scientific=self.scientific)
+        return True
+
+    def _request_plot(self):
+        if self._cols and self._rows:
+            self.plotGraphRequested.emit(self._title or "Table", list(self._cols), [list(r) for r in self._rows])
 
     def clear(self):
+        self._title = ""
+        self._cols = []
+        self._rows = []
         self.table.clear()
         self.table.setRowCount(0)
         self.table.setColumnCount(0)

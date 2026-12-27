@@ -288,8 +288,9 @@ def main():
                 "configurations (Study ribbon).", ["study"], "Study ribbon")
     simple_page(out, nav, "datasets.adoc", "Datasets", "Datasets of the Results ribbon. A dataset is what a plot "
                 "or evaluation is computed on.", ["dset"], "Results ribbon › Datasets")
-    simple_page(out, nav, "derived-values.adoc", "Derived values", "Integrals, averages, extrema and point values; "
-                "results go to a Table.", ["eval", "table"], "Results ribbon › Evaluation")
+    simple_page(out, nav, "derived-values.adoc", "Derived values", "Integrals, averages, extrema, point values and "
+                "results parameters; results go to a Table.", ["eval", "table", "results.params"],
+                "Results ribbon › Evaluation")
     simple_page(out, nav, "plots.adoc", "Plot groups and plots", "Plot groups and every plot type of the Results "
                 "ribbon.", ["pg3d", "pg2d", "pg1d", "pgpolar", "plot"], "Results ribbon")
     simple_page(out, nav, "export.adoc", "Export", "Images, data, VTU files and HTML reports.", ["export"],
