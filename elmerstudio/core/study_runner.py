@@ -439,6 +439,108 @@ def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
     return ("not converged", [f"{label}: {p}" for p in problems]) if problems else ("converged", [])
 
 
+def aux_sweep_values(model: Model, step: Node) -> tuple[str | None, list[float]]:
+    """Return (param_name, [SI values...]) for a step's Auxiliary Sweep, or (None, []) when disabled."""
+    if not step.get("aux_on"):
+        return None, []
+    pname = str(step.get("aux_param", "") or "").strip()
+    if not pname:
+        return None, []
+    raw = str(step.get("aux_values", "") or "").strip()
+    if not raw:
+        raise RuntimeError(f"{step.label}: Auxiliary sweep parameter '{pname}' has no values")
+    from .sif import parse_list
+    vals = parse_list(raw, model.parameters())
+    if not vals:
+        raise RuntimeError(f"{step.label}: Auxiliary sweep parameter '{pname}' parsed to an empty list")
+    u = str(step.get("aux_unit", "") or "").strip()
+    if u:
+        vals = [units.to_si(v, u) for v in vals]
+    return pname, [float(v) for v in vals]
+
+
+def sweep_affects_mesh(model: Model, param_names: set[str]) -> bool:
+    """True if any parameter in *param_names* (or a parameter depending on them) is used in geometry or mesh."""
+    if not param_names:
+        return False
+    # Expand transitively through Global Parameters definitions
+    affected = set(param_names)
+    rows = model.parameter_rows()
+    for _ in range(len(rows) + 1):
+        changed = False
+        for nm, ex in rows:
+            if nm not in affected and any(re.search(rf"\b{re.escape(p)}\b", ex) for p in affected):
+                affected.add(nm)
+                changed = True
+        if not changed:
+            break
+
+    def _uses(val) -> bool:
+        if isinstance(val, str):
+            return any(re.search(rf"\b{re.escape(p)}\b", val) for p in affected)
+        if isinstance(val, dict):
+            return any(_uses(v) for v in val.values())
+        if isinstance(val, (list, tuple)):
+            return any(_uses(v) for v in val)
+        return False
+
+    for n in model.root.walk():
+        if not getattr(n, "enabled", True):
+            continue
+        if n.kind.startswith(("geom.", "mesh.")):
+            if _uses(n.props):
+                return True
+    return False
+
+
+def solve_continuation_sequence(values: list[float], solve_one, *, backtrack: bool = True,
+                                max_depth: int = 4, on_log=None) -> list:
+    """March sequentially through *values* with optional adaptive step-bisection backtracking.
+
+    *solve_one(val, prev_state, is_target, target_idx)* solves at parameter *val* warm-started from *prev_state*
+    (None for the first step) and returns a state token to pass to the next step. On StudyNotConverged / StudyRunError
+    after at least one converged anchor, bisects [last_val, target_val] up to *max_depth* levels (1/16 step) until
+    each target converges. Returns the list of states for the requested target values in order.
+    """
+    if not values:
+        return []
+    # Queue items: (val, is_target, target_idx, depth)
+    queue: list[tuple[float, bool, int, int]] = [(float(v), True, idx, 0) for idx, v in enumerate(values)]
+    results: list = [None] * len(values)
+    last_val: float | None = None
+    last_state = None
+    while queue:
+        val, is_target, tidx, depth = queue.pop(0)
+        try:
+            state = solve_one(val, last_state, is_target, tidx)
+        except (StudyNotConverged, StudyRunError) as exc:
+            if not backtrack or last_val is None or last_state is None or depth >= max_depth:
+                if last_val is not None and backtrack and depth >= max_depth:
+                    raise type(exc)(
+                        f"{exc} (continuation step bisection exhausted after {max_depth} halvings between "
+                        f"{last_val:g} and {val:g})",
+                        getattr(exc, "status", "not converged"),
+                        getattr(exc, "folder", None),
+                        getattr(exc, "diagnostics", None),
+                    ) from exc
+                raise
+            mid = 0.5 * (last_val + val)
+            if abs(mid - last_val) <= 1e-15 * max(abs(last_val), abs(val), 1.0):
+                raise
+            if on_log is not None:
+                on_log(f"Continuation step {last_val:g} -> {val:g} did not converge; bisecting via {mid:g} "
+                       f"(level {depth + 1}/{max_depth})")
+            # Push midpoint before retrying target from the new closer anchor
+            queue.insert(0, (val, is_target, tidx, depth + 1))
+            queue.insert(0, (mid, False, tidx, depth + 1))
+            continue
+        last_val = val
+        last_state = state
+        if is_target:
+            results[tidx] = state
+    return results
+
+
 class StudyRunner:
     def __init__(self, model: Model, study: Node, workdir: str, inst: ElmerInstall | None, on_event=None,
                  mesh_cache=None):
@@ -522,6 +624,20 @@ class StudyRunner:
         combos = sweep_combinations(self.model, sweep)
         pname = next(iter(combos[0]), None) if combos[0] else None
         values = [c.get(pname) if pname else None for c in combos]
+        # Check for Study Extensions > Auxiliary Sweep when no Parametric Sweep is attached
+        aux_step_idx = None
+        aux_pname = None
+        aux_values: list[float] = []
+        if sweep is None:
+            for si_chk, st_chk in enumerate(steps):
+                ap, av = aux_sweep_values(self.model, st_chk)
+                if ap and av:
+                    aux_step_idx, aux_pname, aux_values = si_chk, ap, av
+                    break
+        sweep_mesh_constant = (sweep is not None and not sweep_affects_mesh(
+            self.model, {k for c in combos for k in c.keys()}
+        ))
+        shared_meshes: dict = {}
         sdir = self.study_dir()
         if os.path.isdir(sdir):
             shutil.rmtree(sdir, ignore_errors=True)
@@ -530,7 +646,8 @@ class StudyRunner:
         # (comp1.aveop1(T)) is solved after it
         plan = [[c for c in component_order(self.model, step) if c in step_components(self.model, step)] for step in steps]
         order_max = max((len(component_order(self.model, step)) for step in steps), default=1)
-        total = max(1, len(values) * sum(len(p) for p in plan))
+        n_aux = len(aux_values) if aux_pname else 1
+        total = max(1, max(len(values), n_aux) * sum(len(p) for p in plan))
         job = 0
         t_start = time.time()
         reuse = sweep is not None and len(values) > 1 and sweep.get("reuse", "auto") != "off"
@@ -555,12 +672,16 @@ class StudyRunner:
                             self.emit("progress", (job / total, f"Meshing {comp.label}" if order_max > 1 else "Meshing"))
                             if overrides is None and comp.tag in cache:
                                 mesh = cache[comp.tag]
+                            elif sweep_mesh_constant and comp.tag in shared_meshes:
+                                mesh = shared_meshes[comp.tag]
                             else:
                                 mesh = build_mesh(self.model, overrides, inst=self.inst)
                                 mesh.comp_tag = comp.tag
                                 self.emit("mesh", mesh)
                                 for m in mesh.messages:
                                     self.emit("message", m)
+                                if sweep_mesh_constant:
+                                    shared_meshes[comp.tag] = mesh
                             meshes[comp.tag] = mesh
                             st = mesh.stats
                             self.emit("message", (f"{comp.label}: " if order_max > 1 else "")
@@ -568,6 +689,81 @@ class StudyRunner:
                                       f"elements, {st['nodes']} nodes (order {st['order']}).")
                         mesh = meshes[comp.tag]
                         xvals = cross_values(self.model, comp, solved, overrides)
+                        if aux_pname is not None and si == aux_step_idx:
+                            use_cont = step.get("aux_cont", "on") != "off"
+                            use_bt = use_cont and bool(step.get("aux_backtrack", True))
+                            aux_tmp_idx = [0]
+
+                            def _solve_aux(aval, prev_restart, is_target, tidx):
+                                if self._stop.is_set():
+                                    raise StudyCancelled()
+                                a_overrides = {aux_pname: aval, **xvals}
+                                if is_target:
+                                    afolder = os.path.join(self.comp_dir(comp), f"sol_{tidx}_{si}")
+                                    self.emit("message", f"Auxiliary sweep: {aux_pname} = {aval:g}  ({tidx + 1}/{len(aux_values)})")
+                                    self.emit("sweep", f"{aux_pname} = {aval:g} ({tidx + 1}/{len(aux_values)})")
+                                else:
+                                    aux_tmp_idx[0] += 1
+                                    afolder = os.path.join(self.comp_dir(comp), f"_aux_mid_{aux_tmp_idx[0]}_{si}")
+                                acont = ("reuse" if (use_cont and prev_restart and os.path.exists(prev_restart))
+                                         else ("save" if use_cont else None))
+                                init = initial_solution(self.model, self.workdir, step, comp, mesh)
+                                sif = build_sif(self.model, self.study, step, mesh.geometry, len(mesh.nodes),
+                                                a_overrides, continuation=acont, save_restart=True,
+                                                initial_restart=init is not None, nproc=self.nproc)
+                                write_case(afolder, mesh.to_elmer(), sif.text)
+                                if init is not None:
+                                    shutil.copyfile(init, os.path.join(afolder, "mesh", "initial.result"))
+                                if acont == "reuse":
+                                    shutil.copyfile(prev_restart, os.path.join(afolder, "mesh", "previous.result"))
+                                    self.emit("message", f"{step.label}: continuation from previous converged solution")
+                                topology_to_npz(mesh, os.path.join(afolder, "mesh.npz"))
+                                rs_a = self._run_elmer(afolder, step, job, total,
+                                                       solver_variables(sif.text), circuit_sources(sif.text))
+                                meta_a = dict(sif.meta)
+                                meta_a["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
+                                                        if n.selection is not None and n.selection.named}
+                                for tag, (_lvl, ents) in getattr(mesh.geometry, "named", {}).items():
+                                    meta_a["selections"].setdefault(tag, [int(e) for e in ents])
+                                meta_a.update({
+                                    "comp": comp.tag, "xrefs": xvals.get("__xrefs__", {}),
+                                    "eigen": rs_a.eigen, "sweep_param": aux_pname, "sweep_value": aval,
+                                    "sweep_params": {aux_pname: aval},
+                                    "step_index": si, "sweep_index": tidx, "tunit": step.get("tunit", "s"),
+                                    "returncode": getattr(rs_a, "returncode", None), "elapsed": time.time() - t_start,
+                                })
+                                status_a, diags_a = judge_run(rs_a, sif.meta, afolder, step.label)
+                                meta_a.update({"status": status_a, "diagnostics": diags_a,
+                                               "params": dict(self.model.parameters({aux_pname: aval}))})
+                                write_solution_meta(afolder, meta_a)
+                                with open(os.path.join(afolder, "model.json"), "w") as f:
+                                    f.write(self.model.to_json())
+                                with open(os.path.join(afolder, "solver.log"), "w", errors="replace") as f:
+                                    f.write("\n".join(rs_a.lines))
+                                if status_a == "failed":
+                                    raise StudyRunError(diags_a[0] or f"{step.label}: solver run failed",
+                                                        "failed", afolder, diags_a)
+                                if status_a == "not converged":
+                                    if use_bt or self.study.get("nonconv", "stop") != "keep":
+                                        raise StudyNotConverged("; ".join(diags_a), "not converged", afolder, diags_a)
+                                    for d in diags_a:
+                                        self.emit("warning", f"NOT CONVERGED: {d}")
+                                if is_target:
+                                    self.folders.append(afolder)
+                                return os.path.join(afolder, "mesh", "restart.result")
+
+                            try:
+                                solve_continuation_sequence(
+                                    aux_values, _solve_aux, backtrack=use_bt,
+                                    on_log=lambda m: self.emit("message", m),
+                                )
+                            finally:
+                                for tmp_d in glob.glob(os.path.join(self.comp_dir(comp), f"_aux_mid_*_{si}")):
+                                    shutil.rmtree(tmp_d, ignore_errors=True)
+                            job += len(aux_values)
+                            self.emit("progress", (min(1.0, job / total), "Done"))
+                            solved[comp.tag] = self.folders[-1]
+                            continue
                         step_overrides = {**(overrides or {}), **xvals} or None
                         if xvals:
                             self.emit("message", f"{comp.label}: " + ", ".join(
@@ -648,7 +844,7 @@ class StudyRunner:
                             with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                                 f.write("\n".join(rs.lines))
                             if status == "failed":
-                                raise StudyRunError(diagnostics[0] or f"{label}: solver run failed",
+                                raise StudyRunError(diagnostics[0] or f"{step.label}: solver run failed",
                                                     "failed", folder, diagnostics)
                             for d in shapes:
                                 self.emit("warning", f"NO MODE SHAPE: {d}")

@@ -257,6 +257,28 @@ _phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variab
 _initsol = Prop("initsol", "Initial values from the solution of:", "study_ref", "", section="Values of Dependent Variables",
                 tip="Start from another study's last solution (same mesh): the initial state of a time-dependent "
                     "study, or the initial guess of a nonlinear stationary one. The other study is computed first.")
+# COMSOL: Study Extensions > Auxiliary Sweep (continuation on a physics/material/BC parameter without re-meshing)
+_AUX_SWEEP = [
+    Prop("aux_on", "Auxiliary sweep", "bool", False, section="Study Extensions",
+         tip="Ramp a physics, material, or boundary-condition parameter without re-meshing, reusing each converged "
+             "solution as the nonlinear initial guess for the next value (continuation)."),
+    Prop("aux_param", "Parameter name:", "string", "", section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on")),
+         tip="Name of a Global Parameter (e.g. load_factor, V0, alpha)"),
+    Prop("aux_values", "Parameter value list:", "string", "range(0.2,0.2,1.0)", section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on")),
+         tip="range(start,step,stop) or comma/space-separated values"),
+    Prop("aux_unit", "Parameter unit:", "string", "", section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on"))),
+    Prop("aux_cont", "Run continuation for parameter:", "choice", "on",
+         choices=[("on", "On (reuse previous solution)"), ("off", "Off (independent solves)")],
+         section="Study Extensions", visible=lambda p: bool(p.get("aux_on"))),
+    Prop("aux_backtrack", "Adaptive step bisection on non-convergence", "bool", True,
+         section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on")) and p.get("aux_cont", "on") == "on",
+         tip="Automatically bisect the continuation step (up to 4 levels) when a nonlinear step fails to converge, "
+             "marching through intermediate anchor values from the last converged solution."),
+]
 register(NodeType("study.stationary", "Stationary", "stat", "stationary", props=[
     Prop("coupling", "Max coupling iterations:", "int", 30, section="Study Settings",
          tip="Steady State Max Iterations when several physics are solved together"),
@@ -265,7 +287,7 @@ register(NodeType("study.stationary", "Stationary", "stat", "stationary", props=
     Prop("coupling_relax", "Coupling damping factor:", "string", "1", section="Study Settings",
          tip="Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) "
              "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))"),
-    _phys_tbl, _initsol]))
+    *_AUX_SWEEP, _phys_tbl, _initsol]))
 register(NodeType("study.time", "Time Dependent", "time", "time_dependent", props=[
     Prop("tunit", "Time unit:", "choice", "s", choices=[("s", "s"), ("ms", "ms"), ("min", "min"), ("h", "h"), ("d", "d")],
          section="Study Settings"),
@@ -295,7 +317,7 @@ register(NodeType("study.freq", "Frequency Domain", "freq", "frequency_domain", 
          section="Study Settings"),
     Prop("freqs", "Frequencies:", "string", "500", section="Study Settings",
          tip="A single value, a list, or range(start,step,stop)"),
-    _phys_tbl]))
+    *_AUX_SWEEP, _phys_tbl]))
 register(NodeType("study.explicit", "Explicit Dynamics", "expd", "explicit_dynamics", props=[
     Prop("end_time", "End time:", "string", "1.0", section="Study Settings", unit="s",
          tip="Simulation end time (s)"),

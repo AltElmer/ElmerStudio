@@ -48,6 +48,17 @@ _Steady State Max Iterations when several physics are solved together_ | | |`+30
 _Relative change at which the segregated (physics-by-physics) iteration stops_ | | |`+1e-6+` |Text
 |Coupling damping factor +
 _Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))_ | | |`+1+` |Text
+5+h|Study Extensions
+|Auxiliary sweep +
+_Ramp a physics, material, or boundary-condition parameter without re-meshing, reusing each converged solution as the nonlinear initial guess for the next value (continuation)._ | | |Off |Check box
+|Parameter name +
+_Name of a Global Parameter (e.g. load_factor, V0, alpha)_ | | | |Text
+|Parameter value list +
+_range(start,step,stop) or comma/space-separated values_ | | |`+range(0.2,0.2,1.0)+` |Text
+|Parameter unit | | | |Text
+|Run continuation for parameter | | |On (reuse previous solution) |On (reuse previous solution), Off (independent solves)
+|Adaptive step bisection on non-convergence +
+_Automatically bisect the continuation step (up to 4 levels) when a nonlinear step fails to converge, marching through intermediate anchor values from the last converged solution._ | | |On |Check box
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 5+h|Values of Dependent Variables
@@ -106,6 +117,17 @@ Study ribbon
 |Frequency unit | | |Hz |Hz, kHz, MHz
 |Frequencies +
 _A single value, a list, or range(start,step,stop)_ | | |`+500+` |Text
+5+h|Study Extensions
+|Auxiliary sweep +
+_Ramp a physics, material, or boundary-condition parameter without re-meshing, reusing each converged solution as the nonlinear initial guess for the next value (continuation)._ | | |Off |Check box
+|Parameter name +
+_Name of a Global Parameter (e.g. load_factor, V0, alpha)_ | | | |Text
+|Parameter value list +
+_range(start,step,stop) or comma/space-separated values_ | | |`+range(0.2,0.2,1.0)+` |Text
+|Parameter unit | | | |Text
+|Run continuation for parameter | | |On (reuse previous solution) |On (reuse previous solution), Off (independent solves)
+|Adaptive step bisection on non-convergence +
+_Automatically bisect the continuation step (up to 4 levels) when a nonlinear step fails to converge, marching through intermediate anchor values from the last converged solution._ | | |On |Check box
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 |===

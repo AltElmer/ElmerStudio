@@ -2288,14 +2288,18 @@ class MainWindow(QMainWindow):
         return sol
 
     def sweep_info(self, dset: Node | None):
-        """(parameter name, unit) of the dataset study's parametric sweep."""
+        """(parameter name, unit) of the dataset study's parametric or auxiliary sweep."""
         if dset is not None and dset.kind != "dset.solution":
             dset = root_dataset(self.model, dset) or dset
         st = self.model.by_tag(dset.get("study", "")) if dset is not None else None
         sw = B.study_sweep(st) if st is not None else None
-        if sw is None:
-            return None, ""
-        return sw.get("pname", ""), str(sw.get("punit", "") or "")
+        if sw is not None:
+            return sw.get("pname", ""), str(sw.get("punit", "") or "")
+        if st is not None:
+            for step in B.study_steps(st):
+                if step.get("aux_on") and str(step.get("aux_param", "")).strip():
+                    return str(step.get("aux_param", "")).strip(), str(step.get("aux_unit", "") or "")
+        return None, ""
 
     def sweep_solutions(self, dset: Node | None) -> list:
         """[(parameter value, Solution)] over a parametric sweep (last study step), or [] without a sweep."""
