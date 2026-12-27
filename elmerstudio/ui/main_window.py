@@ -249,6 +249,8 @@ class MainWindow(QMainWindow):
         a("compute", "Compute", "compute", self.compute, "Ctrl+=")
         a("stop", "Stop", "stop", self.stop_job)
         a("prefs", "Preferences...", "preferences", self.preferences)
+        a("command_palette", "Command Palette...", "app", self.show_command_palette, "Ctrl+K",
+          tip="Search and run commands, jump to a model node, add physics, or open an example (Ctrl+K)")
         a("help", "Help", "help", self.context_help, "F1", tip="Help on the selected node")
         a("docs", "Documentation", "help", self.open_docs, "Ctrl+F1", tip="The documentation's front page")
         a("about", f"About {APP_NAME}", "app", self.about)
@@ -295,6 +297,7 @@ class MainWindow(QMainWindow):
                 r.add_quick_sep()
             else:
                 r.add_quick(self.act[n])
+        r.add_right(self.act["command_palette"])
         r.add_right(self.act["help"])
         self.recent_menu = QMenu("Recent", self)
         fm = QMenu(self)
@@ -572,6 +575,12 @@ class MainWindow(QMainWindow):
                              (lambda kk=k: self.add_results_child("results.export", kk)))
                      for k in ("export.image", "export.anim", "export.data", "export.vtu")])
         g.add_large(self._a("r_report", "Report", "report", lambda: self.add_results_child("results.export", "export.report")))
+        g = t.add_group("Definitions")
+        g.add_small([self._a("r_params", "Parameters", "parameters",
+                             lambda: self.create_node("results.params", self.model.results),
+                             tip="Add postprocessing parameters under Results (editable without re-solving)"),
+                     self._a("r_import_tbl", "Import Table", "import", self.import_table_dialog,
+                             tip="Import CSV, TSV, or text data into Results > Tables for comparison plots")])
 
         # --- Developer
         t = r.add_tab("Developer")
@@ -647,6 +656,8 @@ class MainWindow(QMainWindow):
         self.progress = ProgressPane(self)
         self.logpane = LogPane(self)
         self.table = TablePane(self)
+        self.table.importRequested.connect(self._on_table_imported)
+        self.table.plotGraphRequested.connect(self._on_table_plot_graph)
         self.messages.nodeLinkClicked.connect(self.goto_tag)
         self.dock_msg = self._dock("Messages", "messages", self.messages, Qt.BottomDockWidgetArea)
         self.dock_prog = self._dock("Progress", "progress", self.progress, Qt.BottomDockWidgetArea)
@@ -2556,6 +2567,9 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("image_export"), "Image Snapshot...", self.graphics.snapshot_dialog)
         if k.startswith("eval."):
             m.addAction(icons.icon("compute"), "Evaluate", lambda: self.evaluate_node(node))
+        if k == "results.tables":
+            m.addSeparator()
+            m.addAction(icons.icon("import"), "Import Data File...", self.import_table_dialog)
         if k == "results":
             m.addSeparator()
         if node.parent is not None and k not in ("global", "results"):
@@ -3336,6 +3350,87 @@ class MainWindow(QMainWindow):
             self.tree.refresh(select=node)
         tbl.props["columns"] = cols
         tbl.props["rows"] = [[float(x) if isinstance(x, (int, float)) else str(x) for x in r] for r in rows]
+
+    def import_table_dialog(self, fn: str | None = None):
+        """Import a CSV/TSV/TXT file into Results > Tables and show it in the Table pane."""
+        try:
+            return self.table.import_file(fn)
+        except Exception as exc:
+            self.messages.add(f"Table import failed: {exc}", "error")
+            if not self.no_modal:
+                QMessageBox.warning(self, APP_NAME, f"Could not import table:\n\n{exc}")
+            return False
+
+    def _on_table_imported(self, title: str, cols: list, rows: list):
+        tables = self.model.results.child("results.tables") if self.model.results else None
+        if tables is None:
+            return
+        self._push_undo()
+        tbl = self.model.create("table", tables, label=title or None)
+        tbl.props["columns"] = list(cols)
+        tbl.props["rows"] = [list(r) for r in rows]
+        self.tree.refresh(select=tbl)
+        self.dock_table.raise_()
+        self.messages.add(f"Imported table '{tbl.label}': {len(rows)} rows, {len(cols)} columns.")
+
+    def _on_table_plot_graph(self, title: str, cols: list, rows: list):
+        tables = self.model.results.child("results.tables") if self.model.results else None
+        if tables is None:
+            return
+        tbl = next((t for t in tables.children if t.label == title and t.props.get("columns") == cols), None)
+        if tbl is None:
+            tbl = self.model.create("table", tables, label=title or None)
+            tbl.props["columns"] = list(cols)
+            tbl.props["rows"] = [list(r) for r in rows]
+        pg = self.create_node("pg1d", self.model.results)
+        tg = self.create_node("plot.tablegraph", pg)
+        tg.props["table"] = tbl.tag
+        self.tree.refresh(select=tg)
+        self.plot(pg)
+
+    def palette_entries(self):
+        """Build the live searchable catalog for the Ctrl+K Command Palette."""
+        from .command_palette import PaletteEntry
+        entries = []
+        # 1. Enabled actions / commands
+        for name, act in self.act.items():
+            if name == "command_palette" or not act.isEnabled() or act.menu() is not None:
+                continue
+            label = act.text().replace("\n", " ").strip()
+            if not label:
+                continue
+            sc = act.shortcut().toString(QKeySequence.NativeText)
+            entries.append(PaletteEntry("Command", label, act.toolTip(), act.trigger, sc))
+        # 2. Model Builder nodes (jump directly to any node)
+        for node in self.model.root.walk():
+            parent_lbl = node.parent.label if node.parent is not None else ""
+            entries.append(PaletteEntry(
+                "Node", node.label, parent_lbl,
+                lambda n=node: (self.tree.select(n), self.focus_pane("settings")),
+            ))
+        # 3. Physics interfaces for active component
+        if self.model.component is not None:
+            sd = self.model.component.get("sdim")
+            for pid, pd in PHYSICS.items():
+                if sd in pd.dims:
+                    entries.append(PaletteEntry(
+                        "Add Physics", pd.name, pd.category,
+                        lambda p=pid: self.add_physics(p),
+                    ))
+        # 4. Application Library examples
+        for key, (title, _fn) in EXAMPLES.items():
+            entries.append(PaletteEntry(
+                "Example", title, key,
+                lambda k=key: self.open_example(k),
+            ))
+        return entries
+
+    def show_command_palette(self):
+        """Open the Ctrl+K fuzzy Command Palette."""
+        from .command_palette import CommandPalette
+        dlg = CommandPalette(self.palette_entries(), self)
+        if dlg.exec() and dlg.chosen is not None:
+            dlg.chosen.callback()
 
     def evaluate_click(self, scene, item, x0):
         """A click on a 2D/3D result plot (COMSOL): the plotted expressions at that point, one row per click in the

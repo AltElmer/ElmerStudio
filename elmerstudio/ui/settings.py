@@ -674,15 +674,22 @@ class SettingsWindow(QWidget):
             return self._names_cache
         out = []
         try:
-            rows = {r[0]: r for r in self.ctx.model.parameter_rows()}
+            rows = {r[0]: r for r in self.ctx.model.parameter_rows() + self.ctx.model.results_parameter_rows()}
         except Exception:  # noqa: BLE001
             rows = {}
         descr = {}
         g = getattr(self.ctx.model, "global_defs", None)
-        for n in (g.children if g is not None else []):
-            for r in (n.props.get("table") or []) if n.kind == "params" else []:
-                descr[r.get("name", "")] = r.get("descr", "")
-        for name, val in self.ctx.parameters().items():
+        res = getattr(self.ctx.model, "results", None)
+        for parent in (g, res):
+            for n in (parent.children if parent is not None else []):
+                for r in (n.props.get("table") or []) if n.kind in ("params", "results.params") else []:
+                    descr[r.get("name", "")] = r.get("descr", "")
+        params_all = dict(self.ctx.parameters())
+        try:
+            params_all.update(self.ctx.model.results_parameters())
+        except Exception:  # noqa: BLE001
+            pass
+        for name, val in params_all.items():
             v = f"= {complex(val).real:.6g}" if isinstance(val, (int, float, complex)) else ""
             out.append((name, f"{rows.get(name, (name, ''))[1]} {v}".strip(), descr.get(name) or "parameter"))
         for name in self.ctx.variable_names():
@@ -965,7 +972,7 @@ class SettingsWindow(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
-        is_params = node.kind == "params"
+        is_params = node.kind in ("params", "results.params")
         value_col = [c[0] for c in cols].index("value") if is_params and "value" in [c[0] for c in cols] else -1
         t = PasteTable(len(rows) + 1, len(cols), lambda: commit_table(), readonly_cols=(value_col,))
         t.setAccessibleName(p.label.rstrip(": ") or p.section)
@@ -978,7 +985,9 @@ class SettingsWindow(QWidget):
         t.setSelectionBehavior(QAbstractItemView.SelectItems)
         values = {}
         if is_params:
-            values, errs = units.evaluate_parameters([(r.get("name", ""), r.get("expr", "")) for r in rows if r.get("name")])
+            base_rows = self.ctx.model.parameter_rows() if node.kind == "results.params" else []
+            cur_rows = [(r.get("name", ""), r.get("expr", "")) for r in rows if r.get("name")]
+            values, errs = units.evaluate_parameters(base_rows + cur_rows)
         for i, r in enumerate(rows):
             for j, (key, _title) in enumerate(cols):
                 if key == "value" and is_params:

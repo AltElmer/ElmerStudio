@@ -176,6 +176,11 @@ def bind_results(model, sol, geo=None):
     if sol.meta.get("sweep_param") and sol.meta.get("sweep_value") is not None:
         params[sol.meta["sweep_param"]] = sol.meta["sweep_value"]
     params.update(sol.meta.get("sweep_params") or {})          # every swept parameter of this run
+    rrows = model.results_parameter_rows()
+    if rrows:
+        from . import units
+        rvals, _ = units.evaluate_parameters(rrows, overrides=params)
+        params.update(rvals)
     sol.params = params
     from .sif import global_eval_funcs
     sol.user_funcs = global_eval_funcs(model.global_defs, params)
@@ -356,8 +361,14 @@ register(NodeType("study.solver", "Solver", "s", "solver", props=[
 CMAPS = [(c, c) for c in ("RainbowLight", "Rainbow", "ThermalLight", "Thermal", "Wave", "WaveLight", "Cyclic",
                           "GrayScale", "Traffic", "Viridis", "Cividis", "Plasma", "Magma", "Jupiter", "Prism")]
 register(NodeType("results", "Results", "results", "results", label="Results", numbered=False, deletable=False,
-                  can_disable=False, children=["pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets", "results.derived",
-                                               "results.tables", "results.export"]))
+                  can_disable=False, children=["results.params", "pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets",
+                                               "results.derived", "results.tables", "results.export"]))
+register(NodeType("results.params", "Parameters", "rpar", "parameters",
+                  description="Postprocessing parameters evaluated without re-running the solver. "
+                              "Can reference global parameters, units, and other results parameters.", props=[
+    Prop("table", "", "table", [], section="Parameters",
+         columns=[("name", "Name"), ("expr", "Expression"), ("value", "Value"), ("descr", "Description")]),
+]))
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
                                                "dset.parext", "dset.revolution", "dset.mirror", "dset.grid3d",
