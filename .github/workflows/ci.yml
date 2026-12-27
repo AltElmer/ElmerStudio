@@ -28,17 +28,17 @@ jobs:
           - os: ubuntu-24.04
             backend: elmer
             elmer_version: "9.0"
-            skip_budget: "46"       # 44 OpenFOAM tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
+            skip_budget: "51"       # 49 OpenFOAM tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
                                     # (the PPA's is an MPI build), test_stop_kills_the_nastran_process (its process check is written
                                     # for WSL). Counted from this job's -rs list. Raise it only with a new test of a missing solver.
           - os: ubuntu-24.04
             backend: openfoam
             openfoam_version: "v2606"
-            skip_budget: "3"        # two tests that also need Elmer + test_stop_kills_the_openfoam_process (its process check
-                                    # is written for WSL); all three seen in this job's -rs list
+            skip_budget: "8"        # seven tests that need Elmer (five of the nonisothermal flow) + test_stop_kills_the_openfoam_process (its process check
+                                    # is written for WSL); from this job's -rs list
           - os: windows-latest      # no Elmer, OpenFOAM or OpenCourant and no OpenGL driver here; NASTRAN-95 is installed
             backend: engine
-            skip_budget: "324"      # = the -rs list: 252 Elmer, 9 ElmerGrid, 44 OpenFOAM, 12 OpenCourant, 2 without a rendered
+            skip_budget: "334"      # = the -rs list: 257 Elmer, 9 ElmerGrid, 49 OpenFOAM, 12 OpenCourant, 2 without a rendered
                                     # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
     env:
       PYTHONUNBUFFERED: "1"
@@ -200,7 +200,7 @@ jobs:
         run: |
           set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
           command -v simpleFoam
-          xvfb-run -a pytest tests/test_openfoam.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py -v -rs
+          xvfb-run -a pytest tests/test_openfoam.py tests/test_nonisothermal_flow.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py -v -rs
 
       - name: "Engine tests (Windows; no Elmer on this runner: its solver tests skip; NASTRAN-95 runs)"
         if: runner.os == 'Windows'

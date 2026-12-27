@@ -141,7 +141,7 @@ Added with it:
 | Physics-controlled mesh (Extremely fine … Extremely coarse, fluid calibration), user-controlled Size / Free Tetrahedral / Free Triangular / Free Quad / Distribution / Boundary Layers (2D), statistics, quality plot | yes | gmsh → native Elmer mesh with parent elements |
 | — (Elmer's own mesher) | *Mesher: ElmerGrid* on the Mesh node: structured quadrilaterals/hexahedra or triangles/prisms for layouts of axis-aligned rectangles and blocks, same domain and boundary numbers; other geometries are refused with the reason | ElmerGrid `.grd` subcell grid with extruded material mappings |
 | Studies: Stationary, Time Dependent, Eigenfrequency, Frequency Domain (sweeps), Parametric Sweep, Solver Configurations | yes | Steady / Transient (BDF) / Eigen (ARPACK) / Scanning |
-| Alternative solver backend per study | *Solver backend: OpenFOAM (blockMesh)* for Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles/blocks; same Results, names and SI units; everything else refused with the reason ([OpenFOAM backend](docs/modules/user-guide/pages/openfoam.adoc)) | simpleFoam / pimpleFoam / laplacianFoam |
+| Alternative solver backend per study | *Solver backend: OpenFOAM (blockMesh)* for Laminar Flow, Heat Transfer in Solids and Nonisothermal Flow (with buoyancy) on unions of axis-aligned rectangles/blocks; same Results, names and SI units; everything else refused with the reason ([OpenFOAM backend](docs/modules/user-guide/pages/openfoam.adoc)) | simpleFoam / pimpleFoam / laplacianFoam / buoyantBoussinesqSimpleFoam / buoyantBoussinesqPimpleFoam |
 | A study without a mesh | *Solver backend: pdae-asymp (Taylor polynomials, no mesh)* for heat, electrostatics, currents, diffusion, linear elasticity, eigenfrequencies and acoustics on simple shapes; exact outlines, an error estimate with every result, `.pmo` model editor; everything else refused with the reason ([pdae-asymp backend](docs/modules/user-guide/pages/pdae.adoc), [tutorial](docs/modules/tutorials/pages/pdae.adoc)) | [pdae-asymp](https://github.com/Foadsf/pdae-asymp), installed on request |
 | Results: 3D/2D/1D/polar plot groups; Surface, Volume, Slice, Multislice, Isosurface, Contour, Arrow, Streamline, Mesh, Line, Annotation, Deformation, Selection, Color Expression, Line Graph, Global, Point Graph, Table Graph, polar Line Graph; datasets Solution, Cut Line, Cut Point, Cut Plane, Parametric Extrusion, Revolution 2D, Mirror; color tables; unit conversion | yes | VTU results |
 | Derived values: Volume/Surface Integration, Average (2D axisymmetric: in the revolved geometry), Maximum, Minimum, Point Evaluation, Global (eigenfrequencies, operators, variables) → Tables | yes | — |
@@ -195,7 +195,7 @@ Each interface has an *Additional Elmer solver keywords* box for anything not ex
 
 Other test suites:
 
-- `tests/test_examples.py` solves all 9 examples.
+- `tests/test_examples.py` solves all 11 examples.
 - `tests/test_runner_results.py` covers the parametric sweep, integrals, point/line evaluation and the save/load round trip.
 - `tests/test_gui_smoke.py` drives the real main window through nearly every command and fails on any exception or error message.
 - `tests/test_desktop.py` replays real keyboard and mouse events (QTest), including VTK picking in the Graphics window, and fails on any enabled command that does nothing; `tests/test_desktop_scaling.py` runs the app's own `--selftest-ui` at 100-200 % display scaling (also run on the packaged app by `packaging/build.py`); `tests/test_recovery.py` kills a session and recovers it.
