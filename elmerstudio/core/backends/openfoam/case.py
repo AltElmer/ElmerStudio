@@ -4,6 +4,11 @@ Studio is SI throughout; OpenFOAM's incompressible solvers use the kinematic pre
 Pressures are divided by rho on the way in (boundary values, initial values) and the pressure result is multiplied
 by rho on the way out (see results.py).  Heat conduction is written for laplacianFoam as
 dT/dt = DT lap(T) + Q/(rho Cp) with DT = k/(rho Cp).
+
+Nonisothermal Flow (Laminar Flow and Heat Transfer coupled) is solved by buoyantBoussinesqSimpleFoam (stationary) or
+buoyantBoussinesqPimpleFoam (time dependent): nu = mu/rho, Pr = mu Cp/k, beta = alpha and TRef = T_ref, and the
+constant/g of the model (zero without buoyancy).  OpenFOAM's p contains the hydrostatic pressure of the reference
+density, Elmer's (and Studio's) does not: p_Studio = rho (p - g.x).
 """
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ from ... import units
 from ...builder import explicit_step_refusal, physics_nodes, step_components, study_steps
 from ...model import Model, Node, is_axisymmetric
 from ...physics import COUPLINGS, FEATURES, physics_def
-from ...sif import SifContext, SifError, _entities, _features, parse_list, time_groups
+from ...sif import SifContext, SifError, _entities, _features, gravity_constant, parse_list, time_groups
 from . import dicts
 from .blocks import BlockLayout
 
@@ -29,7 +34,8 @@ WHY_NOT = {
     "spf.gravity": "Gravity (a momentum source is not mapped yet)",
     "spf.open": "an Open Boundary (traction-free with backflow has no exact counterpart among OpenFOAM's standard "
                 "conditions; use an Outlet)",
-    "ht.fluid": "a Fluid domain (convection by a velocity field is not part of laplacianFoam)",
+    "ht.fluid": "a Fluid domain (convection by a velocity field is not part of laplacianFoam; couple Laminar Flow and "
+                "Heat Transfer with Nonisothermal Flow and set the Fluid's velocity field to spf)",
     "ht.radiation": "Surface-to-Ambient Radiation (nonlinear in T; not mapped)",
 }
 STEP_WHY = {"study.eigen": "an Eigenfrequency study (OpenFOAM has no eigenvalue solver here)",
@@ -88,9 +94,11 @@ def _check_component(model: Model, study: Node, comp: Node):
     for step in steps:
         sel = step.props.get("physics", {})
         active = [ph for ph in physics_nodes(model, comp) if ph.enabled and sel.get(ph.tag, True)]
-        if len(active) > 1:
+        nitf = nonisothermal(comp) if {physics_def(p.kind).id for p in active} == {"spf", "ht"} else None
+        if len(active) > 1 and nitf is None:
             _fail(f"{step.label} solves {len(active)} physics interfaces together{where} "
-                  f"({', '.join(p.label for p in active)}); the OpenFOAM backend solves one at a time.")
+                  f"({', '.join(p.label for p in active)}); the OpenFOAM backend solves one at a time, or Laminar Flow "
+                  "and Heat Transfer coupled by Nonisothermal Flow.")
         for ph in active:
             pid = physics_def(ph.kind).id
             if pid not in SUPPORTED_PHYSICS:
@@ -98,17 +106,38 @@ def _check_component(model: Model, study: Node, comp: Node):
                       "Heat Transfer in Solids only.")
             if pid == "spf" and ph.get("stokes", False):
                 _fail(f"{ph.label}: Stokes flow (neglected inertia) is not mapped to OpenFOAM.")
+            if nitf is not None and pid == "spf" and ph.get("turbulence_model", "laminar") not in (None, "laminar"):
+                _fail(f"{nitf.label}: only laminar flow is mapped to OpenFOAM (the turbulent heat flux is not verified).")
             for f in ph.children:
                 if not f.enabled or f.kind in SUPPORTED_FEATURES[pid]:
                     continue
                 if f.kind in FEATURES and FEATURES[f.kind].section == "post":
                     continue
+                if f.kind == "ht.fluid" and nitf is not None:
+                    if f.get("usrc", "user") == "spf":
+                        continue
+                    _fail(f"{f.label} ({ph.label}) has its own velocity field, but {nitf.label} carries the heat with "
+                          "the flow of Laminar Flow; set its velocity field to spf.")
                 _fail(f"{f.label} ({ph.label}{', ' + comp.label if where else ''}) is "
                       f"{WHY_NOT.get(f.kind, 'a feature the OpenFOAM backend does not map')}.")
     mp = comp.child("multiphysics")
     for c in (mp.children if mp is not None and mp.enabled else []):
-        if c.enabled and c.kind in COUPLINGS:
-            _fail(f"{c.label} is a multiphysics coupling; the OpenFOAM backend solves single physics only.")
+        if c.enabled and c.kind in COUPLINGS and c.kind != "mp.nitf":
+            _fail(f"{c.label} is a multiphysics coupling; the OpenFOAM backend maps Nonisothermal Flow only.")
+        if c.enabled and c.kind == "mp.nitf":
+            for step in steps:
+                sel = step.props.get("physics", {})
+                on = {physics_def(ph.kind).id for ph in physics_nodes(model, comp) if ph.enabled and sel.get(ph.tag, True)}
+                if on != {"spf", "ht"}:
+                    _fail(f"{c.label}: {step.label} does not solve both Laminar Flow and Heat Transfer; the OpenFOAM "
+                          "backend solves them coupled in one step. Select both, or disable the coupling.")
+
+
+def nonisothermal(comp: Node) -> Node | None:
+    """The enabled Nonisothermal Flow coupling of a component."""
+    mp = comp.child("multiphysics")
+    return next((c for c in (mp.children if mp is not None and mp.enabled else []) if c.enabled and c.kind == "mp.nitf"),
+                None)
 
 
 # --------------------------------------------------------------------------- plan
@@ -142,6 +171,12 @@ class FoamPlan:
     ddt: str = "steadyState"
     labels: dict = field(default_factory=dict)      # boundary -> feature label (for messages)
     sdim: int = 2
+    # Nonisothermal Flow: this plan is the flow, *heat* the plan of the temperature on the same mesh
+    heat: "FoamPlan | None" = None
+    beta: float = 0.0                         # thermal expansion (1/K); 0 without buoyancy
+    Tref: float = 293.15
+    g: tuple = (0.0, 0.0, 0.0)                # gravity (m/s^2); zero without buoyancy
+    heat_specs: dict = field(default_factory=dict)   # boundary_specs of *heat*, set by write_fields
 
     @property
     def DT(self) -> float:
@@ -196,8 +231,58 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
     except SifError as exc:
         raise FoamRefusal(str(exc)) from exc
     ex = _Expr(ctx)
+    nitf = nonisothermal(ctx.comp) if len(ctx.active) > 1 else None
+    if nitf is None:
+        return _plan_physics(ctx, ex, study, step, layout, ctx.active[0])
+    by_id = {physics_def(p.kind).id: p for p in ctx.active}
+    P = _plan_physics(ctx, ex, study, step, layout, by_id["spf"])
+    P.heat = _plan_physics(ctx, ex, study, step, layout, by_id["ht"])
+    _couple(P, ctx, ex, nitf, layout, _solver_config(study, by_id["spf"]))
+    return P
+
+
+def _couple(P: FoamPlan, ctx: SifContext, ex: _Expr, nitf: Node, layout: BlockLayout, cfg: Node | None):
+    """The flow plan *P* and its heat plan as one buoyantBoussinesq case."""
+    lab, Q = nitf.label, P.heat
+    P.app = Q.app = "buoyantBoussinesqPimpleFoam" if P.transient else "buoyantBoussinesqSimpleFoam"
+    doms = list(layout.geo.numbers["domain"])
+    if set(_entities(ctx, nitf, "domain")) != set(doms):
+        _fail(f"{lab} does not cover every domain; the OpenFOAM backend solves one coupled flow in all of them.")
+    if abs(P.rho - Q.rho) > 1e-9 * P.rho:
+        _fail(f"{lab}: the density of Laminar Flow ({P.rho:g} kg/m^3) and that of Heat Transfer ({Q.rho:g} kg/m^3) "
+              "differ.")
+    if nitf.get("buoy", False):
+        betas = {}
+        for d in doms:
+            try:
+                e = ctx._mat_expr(nitf, "alpha", d)
+            except SifError as exc:
+                raise FoamRefusal(str(exc)) from exc
+            betas[d] = ex.const(e, f"{lab}: coefficient of thermal expansion in domain {d}")
+        if max(betas.values()) - min(betas.values()) > 1e-12 * max(abs(b) for b in betas.values()):
+            _fail(f"{lab}: the coefficient of thermal expansion differs between domains; the OpenFOAM backend solves "
+                  "with one constant value.")
+        P.beta = betas[doms[0]]
+        P.Tref = ex.const(nitf.get("Tref", "293.15[K]"), f"{lab}: reference temperature")
+        gx, gy, gz, gm = gravity_constant(ctx.model, layout.sdim)
+        P.g = (gx * gm, gy * gm, gz * gm)
+        for b, (kind, _e) in P.bcs.items():
+            if kind in ("pressure", "pressure_normal"):
+                _fail(f"{P.labels.get(b, 'A pressure condition')} sets a pressure in a buoyant flow: OpenFOAM's "
+                      "pressure there would have to follow the temperature of the fluid that crosses the boundary, "
+                      "which is not mapped.")
+    for b, t in P.patch_types.items():
+        if t == "symmetryPlane" and Q.bcs[b][0] != "zero":
+            _fail(f"{Q.labels.get(b, 'A heat condition')} acts on the symmetry boundary {b} of the flow; no heat "
+                  "crosses a symmetry plane.")
+    # SIMPLE with segregated heat needs more, smaller steps than SIMPLEC without: another default limit
+    if not P.transient and (cfg is None or int(cfg.get("nl_maxit", 0) or 0) <= 0):
+        P.maxit = 20000
+
+
+def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: BlockLayout, ph: Node) -> FoamPlan:
+    """The plan of one physics interface: properties, initial values, boundary conditions, solver settings."""
     geo = layout.geo
-    ph = ctx.active[0]
     pid = physics_def(ph.kind).id
     doms = list(geo.numbers["domain"])
     phd = _entities(ctx, ph, "domain")
@@ -230,10 +315,11 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
         _fail(f"{study.label}: the number of MPI processes must be a positive integer (it is '{study.get('np')}').")
 
     # ---- materials: one constant value for all domains
-    def material(kind, keys):
+    def material(kinds, keys):
+        kind = kinds[0]
         vals = {k: {} for k in keys}
         for f in _features(ph, "domain"):
-            if f.kind != kind:
+            if f.kind not in kinds:
                 continue
             for d in _entities(ctx, f, "domain", set(phd)):
                 for k in keys:
@@ -258,10 +344,10 @@ def plan_case(model: Model, study: Node, step: Node, layout: BlockLayout, overri
         return out
 
     if pid == "spf":
-        m = material("spf.fp", ["rho", "mu"])
+        m = material(("spf.fp",), ["rho", "mu"])
         P.rho, P.mu = m["rho"], m["mu"]
     else:
-        m = material("ht.solid", ["k", "rho", "Cp"])
+        m = material(("ht.solid", "ht.fluid"), ["k", "rho", "Cp"])
         P.k, P.rho, P.cp = m["k"], m["rho"], m["Cp"]
 
     # ---- initial values and sources per domain (later features override earlier ones, as in the .sif)
@@ -350,7 +436,7 @@ def _bc(f: Node, ex: _Expr, pid: str):
 
 # --------------------------------------------------------------------------- dictionaries
 def _control(P: FoamPlan) -> str:
-    if P.app == "simpleFoam":
+    if P.app in STEADY_FLOW:
         start, end, dt, wc, wi = 0, P.maxit, 1, "timeStep", P.maxit
     elif P.transient:
         start, end, dt, wc, wi = P.t0, P.t0 + P.nsteps * P.dt, P.dt, "timeStep", P.sub
@@ -370,6 +456,8 @@ def _schemes(P: FoamPlan) -> str:
         div = ("    default         none;\n"
                f"    div(phi,U)      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad(U);\n"
                "    div((nuEff*dev2(T(grad(U))))) Gauss linear;\n")
+        if P.heat is not None:
+            div += f"    div(phi,T)      {'bounded ' if not P.transient else ''}Gauss linearUpwind grad(T);\n"
         if P.turbulence:
             tkey = "epsilon" if P.turbulence == "k_epsilon" else "omega"
             # steady SIMPLE: the bounded form; transient pimpleFoam: no "bounded" (it removes div(phi) from a steady
@@ -396,6 +484,8 @@ def _solution(P: FoamPlan) -> str:
                 + f"solvers\n{{\n    T\n    {{\n        solver          PCG;\n        preconditioner  DIC;\n"
                   f"        tolerance       {tol};\n        relTol          0;\n        maxIter         {mi};\n    }}\n}}\n\n"
                   "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n}\n")
+    if P.heat is not None:
+        return _solution_buoyant(P)
     if P.app == "simpleFoam":
         tkey = "epsilon" if P.turbulence == "k_epsilon" else ("omega" if P.turbulence == "k_omega_sst" else None)
         tsol = ""
@@ -436,7 +526,32 @@ def _solution(P: FoamPlan) -> str:
               "    pRefCell        0;\n    pRefValue       0;\n}\n")
 
 
+def _solution_buoyant(P: FoamPlan) -> str:
+    """fvSolution of the buoyantBoussinesq solvers (p_rgh, U and T).  The stationary solver under-relaxes the pressure
+    and the velocity (plain SIMPLE); the temperature is transported by a conservative flux and needs less."""
+    tol, mi = f"{P.lin_tol:.6g}", P.lin_maxit
+    ttol, tmi = f"{P.heat.lin_tol:.6g}", P.heat.lin_maxit
+    rel = ("0", "0") if P.transient else ("0.01", "0.01")
+    head = dicts.header("dictionary", "fvSolution", "system")
+
+    def eq(name, solver, prec, t, r, m):
+        return (f"    {name}\n    {{\n        solver          {solver};\n        {prec};\n"
+                f"        tolerance       {t};\n        relTol          {r};\n        maxIter         {m};\n    }}\n")
+    s = ("solvers\n{\n" + eq('"(p_rgh|p_rghFinal)"', "GAMG", "smoother        DICGaussSeidel", tol, rel[0], mi)
+         + eq('"(U|UFinal)"', "PBiCGStab", "preconditioner  DILU", tol, rel[1], mi)
+         + eq('"(T|TFinal)"', "PBiCGStab", "preconditioner  DILU", ttol, rel[1], tmi) + "}\n\n")
+    if P.transient:
+        return (head + s + "PIMPLE\n{\n    momentumPredictor yes;\n    nOuterCorrectors 1;\n    nCorrectors     3;\n"
+                           "    nNonOrthogonalCorrectors 0;\n    pRefCell        0;\n    pRefValue       0;\n}\n")
+    return (head + s + "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n    pRefCell        0;\n    pRefValue       0;\n"
+            f"    residualControl\n    {{\n        p_rgh           {P.tol:.6g};\n        U               {P.tol:.6g};\n"
+            f"        T               {P.heat.tol:.6g};\n    }}\n}}\n\n"
+            "relaxationFactors\n{\n    fields\n    {\n        p_rgh           0.7;\n    }\n"
+            "    equations\n    {\n        U               0.3;\n        T               1;\n    }\n}\n")
+
+
 def _fv_options(P: FoamPlan) -> str | None:
+    P = P.heat or P
     src = {d: q for d, q in P.sources.items() if q != 0}
     if not src:
         return None
@@ -458,7 +573,20 @@ def write_case(P: FoamPlan, layout: BlockLayout, case: str):
     fo = _fv_options(P)
     if fo:
         dicts.write(os.path.join(case, "system", "fvOptions"), fo)
-    if P.physics == "spf":
+    if P.heat is not None:
+        Q = P.heat
+        dicts.write(os.path.join(case, "constant", "transportProperties"),
+                    dicts.header("dictionary", "transportProperties", "constant")
+                    + f"transportModel  Newtonian;\n\n// nu = mu/rho = {P.mu:.15g}/{P.rho:.15g}\n"
+                      f"nu              {P.mu / P.rho:.15g};\n\n// thermal expansion (0: no buoyancy) and its reference "
+                      f"temperature\nbeta            {P.beta:.15g};\nTRef            {P.Tref:.15g};\n\n"
+                      f"// Pr = mu Cp/k = {P.mu:.15g}*{Q.cp:.15g}/{Q.k:.15g}\nPr              {P.mu * Q.cp / Q.k:.15g};\n"
+                      "Prt             0.85;                // not used in laminar flow\n")
+        dicts.write(os.path.join(case, "constant", "turbulenceProperties"), _turbulence_properties(P))
+        dicts.write(os.path.join(case, "constant", "g"),
+                    dicts.header("uniformDimensionedVectorField", "g", "constant")
+                    + "dimensions      [0 1 -2 0 0 0 0];\nvalue           (" + " ".join(f"{x:.15g}" for x in P.g) + ");\n")
+    elif P.physics == "spf":
         dicts.write(os.path.join(case, "constant", "transportProperties"),
                     dicts.header("dictionary", "transportProperties", "constant")
                     + f"transportModel  Newtonian;\n\n// nu = mu/rho = {P.mu:.15g}/{P.rho:.15g}\n"
@@ -495,6 +623,7 @@ def _decompose_par_dict(P: FoamPlan) -> str:
               "hierarchicalCoeffs\n{\n    n                (1 1 1);\n    delta            1e-10;\n    order            xyz;\n}\n")
 
 
+STEADY_FLOW = ("simpleFoam", "buoyantBoussinesqSimpleFoam")      # solvers whose "time" counts SIMPLE iterations
 CMU = 0.09                                          # the k-epsilon / k-omega model constant C_mu
 _OPEN = ("inlet_normal", "inlet_field", "pressure", "pressure_normal")
 
@@ -603,7 +732,11 @@ def _entry(name: str, body: str) -> str:
 
 
 def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
-    """0/U and 0/p (Laminar Flow) or 0/T (heat), with per-face values where they vary."""
+    """0/U and 0/p (Laminar Flow) or 0/T (heat), with per-face values where they vary; all of them, with p_rgh for p,
+    in a nonisothermal flow (the specs of the temperature are then in P.heat_specs)."""
+    if P.heat is not None:
+        P.heat.patch_types = dict(P.patch_types)        # one mesh: a symmetryPlane patch is one for T, too
+        P.heat_specs = write_fields(P.heat, pm, case, start_name)
     specs = boundary_specs(P, pm)
     dom = pm.cell_zone()
     cc = pm.cell_centres
@@ -649,7 +782,9 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                                         f"valueFraction uniform {dicts.fmt(st)};\nvalue uniform (0 0 0);")
             elif kind == "symmetry":
                 ub += _entry(f"bnd{b}", "type symmetryPlane;")
-            if kind in ("pressure", "pressure_normal"):
+            if P.heat is not None and kind in ("wall", "slip", "inlet_normal", "inlet_field"):
+                pbody += _entry(f"bnd{b}", "type fixedFluxPressure;\nvalue uniform 0;")
+            elif kind in ("pressure", "pressure_normal"):
                 pv = s["values"]["p"] / P.rho
                 s["p"] = pv
                 pbody += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(pv, nf)};")
@@ -660,7 +795,14 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
         dicts.write(os.path.join(tdir, "U"), dicts.header("volVectorField", "U", start_name)
                     + f"dimensions      [0 1 -1 0 0 0 0];\n\ninternalField   {dicts.field_value(U, len(U))};\n\n"
                       f"boundaryField\n{{\n{ub}{empty}}}\n")
-        dicts.write(os.path.join(tdir, "p"), dicts.header("volScalarField", "p", start_name)
+        pname = "p" if P.heat is None else "p_rgh"
+        if P.heat is not None:                          # laminar: no turbulent heat conduction
+            alphat = "".join(_entry(f"bnd{b}", "type symmetryPlane;" if s["kind"] == "symmetry" else
+                                    "type calculated;\nvalue uniform 0;") for b, s in sorted(specs.items()))
+            dicts.write(os.path.join(tdir, "alphat"), dicts.header("volScalarField", "alphat", start_name)
+                        + "dimensions      [0 2 -1 0 0 0 0];\n\ninternalField   uniform 0;\n\n"
+                          f"boundaryField\n{{\n{alphat}{empty}}}\n")
+        dicts.write(os.path.join(tdir, pname), dicts.header("volScalarField", pname, start_name)
                     + "// kinematic pressure p/rho (m^2/s^2); Studio converts it back to Pa\n"
                       f"dimensions      [0 2 -2 0 0 0 0];\n\ninternalField   {dicts.field_value(pk, len(pk))};\n\n"
                       f"boundaryField\n{{\n{pbody}{empty}}}\n")
@@ -674,7 +816,8 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
             if kind == "temp":
                 tb += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(s['values']['T'], nf)};")
             elif kind == "zero":
-                tb += _entry(f"bnd{b}", "type zeroGradient;")
+                tb += _entry(f"bnd{b}", "type symmetryPlane;" if P.patch_types.get(b) == "symmetryPlane"
+                             else "type zeroGradient;")
             elif kind == "flux":
                 g = s["values"]["q"] / P.k
                 tb += _entry(f"bnd{b}", f"type fixedGradient;\ngradient {dicts.field_value(g, nf)};")
