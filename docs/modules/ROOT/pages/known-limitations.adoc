@@ -13,7 +13,6 @@ This list is deliberately explicit.
 * damped (complex) eigenfrequencies: the eigenfrequency study ignores Damping;
 * acoustic boundary elements (BEM) and perfectly matched layers. Open acoustic domains use Spherical Wave Radiation, and the field beyond the mesh comes from the Exterior Field Calculation;
 * exterior field calculation in 2D planar models (it would need Hankel functions);
-* result filters, dataset joins, and Combined/Array datasets;
 * adaptive mesh refinement;
 * LiveLink-style CAD synchronisation;
 * the Application Builder;
@@ -35,6 +34,7 @@ This list is deliberately explicit.
 * Library materials have constant properties at 20 °C, unless you enter an expression.
 * The physics-controlled mesh refines automatically for laminar flow, acoustics, and electrochemistry/species transport (active electrode and concentration boundaries).
 * With an incident plane wave the acoustic solution is the total field. The exterior field is then most accurate when integrated over the scatterer's surface.
+* Nonisothermal Flow with buoyancy in a Stationary study on Elmer: flow and heat are solved in turn, which settles up to a Rayleigh number of about 1e6 with the height of the enclosure. Above that it may never converge, and Studio stops with an error that says so. Use a Time Dependent study until the flow is steady, or the OpenFOAM backend.
 * Coupling operators work in results, not inside the equations.
 * In the electrochemistry interfaces, there is no total-power electrode condition or double-layer capacitance. Solid-phase Electrode domains (`cd.electrode`, solving `cd.phis`) couple to the electrolyte across Internal Electrode Surface (`cd.ies`) boundaries. Total current and average current density control on an Electrode Surface work in Stationary and Deforming Domain Time Dependent studies, for one electrode per component: the study repeats the solve, adjusting the electrode potential (warm-started between time steps), until the current matches.
 
@@ -54,11 +54,9 @@ Partitioning for MPI runs is done by ElmerGrid (Metis) for both meshers, as befo
 
 == Desktop
 
-* The desktop has one light theme. The Graphics window has light, white and dark themes, with a separate theme for exported images.
 * kbd:[F1] opens the help in the web browser. There is no Help window inside the desktop.
 * Recovery keeps the unsaved model and reuses the interrupted session's solutions, but cannot continue a solve from where it stopped (COMSOL's *Continue*).
 * The mouse wheel zooms. Hidden entities are reached with kbd:[Up]/kbd:[Down] or kbd:[+]/kbd:[-] (the wheel does not step through them).
-* A font size change takes effect at the next start.
 
 == Approximations
 
@@ -76,18 +74,16 @@ MPI runs need an MPI-enabled Elmer. The Windows `-nompi` builds of Elmer run ser
 
 == OpenFOAM backend
 
-The OpenFOAM backend (see xref:user-guide:openfoam.adoc[OpenFOAM backend]) is deliberately narrow:
+The OpenFOAM backend (see xref:user-guide:openfoam.adoc[OpenFOAM backend]) solves less than Elmer:
 
-* Laminar Flow (with RANS k-epsilon or k-omega SST turbulence and wall functions) and Heat Transfer in Solids only, one physics per study step, stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
-* blockMesh only: unions of axis-aligned rectangles (2D) or blocks (3D). No `gmshToFoam` or `snappyHexMesh` for other shapes, and no 2D axisymmetric wedge;
-* no nonisothermal (buoyant) flow, conjugate heat transfer between regions, multiphase or species transport;
+* Laminar Flow (with RANS k-epsilon or k-omega SST turbulence and wall functions) and Heat Transfer in Solids only, one of them per study step or both coupled by Nonisothermal Flow (laminar, with or without buoyancy), stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
+* no conjugate heat transfer between regions, compressible or multiphase flow, species transport or moving mesh;
 * no turbulent viscosity, ω or wall y^+^ among Studio's results: run OpenFOAM's `yPlus` function on the case in `foam/`;
-* parallel runs (`decomposePar`, `mpirun`, `reconstructPar`) are compared with the serial result in the test suite; like the rest of the backend they are verified under WSL only;
-* one constant density and viscosity (or k, ρ, C~p~) for all domains;
+* one constant density and viscosity (or k, ρ, C~p~) for all domains; volume forces constant in each domain;
+* curved boundaries are followed by straight element sides, also with second-order elements in the Mesh node;
 * the outlet sets p = p~0~ with a zero normal velocity gradient. It equals Studio's traction outlet only where the flow leaves parallel;
-* no conductive heat flux (`ht.tflux`) in the results;
-* equally spaced output times with a fixed time step;
-* verified with OpenFOAM v2606 under WSL. The Windows (msys) launcher for the ESI v2106 tree and a native Linux install are implemented but not verified.
+* one fixed time step, the largest that meets all output times; boundary values that do not depend on time;
+* not every version was run: xref:user-guide:openfoam-versions.adoc[OpenFOAM versions] marks each one as run or as read from the source code. The runs were on Linux and WSL; a native Windows OpenFOAM is unverified.
 
 
 == Per-physics limitations

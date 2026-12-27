@@ -1,0 +1,32 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for Elmer ASCII mesh files
+   (mesh.header, mesh.nodes, mesh.elements, mesh.boundary, mesh.names) and
+   multi-section canonical bundles delimited by "--- mesh.<part> ---". */
+
+Document        ::= BundleDoc | HeaderDoc | NodesDoc | ElementsDoc | BoundaryDoc | NamesDoc
+
+BundleDoc       ::= BundlePart+
+BundlePart      ::= "---" WS "mesh." PartName WS "---" NL ( !("---" WS "mesh.") [^\r\n]* NL )*
+PartName        ::= "header" | "nodes" | "elements" | "boundary" | "names"
+
+HeaderDoc       ::= HeaderCounts HeaderTypeRow* BlankLine*
+HeaderCounts    ::= WS? IntLit WS IntLit WS IntLit NL WS? IntLit NL
+HeaderTypeRow   ::= WS? IntLit WS IntLit NL
+
+NodesDoc        ::= NodeRow+
+NodeRow         ::= WS? IntLit WS IntLit WS NumLit WS NumLit WS NumLit WS? NL
+
+ElementsDoc     ::= ElementRow+
+ElementRow      ::= WS? IntLit WS IntLit WS IntLit ( WS IntLit )+ WS? NL
+
+BoundaryDoc     ::= BoundaryRow+
+BoundaryRow     ::= WS? IntLit WS IntLit WS IntLit WS IntLit WS IntLit ( WS IntLit )+ WS? NL
+
+NamesDoc        ::= NameRow+
+NameRow         ::= WS? ( "!" [^\r\n]* | "$" WS? NameKey WS? "=" WS? IntLit ) WS? NL
+NameKey         ::= [A-Za-z0-9_ .\-]+
+
+IntLit          ::= [+\-]? [0-9]+
+NumLit          ::= [+\-]? ( [0-9]+ ( "." [0-9]* )? | "." [0-9]+ ) ( [eE] [+\-]? [0-9]+ )?
+BlankLine       ::= WS? NL
+WS              ::= [ \t]+
+NL              ::= "\r"? "\n"

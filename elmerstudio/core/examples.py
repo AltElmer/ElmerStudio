@@ -219,6 +219,67 @@ def transient_sphere():
     return m
 
 
+def slot_convection(D="10[mm]", HD="10", WD="5", tD="0.1", yD="0", dT="10[K]", cells=1.0, grading=6, study="stationary",
+                    buoyancy=True):
+    """Air exchanged through a horizontal slot in a vertical wall between a warm and a cold chamber (2D).
+
+    The chamber height, the depth of each chamber, the wall thickness and the height of the slot above the middle are
+    given in slot heights (HD, WD, tD, yD), so a sweep of D changes the Rayleigh number and nothing else.  The outer
+    vertical walls are isothermal, all others insulated.  *cells* scales the number of cells in every direction,
+    *grading* is the ratio of the largest to the smallest cell in the chambers.  Above D = 10 mm Elmer needs the time
+    dependent study, above about 30 mm OpenFOAM too, although the flow still becomes steady at 50 mm.
+
+    The geometry is seven rectangles (three per chamber and the slot), so that Gmsh's mapped mesh, ElmerGrid and
+    blockMesh all make the same graded grid."""
+    m = B.new_model("2D", ["spf", "ht"], study)
+    m.root.label = "slot_convection"
+    _params(m, [("D", D, "Height of the slot"), ("HD", HD, "Chamber height / D"), ("WD", WD, "Chamber depth / D"),
+                ("tD", tD, "Wall thickness / D"), ("yD", yD, "Slot centre above the middle / D"),
+                ("dT", dT, "Temperature difference"), ("T0", "298[K]", "Mean temperature"),
+                ("mu0", "1.846e-5[Pa*s]", "Viscosity of air"), ("k0", "0.0262[W/(m*K)]", "Conductivity of air"),
+                ("Pr", "0.708", "Prandtl number of air"), ("cp0", "Pr*k0/mu0", "Heat capacity"),
+                ("rho0", "101325[Pa]/(287[J/(kg*K)]*T0)", "Density at the mean temperature"),
+                ("beta0", "1/T0", "Thermal expansion of an ideal gas"),
+                ("Ra", "g_const*beta0*dT*D^3*rho0^2*cp0/(mu0*k0)", "Rayleigh number of the slot"),
+                ("Q0", "k0*dT/(2*WD/HD+2/pi*log(1/sin(pi/(2*HD))))",
+                 "Heat flow without convection, thin wall and slot in the middle (W/m)")])
+    g = m.component.child("geometry")
+    ys = [("-HD*D/2", "(HD/2+yD-0.5)*D"), ("(yD-0.5)*D", "D"), ("(yD+0.5)*D", "(HD/2-yD-0.5)*D")]
+    for i, (x, w) in enumerate((("-(WD+tD/2)*D", "WD*D"), ("tD/2*D", "WD*D"))):
+        for j, (y, h) in enumerate(ys):
+            m.create("geom.rectangle", g, index=3 * i + j, w=w, h=h, x=x, y=y)
+    m.create("geom.rectangle", g, index=6, w="tD*D", h="D", x="-tD/2*D", y=ys[1][0])
+    B.add_material(m, "Air", all_domains=True)
+    m.component.child("materials").children[0].props.setdefault("values", {}).update(
+        {"rho": "rho0", "mu": "mu0", "k": "k0", "Cp": "cp0", "alpha": "beta0"})
+    geo = build_geometry(m, display=False)
+    P = m.parameters()
+    d, half_h, half_t = P["D"], P["HD"] * P["D"] / 2, P["tD"] * P["D"] / 2
+    x_out, y_lo, y_hi = half_t + P["WD"] * d, (P["yD"] - 0.5) * d, (P["yD"] + 0.5) * d
+    ht = m.component.child("physics.ht")
+    ht.child("ht.init").props["T0"] = "T0"
+    warm = B.add_feature(m, ht, "ht.temperature", geo.select("boundary", xmax=-x_out), T0="T0+dT/2")
+    cold = B.add_feature(m, ht, "ht.temperature", geo.select("boundary", xmin=x_out), T0="T0-dT/2")
+    warm.label, cold.label = "Warm wall", "Cold wall"
+    c = B.add_coupling(m, "mp.nitf")
+    c.props.update({"buoy": bool(buoyancy), "Tref": "T0"})
+    # graded grid: fine at the walls, at the lips of the slot and in its opening
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    n = lambda k: max(2, 2 * round(k * cells / 2))  # noqa: E731
+    tol = 1e-6 * d
+    spans = [("x", half_t, x_out, n(40), grading), ("x", -x_out, -half_t, n(40), grading), ("x", -half_t, half_t, n(6), 1),
+             ("y", -half_h, y_lo, n(36), grading), ("y", y_lo, y_hi, n(24), 3), ("y", y_hi, half_h, n(36), grading)]
+    for axis, lo, hi, count, ratio in spans:
+        box = {f"{axis}min": lo - tol, f"{axis}max": hi + tol}
+        other = 1 if axis == "x" else 0
+        ents = [b for b in geo.select("boundary", **box)
+                if geo.bbox_of["boundary"][b][other + 3] - geo.bbox_of["boundary"][b][other] < tol]
+        B.add_feature(m, mesh, "mesh.distribution", ents, n=count, ratio=str(ratio), symmetric=True)
+    return m
+
+
 AIR_C, AIR_RHO = 343.0, 1.2
 
 
@@ -280,6 +341,47 @@ def loudspeaker_setup(freqs="200 400 700 1000", Rs=0.5):
     B.add_feature(m, ac, "acpr.efc", outer)
     B.study_steps(m.studies()[0])[0].props["freqs"] = freqs
     return m, geo, piston, outer
+
+
+def dissolving_anode():
+    """A wavy anode that dissolves and levels at constant voltage (secondary current distribution, moving boundary).
+
+    The voltage is given and the current follows from it. Peaks are closer to the cathode, carry more current and
+    dissolve faster. The reaction at the anode (linear kinetics here) slows this down."""
+    m = B.new_model("2D", ["cd"], "time")
+    m.root.label = "dissolving_anode"
+    _params(m, [("lam", "200[um]", "Wavelength of the anode"), ("a0", "4[um]", "Amplitude of the anode"),
+                ("L", "300[um]", "Gap to the cathode"), ("Vcell", "1[V]", "Cell voltage"),
+                ("sig", "10[S/m]", "Conductivity of the electrolyte"),
+                ("Rct", "2e-5[ohm*m^2]", "Reaction resistance of the anode")])
+    g = m.component.child("geometry")
+    g.props["unit"] = "um"
+    wave = m.create("geom.paramcurve", g, index=0, xexpr="lam*s", yexpr="a0*cos(2*pi*s)", npts=121)
+    rest = m.create("geom.polygon", g, index=1, ptype="open", xs="lam lam 0 0", ys="a0 L L a0")
+    m.create("geom.tosolid", g, index=2).props["input"] = [wave.tag, rest.tag]
+    sel = {}
+    for i, (name, lim) in enumerate({"Anode": dict(ymax="L/2"), "Cathode": dict(ymin="L/2"), "Left": dict(xmax="lam/10"),
+                                     "Right": dict(xmin="0.9*lam")}.items()):
+        s = m.create("geom.boxsel", g, index=3 + i, level="boundary", **lim)
+        s.label = name
+        sel[name] = s.tag
+    build_geometry(m, display=False)
+    cd = m.component.child("physics.cd")
+    cd.child("cd.elyte").props.update(sigma_src="user", sigma="sig")
+    m.create("cd.es", cd, phis="Vcell", kin="expr", iexpr="eta/Rct", moving=True, M="55.845[g/mol]", nel="2",
+             rhom="7870[kg/m^3]").selection.named = sel["Anode"]
+    m.create("cd.pot", cd, phil0="0[V]").selection.named = sel["Cathode"]
+    for w in ("Left", "Right"):
+        m.create("cd.sym", cd).selection.named = sel[w]
+    m.create("dg.ddom", m.component.child("definitions"))
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    for name, n in (("Anode", 30), ("Cathode", 30), ("Left", 30), ("Right", 30)):
+        m.create("mesh.distribution", mesh, n=n).selection.named = sel[name]
+    build_geometry(m, display=False)
+    next(c for c in m.studies()[0].children if c.kind == "study.time").props["times"] = "range(0,5,40)"
+    return m
 
 
 def hull_cell():
@@ -378,8 +480,12 @@ EXAMPLES = {
     "flow_cylinder": ("Flow past a cylinder - 2D laminar flow", flow_cylinder),
     "capacitor": ("Parallel-plate capacitor - fringing fields (2D electrostatics)", capacitor),
     "capacitance_matrix": ("Capacitance matrix - two conductors with Electric Infinity BC", capacitance_matrix),
+    "dissolving_anode": ("Dissolving anode - levelling at constant voltage (2D current distribution, moving boundary)",
+                         dissolving_anode),
     "coil": ("Coil with iron core - 2D axisymmetric magnetic fields", coil_axi),
     "sphere": ("Sphere quenching - 2D axisymmetric transient heat transfer", transient_sphere),
+    "slot_convection": ("Slot in a wall - natural convection between two chambers (2D laminar flow + heat transfer)",
+                        lambda: slot_convection(cells=0.6)),
     "loudspeaker": ("Loudspeaker radiation - 3D acoustics, exterior field and radiation patterns",
                     lambda: loudspeaker_setup()[0]),
     "scatterer": ("Spherical scatterer - acoustic scattering benchmark (2D axisymmetric)", lambda: scatterer_setup()[0]),

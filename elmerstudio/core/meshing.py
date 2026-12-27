@@ -2,15 +2,21 @@
 from __future__ import annotations
 
 import math
+import os
+import pickle
+import subprocess
+import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from .elmer_mesh import CORNERS, GMSH_TO_ELMER, ElmerMesh
+from .elmer_mesh import GMSH_TO_ELMER, ElmerMesh
 from .geometry import GeometryBuilder, GeometryError, GeometryResult, apply_named_selections, levels_for
 from .gmsh_session import session
-from .model import Model, Node, NodeType, Prop, register, space_dim
+from .model import Model, NodeType, Prop, register, space_dim
 
 SIZE_PRESETS = [  # label, hmax, hmin, hgrad, hcurve, hnarrow  (fractions of the largest geometry side)
     ("Extremely fine", 0.02, 0.0002, 1.3, 0.2, 1.0),
@@ -68,6 +74,10 @@ register(NodeType("mesh", "Mesh", "mesh", "mesh", deletable=False, can_disable=F
                            choices=[("6", "Frontal-Delaunay"), ("5", "Delaunay"), ("8", "Frontal-Delaunay for quads"),
                                     ("1", "MeshAdapt")], section="Advanced",
                            visible=lambda p: p.get("mesher", "gmsh") == "gmsh"),
+                      Prop("curve_pts", "Curvature elements per 2pi (0 = auto):", "int", 0, section="Advanced",
+                           visible=lambda p: p.get("mesher", "gmsh") == "gmsh",
+                           tip="Sets Gmsh Mesh.MeshSizeFromCurvature directly (e.g. 24 or 36 for smooth spheres "
+                               "and curved CAD faces); 0 computes it from the Size curvature factor."),
                       Prop("optimize", "Optimize element quality", "bool", True, section="Advanced",
                            visible=lambda p: p.get("mesher", "gmsh") == "gmsh"),
                   ]))
@@ -219,7 +229,8 @@ class Mesher:
     def _has_flow(self) -> bool:
         return any(c.kind == "physics.spf" and c.enabled for c in self.comp.children)
 
-    def run(self, progress=None) -> MeshResult:
+    def run(self, progress=None, order: int | None = None) -> MeshResult:
+        """Mesh the component; *order* overrides the element order of the Mesh node."""
         import gmsh
         t0 = time.time()
         with session("mesh"):
@@ -230,11 +241,14 @@ class Mesher:
             L = max(geo.bbox[3] - geo.bbox[0], geo.bbox[4] - geo.bbox[1],
                     geo.bbox[5] - geo.bbox[2] if sd == 3 else 0.0) or 1.0
             mn = self.mesh_node
-            order = mn.get("order", "auto")
+            order = order or mn.get("order", "auto")
             order = physics_order(self.model) if order == "auto" else int(order)
-            preset = _preset(mn.get("size", NORMAL))
+            # In User-controlled mode never inherit the hidden Physics-controlled Element size preset
+            # (prevents state leakage when switching Physics-controlled <-> User-controlled).
+            preset = _preset(NORMAL if mn.get("sequence") == "user" else mn.get("size", NORMAL))
             hmax, hmin, hcurve = preset[1] * L, preset[2] * L, preset[4]
             hnarrow, hgrad = preset[5], preset[3]
+            messages: list[str] = []
             if mn.get("sequence") != "user" and self._has_flow():
                 # "Fluid dynamics" calibration of the physics-controlled mesh: about twice as fine
                 hmax, hmin, hcurve, hnarrow = hmax * 0.5, hmin * 0.5, hcurve * 0.6, min(1.0, hnarrow * 1.4)
@@ -280,10 +294,18 @@ class Mesher:
                             p = _preset(ch.get("preset", NORMAL))
                             h1, h0, hc = p[1] * L, p[2] * L, p[4]
                         if ch.get("scope", "entire") == "entire":
-                            hmax, hmin, hcurve = h1, h0, hc
+                            hmax = h1
+                            hmin = min(h0, h1) if h0 > 0 else h1
+                            hcurve = hc
                             if ch.get("mode") != "custom":
                                 hnarrow, hgrad = _preset(ch.get("preset", NORMAL))[5], _preset(ch.get("preset", NORMAL))[3]
                         else:
+                            # Local size must never be clamped by a coarser global MeshSizeMin
+                            eff_h = min(h1, h0) if (h0 > 0 and h1 > 0) else (h1 if h1 > 0 else h0)
+                            if eff_h > 0:
+                                hmin = min(hmin, eff_h)
+                            if hc > 0:
+                                hcurve = min(hcurve, hc)
                             local.append((ch.get("scope"), ch.selection, h1))
                     elif ch.kind == "mesh.fquad":
                         recombine = True
@@ -301,11 +323,22 @@ class Mesher:
                 res = elmergrid.mesh(self, gb, geo, hmax, order, progress)
                 res.stats["time"] = time.time() - t0
                 return res
+            curve_pts = int(mn.get("curve_pts", 0) or 0)
+            if curve_pts > 0:
+                # Explicit curvature resolution must not be clamped by a coarse global MeshSizeMin
+                hmin = min(hmin, hmax / max(float(curve_pts), 1.0))
             gmsh.option.setNumber("Mesh.MeshSizeMax", hmax)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", hmin)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", max(4.0, 2 * math.pi / max(hcurve, 0.05)))
+            gmsh.option.setNumber("Mesh.MeshSizeMin", min(hmin, hmax))
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature",
+                                  float(curve_pts) if curve_pts > 0 else max(4.0, 2 * math.pi / max(hcurve, 0.05)))
             gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 1)
-            gmsh.option.setNumber("Mesh.Algorithm", int(mn.get("algo2", "6")))
+            algo2 = int(mn.get("algo2", "6"))
+            if sd == 3 and algo2 == 8:
+                # Frontal-Delaunay for quads (8) crashes or fails on closed curved 3D surfaces (e.g. spheres)
+                algo2 = 6
+                messages.append("2D algorithm 'Frontal-Delaunay for quads' is for 2D quad meshes; "
+                                "using Frontal-Delaunay for 3D surface meshing.")
+            gmsh.option.setNumber("Mesh.Algorithm", algo2)
             gmsh.option.setNumber("Mesh.Algorithm3D", int(mn.get("algo3", "1")))
             gmsh.option.setNumber("Mesh.Optimize", 1 if mn.get("optimize", True) else 0)
             gmsh.option.setNumber("Mesh.ElementOrder", 1)
@@ -436,6 +469,8 @@ class Mesher:
             if progress:
                 progress(0.8, "Extracting mesh")
             res = self._extract(geo, order)
+            if messages:
+                res.messages.extend(messages)
             if bl_info:
                 res.stats["boundary_layers"] = bl_info
         res.stats["time"] = time.time() - t0
@@ -511,6 +546,168 @@ class Mesher:
         return res
 
 
-def build_mesh(model: Model, overrides=None, progress=None, inst=None) -> MeshResult:
-    """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None)."""
-    return Mesher(model, overrides, inst).run(progress)
+def build_mesh(model: Model, overrides=None, progress=None, inst=None, order: int | None = None) -> MeshResult:
+    """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None), *order* an element
+    order that overrides the one of the Mesh node."""
+    return Mesher(model, overrides, inst).run(progress, order)
+
+
+class MeshCancelled(RuntimeError):
+    """Raised when a mesh build is cancelled by the user."""
+
+
+def _terminate_process_tree(proc: subprocess.Popen):
+    """Terminate *proc* and any child processes (e.g. ElmerGrid), falling back to force kill."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        import psutil
+        parent = psutil.Process(proc.pid)
+        children = parent.children(recursive=True)
+        for ch in children:
+            try:
+                ch.terminate()
+            except psutil.Error:
+                pass
+        try:
+            parent.terminate()
+        except psutil.Error:
+            pass
+        _gone, alive = psutil.wait_procs(children + [parent], timeout=2.0)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+        return
+    except Exception:
+        pass
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _worker_command(req_path: str, res_path: str) -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--mesh-worker", req_path, res_path]
+    # Run through package __main__ so MeshResult is always pickled under elmerstudio.core.meshing (never __main__)
+    return [sys.executable, "-m", "elmerstudio", "--mesh-worker", req_path, res_path]
+
+
+class MeshRunner:
+    """Runs meshing in an isolated child process so long-running Gmsh or ElmerGrid builds can be cancelled cleanly."""
+
+    def __init__(self, model: Model, overrides=None, inst=None):
+        self.model = model
+        self.overrides = overrides
+        self.inst = inst
+        self._proc: subprocess.Popen | None = None
+        self._cancelled = False
+        self._lock = threading.Lock()
+
+    def stop(self):
+        with self._lock:
+            self._cancelled = True
+            proc = self._proc
+        if proc is not None:
+            _terminate_process_tree(proc)
+
+    def run(self, progress=None) -> MeshResult:
+        with self._lock:
+            if self._cancelled:
+                raise MeshCancelled("Meshing stopped by the user.")
+        comp = self.model.component
+        payload = {
+            "model": self.model.to_dict(),
+            "comp_tag": comp.tag if comp is not None else None,
+            "overrides": self.overrides,
+            "elmer_home": self.inst.home if self.inst is not None else None,
+        }
+        with tempfile.TemporaryDirectory(prefix="es_mesh_") as tmp:
+            req_path = os.path.join(tmp, "request.pkl")
+            res_path = os.path.join(tmp, "result.pkl")
+            with open(req_path, "wb") as f:
+                pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
+            cmd = _worker_command(req_path, res_path)
+            env = os.environ.copy()
+            # Ensure development checkouts resolve the current package tree even if cwd is tmp
+            pkg_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            if not getattr(sys, "frozen", False):
+                prev = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = pkg_root + (os.pathsep + prev if prev else "")
+            proc = subprocess.Popen(
+                cmd,
+                cwd=tmp,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            with self._lock:
+                self._proc = proc
+                cancelled = self._cancelled
+            if cancelled:
+                _terminate_process_tree(proc)
+                raise MeshCancelled("Meshing stopped by the user.")
+            try:
+                while proc.poll() is None:
+                    with self._lock:
+                        if self._cancelled:
+                            _terminate_process_tree(proc)
+                            raise MeshCancelled("Meshing stopped by the user.")
+                    time.sleep(0.05)
+                _out, err = proc.communicate()
+            finally:
+                with self._lock:
+                    self._proc = None
+            with self._lock:
+                if self._cancelled:
+                    raise MeshCancelled("Meshing stopped by the user.")
+            if not os.path.isfile(res_path):
+                tail = (err or b"").decode("utf-8", errors="replace").strip().splitlines()[-6:]
+                detail = " / ".join(ln.strip() for ln in tail if ln.strip()) or f"exit code {proc.returncode}"
+                raise GeometryError(f"Meshing worker terminated unexpectedly: {detail}")
+            with open(res_path, "rb") as f:
+                out = pickle.load(f)
+            if not out.get("ok"):
+                err_msg = out.get("error", "Meshing failed")
+                if out.get("error_type") == "GeometryError":
+                    raise GeometryError(err_msg)
+                raise RuntimeError(err_msg)
+            return out["result"]
+
+
+def run_mesh_worker(req_path: str, res_path: str) -> int:
+    """Entry point executed inside the isolated meshing subprocess."""
+    try:
+        with open(req_path, "rb") as f:
+            req = pickle.load(f)
+        model = Model.from_dict(req["model"])
+        comp_tag = req.get("comp_tag")
+        comp = model.by_tag(comp_tag) if comp_tag else model.component
+        inst = None
+        if req.get("elmer_home"):
+            from .elmer import find_elmer
+            inst = find_elmer(req["elmer_home"])
+        if comp is not None:
+            with model.scoped(comp):
+                res = build_mesh(model, overrides=req.get("overrides"), inst=inst)
+        else:
+            res = build_mesh(model, overrides=req.get("overrides"), inst=inst)
+        out = {"ok": True, "result": res}
+    except Exception as exc:
+        out = {"ok": False, "error_type": type(exc).__name__, "error": str(exc)}
+    tmp_res = res_path + ".tmp"
+    with open(tmp_res, "wb") as f:
+        pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp_res, res_path)
+    return 0

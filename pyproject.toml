@@ -33,3 +33,5 @@ include = ["elmerstudio*"]
 [tool.setuptools.package-data]
 # the STEP file of the capacitance example and tutorial
 "elmerstudio.core" = ["cad/*.step"]
+# solver modules that are compiled against the user's Elmer (core/elmer_modules.py)
+"elmerstudio" = ["elmer_modules/*.F90"]
