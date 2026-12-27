@@ -64,9 +64,18 @@ def main(argv=None):
     extraction.clean_up_in_background()
     if argv is None:
         argv = sys.argv[1:]
+    if len(argv) == 3 and argv[0] == "--mesh-worker":
+        from .core.meshing import run_mesh_worker
+        return run_mesh_worker(argv[1], argv[2])
     if argv and argv[0] == "run":
         from .core.headless import run_headless
         return run_headless(argv[1:])
+    if argv and argv[0] == "apdl":
+        from .core.apdl.cli import main as run_apdl
+        return run_apdl(argv[1:])
+    if argv and argv[0] == "lang":
+        from .core.languages import run_lang_cli
+        return run_lang_cli(argv[1:])
     ap = argparse.ArgumentParser(prog="elmerstudio", description="Elmer Studio - model builder for Elmer FEM")
     ap.add_argument("file", nargs="?", help="model file (.esm) to open")
     ap.add_argument("--example", help="open an example model (busbar, heat_sink, cantilever, flow_cylinder, ...)")

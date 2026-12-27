@@ -19,6 +19,8 @@ binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
 # the STEP file of the capacitance example; examples.py looks for it next to itself (elmerstudio/core/cad)
 datas += [(os.path.join(ROOT, "elmerstudio", "core", "cad"), os.path.join("elmerstudio", "core", "cad"))]
+# the solver modules that are compiled against the user's Elmer (core/elmer_modules.py)
+datas += [(os.path.join(ROOT, "elmerstudio", "elmer_modules"), os.path.join("elmerstudio", "elmer_modules"))]
 # the script that pdae-asymp's own Python runs (core/backends/pdae/runner.py starts it): it must be a file
 PDAE = os.path.join("elmerstudio", "core", "backends", "pdae")
 datas += [(os.path.join(ROOT, PDAE, "worker.py"), PDAE)]

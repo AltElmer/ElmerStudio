@@ -137,7 +137,7 @@ elmerstudio [model.esm] [--example KEY] [--elmer-home DIR] [--no-new]
 |===
 |Option |Effect
 |`model.esm` |Open a saved model.
-|`--example KEY` |Open an Application Library example: `busbar`, `heat_sink`, `cantilever`, `flow_cylinder`, `capacitor`, `coil`, `sphere`, `loudspeaker`, `scatterer`.
+|`--example KEY` |Open an Application Library example: `busbar`, `heat_sink`, `cantilever`, `flow_cylinder`, `capacitor`, `coil`, `sphere`, `loudspeaker`, `scatterer`, `dissolving_anode`.
 |`--elmer-home DIR` |Use this Elmer installation instead of the saved preference.
 |`--no-new` |Start with an empty desktop instead of the *New* window.
 |===

@@ -6,7 +6,11 @@ Contents table or add their own materials.
 """
 from __future__ import annotations
 
+import json
+import os
+
 from .model import NodeType, Prop, register
+from . import solvers
 
 # key: (label, symbol, unit, Elmer keyword, property group)
 MATPROPS = {
@@ -151,15 +155,145 @@ register(NodeType("material", "Material", "mat", "material", selection="domain",
 ]))
 
 
-def library_categories():
+def user_library_path() -> str:
+    """Path to the persistent user material library JSON inside Elmer Studio's data folder."""
+    return os.path.join(solvers.data_dir(), "user_materials.json")
+
+
+def _normalize_entry(raw) -> tuple[str, dict[str, str], tuple[int, int, int], str] | None:
+    if not isinstance(raw, dict):
+        return None
+    cat = str(raw.get("category") or "User").strip() or "User"
+    vals_in = raw.get("values")
+    if not isinstance(vals_in, dict):
+        return None
+    vals = {str(k): str(v).strip() for k, v in vals_in.items() if str(k) in MATPROPS and str(v).strip() != ""}
+    col = raw.get("color", [180, 190, 200])
+    if isinstance(col, (list, tuple)) and len(col) == 3:
+        try:
+            rgb = tuple(max(0, min(255, int(c))) for c in col)
+        except (TypeError, ValueError):
+            rgb = (180, 190, 200)
+    else:
+        rgb = (180, 190, 200)
+    note = str(raw.get("note") or "")
+    return (cat, vals, rgb, note)
+
+
+def _read_user_file(path: str) -> dict[str, tuple[str, dict[str, str], tuple[int, int, int], str]]:
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if isinstance(data, dict) and isinstance(data.get("materials"), dict):
+        items = data["materials"]
+    elif isinstance(data, dict):
+        items = data
+    else:
+        return {}
+    out: dict[str, tuple[str, dict[str, str], tuple[int, int, int], str]] = {}
+    for name, raw in items.items():
+        n = str(name).strip()
+        if not n:
+            continue
+        entry = _normalize_entry(raw)
+        if entry is not None:
+            out[n] = entry
+    return out
+
+
+def _write_user_file(path: str, entries: dict[str, tuple[str, dict[str, str], tuple[int, int, int], str]]) -> str:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    payload = {
+        "schema_version": 1,
+        "materials": {
+            name: {"category": cat, "values": dict(vals), "color": list(rgb), "note": note}
+            for name, (cat, vals, rgb, note) in entries.items()
+        },
+    }
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+    return path
+
+
+def load_user_materials(path: str | None = None) -> dict[str, tuple[str, dict[str, str], tuple[int, int, int], str]]:
+    """Return user-defined materials saved in *path* (default: ``user_library_path()``)."""
+    return _read_user_file(path or user_library_path())
+
+
+def all_materials(path: str | None = None) -> dict[str, tuple[str, dict[str, str], tuple[int, int, int], str]]:
+    """Merged built-in and user materials (user definitions override built-in ones of the same name)."""
+    merged = dict(LIBRARY)
+    merged.update(load_user_materials(path))
+    return merged
+
+
+def save_user_material(name: str, values: dict[str, str], category: str = "User",
+                       color: tuple[int, int, int] | list[int] = (180, 190, 200),
+                       note: str = "", path: str | None = None) -> str:
+    """Create or update a material in the persistent user library and return the library file path."""
+    clean_name = str(name).strip()
+    if not clean_name:
+        raise ValueError("Material name must not be empty")
+    clean_cat = str(category or "User").strip() or "User"
+    clean_vals = {str(k): str(v).strip() for k, v in (values or {}).items()
+                  if str(k) in MATPROPS and str(v).strip() != ""}
+    rgb = tuple(max(0, min(255, int(c))) for c in color) if len(color) == 3 else (180, 190, 200)
+    target = path or user_library_path()
+    entries = _read_user_file(target)
+    entries[clean_name] = (clean_cat, clean_vals, rgb, str(note or ""))
+    return _write_user_file(target, entries)
+
+
+def delete_user_material(name: str, path: str | None = None) -> bool:
+    """Remove a user-defined material from the persistent user library. Returns True if it existed."""
+    target = path or user_library_path()
+    entries = _read_user_file(target)
+    if name not in entries:
+        return False
+    del entries[name]
+    _write_user_file(target, entries)
+    return True
+
+
+def import_user_materials(src_path: str, path: str | None = None) -> list[str]:
+    """Import materials from a JSON file into the persistent user library. Returns the imported names."""
+    incoming = _read_user_file(src_path)
+    if not incoming:
+        raise ValueError(f"No valid materials found in {src_path}")
+    target = path or user_library_path()
+    entries = _read_user_file(target)
+    entries.update(incoming)
+    _write_user_file(target, entries)
+    return list(incoming.keys())
+
+
+def export_user_materials(dst_path: str, names: list[str] | None = None, path: str | None = None) -> int:
+    """Export user materials (or *names* from the combined library) to a JSON file. Returns the count written."""
+    if names is None:
+        entries = load_user_materials(path)
+    else:
+        combined = all_materials(path)
+        entries = {n: combined[n] for n in names if n in combined}
+    _write_user_file(dst_path, entries)
+    return len(entries)
+
+
+def library_categories(path: str | None = None):
     cats: dict[str, list[str]] = {}
-    for name, (cat, *_rest) in LIBRARY.items():
+    for name, (cat, *_rest) in all_materials(path).items():
         cats.setdefault(cat, []).append(name)
     return cats
 
 
-def make_material(model, parent, name: str, domains=None, all_domains=False):
-    cat, vals, color, note = LIBRARY[name]
+def make_material(model, parent, name: str, domains=None, all_domains=False, path: str | None = None):
+    cat, vals, color, note = all_materials(path)[name]
     n = model.create("material", parent, label=name)
     n.props["values"] = dict(vals)
     n.props["libname"] = name

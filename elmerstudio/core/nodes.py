@@ -194,6 +194,11 @@ def bind_results(model, sol, geo=None):
             for f in ph.children:
                 if f.kind == "tds.conc" and f.enabled and f.selection is not None:
                     flux = set(flux) | set(selection_entities(f, sol.meta))
+    heat = {int(b) for ph in (comp.children if comp else []) if ph.kind == "physics.ht" and ph.enabled
+            for f in ph.children if f.kind == "ht.temperature" and f.enabled and f.selection is not None
+            for b in selection_entities(f, sol.meta)}
+    if heat != sol.heat_boundaries:
+        sol.heat_boundaries, sol._heat_lump, sol._lscale = heat, None, {}
     sol.globals = gl
     if flux != sol.flux_boundaries:
         sol.flux_boundaries, sol._blump, sol._lscale = flux, None, {}
@@ -217,17 +222,24 @@ _PDAE = lambda p: p.get("backend") == "pdae"  # noqa: E731
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
                   children=STEP_KINDS + ["study.sweep"], props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
-                           choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
+                           choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM"),
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
                                     ("pdae", "pdae-asymp (Taylor polynomials, no mesh)")],
                            section="Study Settings",
-                           tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned "
-                               "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
+                           tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids, and both coupled; "
+                               "NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
                                "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
                                "pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, "
                                "elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; "
                                "anything else is refused at Compute."),
+                      Prop("foam_mesh", "OpenFOAM mesh:", "choice", "auto",
+                           choices=[("auto", "Automatic"), ("blocks", "blockMesh"),
+                                    ("component", "Mesh of the component")],
+                           section="Study Settings", visible=lambda p: p.get("backend") == "openfoam",
+                           tip="blockMesh makes rectangular cells, for unions of axis-aligned rectangles or blocks. The mesh of "
+                               "the component (Gmsh or ElmerGrid, as for Elmer) fits every shape. Automatic takes blockMesh "
+                               "where it can."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
                       Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings",
                            visible=lambda p: not _PDAE(p)),
@@ -264,7 +276,8 @@ register(NodeType("study.stationary", "Stationary", "stat", "stationary", props=
          tip="Relative change at which the segregated (physics-by-physics) iteration stops"),
     Prop("coupling_relax", "Coupling damping factor:", "string", "1", section="Study Settings",
          tip="Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) "
-             "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))"),
+             "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G)). "
+             "With buoyancy (Nonisothermal Flow), 1 means 0.5 and the default 30 iterations mean 100"),
     _phys_tbl, _initsol]))
 register(NodeType("study.time", "Time Dependent", "time", "time_dependent", props=[
     Prop("tunit", "Time unit:", "choice", "s", choices=[("s", "s"), ("ms", "ms"), ("min", "min"), ("h", "h"), ("d", "d")],
@@ -273,7 +286,22 @@ register(NodeType("study.time", "Time Dependent", "time", "time_dependent", prop
          tip="range(start,step,stop), a list of times, or several ranges with growing steps, e.g. "
              "range(0,0.01,0.1) range(0.2,0.1,1) range(2,1,100); the solver steps from one output time to the next"),
     Prop("substeps", "Solver steps per output step:", "int", 1, section="Study Settings"),
-    Prop("bdf", "BDF order:", "choice", "2", choices=[("1", "1 (backward Euler)"), ("2", "2")], section="Study Settings"),
+    Prop("method", "Timestepping method:", "choice", "bdf",
+         choices=[("bdf", "BDF (default)"),
+                  ("bossak", "Bossak (second-order dynamics)"),
+                  ("newmark", "Newmark (second-order dynamics)")],
+         section="Study Settings",
+         tip="Time integration method. First-order equations use BDF; second-order structural dynamics default to "
+             "Bossak (alpha = -0.05) unless overridden here with Bossak (custom alpha) or Newmark (custom beta)."),
+    Prop("bdf", "BDF order:", "choice", "2", choices=[("1", "1 (backward Euler)"), ("2", "2")],
+         section="Study Settings", visible=lambda p: p.get("method", "bdf") == "bdf"),
+    Prop("bossak_alpha", "Bossak alpha:", "string", "-0.05", section="Study Settings",
+         visible=lambda p: p.get("method", "bdf") == "bossak",
+         tip="Numerical damping parameter for Bossak integration (Elmer default -0.05; 0.0 gives zero numerical "
+             "damping, equivalent to the undamped Newmark trapezoidal rule)."),
+    Prop("newmark_beta", "Newmark beta:", "string", "0.25", section="Study Settings",
+         visible=lambda p: p.get("method", "bdf") == "newmark",
+         tip="Newmark parameter beta (default 0.25: average acceleration / undamped trapezoidal rule)."),
     Prop("coupling", "Max coupling iterations per step:", "int", 10, section="Study Settings"),
     _phys_tbl, _initsol]))
 register(NodeType("study.eigen", "Eigenfrequency", "eig", "eigenfrequency", props=[
