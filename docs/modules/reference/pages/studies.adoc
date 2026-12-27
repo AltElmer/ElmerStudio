@@ -47,7 +47,7 @@ _Steady State Max Iterations when several physics are solved together_ | | |`+30
 |Coupling tolerance +
 _Relative change at which the segregated (physics-by-physics) iteration stops_ | | |`+1e-6+` |Text
 |Coupling damping factor +
-_Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))_ | | |`+1+` |Text
+_Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G)). With buoyancy (Nonisothermal Flow), 1 means 0.5 and the default 30 iterations mean 100_ | | |`+1+` |Text
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 5+h|Values of Dependent Variables

@@ -19,7 +19,8 @@ import numpy as np
 from ...builder import step_components, study_steps, study_sweep
 from ...results import topology_to_npz, write_solution_meta
 from .blocks import analyse
-from .case import FoamPlan, FoamRefusal, check_model, plan_case, time_name, write_case, write_fields
+from .case import (STEADY_FLOW, FoamPlan, FoamRefusal, check_model, plan_case, time_name, write_case,
+                   write_fields)
 from .convert import Converter
 from .install import FoamInstall, find_openfoam
 from .polymesh import PolyMesh, topology
@@ -36,9 +37,12 @@ RE_FATAL = re.compile(r"FOAM FATAL|Floating point exception(?! trapping)|FOAM ab
                       r"^#\d+\s+Foam::error::printStack|Segmentation fault|Foam::sigFpe::sigHandler|Foam::sigSegv")
 # the equations the solver of a case must report a solve for: the temperature for the heat solver, the pressure
 # and the velocity for the flow solvers
-EXPECTED_EQUATIONS = {"laplacianFoam": ("T",), "simpleFoam": ("p", "U"), "pimpleFoam": ("p", "U")}
+EXPECTED_EQUATIONS = {"laplacianFoam": ("T",), "simpleFoam": ("p", "U"), "pimpleFoam": ("p", "U"),
+                      "buoyantBoussinesqSimpleFoam": ("p_rgh", "U", "T"),
+                      "buoyantBoussinesqPimpleFoam": ("p_rgh", "U", "T")}
 # the fields each solver writes, and the non-finite numbers a written field may hold
-WRITTEN_FIELDS = {"laplacianFoam": ("T",), "simpleFoam": ("U", "p"), "pimpleFoam": ("U", "p")}
+WRITTEN_FIELDS = {"laplacianFoam": ("T",), "simpleFoam": ("U", "p"), "pimpleFoam": ("U", "p"),
+                  "buoyantBoussinesqSimpleFoam": ("U", "p", "T"), "buoyantBoussinesqPimpleFoam": ("U", "p", "T")}
 RE_NONFINITE = re.compile(r"(?<![A-Za-z0-9_])[-+]?(?:nan|inf|infinity)(?![A-Za-z0-9_])", re.IGNORECASE)
 
 
@@ -131,8 +135,8 @@ def missing_equations(rs: FoamRunState, P: FoamPlan) -> list[str]:
     for name in expected_equations(P):
         if name == "U":
             seen = any(f == "U" or f.startswith("U") for f in fields)
-        elif name == "p":
-            seen = any(f in ("p", "pFinal") for f in fields)
+        elif name in ("p", "p_rgh"):
+            seen = any(f in (name, name + "Final") for f in fields)
         else:
             seen = name in fields
         if not seen:
@@ -229,7 +233,7 @@ def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str) -> tupl
         st, fld, which, val, _it = nf[0]
         problems.append(f"{len(nf)} linear solve(s) reported a non-finite residual; the worst, {fld} in step {st}, "
                         f"has {which} residual {val:g}")
-    if P.app == "simpleFoam":
+    if P.app in STEADY_FLOW:
         if rs.simple_converged is None:
             ch = rs.change or {}
             if not ch or max(ch.values()) > P.tol:
@@ -432,7 +436,7 @@ class FoamStudy:
                 with open(os.path.join(folder, "solver.log"), "a", errors="replace") as f:
                     f.write("\n===== reconstructPar =====\n" + "\n".join(logs))
                 raise RuntimeError(f"{step.label}: reconstructPar: {fatal_message(rs_rp) or 'failed'}")
-        if P.app == "simpleFoam" and rs.simple_converged is None and rs.ended and rs.returncode == 0 \
+        if P.app in STEADY_FLOW and rs.simple_converged is None and rs.ended and rs.returncode == 0 \
                 and not rs.fatal:
             rs.change = self._last_change(case, P, logs, job, total, step)
             if rs.change is not None:
@@ -441,9 +445,12 @@ class FoamStudy:
         outputs = output_dirs(case, P)
         status, diagnostics = judge_foam(rs, P, outputs, step.label)
         if status != "failed":
-            conv = Converter(P, pm, specs, topo, pmap)
+            convs = [Converter(P, pm, specs, topo, pmap)]
+            if P.heat is not None:
+                convs.append(Converter(P.heat, pm, P.heat_specs, topo, pmap))
             for i, (_t, tdir) in enumerate(outputs, 1):
-                conv.write_vtu(conv.convert_time(tdir), os.path.join(folder, "results", f"case_t{i:04d}.vtu"))
+                arrays = {k: v for conv in convs for k, v in conv.convert_time(tdir).items()}
+                convs[0].write_vtu(arrays, os.path.join(folder, "results", f"case_t{i:04d}.vtu"))
         meta = self._meta(P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start)
         meta.update({"mesh_stats": topo.stats, "comp": comp.tag, "xrefs": {}})
         write_solution_meta(folder, meta)
@@ -486,7 +493,7 @@ class FoamStudy:
                 if ev == "conv":
                     r.emit("conv", rs.conv[-1])
                 elif ev == "step" and P is not None:
-                    if P.app == "simpleFoam":
+                    if P.app in STEADY_FLOW:
                         frac, txt = rs.steps / max(P.maxit, 1), f"iteration {rs.steps}"
                     elif P.transient:
                         frac, txt = rs.steps / max(P.nsteps, 1), f"t = {rs.time} s ({rs.steps}/{P.nsteps})"
@@ -513,7 +520,8 @@ class FoamStudy:
 
     def _last_change(self, case, P: FoamPlan, logs, job, total, step) -> dict | None:
         """Run one more SIMPLE iteration from the last one; the relative change of U (of max |U|) and of p (of
-        max(|p|, |U|^2), the kinematic dynamic-pressure scale)."""
+        max(|p|, |U|^2), the kinematic dynamic-pressure scale); in a nonisothermal flow also of T (of its range), and
+        of p_rgh for p, whose hydrostatic part would hide the change."""
         from .convert import _read_field
         last = output_dirs(case, P)
         if not last:
@@ -534,20 +542,27 @@ class FoamStudy:
         from .polymesh import PolyMesh
         n = PolyMesh(case).n_cells
         U0, U1 = _read_field(os.path.join(tdir, "U"), 3, n), _read_field(os.path.join(nxt, "U"), 3, n)
-        p0, p1 = _read_field(os.path.join(tdir, "p"), 1, n), _read_field(os.path.join(nxt, "p"), 1, n)
+        pn = "p" if P.heat is None else "p_rgh"
+        p0, p1 = _read_field(os.path.join(tdir, pn), 1, n), _read_field(os.path.join(nxt, pn), 1, n)
         us = float(np.linalg.norm(U0, axis=1).max()) or 1e-300
         ps = max(float(np.abs(p0).max()), us ** 2)
-        return {"U": float(np.linalg.norm(U1 - U0, axis=1).max()) / us, "p": float(np.abs(p1 - p0).max()) / ps}
+        out = {"U": float(np.linalg.norm(U1 - U0, axis=1).max()) / us, "p": float(np.abs(p1 - p0).max()) / ps}
+        if P.heat is not None:
+            T0, T1 = _read_field(os.path.join(tdir, "T"), 1, n), _read_field(os.path.join(nxt, "T"), 1, n)
+            out["T"] = float(np.abs(T1 - T0).max()) / (float(np.ptp(T0)) or 1.0)
+        return out
 
     def _meta(self, P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start) -> dict:
         from ... import units
         r = self.r
         meta = {"kind": step.kind, "times": [], "freqs": [], "neig": 0, "warnings": [],
-                "physics": [ph.tag for ph in r.model.component.children if ph.kind == f"physics.{P.physics}"],
+                "physics": [ph.tag for ph in r.model.component.children
+                            if ph.kind in [f"physics.{Q.physics}" for Q in (P, P.heat) if Q is not None]],
                 "axi": False, "catalog": [], "var_domains": {}, "backend": "openfoam",
                 "foam": {"app": P.app, "version": self.inst.version, "launcher": self.inst.kind, "cells": pm.n_cells,
                          "rho": P.rho, "nu": P.mu / P.rho if P.physics == "spf" else None,
-                         "DT": P.DT if P.physics == "ht" else None, "iterations": rs.steps,
+                         "DT": (P.heat or P).DT if P.physics == "ht" or P.heat is not None else None,
+                         "iterations": rs.steps,
                          "simple_converged": rs.simple_converged,
                          "continuity": max((c for _s, c in rs.continuity), default=None)},
                 "convergence": {"tol": P.tol, "maxit": P.maxit, "lin_tol": P.lin_tol, "lin_maxit": P.lin_maxit}}

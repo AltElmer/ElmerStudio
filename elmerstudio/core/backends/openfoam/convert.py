@@ -5,6 +5,10 @@ boundary value; where a no-slip wall meets another fixed-velocity boundary the w
 nodes).  Every other node gets a linear least-squares fit to the cell centres around it (at a boundary also the
 next layer of cells inward) and to the boundary faces whose value is a physical condition; the fit is exact for a
 linear field and second order otherwise.  Pressure goes back from kinematic (p/rho) to Pa.
+
+The heat through the boundaries of fixed temperature is OpenFOAM's own face flux, k (T_face - T_cell)/d per area.  It
+is written as nodal loads (the heat that enters at each node, W, or W/m in 2D), the form of Elmer's reaction loads, so
+their integral is exactly the flux that the finite volumes balance.
 """
 from __future__ import annotations
 
@@ -181,6 +185,8 @@ class Converter:
         if P.physics == "spf":
             U = _read_field(os.path.join(tdir, "U"), 3, nc)
             p = _read_field(os.path.join(tdir, "p"), 1, nc)
+            if P.heat is not None:                                # without the hydrostatic pressure of rho_ref, as Elmer
+                p = p - self.pm.cell_centres @ np.asarray(P.g, float)
             vel = self.nodal("U", U)
             if self.sd == 2:
                 vel[:, 2] = 0.0
@@ -189,7 +195,49 @@ class Converter:
         else:
             T = _read_field(os.path.join(tdir, "T"), 1, nc)
             out["temperature"] = self.nodal("T", T)
+            out["temperature loads"] = self.heat_loads(T)
+            out["temperature flux"] = -P.k * self.gradient("T", T)
         return out
+
+    def heat_loads(self, cell) -> np.ndarray:
+        """Heat entering through the fixed-temperature faces, shared equally between the nodes of each face."""
+        pm, out = self.pm, np.zeros(len(self.point_map))
+        depth = float(np.ptp(pm.points[:, 2])) if self.sd == 2 else 1.0
+        for _b, s in sorted(self.specs.items()):
+            if s["kind"] != "temp":
+                continue
+            pts = pm.points[pm.faces[s["faces"]]]
+            area = 0.5 * np.linalg.norm(np.cross(pts[:, 2] - pts[:, 0], pts[:, 3] - pts[:, 1]), axis=1)
+            q = self.P.k * (s["values"]["T"] - cell[s["cells"]]) / s["delta"] * area / depth
+            nodes = self._node_of[pm.faces[s["faces"]]]           # 2D: the two corners on the back plane are no nodes
+            on = nodes >= 0
+            np.add.at(out, nodes[on], np.repeat((q / on.sum(axis=1))[:, None], nodes.shape[1], axis=1)[on])
+        return out
+
+    def gradient(self, field: str, cell) -> np.ndarray:
+        """Nodal gradient: the slope of the least-squares fit to the cells around a node (as in nodal) and to the
+        boundary faces whose value is known.  First order at boundaries."""
+        pm, sd = self.pm, self.sd
+        X = np.vstack([pm.cell_centres, pm.face_centres[self.bfaces]])[:, :sd]
+        nodes = pm.points[self.point_map][:, :sd]
+        samples = np.concatenate([cell, self.face_values(field, cell)])
+        tol = 1e-9 * float(np.ptp(pm.points, axis=0).max())
+        known = DIRICHLET[field] | INFORMATIVE[field]
+        if not hasattr(self, "_gops"):
+            self._gops = []
+            for j in range(len(nodes)):
+                faces = [k + self.ncells for k in self.faces_of[j] if self.bkind[k] in known]
+                cells = set(self.cells_of[j])
+                flat = [a for a in range(sd) if np.ptp(X[list(cells)][:, a]) <= tol]
+                cells |= {q for c in cells for a in flat for q in self.nbrs[a].get(c, [])}
+                idx = np.array(sorted(cells) + faces, np.int64)
+                D = X[idx] - nodes[j]
+                fit = [a for a in range(sd) if np.ptp(D[:, a]) > tol]
+                h = np.max(np.abs(D)) or 1.0
+                W = np.zeros((3, len(idx)))
+                W[fit] = np.linalg.pinv(np.hstack([np.ones((len(idx), 1)), D[:, fit] / h]))[1:] / h
+                self._gops.append((idx, W))
+        return np.array([W @ samples[idx] for idx, W in self._gops])
 
     def write_vtu(self, arrays: dict, path: str):
         from ...results import Topology
