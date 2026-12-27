@@ -67,6 +67,9 @@ def main(argv=None):
     if argv and argv[0] == "run":
         from .core.headless import run_headless
         return run_headless(argv[1:])
+    if argv and argv[0] == "apdl":
+        from .core.apdl.cli import main as run_apdl
+        return run_apdl(argv[1:])
     if argv and argv[0] == "lang":
         from .core.languages import run_lang_cli
         return run_lang_cli(argv[1:])
