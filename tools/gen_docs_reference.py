@@ -309,6 +309,12 @@ def main():
         with open(headless_path, encoding="utf-8") as f:
             out["headless.adoc"] = f.read()
         nav.append("** xref:headless.adoc[Headless CLI and Python API]")
+    # Backend languages & formal grammars page (manually maintained)
+    lang_path = os.path.join(ROOT, "docs", "modules", "reference", "pages", "languages.adoc")
+    if os.path.exists(lang_path):
+        with open(lang_path, encoding="utf-8") as f:
+            out["languages.adoc"] = f.read()
+        nav.append("** xref:languages.adoc[Backend languages and formal grammars]")
     os.makedirs(os.path.join(outdir, "pages"), exist_ok=True)
     for f in os.listdir(os.path.join(outdir, "pages")):
         if f not in out and f != "index.adoc" and f.endswith(".adoc"):

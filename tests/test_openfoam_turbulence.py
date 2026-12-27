@@ -77,7 +77,9 @@ def _channel(turbulence: str):
 
 
 def _postprocess(inst, case, func):
-    r = subprocess.run(inst.argv(f"simpleFoam -postProcess -func {func} -latestTime", case), cwd=case, env=inst.env(),
+    launcher = "foamPostProcess -solver incompressibleFluid" if inst.dialect.modular else "simpleFoam -postProcess"
+    command = {"yPlus": "yPlusRAS"}.get(func, func) if inst.dialect.extend else f"{launcher} -func {func}"
+    r = subprocess.run(inst.argv(f"{command} -latestTime", case), cwd=case, env=inst.env(),
                        capture_output=True, text=True, errors="replace", timeout=300)
     assert r.returncode == 0, r.stdout[-800:]
     return r.stdout
@@ -126,7 +128,7 @@ def _measure(turbulence: str) -> dict:
     if turbulence != "laminar":
         yp = _postprocess(inst, case, "yPlus")
         out["yplus"] = [(float(a), float(b), float(c)) for a, b, c in
-                        re.findall(r"patch bnd\d+ y\+ : min = (\S+), max = (\S+), average = (\S+)", yp)]
+                        re.findall(r"bnd\d+\s+y\+ : min(?: =|:) ([^\s,]+),? max(?: =|:) ([^\s,]+),? average(?: =|:) (\S+)", yp)]
     _postprocess(inst, case, "wallShearStress")
     wss = os.path.join(case, t, "wallShearStress")
     fc = pm.face_centres[pm.patch_faces("bnd2")]
@@ -153,7 +155,8 @@ def _dean(re_b: float) -> float:
 @pytest.mark.parametrize("model", ["k_epsilon", "k_omega_sst"])
 def test_ras_channel_friction_follows_dean(openfoam, model):
     r = _measure(model)
-    assert f"RASModel        {'kEpsilon' if model == 'k_epsilon' else 'kOmegaSST'};" in r["log"]
+    name = "kEpsilon" if model == "k_epsilon" else "kOmegaSST"
+    assert re.search(rf"(?:RASModel|Selecting RAS turbulence model)\s+{name}\b", r["log"])
     assert r["meta"]["status"] == "converged", r["meta"]["diagnostics"]
     assert r["re_b"] == pytest.approx(RE_B, rel=1e-3)                       # the flow has the intended Reynolds number
     dean = _dean(r["re_b"])

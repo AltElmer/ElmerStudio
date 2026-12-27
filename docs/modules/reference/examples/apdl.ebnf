@@ -1,0 +1,104 @@
+/* The APDL input language as Elmer Studio reads it.
+   Notation: W3C EBNF (https://www.w3.org/TR/xml/#sec-notation).  A - B is "A, but not B".
+   Alternatives are tried in the order written and the first that fits is taken, which makes the grammar unambiguous.
+   Letters in quoted keywords match in upper and lower case.  &X is an addition to the notation: X must follow, and is
+   not consumed.
+   Not in the grammar: a blank and a star also begin a comment; the parser reports it when that cuts off a product.
+   tests/test_apdl_grammar.py runs this file against the parser: every sentence here is one the parser accepts. */
+
+/* ------------------------------------------------------------------ program and constructs */
+Program         ::= Element*
+Element         ::= IfConstruct | DoConstruct | WhileConstruct | CreateConstruct | BlockInput | FormattedIO
+                  | RawLine | PlainLine
+
+IfConstruct     ::= IfThenLine Element* ( ElseIfLine Element* )* ( ElseLine Element* )? EndIfLine
+IfThenLine      ::= S? "*IF" Sep Condition Sep "THEN" Rest
+ElseIfLine      ::= S? "*ELSEIF" Sep Condition Rest
+ElseLine        ::= S? "*ELSE" Rest
+EndIfLine       ::= S? "*ENDIF" Rest
+
+DoConstruct     ::= S? "*DO" Sep ParamName Sep Argument ( Sep Argument )* Rest Element* EndDoLine
+WhileConstruct  ::= S? "*DOWHILE" Sep Argument Rest Element* EndDoLine
+EndDoLine       ::= S? "*ENDDO" Rest
+
+/* the lines between *CREATE and *END are stored in a macro file, not executed */
+CreateConstruct ::= S? "*CREATE" ( Sep Argument )* Rest MacroLine* EndLine
+MacroLine       ::= ( AnyLine - EndLine )
+EndLine         ::= S? "*END" Rest
+
+/* ------------------------------------------------------------------ lines */
+PlainLine       ::= S? ( Statement ( S? "$" S? Statement? )* )? Rest
+Rest            ::= S? Comment? EOL
+Comment         ::= "!" [^#xA#xD]*
+
+/* the rest of the line is text: "$" and "!" have no meaning in it */
+RawLine         ::= S? ( "C***" | "/COM" &[^A-Za-z0-9_%] ) [^#xA#xD]* EOL
+                  | S? ( "/TITLE" | "/STITLE" | "/SYP" | "/TLABEL" ) ( Sep [^#xA#xD!]* )? Rest
+
+/* a command whose format stands on the next line */
+FormattedIO     ::= S? ( "*VWRITE" | "*VREAD" | "*MWRITE" | "*MSG" ) ( Sep Argument )* Rest FormatLine
+FormatLine      ::= [^#xA#xD]* EOL
+
+/* the fixed-format blocks of an archive (.cdb) file */
+BlockInput      ::= S? BlockName ( Sep Argument )* Rest FormatSpec* DataLine*
+BlockName       ::= "NBLOCK" | "EBLOCK" | "CMBLOCK" | "ETBLOCK" | "RLBLOCK" | "SECBLOCK" | "SFEBLOCK" | "BFBLOCK"
+                  | "BFEBLOCK"
+FormatSpec      ::= S? "(" [^#xA#xD]* EOL
+DataLine        ::= S? [+-]? ( Digit | "." ) [^#xA#xD]* EOL
+
+/* ------------------------------------------------------------------ statements */
+Statement       ::= LabelDef | Assignment | Command
+LabelDef        ::= ":" ParamName
+Assignment      ::= Target S? "=" Value ( Sep Value )*
+Value           ::= S? ( Expression FieldEnd )? S?
+Target          ::= ParamName ( "(" S? Subscript ( Sep Subscript )* S? ")" )?
+Command         ::= ( CommandName - Structural ) ( Sep Argument )*
+CommandName     ::= [*/~]? ( Letter | Substitution ) ( Letter | Digit | "_" | Substitution )*
+Structural      ::= ( "*ELSEIF" | "*ELSE" | "*ENDIF" | "*ENDDO" | "*DOWHILE" | "*DO" | "*CREATE" | "*END" ) EndOfName
+                  | "*IF" Sep Condition Sep "THEN" EndOfName
+                  | ( BlockName | "*VWRITE" | "*VREAD" | "*MWRITE" | "*MSG" | "/COM" | "/TITLE" | "/STITLE" | "/SYP"
+                    | "/TLABEL" ) EndOfName
+
+Condition       ::= Argument Sep Relation ( Sep Argument ( Sep ( "AND" | "OR" | "XOR" ) Sep Argument Sep Relation Sep Argument )? )?
+Relation        ::= S? ( "EQ" | "NE" | "LT" | "GT" | "LE" | "GE" | "ABLT" | "ABGT" )
+
+/* ------------------------------------------------------------------ arguments */
+Sep             ::= S? "," S?
+Argument        ::= S? ( Expression FieldEnd | Label FieldEnd | String FieldEnd | Text )? S?
+Label           ::= ":" ParamName
+String          ::= "'" [^'#xA#xD]* "'"
+/* a field that is neither an expression nor a string: a file name, a sum of labels, a sign */
+/* a star stands directly after another character: after a blank it begins a comment */
+Text            ::= ( S? [^#x9 ,$!'*#xA#xD] "*"* )+
+
+/* ------------------------------------------------------------------ expressions
+   Lowest precedence first: minimum and maximum, sum, sign, product, power.  A power groups from right to left, all
+   other operators from left to right.  The sign binds weaker than the product and the power: -4**2 is -16. */
+Expression      ::= Sum ( S? ( "<" | ">" ) S? Sum )*
+Sum             ::= Signed ( S? [+-] S? Product )*
+Signed          ::= ( [+-] S? )? Product
+/* no blank before "*": a blank and a star begin a comment in APDL */
+Product         ::= Power ( ( "*" | S? "/" ) S? Power )*
+Power           ::= Primary ( "**" S? Power )?
+Primary         ::= Number | String | Reference | Substitution | Group
+Group           ::= "(" S? Expression S? ")"
+/* a function, an array element or a scalar parameter */
+Reference       ::= ParamName ( "(" S? Subscript ( Sep Subscript )* S? ")" )?
+Subscript       ::= ( ImpliedLoop | Expression )?
+/* (1:9:2) runs the whole command for 1, 3, 5, 7, 9 */
+ImpliedLoop     ::= Expression S? ":" S? Expression ( S? ":" S? Expression )?
+/* %A% is replaced by the value of A before the field is read */
+Substitution    ::= "%" S? Reference S? "%"
+
+/* ------------------------------------------------------------------ characters */
+Number          ::= ( Digit+ ( "." Digit* )? | "." Digit+ ) Exponent?
+Exponent        ::= [EeDd] [+-]? Digit+ | [+-] "0" Digit Digit
+ParamName       ::= ( Letter | "_" ) ( Letter | Digit | "_" )*
+Letter          ::= [A-Za-z]
+Digit           ::= [0-9]
+S               ::= [ #x9]+
+EOL             ::= #xD? #xA
+AnyLine         ::= [^#xA#xD]* EOL
+/* the next character ends the field or the name, and is not consumed */
+FieldEnd        ::= S? &( "," | "$" | "!" | #xA | #xD )
+EndOfName       ::= S? &( "," | "$" | "!" | #xA | #xD )
