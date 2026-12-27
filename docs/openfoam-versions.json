@@ -1,0 +1,137 @@
+{
+ "commit": "ab1e787",
+ "date": "2026-12-26",
+ "where": "Ubuntu 24.04.5 LTS, Kaggle, no Elmer installed",
+ "suite": "tests/versions/openfoam_versions.py",
+ "versions": {
+  "Foundation 9": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "Foundation 10": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "Foundation 11": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "Foundation 12": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "Foundation 13": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "Foundation 14": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v1912": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2006": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2012": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2106": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2112": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2206": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2212": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2306": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2312": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2406": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2412": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2506": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2512": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "OpenCFD v2606": {
+   "passed": 136,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers"
+   ]
+  },
+  "foam-extend 5.0": {
+   "passed": 133,
+   "skipped": [
+    "test_nonisothermal_flow::test_the_slot_example_agrees_between_the_solvers",
+    "test_openfoam_forces::test_a_force_in_one_half_of_a_channel",
+    "test_openfoam_forces::test_the_draught_between_two_heated_plates[False]",
+    "test_openfoam_forces::test_the_draught_between_two_heated_plates[True]"
+   ]
+  }
+ }
+}

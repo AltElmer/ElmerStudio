@@ -74,6 +74,10 @@ register(NodeType("mesh", "Mesh", "mesh", "mesh", deletable=False, can_disable=F
                            choices=[("6", "Frontal-Delaunay"), ("5", "Delaunay"), ("8", "Frontal-Delaunay for quads"),
                                     ("1", "MeshAdapt")], section="Advanced",
                            visible=lambda p: p.get("mesher", "gmsh") == "gmsh"),
+                      Prop("curve_pts", "Curvature elements per 2pi (0 = auto):", "int", 0, section="Advanced",
+                           visible=lambda p: p.get("mesher", "gmsh") == "gmsh",
+                           tip="Sets Gmsh Mesh.MeshSizeFromCurvature directly (e.g. 24 or 36 for smooth spheres "
+                               "and curved CAD faces); 0 computes it from the Size curvature factor."),
                       Prop("optimize", "Optimize element quality", "bool", True, section="Advanced",
                            visible=lambda p: p.get("mesher", "gmsh") == "gmsh"),
                   ]))
@@ -225,7 +229,8 @@ class Mesher:
     def _has_flow(self) -> bool:
         return any(c.kind == "physics.spf" and c.enabled for c in self.comp.children)
 
-    def run(self, progress=None) -> MeshResult:
+    def run(self, progress=None, order: int | None = None) -> MeshResult:
+        """Mesh the component; *order* overrides the element order of the Mesh node."""
         import gmsh
         t0 = time.time()
         with session("mesh"):
@@ -236,11 +241,14 @@ class Mesher:
             L = max(geo.bbox[3] - geo.bbox[0], geo.bbox[4] - geo.bbox[1],
                     geo.bbox[5] - geo.bbox[2] if sd == 3 else 0.0) or 1.0
             mn = self.mesh_node
-            order = mn.get("order", "auto")
+            order = order or mn.get("order", "auto")
             order = physics_order(self.model) if order == "auto" else int(order)
-            preset = _preset(mn.get("size", NORMAL))
+            # In User-controlled mode never inherit the hidden Physics-controlled Element size preset
+            # (prevents state leakage when switching Physics-controlled <-> User-controlled).
+            preset = _preset(NORMAL if mn.get("sequence") == "user" else mn.get("size", NORMAL))
             hmax, hmin, hcurve = preset[1] * L, preset[2] * L, preset[4]
             hnarrow, hgrad = preset[5], preset[3]
+            messages: list[str] = []
             if mn.get("sequence") != "user" and self._has_flow():
                 # "Fluid dynamics" calibration of the physics-controlled mesh: about twice as fine
                 hmax, hmin, hcurve, hnarrow = hmax * 0.5, hmin * 0.5, hcurve * 0.6, min(1.0, hnarrow * 1.4)
@@ -286,10 +294,18 @@ class Mesher:
                             p = _preset(ch.get("preset", NORMAL))
                             h1, h0, hc = p[1] * L, p[2] * L, p[4]
                         if ch.get("scope", "entire") == "entire":
-                            hmax, hmin, hcurve = h1, h0, hc
+                            hmax = h1
+                            hmin = min(h0, h1) if h0 > 0 else h1
+                            hcurve = hc
                             if ch.get("mode") != "custom":
                                 hnarrow, hgrad = _preset(ch.get("preset", NORMAL))[5], _preset(ch.get("preset", NORMAL))[3]
                         else:
+                            # Local size must never be clamped by a coarser global MeshSizeMin
+                            eff_h = min(h1, h0) if (h0 > 0 and h1 > 0) else (h1 if h1 > 0 else h0)
+                            if eff_h > 0:
+                                hmin = min(hmin, eff_h)
+                            if hc > 0:
+                                hcurve = min(hcurve, hc)
                             local.append((ch.get("scope"), ch.selection, h1))
                     elif ch.kind == "mesh.fquad":
                         recombine = True
@@ -307,11 +323,22 @@ class Mesher:
                 res = elmergrid.mesh(self, gb, geo, hmax, order, progress)
                 res.stats["time"] = time.time() - t0
                 return res
+            curve_pts = int(mn.get("curve_pts", 0) or 0)
+            if curve_pts > 0:
+                # Explicit curvature resolution must not be clamped by a coarse global MeshSizeMin
+                hmin = min(hmin, hmax / max(float(curve_pts), 1.0))
             gmsh.option.setNumber("Mesh.MeshSizeMax", hmax)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", hmin)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", max(4.0, 2 * math.pi / max(hcurve, 0.05)))
+            gmsh.option.setNumber("Mesh.MeshSizeMin", min(hmin, hmax))
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature",
+                                  float(curve_pts) if curve_pts > 0 else max(4.0, 2 * math.pi / max(hcurve, 0.05)))
             gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 1)
-            gmsh.option.setNumber("Mesh.Algorithm", int(mn.get("algo2", "6")))
+            algo2 = int(mn.get("algo2", "6"))
+            if sd == 3 and algo2 == 8:
+                # Frontal-Delaunay for quads (8) crashes or fails on closed curved 3D surfaces (e.g. spheres)
+                algo2 = 6
+                messages.append("2D algorithm 'Frontal-Delaunay for quads' is for 2D quad meshes; "
+                                "using Frontal-Delaunay for 3D surface meshing.")
+            gmsh.option.setNumber("Mesh.Algorithm", algo2)
             gmsh.option.setNumber("Mesh.Algorithm3D", int(mn.get("algo3", "1")))
             gmsh.option.setNumber("Mesh.Optimize", 1 if mn.get("optimize", True) else 0)
             gmsh.option.setNumber("Mesh.ElementOrder", 1)
@@ -442,6 +469,8 @@ class Mesher:
             if progress:
                 progress(0.8, "Extracting mesh")
             res = self._extract(geo, order)
+            if messages:
+                res.messages.extend(messages)
             if bl_info:
                 res.stats["boundary_layers"] = bl_info
         res.stats["time"] = time.time() - t0
@@ -517,9 +546,10 @@ class Mesher:
         return res
 
 
-def build_mesh(model: Model, overrides=None, progress=None, inst=None) -> MeshResult:
-    """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None)."""
-    return Mesher(model, overrides, inst).run(progress)
+def build_mesh(model: Model, overrides=None, progress=None, inst=None, order: int | None = None) -> MeshResult:
+    """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None), *order* an element
+    order that overrides the one of the Mesh node."""
+    return Mesher(model, overrides, inst).run(progress, order)
 
 
 class MeshCancelled(RuntimeError):

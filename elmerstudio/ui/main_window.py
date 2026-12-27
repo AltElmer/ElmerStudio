@@ -91,6 +91,11 @@ def _own_elmer_unavailable() -> str | None:
     return f"{why}: set an Elmer installation folder in File > Preferences" if why else None
 
 
+def _foam_text(inst) -> str:
+    """An OpenFOAM installation, and what to know about its version."""
+    return "\n".join(x for x in (inst.describe(), inst.dialect.refusal() or inst.dialect.note()) if x)
+
+
 def _caps_text(inst) -> str:
     """One line on the optional Elmer features this installation has."""
     from ..core.elmer import capabilities, parallel_problem
@@ -877,11 +882,16 @@ class MainWindow(QMainWindow):
 
     @property
     def foam(self):
-        """The OpenFOAM installation (looked up once; None when there is none)."""
+        """The OpenFOAM installation chosen in the Preferences, or the best one found (looked up once; None when there
+        is none)."""
         if not hasattr(self, "_foam"):
             from ..core.backends.openfoam.install import find_openfoam
-            self._foam = find_openfoam()
+            self._foam = find_openfoam(self.qs.value("openfoam_home") or None)
         return self._foam
+
+    @foam.setter
+    def foam(self, inst):
+        self._foam = inst
 
     def foam_unavailable(self, study: Node) -> str | None:
         """Why *study* cannot be computed with OpenFOAM, from what is known without building the geometry."""
@@ -890,7 +900,9 @@ class MainWindow(QMainWindow):
             return None
         why = check_model(self.model, study)
         if why is None and self.foam is None:
-            why = "OpenFOAM was not found: set OPENFOAM_ROOT to its installation"
+            why = "OpenFOAM was not found: choose its folder in the Preferences"
+        elif why is None:
+            why = self.foam.dialect.refusal()
         return why
 
     @property
@@ -3175,6 +3187,7 @@ class MainWindow(QMainWindow):
         rev = self.rev
         st_snap = model_snapshot.by_tag(study.tag)
         mesh_cache = {t: sl["mesh"] for t, sl in self._slots.items() if sl["mesh"] is not None and not sl["mesh_stale"]}
+        foam = self.foam if study_backend(study) == "openfoam" else None
         self.conv.reset()
         # (pdae-asymp raises a degree instead of iterating: the progress window shows it)
         if study.get("convplot", True) and study_backend(study) != "pdae" and self.central.indexOf(self.conv) < 0:
@@ -3186,6 +3199,7 @@ class MainWindow(QMainWindow):
 
         def work(emit):
             r = StudyRunner(model_snapshot, st_snap, self.workdir, self.inst, on_event=emit, mesh_cache=mesh_cache)
+            r.foam = foam
             r.pdae_preferred = self.pdae.python if getattr(self, "_pdae", None) is not None else None
             holder["runner"] = r
             self.job.runner = r
@@ -3672,7 +3686,7 @@ class MainWindow(QMainWindow):
         from ..core.backends.openfoam.runner import preview_files
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            files = preview_files(self.model, study)
+            files = preview_files(self.model, study, self.foam)
         except Exception as exc:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, APP_NAME, str(exc))
@@ -3920,6 +3934,48 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         f.addRow("Elmer installation or build folder:", w)
         f.addRow("", info)
+        row_of = QHBoxLayout()
+        cb_of = QComboBox()
+        cb_of.setEditable(True)
+        cb_of.setToolTip("The OpenFOAM project folder (the one with etc/bashrc) of openfoam.com, openfoam.org or "
+                         "foam-extend; wsl:/usr/lib/openfoam/openfoam2606 for one inside WSL")
+        cb_of.lineEdit().setPlaceholderText("empty: found automatically")
+        cb_of.setEditText(self.qs.value("openfoam_home") or "")
+        b_of = QPushButton("Browse...")
+        b_of.clicked.connect(lambda: (lambda d: d and cb_of.setEditText(d))(QFileDialog.getExistingDirectory(dlg, "OpenFOAM project folder")))
+        det_of = QPushButton("Detect")
+        det_of.setToolTip("List every OpenFOAM on this computer")
+        info_of = QLabel(_foam_text(self._foam) if getattr(self, "_foam", None) else "")
+        info_of.setWordWrap(True)
+
+        def show_of(*_a):
+            from ..core.backends.openfoam.install import find_openfoam, spec
+            text = cb_of.currentText().strip()
+            got = find_openfoam(text or None)
+            wrong = got is None or (text and spec(got) != text)
+            info_of.setText("<span style='color:#c0392b'>OpenFOAM not found</span>" if wrong else _foam_text(got))
+
+        def detect_of():
+            from ..core.backends.openfoam.install import installed, spec
+            text = cb_of.currentText()
+            cb_of.clear()
+            for i in installed():
+                cb_of.addItem(spec(i))
+                cb_of.setItemData(cb_of.count() - 1, i.describe(), Qt.ToolTipRole)
+            n = cb_of.count()
+            cb_of.setEditText(text)
+            show_of()
+            if n > 1:
+                info_of.setText(info_of.text() + f"\n{n} versions found: choose one from the list")
+        det_of.clicked.connect(detect_of)
+        cb_of.activated.connect(show_of)
+        for wd, stretch in ((cb_of, 1), (b_of, 0), (det_of, 0)):
+            row_of.addWidget(wd, stretch)
+        w_of = QWidget()
+        w_of.setLayout(row_of)
+        row_of.setContentsMargins(0, 0, 0, 0)
+        f.addRow("OpenFOAM installation folder:", w_of)
+        f.addRow("", info_of)
         row_nas = QHBoxLayout()
         le_nas = QLineEdit(self.nastran.root if self.nastran else (self.qs.value("nastran_home") or ""))
         b_nas = QPushButton("Browse...")
@@ -4054,10 +4110,20 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, APP_NAME, "ElmerSolver was not found in that folder.")
             else:
                 self.qs.setValue("elmer_home", "")      # Compute installs Elmer Studio's own Elmer
+            home = cb_of.currentText().strip()
+            if home != (self.qs.value("openfoam_home") or ""):
+                from ..core.backends.openfoam.install import find_openfoam, spec
+                found = find_openfoam(home or None)
+                if home and (found is None or spec(found) != home):
+                    QMessageBox.warning(self, APP_NAME, "OpenFOAM was not found in that folder.")
+                else:
+                    self.qs.setValue("openfoam_home", home)
+                    self.foam = found
+                    self.messages.add(_foam_text(found) if found else "OpenFOAM was not found")
             from ..core.backends.nastran.install import find_nastran
             nas = find_nastran(le_nas.text().strip() or None)
             if nas:
-                self.nastran = nas
+                self._nastran = nas
                 self.qs.setValue("nastran_home", nas.root)
                 self.messages.add(f"NASTRAN-95: {nas.describe()}")
             elif le_nas.text().strip():

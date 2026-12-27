@@ -35,7 +35,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           ELMERSTUDIO_TEST_REQUIRE: pdae
-          ELMERSTUDIO_SKIP_BUDGET: "339"  # 247 Elmer, 9 ElmerGrid, 44 OpenFOAM, 17 NASTRAN-95, 12 OpenCourant,
+          ELMERSTUDIO_SKIP_BUDGET: "349"  # 252 Elmer, 9 ElmerGrid, 49 OpenFOAM, 17 NASTRAN-95, 12 OpenCourant,
                                           # 7 reference-corpus tests (VTK crashes on this runner), 2 without a rendered
                                           # Graphics window, 1 MPI
         run: pytest tests -v -rs

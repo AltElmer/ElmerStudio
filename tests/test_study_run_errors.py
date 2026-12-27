@@ -13,6 +13,7 @@ import tempfile
 import pytest
 
 from elmerstudio.core import builder as B
+from elmerstudio.core.backends.openfoam.dialect import OPENCFD
 from elmerstudio.core import headless
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.study_runner import StudyNotConverged, StudyRunError, StudyRunner
@@ -49,6 +50,7 @@ class _FakeInstall:
     kind = "native"
     exe = "fake-solver"
     version = "fake"
+    dialect = OPENCFD                   # the version an OpenFOAM case is written for
 
     def describe(self):
         return "fake solver"
