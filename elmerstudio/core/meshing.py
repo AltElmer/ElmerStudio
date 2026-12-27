@@ -219,7 +219,8 @@ class Mesher:
     def _has_flow(self) -> bool:
         return any(c.kind == "physics.spf" and c.enabled for c in self.comp.children)
 
-    def run(self, progress=None) -> MeshResult:
+    def run(self, progress=None, order: int | None = None) -> MeshResult:
+        """Mesh the component; *order* overrides the element order of the Mesh node."""
         import gmsh
         t0 = time.time()
         with session("mesh"):
@@ -230,7 +231,7 @@ class Mesher:
             L = max(geo.bbox[3] - geo.bbox[0], geo.bbox[4] - geo.bbox[1],
                     geo.bbox[5] - geo.bbox[2] if sd == 3 else 0.0) or 1.0
             mn = self.mesh_node
-            order = mn.get("order", "auto")
+            order = order or mn.get("order", "auto")
             order = physics_order(self.model) if order == "auto" else int(order)
             preset = _preset(mn.get("size", NORMAL))
             hmax, hmin, hcurve = preset[1] * L, preset[2] * L, preset[4]
@@ -511,6 +512,7 @@ class Mesher:
         return res
 
 
-def build_mesh(model: Model, overrides=None, progress=None, inst=None) -> MeshResult:
-    """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None)."""
-    return Mesher(model, overrides, inst).run(progress)
+def build_mesh(model: Model, overrides=None, progress=None, inst=None, order: int | None = None) -> MeshResult:
+    """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None), *order* an element
+    order that overrides the one of the Mesh node."""
+    return Mesher(model, overrides, inst).run(progress, order)

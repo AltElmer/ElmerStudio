@@ -17,6 +17,7 @@ import pytest
 
 from elmerstudio.core import builder as B
 from elmerstudio.core.backends.openfoam.case import FoamRefusal, check_model, plan_case
+from elmerstudio.core.backends.openfoam.dialect import FoamDialect
 from elmerstudio.core.examples import slot_convection
 from elmerstudio.core.geometry import build_geometry
 from elmerstudio.core.nodes import bind_results
@@ -29,10 +30,11 @@ UMAX = {1e4: 16.178, 1e5: 34.73}
 RHO, MU, K, CP, DT = 1.2, 1.8e-5, 1.8e-5 * 1000 / 0.71, 1000.0, 10.0
 
 
-def cavity(Ra=1e4, n=32, ratio=4, buoyancy=True, gravity=None):
-    """Square of side 0.1 m, warm wall at x = 0, cold wall at x = L; the expansion coefficient gives the Rayleigh number."""
+def cavity(Ra=1e4, n=32, ratio=4, buoyancy=True, gravity=None, g=9.80665):
+    """Square of side 0.1 m, warm wall at x = 0, cold wall at x = L; the expansion coefficient gives the Rayleigh number
+    with the gravity *g* (*gravity* is what the model says; None is the standard one)."""
     L = 0.1
-    alpha = Ra * MU / RHO * (K / (RHO * CP)) / (9.80665 * DT * L ** 3)
+    alpha = Ra * MU / RHO * (K / (RHO * CP)) / (g * DT * L ** 3)
     m = B.new_model("2D", ["spf", "ht"], "stationary")
     comp = m.component
     m.create("geom.rectangle", comp.child("geometry"), index=0, w=str(L), h=str(L))
@@ -99,6 +101,32 @@ def test_heated_cavity_of_de_vahl_davis(solver, Ra):
     print(f"{solver[0]} Ra={Ra:g}: Nu warm {qw:.4f} cold {qc:.4f} (reference {NU[Ra]}), u max {u:.3f} ({UMAX[Ra]})")
     assert qw == pytest.approx(NU[Ra], rel=0.015) and qc == pytest.approx(NU[Ra], rel=0.015)
     assert u == pytest.approx(UMAX[Ra], rel=0.02)
+
+
+def _middle(sol):
+    x = np.array([[0.05, 0.05, 0.0]])
+    return float(np.ravel(sol.point_eval("T", sol.frame_index("last"), x))[0])
+
+
+@both
+def test_only_the_weight_depends_on_the_temperature(solver, request, monkeypatch):
+    """Boussinesq: the solution depends on the Rayleigh number, not on beta DT itself.  Here beta DT = 0.32 (weak gravity,
+    large expansion): the heat flow must stay that of Ra = 1e4, and the middle of the cavity, by symmetry, at the mean
+    temperature.  Control: OpenFOAM's variable-density solvers (Foundation 7 and later) without the scaling miss both."""
+    weak = 9.80665e-3
+    m, geo, warm, cold = cavity(1e4, gravity=str(weak), g=weak)
+    sol = run(m, geo, *solver)
+    (qw, qc), mid = nusselt(sol, warm, cold), _middle(sol)
+    print(f"{solver[0]} beta DT = 0.32: Nu warm {qw:.4f} cold {qc:.4f} (reference {NU[1e4]}), middle {mid:.4f} K")
+    assert qw == pytest.approx(NU[1e4], rel=0.015) and qc == pytest.approx(NU[1e4], rel=0.015)
+    assert mid == pytest.approx(300, abs=0.02)
+    if solver[0] == "openfoam" and request.getfixturevalue("openfoam").dialect.thermal_density:
+        from elmerstudio.core.backends.openfoam import dialect
+        monkeypatch.setattr(dialect, "LIGHT", 1.0)
+        sol = run(m, geo, *solver)
+        off = _middle(sol)
+        print(f"openfoam without the scaling: middle {off:.4f} K, Nu {nusselt(sol, warm, cold)}")
+        assert abs(off - 300) > 0.1
 
 
 @both
@@ -233,19 +261,20 @@ def test_openfoam_accepts_the_coupling_and_refuses_what_it_does_not_map():
     assert refusal(m) != ""
 
 
-def plan(m, geo):
+def plan(m, geo, **kw):
     from elmerstudio.core.backends.openfoam.blocks import analyse
     st = m.studies()[0]
-    return plan_case(m, st, B.study_steps(st)[0], analyse(m))
+    return plan_case(m, st, B.study_steps(st)[0], analyse(m), **kw)
 
 
-def test_openfoam_refuses_a_pressure_boundary_in_a_buoyant_flow_and_unequal_densities():
+def test_openfoam_takes_a_pressure_boundary_in_a_buoyant_flow_and_refuses_unequal_densities():
     m, geo, *_ = cavity()
     P = plan(m, geo)
     assert P.app == "buoyantBoussinesqSimpleFoam" and P.g == pytest.approx((0, -9.80665, 0)) and P.beta > 0
     B.add_feature(m, m.component.child("physics.spf"), "spf.outlet", geo.select("boundary", ymax=0))
-    with pytest.raises(FoamRefusal, match="buoyant flow"):
-        plan(m, geo)
+    assert plan(m, geo).g == P.g                                               # solved: test_openfoam_forces.py
+    with pytest.raises(FoamRefusal, match="buoyant flow"):                      # its solver has no such condition
+        plan(m, geo, dialect=FoamDialect("foam-extend", 5.0))
     m.component.child("multiphysics").children[0].props["buoy"] = False          # forced convection may leave
     P = plan(m, geo)
     assert P.g == (0.0, 0.0, 0.0) and P.beta == 0

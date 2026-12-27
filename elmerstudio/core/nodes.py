@@ -222,17 +222,24 @@ _PDAE = lambda p: p.get("backend") == "pdae"  # noqa: E731
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
                   children=STEP_KINDS + ["study.sweep"], props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
-                           choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
+                           choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM"),
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
                                     ("pdae", "pdae-asymp (Taylor polynomials, no mesh)")],
                            section="Study Settings",
-                           tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned "
-                               "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
+                           tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids, and both coupled; "
+                               "NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
                                "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
                                "pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, "
                                "elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; "
                                "anything else is refused at Compute."),
+                      Prop("foam_mesh", "OpenFOAM mesh:", "choice", "auto",
+                           choices=[("auto", "Automatic"), ("blocks", "blockMesh"),
+                                    ("component", "Mesh of the component")],
+                           section="Study Settings", visible=lambda p: p.get("backend") == "openfoam",
+                           tip="blockMesh makes rectangular cells, for unions of axis-aligned rectangles or blocks. The mesh of "
+                               "the component (Gmsh or ElmerGrid, as for Elmer) fits every shape. Automatic takes blockMesh "
+                               "where it can."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
                       Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings",
                            visible=lambda p: not _PDAE(p)),
