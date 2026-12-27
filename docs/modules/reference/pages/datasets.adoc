@@ -201,3 +201,47 @@ Results ribbon › Datasets
 |Plane/line of reflection | | |x = 0 (mirror in x) |x = 0 (mirror in x), y = 0 (mirror in y), z = 0 (mirror in z), x = 0 and y = 0 (four copies)
 |===
 
+[#dset-array]
+== Array
+
+Repeat a 2D or 3D dataset periodically in space (unit-cell tiling for heat sinks, electrode arrays, and periodic structures).
+
+Results ribbon › Datasets
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Data
+|Dataset | | | |Dataset
+5+h|Array Size
+|Size in x (copies) | | |`+2+` |Integer
+|Size in y (copies) | | |`+2+` |Integer
+|Size in z (copies) | | |`+1+` |Integer
+5+h|Displacement
+|Displacement, x (empty = bounding box) | |length unit | |Text
+|Displacement, y (empty = bounding box) | |length unit | |Text
+|Displacement, z (empty = bounding box) | |length unit | |Text
+|===
+
+[#dset-join]
+== Join
+
+Combine two datasets (Difference, Sum, Product, Quotient, or General expression). Uses exact point-by-point algebra when meshes match and automatic spatial interpolation onto Data 1's mesh when meshes or solvers differ.
+
+Results ribbon › Datasets
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Data 1
+|Data 1 | | | |Dataset
+|Solution selection (Data 1) | | |From plot |From plot, First, Last
+5+h|Data 2
+|Data 2 | | | |Dataset
+|Solution selection (Data 2) | | |From plot |From plot, First, Last
+5+h|Combination
+|Combination method | | |Difference (data1 - data2) |Difference (data1 - data2), Sum (data1 + data2), Product (data1 * data2), Quotient (data1 / data2), General expression
+|General expression +
+_Expression in data1 and data2, e.g. abs(data1 - data2) or (data1 - data2)/max(abs(data2), 1e-12)_ | | |`+data1 - data2+` |Text
+|===
+
