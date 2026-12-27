@@ -79,6 +79,44 @@ def _channel(w, N=8, Lf=2.0):
     return m
 
 
+def test_an_installed_version_is_chosen_in_the_preferences(win, monkeypatch):
+    """Two versions on the computer: the list names both, the chosen one is kept and used, a wrong folder changes nothing."""
+    from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
+
+    from elmerstudio.core.backends.openfoam import install
+    trees = [install.FoamInstall("/opt/openfoam14", "bash", "", "linux", "14", "Foundation"),
+             install.FoamInstall("/opt/openfoam15", "bash", "", "linux", "15", "Foundation")]
+    monkeypatch.setattr(install, "installed", lambda preferred=None: trees)
+    monkeypatch.setattr(install, "find_openfoam", lambda preferred=None: next((t for t in trees if t.root == preferred), trees[0]))
+    seen = {}
+
+    def choose(root):
+        def act(dlg, *_a, **_k):
+            box = next(c for c in dlg.findChildren(QComboBox) if "foam-extend" in c.toolTip())
+            next(b for b in dlg.findChildren(QPushButton) if "every OpenFOAM" in b.toolTip()).click()
+            seen["list"] = [box.itemText(i) for i in range(box.count())]
+            box.setEditText(root)
+            box.activated.emit(0)
+            seen["text"] = " ".join(x.text() for x in dlg.findChildren(QLabel))
+            return 1
+        return act
+    keep = getattr(win, "_foam", None)
+    try:
+        monkeypatch.setattr(QDialog, "exec", choose("/opt/openfoam15"))
+        win.preferences()
+        assert seen["list"] == ["/opt/openfoam14", "/opt/openfoam15"] and "newer than" in seen["text"]
+        assert win.foam is trees[1] and win.qs.value("openfoam_home") == "/opt/openfoam15"
+        monkeypatch.setattr(QDialog, "exec", choose("/opt/nothing"))
+        win.preferences()
+        assert "OpenFOAM not found" in seen["text"] and "not found in that folder" in OPENED[-1][1]
+        assert win.foam is trees[1] and win.qs.value("openfoam_home") == "/opt/openfoam15"
+    finally:
+        win.qs.remove("openfoam_home")
+        win.__dict__.pop("_foam", None)
+        if keep is not None:
+            win.foam = keep
+
+
 def test_choose_openfoam_compute_plot(win, openfoam):
     w = win
     _channel(w)
@@ -90,24 +128,24 @@ def test_choose_openfoam_compute_plot(win, openfoam):
     _settle()
     w.update_actions()
     assert w.act["compute"].isEnabled(), w.act["compute"].toolTip()
-    # a feature OpenFOAM does not map: Compute says why, and so does the study's mark
+    # something OpenFOAM does not map: Compute says why, and so does the study's mark
     ph = w.model.component.child("physics.spf")
-    vf = B.add_feature(w.model, ph, "spf.vf", [1])
+    ph.props.update({"stokes": True, "turbulence_model": "k_epsilon"})
     w.tree.select(st)
     _settle()
     w.update_actions()
     tip = w.act["compute"].toolTip()
-    assert not w.act["compute"].isEnabled() and "Unavailable:" in tip and "Volume Force" in tip, tip
-    assert any(lvl == "error" and "Volume Force" in txt for lvl, txt in w.node_issues(st))
-    ph.children.remove(vf)
+    assert not w.act["compute"].isEnabled() and "Unavailable:" in tip and "Stokes flow" in tip, tip
+    assert any(lvl == "error" and "Stokes flow" in txt for lvl, txt in w.node_issues(st))
+    ph.props.update({"stokes": False, "turbulence_model": "laminar"})
     w.tree.refresh(select=st)
     w.update_actions()
     assert w.act["compute"].isEnabled()
     # Show Input Files: the dictionaries of a dry run
     w.show_sif(st)
     assert {"system/blockMeshDict", "system/controlDict", "system/fvSchemes", "system/fvSolution",
-            "constant/transportProperties"} <= set(w._last_foam_files), w._last_foam_files
-    assert "simpleFoam" in w._last_sif and "bnd" in w._last_sif
+            f"constant/{openfoam.dialect.transport_file}"} <= set(w._last_foam_files), w._last_foam_files
+    assert ("foamRun" if openfoam.dialect.modular else "simpleFoam") in w._last_sif and "bnd" in w._last_sif
     # Compute: log, convergence plot, default plot, solved state
     w.compute(st)
     _wait(w, lambda: not w.busy(), 300)

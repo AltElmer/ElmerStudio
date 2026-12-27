@@ -181,5 +181,6 @@ No settings.
 |`+ht.tfluxx+` |Conductive heat flux, x component |`+W/m^2+`
 |`+ht.tfluxy+` |Conductive heat flux, y component |`+W/m^2+`
 |`+ht.tfluxz+` |Conductive heat flux, z component |`+W/m^2+`
+|`+ht.ntflux+` |Normal total heat flux (outward) |`+W/m^2+`
 |===
 

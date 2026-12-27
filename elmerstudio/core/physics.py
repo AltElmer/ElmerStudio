@@ -216,7 +216,8 @@ feature("ht.symmetry", "Symmetry", "sym", "feature_boundary", "boundary", "bc", 
 
 def _ht_solvers(ph, ctx):
     s = {"Equation": "Heat Equation", "Procedure": ("HeatSolve", "HeatSolver"), "Variable": "Temperature",
-         "Stabilize": True, "Optimize Bandwidth": True}
+         "Stabilize": True, "Optimize Bandwidth": True,
+         "Calculate Loads": True}        # reaction loads: the conservative heat flow through fixed-T boundaries
     s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 20), tol=1e-7)))
     flux = {"Equation": "Heat Flux Solver", "Procedure": ("FluxSolver", "FluxSolver"),
             "Calculate Flux": True, "Flux Variable": "Temperature", "Flux Coefficient": "Heat Conductivity",

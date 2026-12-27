@@ -15,7 +15,9 @@ Study ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
 |Solver backend +
-_OpenFOAM solves Laminar Flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh)
+_OpenFOAM solves Laminar Flow and Heat Transfer in Solids, and both coupled; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM, NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh)
+|OpenFOAM mesh +
+_blockMesh makes rectangular cells, for unions of axis-aligned rectangles or blocks. The mesh of the component (Gmsh or ElmerGrid, as for Elmer) fits every shape. Automatic takes blockMesh where it can._ | | |Automatic |Automatic, blockMesh, Mesh of the component
 |Generate default plots | | |On |Check box
 |Generate convergence plots | | |On |Check box
 5+h|Parallel Computing
@@ -47,7 +49,7 @@ _Steady State Max Iterations when several physics are solved together_ | | |`+30
 |Coupling tolerance +
 _Relative change at which the segregated (physics-by-physics) iteration stops_ | | |`+1e-6+` |Text
 |Coupling damping factor +
-_Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))_ | | |`+1+` |Text
+_Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G)). With buoyancy (Nonisothermal Flow), 1 means 0.5 and the default 30 iterations mean 100_ | | |`+1+` |Text
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 5+h|Values of Dependent Variables
