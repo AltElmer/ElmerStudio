@@ -1,0 +1,33 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for OpenFOAM ASCII dictionary files
+   (controlDict, fvSchemes, fvSolution, blockMeshDict, transportProperties, 0/*, etc.).
+   Covers FoamFile headers, nested sub-dictionaries, semicolon-terminated entries,
+   dimensioned values [7], uniform/nonuniform typed lists, N{val} uniform shorthand,
+   #include/#eval/#calc directives, $macro substitutions, and C/C++ comments. */
+
+Document        ::= S? ( Entry S? )*
+Entry           ::= Directive | SubDict | KeyValue
+
+Directive       ::= "#" Ident ( WS? ( StringLit | CodeBlock | [^\r\n;]+ ) )? ( S? ";" )?
+CodeBlock       ::= "#{" ( !"#}" [#x00-#xFF] )* "#}"
+
+SubDict         ::= Key S? "{" S? ( Entry S? )* "}"
+KeyValue        ::= Key S? ValueList S? ";"
+
+Key             ::= StringLit | FuncKey | Word
+FuncKey         ::= Word "(" [^)\r\n]* ")"
+
+ValueList       ::= ValueItem ( S? ValueItem )*
+ValueItem       ::= DimSet | UniformList | ParenList | CodeBlock | MacroRef | StringLit | NumLit | Word
+DimSet          ::= "[" S? NumLit ( S? NumLit )* S? "]"
+UniformList     ::= IntLit S? "{" S? ValueItem S? "}"
+ParenList       ::= "(" S? ( ValueItem S? )* ")"
+MacroRef        ::= "$" ( "{" [^}\r\n]+ "}" | [A-Za-z0-9_.:]+ ( "/" [A-Za-z0-9_.:]+ )* )
+
+StringLit       ::= '"' ( '\\' [#x00-#xFF] | [^"\\] )* '"'
+NumLit          ::= [+\-]? ( [0-9]+ ( "." [0-9]* )? | "." [0-9]+ ) ( [eE] [+\-]? [0-9]+ )? ![A-Za-z_]
+IntLit          ::= [0-9]+
+Ident           ::= [A-Za-z_][A-Za-z0-9_]*
+Word            ::= [A-Za-z0-9_<>:.+\-?]+ ( "/" [A-Za-z0-9_<>:.+\-?]+ )*
+
+WS              ::= [ \t]+
+S               ::= ( [ \t\r\n]+ | "//" [^\r\n]* "\n" | "/*" ( !"*/" [#x00-#xFF] )* "*/" )+
