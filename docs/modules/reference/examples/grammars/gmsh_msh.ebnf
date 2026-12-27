@@ -1,0 +1,22 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for Gmsh ASCII .msh files (v2.2 and v4.1).
+   Covers $MeshFormat, $PhysicalNames, $Entities, $Nodes, $Elements, and generic $Section blocks. */
+
+Document        ::= BlankLine* Section+
+Section         ::= MeshFormatSec | PhysicalNamesSec | NodesSec | ElementsSec | GenericSec
+
+MeshFormatSec   ::= "$MeshFormat" NL WS? Version WS IntLit WS IntLit WS? NL "$EndMeshFormat" NL BlankLine*
+PhysicalNamesSec::= "$PhysicalNames" NL WS? IntLit WS? NL PhysRow* "$EndPhysicalNames" NL BlankLine*
+PhysRow         ::= WS? IntLit WS IntLit WS StringLit WS? NL
+
+NodesSec        ::= "$Nodes" NL DataLine* "$EndNodes" NL BlankLine*
+ElementsSec     ::= "$Elements" NL DataLine* "$EndElements" NL BlankLine*
+GenericSec      ::= "$" !( "MeshFormat" | "PhysicalNames" | "Nodes" | "Elements" ) SecName NL DataLine* "$End" SecName NL BlankLine*
+
+DataLine        ::= !( "$End" ) [^\r\n]+ NL
+SecName         ::= [A-Za-z][A-Za-z0-9_]*
+Version         ::= [0-9]+ "." [0-9]+
+IntLit          ::= [+\-]? [0-9]+
+StringLit       ::= '"' [^"\r\n]* '"'
+BlankLine       ::= WS? NL
+WS              ::= [ \t]+
+NL              ::= "\r"? "\n"

@@ -1,0 +1,34 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for ElmerGrid .grd structured mesh files.
+   Covers banner headers, scalar and vector key = value settings, Material Structure in 2D,
+   Extruded Material Mappings, Extruded Structure, and Boundary Definitions blocks. */
+
+Document        ::= Item*
+Item            ::= BlankLine | BannerLine | CommentLine | Block | Assignment
+
+BannerLine      ::= WS? "*****" [^\r\n]* NL
+CommentLine     ::= WS? Comment NL
+Comment         ::= ( "!" | "#" ) [^\r\n]*
+
+Block           ::= BlockHeader BlockRow* EndLine
+BlockHeader     ::= WS? BlockKind WS? Comment? NL
+BlockKind       ::= "Material Structure in 2D"
+                  | "Extruded Material Mappings"
+                  | "Extruded Structure"
+                  | "Boundary Definitions"
+                  | "Boundary Mapping"
+BlockRow        ::= BlankLine | CommentLine | DataRow
+DataRow         ::= WS? NumLit ( WS NumLit )* WS? Comment? NL
+EndLine         ::= WS? "End" WS? Comment? ( NL | EOF )
+
+Assignment      ::= WS? KeyName WS? "=" WS? ValueList WS? Comment? NL
+KeyName         ::= Word ( WS Word )*
+Word            ::= [A-Za-z0-9_]+
+ValueList       ::= Atom ( WS Atom )*
+Atom            ::= StringLit | NumLit | Word
+
+StringLit       ::= '"' [^"\r\n]* '"'
+NumLit          ::= [+\-]? ( [0-9]+ ( "." [0-9]* )? | "." [0-9]+ ) ( [eE] [+\-]? [0-9]+ )? ![A-Za-z_]
+BlankLine       ::= WS? NL
+WS              ::= [ \t]+
+NL              ::= "\r"? "\n"
+EOF             ::= ![#x00-#xFF]

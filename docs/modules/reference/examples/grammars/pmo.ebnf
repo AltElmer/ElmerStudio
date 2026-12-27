@@ -1,0 +1,43 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for pdae-asymp PDE-Modelica (.pmo) files.
+   Covers model header/end, parameter/constant/domain/eigenvalue/field declarations,
+   equation / initial equation / boundary equation sections, at(...)/on(...) selectors,
+   and arithmetic/PDE expressions (pder, der, functions, power, if-then-else). */
+
+Document        ::= S? ModelDecl S?
+ModelDecl       ::= "model" S Ident ( S? StringLit )? S
+                    ( Decl S? )*
+                    ( Section S? )*
+                    "end" S Ident S? ";"
+
+Decl            ::= ParamDecl | DomainGeomDecl | DomainAxisDecl | EigenDecl | FieldDecl
+ParamDecl       ::= ( "parameter" | "constant" ) S TypeName S Ident ( S? "=" S? Expr )? ( S? StringLit )? S? ";"
+DomainGeomDecl  ::= "domain" S "geometry" S Ident S? "=" S? Expr ( S? StringLit )? S? ";"
+DomainAxisDecl  ::= "domain" S TypeName S Ident S? "(" S? NamedArg ( S? "," S? NamedArg )* S? ")" ( S? StringLit )? S? ";"
+EigenDecl       ::= "eigenvalue" S TypeName S Ident ( S? StringLit )? S? ";"
+FieldDecl       ::= "field" S TypeName S Ident S? "(" S? Ident ( S? "," S? Ident )* S? ")" ( S? StringLit )? S? ";"
+
+Section         ::= ( "initial" S "equation" | "boundary" S "equation" | "equation" ) S? ( EqStmt S? )*
+EqStmt          ::= ( Selector S? ":" S? )? Expr S? "=" S? Expr S? ";"
+Selector        ::= ( "at" | "on" ) S? "(" S? SelectorArg ( S? "," S? SelectorArg )* S? ")"
+SelectorArg     ::= Expr ( S? "=" S? Expr )?
+NamedArg        ::= Ident S? "=" S? Expr
+
+Expr            ::= IfExpr | AddExpr
+IfExpr          ::= "if" S Expr S "then" S Expr S "else" S Expr
+AddExpr         ::= MulExpr ( S? ( "+" | "-" ) S? MulExpr )*
+MulExpr         ::= PowExpr ( S? ( "*" | "/" ) S? PowExpr )*
+PowExpr         ::= UnaryExpr ( S? "^" S? PowExpr )?
+UnaryExpr       ::= ( "+" | "-" ) S? UnaryExpr | Primary
+Primary         ::= "(" S? Expr ( S? "," S? Expr )* S? ")"
+                  | StringLit
+                  | NumLit
+                  | DottedIdent ( S? "(" S? ( CallArg ( S? "," S? CallArg )* )? S? ")" )?
+CallArg         ::= Ident S? "=" S? Expr | Expr
+
+TypeName        ::= "Real" | "Integer" | "Boolean" | "String"
+DottedIdent     ::= Ident ( "." Ident )*
+Ident           ::= [A-Za-z_][A-Za-z0-9_]*
+StringLit       ::= '"' ( '\\' [#x00-#xFF] | [^"\\] )* '"'
+NumLit          ::= ( [0-9]+ ( "." [0-9]* )? | "." [0-9]+ ) ( [eE] [+\-]? [0-9]+ )?
+
+S               ::= ( [ \t\r\n]+ | "//" [^\r\n]* "\n" | "/*" ( !"*/" [#x00-#xFF] )* "*/" )+

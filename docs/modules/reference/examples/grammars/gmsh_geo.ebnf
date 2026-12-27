@@ -1,0 +1,71 @@
+/* Canonical W3C EBNF (+ PEG ordered choice) for Gmsh .geo geometry and meshing scripts.
+   Covers SetFactory, Include, entity definitions (Point, Line, Circle, Curve Loop, Plane Surface,
+   Volume, Rectangle, Box, Cylinder, Sphere, Disk), Physical groups, Transfinite/Recombine,
+   Boolean operations, Extrude, For/If control blocks, Field attributes, and full arithmetic expressions. */
+
+Document        ::= S? ( Statement S? )*
+Statement       ::= SetFactoryStmt
+                  | IncludeStmt
+                  | ForStmt
+                  | IfStmt
+                  | PhysicalStmt
+                  | TransfiniteStmt
+                  | RecombineStmt
+                  | BooleanStmt
+                  | ExtrudeStmt
+                  | EntityStmt
+                  | FieldStmt
+                  | AssignStmt
+                  | CallStmt
+
+SetFactoryStmt  ::= "SetFactory" S? "(" S? StringLit S? ")" S? ";"
+IncludeStmt     ::= "Include" S? StringLit S? ";"
+
+ForStmt         ::= "For" S Ident S "In" S? "{" S? Expr S? ":" S? Expr ( S? ":" S? Expr )? S? "}" S?
+                    ( Statement S? )* "EndFor"
+IfStmt          ::= "If" S? "(" S? Expr S? ")" S? ( Statement S? )*
+                    ( "ElseIf" S? "(" S? Expr S? ")" S? ( Statement S? )* )*
+                    ( "Else" S? ( Statement S? )* )? "EndIf"
+
+PhysicalStmt    ::= "Physical" S PhysicalKind S? "(" S? Expr ( S? "," S? Expr )? S? ")" S? "=" S? ListExpr S? ";"
+PhysicalKind    ::= "Point" | "Curve" | "Line" | "Surface" | "Volume"
+
+TransfiniteStmt ::= "Transfinite" S PhysicalKind S? ListExpr S? ( "=" S? Expr ( S? "Using" S Ident S? Expr )? )? S? ";"
+RecombineStmt   ::= "Recombine" S "Surface" S? ListExpr S? ";"
+
+BooleanStmt     ::= BooleanOp ( S? "(" S? Expr S? ")" S? "=" )? S? BlockSpec S? BlockSpec S? ";"
+BooleanOp       ::= "BooleanUnion" | "BooleanDifference" | "BooleanIntersection" | "BooleanFragments"
+BlockSpec       ::= "{" S? ( ( "Point" | "Curve" | "Surface" | "Volume" ) S? ListExpr S? ";" S? )* ( "Delete" S? ";" S? )? "}"
+
+ExtrudeStmt     ::= "Extrude" S? ListExpr S? "{" S? ( ( "Point" | "Curve" | "Surface" | "Volume" | "Layers" | "Recombine" ) S? ListExpr? S? ";" S? )* "}" S? ";"
+
+EntityStmt      ::= EntityKind S? "(" S? Expr S? ")" S? "=" S? ListExpr S? ";"
+EntityKind      ::= "Plane Surface" | "Curve Loop" | "Line Loop" | "Surface Loop"
+                  | "Point" | "Line" | "Circle" | "Ellipse" | "Spline" | "BSpline"
+                  | "Surface" | "Volume" | "Rectangle" | "Box" | "Cylinder" | "Sphere" | "Disk"
+
+FieldStmt       ::= "Field" S? "[" S? Expr S? "]" ( "." Ident )? S? "=" S? Expr S? ";"
+AssignStmt      ::= DottedIdent ( S? "[" S? Expr S? "]" )? S? ( "+=" | "-=" | "=" ) S? Expr S? ";"
+CallStmt        ::= DottedIdent S? "(" S? ( Expr ( S? "," S? Expr )* )? S? ")" S? ";"
+
+Expr            ::= OrExpr
+OrExpr          ::= AndExpr ( S? "||" S? AndExpr )*
+AndExpr         ::= CmpExpr ( S? "&&" S? CmpExpr )*
+CmpExpr         ::= AddExpr ( S? ( "==" | "!=" | "<=" | ">=" | "<" | ">" ) S? AddExpr )?
+AddExpr         ::= MulExpr ( S? ( "+" | "-" ) S? MulExpr )*
+MulExpr         ::= PowExpr ( S? ( "*" | "/" | "%" ) S? PowExpr )*
+PowExpr         ::= UnaryExpr ( S? "^" S? PowExpr )?
+UnaryExpr       ::= ( "+" | "-" | "!" ) S? UnaryExpr | Primary
+Primary         ::= ListExpr
+                  | "(" S? Expr S? ")"
+                  | StringLit
+                  | NumLit
+                  | DottedIdent ( S? "(" S? ( Expr ( S? "," S? Expr )* )? S? ")" | S? "[" S? Expr S? "]" )?
+
+ListExpr        ::= "{" S? ( Expr ( S? "," S? Expr )* )? S? "}"
+DottedIdent     ::= Ident ( "." Ident )*
+Ident           ::= [A-Za-z_] [A-Za-z0-9_]*
+StringLit       ::= '"' [^"\r\n]* '"'
+NumLit          ::= ( [0-9]+ ( "." [0-9]* )? | "." [0-9]+ ) ( [eE] [+\-]? [0-9]+ )?
+
+S               ::= ( [ \t\r\n]+ | "//" [^\r\n]* "\n" | "/*" ( !"*/" [#x00-#xFF] )* "*/" )+

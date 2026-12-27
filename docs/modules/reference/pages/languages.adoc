@@ -1,0 +1,57 @@
+= Backend Languages and Formal Grammars
+:description: Canonical W3C EBNF grammars, tokenizers, parsers, validators, and cross-transpilation for every Elmer Studio backend format.
+
+Elmer Studio includes canonical formal grammars (W3C EBNF with PEG ordered choice) and zero-dependency Python lexers, span-preserving parsers, static validators, renderers, and a hub-and-spoke Canonical Intermediate Representation (IR) for every backend markup, mesh, and solver input language it generates or consumes.
+
+== Registered Languages
+
+[cols="2,2,3,3",options="header"]
+|===
+|Language |Canonical Key |Extensions / Files |Formal Grammar
+|ElmerSolver SIF (+ MATC) |`sif` |`.sif` |`docs/modules/reference/examples/grammars/sif.ebnf`
+|ElmerGrid |`elmergrid` |`.grd` |`docs/modules/reference/examples/grammars/elmergrid.ebnf`
+|Elmer ASCII Mesh |`elmermesh` |`mesh.{header,nodes,elements,boundary,names}` |`docs/modules/reference/examples/grammars/elmermesh.ebnf`
+|Gmsh Geometry |`gmsh_geo` |`.geo` |`docs/modules/reference/examples/grammars/gmsh_geo.ebnf`
+|Gmsh Mesh (v2.2 / v4.1) |`gmsh_msh` |`.msh` |`docs/modules/reference/examples/grammars/gmsh_msh.ebnf`
+|NASTRAN BDF / DAT |`nastran` |`.bdf`, `.dat`, `.nas` |`docs/modules/reference/examples/grammars/nastran_bdf.ebnf`
+|OpenFOAM Dictionaries |`openfoam` |`controlDict`, `fvSchemes`, `blockMeshDict`, `0/*`, `.foamdict` |`docs/modules/reference/examples/grammars/openfoam.ebnf`
+|OpenCourant / OpenRadioss |`opencourant` |`.rad` (`_0000.rad`, `_0001.rad`) |`docs/modules/reference/examples/grammars/opencourant_rad.ebnf`
+|pdae-asymp PDE-Modelica |`pmo` |`.pmo` |`docs/modules/reference/examples/grammars/pmo.ebnf`
+|===
+
+== Command-Line Usage
+
+[source,bash]
+----
+python -m elmerstudio lang grammars
+python -m elmerstudio lang tokenize case.sif --json
+python -m elmerstudio lang parse model.bdf --json
+python -m elmerstudio lang lint blockMeshDict
+python -m elmerstudio lang transpile mesh.grd --to gmsh_geo -o mesh.geo
+python -m elmerstudio lang transpile mesh.msh --to nastran -o model.bdf
+----
+
+`lint` exits with code `0` when no errors are found and `1` otherwise, printing exact `file:line:col` diagnostics with caret snippets.
+
+== Python API
+
+[source,python]
+----
+from elmerstudio.core.languages import parse, transpile, grammar_of
+
+res = parse(text, language="sif", source="case.sif")
+if not res.ok:
+    print(res.format_diagnostics(text))
+
+out = transpile(msh_text, target_language="nastran", source_language="gmsh_msh")
+print(out.text)
+print("Unsupported constructs:", out.unsupported)
+
+ebnf = grammar_of("sif")
+assert ebnf.accepts(valid_sif_text)
+----
+
+== Cross-Transpilation Contract
+
+Cross-transpilation uses a hub-and-spoke `CanonicalModel` IR (`source AST -> CanonicalModel -> target AST -> rendered text`).
+Every construct that cannot be represented in the IR or in the chosen target language is returned explicitly in `TranspileResult.unsupported` rather than dropped silently, and emitted target text is re-parsed automatically to guarantee syntactic validity.
