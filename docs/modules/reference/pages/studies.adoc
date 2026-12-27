@@ -70,7 +70,13 @@ Study ribbon
 |Output times +
 _range(start,step,stop), a list of times, or several ranges with growing steps, e.g. range(0,0.01,0.1) range(0.2,0.1,1) range(2,1,100); the solver steps from one output time to the next_ | | |`+range(0,0.1,1)+` |Text
 |Solver steps per output step | | |`+1+` |Integer
+|Timestepping method +
+_Time integration method. First-order equations use BDF; second-order structural dynamics default to Bossak (alpha = -0.05) unless overridden here with Bossak (custom alpha) or Newmark (custom beta)._ | | |BDF (default) |BDF (default), Bossak (second-order dynamics), Newmark (second-order dynamics)
 |BDF order | | |2 |1 (backward Euler), 2
+|Bossak alpha +
+_Numerical damping parameter for Bossak integration (Elmer default -0.05; 0.0 gives zero numerical damping, equivalent to the undamped Newmark trapezoidal rule)._ | | |`+-0.05+` |Text
+|Newmark beta +
+_Newmark parameter beta (default 0.25: average acceleration / undamped trapezoidal rule)._ | | |`+0.25+` |Text
 |Max coupling iterations per step | | |`+10+` |Integer
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table

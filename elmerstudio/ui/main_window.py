@@ -27,8 +27,8 @@ from ..core.elmer import elmer_version, find_elmer, write_case
 from ..core.examples import EXAMPLES
 from ..core.geometry import (WP_KINDS, GeometryError, GeometryResult, apply_named_selections, build_geometry,
                              object_names_before)
-from ..core.materials import MATPROPS
-from ..core.meshing import SIZE_CHOICES, build_mesh
+from ..core.materials import MATPROPS, save_user_material
+from ..core.meshing import SIZE_CHOICES, MeshCancelled, MeshRunner, build_mesh
 from ..core.model import REGISTRY, Model, Node, is_axisymmetric, level_plural, space_dim, type_title
 from ..core.physics import COUPLINGS, PHYSICS, STUDY_TYPES, physics_def
 from ..core.results import Solution, compatible_units
@@ -67,6 +67,8 @@ class Job(QThread):
             self.done.emit(r)
         except StudyCancelled:
             self.failed.emit("Computation stopped by the user.", "")
+        except MeshCancelled:
+            self.failed.emit("Meshing stopped by the user.", "")
         except Exception as exc:  # report everything to the GUI thread
             self.failed.emit(str(exc), traceback.format_exc())
 
@@ -238,6 +240,8 @@ class MainWindow(QMainWindow):
         a("open", "Open...", "open", self.file_open, "Ctrl+O")
         a("save", "Save", "save", self.file_save, "Ctrl+S")
         a("save_as", "Save As...", "save_as", self.file_save_as, "Ctrl+Shift+S")
+        a("save_model_only", "Save Model Only (Exclude Solutions)...", "save_as", self.file_save_model_only,
+          tip="Save the model tree and geometry assets without solution files for smaller archives and sharing")
         a("undo", "Undo", "undo", self.undo, "Ctrl+Z")
         a("redo", "Redo", "redo", self.redo, ["Ctrl+Y", "Ctrl+Shift+Z"])
         a("delete", "Delete", "delete", lambda: self.delete_node(self.tree.current()), "Delete")
@@ -309,7 +313,7 @@ class MainWindow(QMainWindow):
         fm.addMenu(self.recent_menu)
         fm.addAction(self.act["recovery_files"])
         fm.addSeparator()
-        for n in ("save", "save_as"):
+        for n in ("save", "save_as", "save_model_only"):
             fm.addAction(self.act[n])
         fm.addSeparator()
         ex = fm.addMenu(icons.icon("app"), "Application Libraries")
@@ -498,6 +502,7 @@ class MainWindow(QMainWindow):
         t = r.add_tab("Mesh")
         g = t.add_group("Mesh")
         g.add_large(self._a("mesh_build2", "Build\nMesh", "mesh", self.build_mesh))
+        g.add_large(self.act["stop"])
         g.add_large(self._a("mesh_size2", "Element\nSize", "mesh_size", menu=self.m_size))
         g = t.add_group("Generators")
         g.add_large(self._a("mesh_ftet", "Free\nTetrahedral", "free_tet", lambda: self.add_mesh_node("mesh.ftet")))
@@ -1613,14 +1618,15 @@ class MainWindow(QMainWindow):
             return self.file_save_as()
         return self._save_to(self.file_path)
 
-    def _save_to(self, fn: str, relabel=False) -> bool:
+    def _save_to(self, fn: str, relabel=False, include_solutions: bool | None = None) -> bool:
         """Write the model to *fn*; the window's file name, model label and saved revision change only once the
         file is written (a failed Save As leaves the previous file current)."""
         label = self.model.root.label
         if relabel:
             self.model.root.label = os.path.splitext(os.path.basename(fn))[0]
+        inc = self.qs.value("save_solutions", True, bool) if include_solutions is None else bool(include_solutions)
         try:
-            project.save(self.model, fn, self.workdir, include_solutions=self.qs.value("save_solutions", True, bool))
+            project.save(self.model, fn, self.workdir, include_solutions=inc)
         except Exception as exc:
             self.model.root.label = label
             self.messages.add(f"Save failed: {exc}", "error")
@@ -1632,7 +1638,8 @@ class MainWindow(QMainWindow):
         self.tree.file_name = self._file_name()
         self.tree.refresh()
         self._update_title()
-        self.messages.add(f"Saved file: {fn}")
+        suffix = " (model only, solutions excluded)" if not inc else ""
+        self.messages.add(f"Saved file: {fn}{suffix}")
         self._add_recent(fn)
         self.recovery.discard()
         self._checkpoint_rev = None
@@ -1650,6 +1657,20 @@ class MainWindow(QMainWindow):
             fn += FILE_EXT
         self.qs.setValue("last_dir", os.path.dirname(fn))
         return self._save_to(fn, relabel=True)
+
+    def file_save_model_only(self, fn: str | None = None) -> bool:
+        """Save the model without solution data (work/) for compact sharing."""
+        if fn is None:
+            base = self._file_name()
+            fn, _ = QFileDialog.getSaveFileName(self, "Save Model Only (Exclude Solutions)",
+                                                os.path.join(self.qs.value("last_dir", ""), base),
+                                                f"{APP_NAME} model (*{FILE_EXT})")
+        if not fn:
+            return False
+        if not fn.endswith(FILE_EXT):
+            fn += FILE_EXT
+        self.qs.setValue("last_dir", os.path.dirname(fn))
+        return self._save_to(fn, relabel=True, include_solutions=False)
 
     def _add_recent(self, fn):
         rec = [r for r in (self.qs.value("recent", []) or []) if r != fn]
@@ -2548,6 +2569,9 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction(icons.icon("materials"), "Add Material from Library", self.show_material_browser)
             m.addAction(icons.icon("material"), "Blank Material", self.add_blank_material)
+        if k == "material":
+            m.addSeparator()
+            m.addAction(icons.icon("save"), "Save to User Library", lambda: self.save_material_to_library(node))
         if k == "mesh":
             m.addSeparator()
             m.addAction(icons.icon("mesh"), "Build All", self.build_mesh)
@@ -2852,8 +2876,21 @@ class MainWindow(QMainWindow):
         self.create_node(kind, c)
 
     def show_material_browser(self):
+        self.matbrowser.reload()
         self.dock_mat.show()
         self.dock_mat.raise_()
+
+    def save_material_to_library(self, node: Node):
+        """Save a model Material node into the persistent user material library."""
+        if node is None or node.kind != "material":
+            return
+        name = (node.label or "").strip() or "Custom Material"
+        vals = dict(node.props.get("values") or {})
+        col = node.props.get("color") or [180, 190, 200]
+        note = str(node.meta.get("note") or "")
+        path = save_user_material(name, vals, category="User", color=col, note=note)
+        self.matbrowser.reload(select_name=name)
+        self.messages.add(f"Saved material '{name}' to user library ({path}).")
 
     def add_library_material(self, name):
         comp = self.model.component
@@ -2875,13 +2912,14 @@ class MainWindow(QMainWindow):
             self.create_node("material", comp.child("materials"))
 
     # ================================================================== jobs
-    def _start_job(self, fn, title, on_done, on_event=None, node=None):
+    def _start_job(self, fn, title, on_done, on_event=None, node=None, runner=None):
         if self.job is not None:
             # queue it (a newer request with the same title replaces an older queued one)
-            self._queue = [q for q in getattr(self, "_queue", []) if q[1] != title] + [(fn, title, on_done, on_event, node)]
+            self._queue = [q for q in getattr(self, "_queue", []) if q[1] != title] + [(fn, title, on_done, on_event, node, runner)]
             self.statusBar().showMessage(f"{title}: queued", 3000)
             return True
         self.job = Job(fn, self)
+        self.job.runner = runner
         # bound methods of this QObject => queued delivery on the GUI thread
         self._job_cb = (title, on_done, on_event, node)
         self.job.done.connect(self._on_job_done)
@@ -2918,8 +2956,8 @@ class MainWindow(QMainWindow):
     def _next_job(self):
         q = getattr(self, "_queue", [])
         if q and self.job is None:
-            fn, title, on_done, on_event, node = q.pop(0)
-            self._start_job(fn, title, on_done, on_event, node)
+            fn, title, on_done, on_event, node, runner = q.pop(0)
+            self._start_job(fn, title, on_done, on_event, node, runner=runner)
         if self.job is None:
             try:
                 self.recovery.note_job(None)
@@ -2961,8 +2999,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, f"{title} failed:\n\n{msg}")
 
     def stop_job(self):
-        """Stop: drop the queued jobs and stop the running one (a solver is killed; a geometry or mesh build, which
-        cannot be interrupted, finishes in the background and its result is discarded)."""
+        """Stop: drop the queued jobs and stop the running one (a solver or mesh build is terminated cleanly; a
+        geometry build finishes in the background and its result is discarded)."""
         dropped = len(getattr(self, "_queue", []))
         self._queue = []
         self._pending_after_geo = None
@@ -3057,14 +3095,15 @@ class MainWindow(QMainWindow):
         model_snapshot = self._snapshot()
         rev = self.rev
         comp = self.model.component
+        runner = MeshRunner(model_snapshot, inst=self.inst)
 
         def work(emit):
-            return build_mesh(model_snapshot, inst=self.inst)
+            return runner.run()
 
         def done(res):
             with self.model.scoped(comp):
                 self._mesh_done(res, rev, then)
-        self._start_job(work, "Building mesh", done, node=comp.child("mesh"))
+        self._start_job(work, "Building mesh", done, node=comp.child("mesh"), runner=runner)
 
     def _mesh_done(self, res, rev, then):
         self.mesh = res
@@ -3256,12 +3295,17 @@ class MainWindow(QMainWindow):
 
     def clear_solutions(self):
         import shutil
+        had = bool(self.sol_cache) or any(os.path.isdir(os.path.join(self.workdir, st.tag)) for st in self.model.studies())
         for st in self.model.studies():
             shutil.rmtree(os.path.join(self.workdir, st.tag), ignore_errors=True)
         self.sol_cache.clear()
+        if had:
+            self.dirty = True
+            self._update_title()
         self.messages.add("All solutions cleared.")
         if self.geo is not None:
             self.graphics.show_geometry(self.geo)
+        self.schedule_update()
 
     # -- results
     def plot(self, pg: Node | None):
@@ -3839,6 +3883,25 @@ class MainWindow(QMainWindow):
         self.messages.add(f"Elmer installed (Elmer Studio's own): {inst.solver} {elmer_version(inst)}")
         return True
 
+    def apply_appearance(self, mode: str | None = None, font_pt: float | None = None):
+        """Apply desktop theme ('light' or 'dark') and base font size live without restarting."""
+        if mode is not None:
+            self.qs.setValue("ui_theme", mode)
+        if font_pt is not None:
+            self.qs.setValue("font_pt", float(font_pt))
+        app = QApplication.instance()
+        if app is not None:
+            theme.apply(app, font_pt=font_pt, mode=mode)
+        if hasattr(self, "ribbon"):
+            self.ribbon.refresh_metrics()
+        if hasattr(self, "settings"):
+            self.settings.refresh()
+        if hasattr(self, "tree"):
+            self.tree.refresh()
+        if hasattr(self, "matbrowser"):
+            self.matbrowser.reload()
+        self.messages.add(f"Appearance updated: {theme.current_mode()} theme, {theme.current_pt():g} pt font.")
+
     def preferences(self):
         dlg = QDialog(self)
         dlg.setWindowTitle("Preferences")
@@ -3977,13 +4040,19 @@ class MainWindow(QMainWindow):
         cb.setChecked(self.qs.value("save_solutions", True, bool))
         f.addRow("", cb)
         # desktop and graphics appearance (COMSOL: Preferences > User Interface and Graphics)
+        uth = QComboBox()
+        for key, text in (("light", "Light"), ("dark", "Dark")):
+            uth.addItem(text, key)
+        uth.setCurrentIndex(max(0, uth.findData(theme.current_mode())))
+        uth.setToolTip("Desktop color palette (applies immediately without restarting).")
+        f.addRow("Interface theme:", uth)
         font = QDoubleSpinBox()
         font.setRange(7.0, 16.0)
         font.setSingleStep(0.5)
         font.setSuffix(" pt")
         font.setValue(float(self.qs.value("font_pt", theme.BASE_PT)))
         font.setToolTip("Base text size of the desktop and the plots; display scaling (100-200 %) applies on top. "
-                        "Takes effect when Elmer Studio starts again.")
+                        "Applies immediately without restarting.")
         f.addRow("Font size:", font)
         gth = QComboBox()
         for key, text in (("light", "Light gradient"), ("white", "White"), ("dark", "Dark")):
@@ -4008,11 +4077,14 @@ class MainWindow(QMainWindow):
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
         f.addRow(bb)
-        dlg.resize(620, 380)
+        dlg.resize(620, 410)
         if dlg.exec():
-            if abs(font.value() - float(self.qs.value("font_pt", theme.BASE_PT))) > 1e-6:
-                self.qs.setValue("font_pt", font.value())
-                self.messages.add(f"Font size {font.value():g} pt: restart Elmer Studio to apply it.")
+            new_mode = uth.currentData()
+            new_font = font.value()
+            theme_changed = new_mode != theme.current_mode()
+            font_changed = abs(new_font - theme.current_pt()) > 1e-6
+            if theme_changed or font_changed:
+                self.apply_appearance(mode=new_mode, font_pt=new_font)
             self.qs.setValue("graphics_theme", gth.currentData())
             self.qs.setValue("export_theme", eth.currentData())
             self.graphics.export_theme = eth.currentData()

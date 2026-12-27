@@ -64,6 +64,9 @@ def main(argv=None):
     extraction.clean_up_in_background()
     if argv is None:
         argv = sys.argv[1:]
+    if len(argv) == 3 and argv[0] == "--mesh-worker":
+        from .core.meshing import run_mesh_worker
+        return run_mesh_worker(argv[1], argv[2])
     if argv and argv[0] == "run":
         from .core.headless import run_headless
         return run_headless(argv[1:])

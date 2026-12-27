@@ -286,7 +286,22 @@ register(NodeType("study.time", "Time Dependent", "time", "time_dependent", prop
          tip="range(start,step,stop), a list of times, or several ranges with growing steps, e.g. "
              "range(0,0.01,0.1) range(0.2,0.1,1) range(2,1,100); the solver steps from one output time to the next"),
     Prop("substeps", "Solver steps per output step:", "int", 1, section="Study Settings"),
-    Prop("bdf", "BDF order:", "choice", "2", choices=[("1", "1 (backward Euler)"), ("2", "2")], section="Study Settings"),
+    Prop("method", "Timestepping method:", "choice", "bdf",
+         choices=[("bdf", "BDF (default)"),
+                  ("bossak", "Bossak (second-order dynamics)"),
+                  ("newmark", "Newmark (second-order dynamics)")],
+         section="Study Settings",
+         tip="Time integration method. First-order equations use BDF; second-order structural dynamics default to "
+             "Bossak (alpha = -0.05) unless overridden here with Bossak (custom alpha) or Newmark (custom beta)."),
+    Prop("bdf", "BDF order:", "choice", "2", choices=[("1", "1 (backward Euler)"), ("2", "2")],
+         section="Study Settings", visible=lambda p: p.get("method", "bdf") == "bdf"),
+    Prop("bossak_alpha", "Bossak alpha:", "string", "-0.05", section="Study Settings",
+         visible=lambda p: p.get("method", "bdf") == "bossak",
+         tip="Numerical damping parameter for Bossak integration (Elmer default -0.05; 0.0 gives zero numerical "
+             "damping, equivalent to the undamped Newmark trapezoidal rule)."),
+    Prop("newmark_beta", "Newmark beta:", "string", "0.25", section="Study Settings",
+         visible=lambda p: p.get("method", "bdf") == "newmark",
+         tip="Newmark parameter beta (default 0.25: average acceleration / undamped trapezoidal rule)."),
     Prop("coupling", "Max coupling iterations per step:", "int", 10, section="Study Settings"),
     _phys_tbl, _initsol]))
 register(NodeType("study.eigen", "Eigenfrequency", "eig", "eigenfrequency", props=[

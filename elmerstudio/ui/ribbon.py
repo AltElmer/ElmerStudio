@@ -23,6 +23,8 @@ class RibbonGroup(QWidget):
         self.setObjectName("RibbonGroup")
         self.title = title
         self.actions_: list[QAction] = []          # in display order, for the collapsed menu
+        self._large_btns: list[QToolButton] = []
+        self._small_btns: list[QToolButton] = []
         m = theme.metrics()
         self._m = m
         outer = QHBoxLayout(self)
@@ -86,6 +88,7 @@ class RibbonGroup(QWidget):
 
     def add_large(self, action: QAction) -> QToolButton:
         b = self._btn(action, True)
+        self._large_btns.append(b)
         self.row.addWidget(b)
         return b
 
@@ -96,11 +99,24 @@ class RibbonGroup(QWidget):
         out = []
         for a in actions:
             b = self._btn(a, False)
+            self._small_btns.append(b)
             col.addWidget(b, 0, Qt.AlignLeft)
             out.append(b)
         col.addStretch(1)
         self.row.addLayout(col)
         return out
+
+    def refresh_metrics(self):
+        m = theme.metrics()
+        self._m = m
+        self.compact.setIconSize(QSize(m.large_icon, m.large_icon))
+        self.compact.setMinimumWidth(m.large_button_w)
+        for b in self._large_btns:
+            b.setIconSize(QSize(m.large_icon, m.large_icon))
+            b.setMinimumWidth(m.large_button_w)
+        for b in self._small_btns:
+            b.setIconSize(QSize(m.small_icon, m.small_icon))
+            b.setFixedHeight(m.small_button)
 
     def _fill_menu(self):
         """The collapsed group's menu: the same QActions (same shortcut, availability and handler)."""
@@ -235,6 +251,17 @@ class Ribbon(QWidget):
         self.tabs: dict[str, RibbonTab] = {}
         self.minimized = False
         self._peek = False                      # minimized, panel shown after a tab click
+
+    def refresh_metrics(self):
+        """Re-apply icon and panel sizes after a live font-size or theme change."""
+        m = theme.metrics()
+        self.stack.setFixedHeight(m.ribbon_panel)
+        for b in self.qat.findChildren(QToolButton):
+            b.setIconSize(QSize(m.small_icon, m.small_icon))
+        for tab in self.tabs.values():
+            for g in tab.groups:
+                g.refresh_metrics()
+            tab.fit()
 
     def add_quick(self, action: QAction):
         m = theme.metrics()

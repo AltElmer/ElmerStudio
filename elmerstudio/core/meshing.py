@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 import math
+import os
+import pickle
+import subprocess
+import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -544,3 +550,164 @@ def build_mesh(model: Model, overrides=None, progress=None, inst=None, order: in
     """Mesh the component; *inst* is the Elmer installation for the ElmerGrid mesher (found when None), *order* an element
     order that overrides the one of the Mesh node."""
     return Mesher(model, overrides, inst).run(progress, order)
+
+
+class MeshCancelled(RuntimeError):
+    """Raised when a mesh build is cancelled by the user."""
+
+
+def _terminate_process_tree(proc: subprocess.Popen):
+    """Terminate *proc* and any child processes (e.g. ElmerGrid), falling back to force kill."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        import psutil
+        parent = psutil.Process(proc.pid)
+        children = parent.children(recursive=True)
+        for ch in children:
+            try:
+                ch.terminate()
+            except psutil.Error:
+                pass
+        try:
+            parent.terminate()
+        except psutil.Error:
+            pass
+        _gone, alive = psutil.wait_procs(children + [parent], timeout=2.0)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+        return
+    except Exception:
+        pass
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _worker_command(req_path: str, res_path: str) -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--mesh-worker", req_path, res_path]
+    # Run through package __main__ so MeshResult is always pickled under elmerstudio.core.meshing (never __main__)
+    return [sys.executable, "-m", "elmerstudio", "--mesh-worker", req_path, res_path]
+
+
+class MeshRunner:
+    """Runs meshing in an isolated child process so long-running Gmsh or ElmerGrid builds can be cancelled cleanly."""
+
+    def __init__(self, model: Model, overrides=None, inst=None):
+        self.model = model
+        self.overrides = overrides
+        self.inst = inst
+        self._proc: subprocess.Popen | None = None
+        self._cancelled = False
+        self._lock = threading.Lock()
+
+    def stop(self):
+        with self._lock:
+            self._cancelled = True
+            proc = self._proc
+        if proc is not None:
+            _terminate_process_tree(proc)
+
+    def run(self, progress=None) -> MeshResult:
+        with self._lock:
+            if self._cancelled:
+                raise MeshCancelled("Meshing stopped by the user.")
+        comp = self.model.component
+        payload = {
+            "model": self.model.to_dict(),
+            "comp_tag": comp.tag if comp is not None else None,
+            "overrides": self.overrides,
+            "elmer_home": self.inst.home if self.inst is not None else None,
+        }
+        with tempfile.TemporaryDirectory(prefix="es_mesh_") as tmp:
+            req_path = os.path.join(tmp, "request.pkl")
+            res_path = os.path.join(tmp, "result.pkl")
+            with open(req_path, "wb") as f:
+                pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
+            cmd = _worker_command(req_path, res_path)
+            env = os.environ.copy()
+            # Ensure development checkouts resolve the current package tree even if cwd is tmp
+            pkg_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            if not getattr(sys, "frozen", False):
+                prev = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = pkg_root + (os.pathsep + prev if prev else "")
+            proc = subprocess.Popen(
+                cmd,
+                cwd=tmp,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            with self._lock:
+                self._proc = proc
+                cancelled = self._cancelled
+            if cancelled:
+                _terminate_process_tree(proc)
+                raise MeshCancelled("Meshing stopped by the user.")
+            try:
+                while proc.poll() is None:
+                    with self._lock:
+                        if self._cancelled:
+                            _terminate_process_tree(proc)
+                            raise MeshCancelled("Meshing stopped by the user.")
+                    time.sleep(0.05)
+                _out, err = proc.communicate()
+            finally:
+                with self._lock:
+                    self._proc = None
+            with self._lock:
+                if self._cancelled:
+                    raise MeshCancelled("Meshing stopped by the user.")
+            if not os.path.isfile(res_path):
+                tail = (err or b"").decode("utf-8", errors="replace").strip().splitlines()[-6:]
+                detail = " / ".join(ln.strip() for ln in tail if ln.strip()) or f"exit code {proc.returncode}"
+                raise GeometryError(f"Meshing worker terminated unexpectedly: {detail}")
+            with open(res_path, "rb") as f:
+                out = pickle.load(f)
+            if not out.get("ok"):
+                err_msg = out.get("error", "Meshing failed")
+                if out.get("error_type") == "GeometryError":
+                    raise GeometryError(err_msg)
+                raise RuntimeError(err_msg)
+            return out["result"]
+
+
+def run_mesh_worker(req_path: str, res_path: str) -> int:
+    """Entry point executed inside the isolated meshing subprocess."""
+    try:
+        with open(req_path, "rb") as f:
+            req = pickle.load(f)
+        model = Model.from_dict(req["model"])
+        comp_tag = req.get("comp_tag")
+        comp = model.by_tag(comp_tag) if comp_tag else model.component
+        inst = None
+        if req.get("elmer_home"):
+            from .elmer import find_elmer
+            inst = find_elmer(req["elmer_home"])
+        if comp is not None:
+            with model.scoped(comp):
+                res = build_mesh(model, overrides=req.get("overrides"), inst=inst)
+        else:
+            res = build_mesh(model, overrides=req.get("overrides"), inst=inst)
+        out = {"ok": True, "result": res}
+    except Exception as exc:
+        out = {"ok": False, "error_type": type(exc).__name__, "error": str(exc)}
+    tmp_res = res_path + ".tmp"
+    with open(tmp_res, "wb") as f:
+        pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp_res, res_path)
+    return 0
