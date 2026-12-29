@@ -32,19 +32,20 @@ def win():
     from elmerstudio.ui import theme
     theme.apply(app, 9.0)
     from elmerstudio.ui.main_window import MainWindow
+    mp = pytest.MonkeyPatch()                   # undone below: later test files open real dialogs
     for name in ("warning", "critical", "information", "question", "about"):
-        setattr(QMessageBox, name, staticmethod(lambda *a, **k: OPENED.append("messagebox") or 0))
+        mp.setattr(QMessageBox, name, staticmethod(lambda *a, **k: OPENED.append("messagebox") or 0))
     # a modal that slipped past the stubs would block the test forever: close it and fail instead
     from PySide6.QtCore import QTimer
     dog = QTimer()
     dog.timeout.connect(lambda: (MODALS.append(type(m).__name__), m.close())
                         if (m := QApplication.activeModalWidget()) is not None else None)
     dog.start(1000)
-    QDialog.exec = lambda self, *a, **k: OPENED.append(type(self).__name__) or 0
-    QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: OPENED.append("file") or ("", ""))
-    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: OPENED.append("file") or ("", ""))
-    QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: OPENED.append("dir") or "")
-    QInputDialog.getText = staticmethod(lambda *a, **k: OPENED.append("input") or ("", False))
+    mp.setattr(QDialog, "exec", lambda self, *a, **k: OPENED.append(type(self).__name__) or 0)
+    mp.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: OPENED.append("file") or ("", "")))
+    mp.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: OPENED.append("file") or ("", "")))
+    mp.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: OPENED.append("dir") or ""))
+    mp.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: OPENED.append("input") or ("", False)))
     w = MainWindow(None, show_new=False)
     w.no_modal = True
     w.qs = QSettings(os.path.join(tempfile.mkdtemp(prefix="es_qs_"), "s.ini"), QSettings.IniFormat)
@@ -58,6 +59,7 @@ def win():
     w.stop_job()
     w.close()
     app.processEvents()
+    mp.undo()
     assert not MODALS, f"modal dialogs opened during the tests: {MODALS}"
 
 
