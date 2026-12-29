@@ -30,7 +30,7 @@ Every release on the {url-releases}[GitHub Releases page] carries one self-conta
 |Linux aarch64 (64-bit ARM) |`ElmerStudio-{app-version}-linux-aarch64.AppImage` |`chmod +x` the file, then run it.
 |===
 
-NOTE: The Intel Mac and Linux aarch64 files come with releases after 1.4.0.
+NOTE: The Intel Mac and Linux aarch64 files come with 1.5.0 and later releases.
 
 IMPORTANT: The macOS package has no Apple Developer ID, so macOS blocks its first start. Close the message, open menu:System Settings[Privacy & Security] and click *Open Anyway*. Afterwards it opens normally.
 

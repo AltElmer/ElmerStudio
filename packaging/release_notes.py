@@ -6,8 +6,8 @@ nothing in a release waits for a Mac, so the text says that it was not run on on
 import os
 import sys
 
-GENERAL = """One file per system: download it and run it. Elmer FEM 26.2.1 comes with it (the unmodified upstream release plus \
-Elmer Studio's own solver module, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer \
+GENERAL = """One file per system: download it and run it. Elmer FEM 26.2.1 comes with it (the upstream release with two \
+fixes, plus Elmer Studio's own solver module, built by AltElmer/elmer-portable; pinned and checked against its SHA-256, unpacked into Elmer \
 Studio's own data folder on first start): nothing else has to be installed.
 
 **Windows x64, Linux x86_64 and Linux aarch64 (64-bit ARM):** each file solved an example from a clean environment before this \

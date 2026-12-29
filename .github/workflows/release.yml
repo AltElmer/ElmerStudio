@@ -26,6 +26,8 @@ jobs:
         include:
           - name: windows-x64
             os: windows-latest
+            python: "3.13"            # python.org makes no Windows build of 3.12 after 3.12.10 (April 2025), so the
+                                      # package would miss the later security fixes of Python and OpenSSL
           - name: linux-x86_64
             os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
             appimagetool: appimagetool-x86_64.AppImage
@@ -39,7 +41,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python || '3.12' }}
           cache: pip
 
       - name: Linux build dependencies
