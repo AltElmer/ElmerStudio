@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds Gmsh's Python module for Linux aarch64, for which PyPI has no wheel:  gmsh_linux_aarch64.sh <work folder>
 #
-# Gmsh with OpenCASCADE linked into it, like the wheels of the other platforms, and nothing beyond the C and C++ runtime
-# of the system: gmsh.py and libgmsh.so go into the site-packages of the "python" on PATH.  <work folder>/out holds the
-# two files; when they are there already (a CI cache) nothing is built.  Both sources are pinned.
+# Gmsh with the OpenCASCADE libraries it uses, and nothing else beyond the C and C++ runtime of the system: gmsh.py,
+# libgmsh.so and libTK*.so go into the site-packages of the "python" on PATH.  <work folder>/out holds them; when they are
+# there already (a CI cache) nothing is built.  Both sources are pinned.  Needs patchelf.
+# OpenCASCADE is shared, not linked into libgmsh: built static with GCC on aarch64 it crashed at exit after a STEP import,
+# in the order of its static destructors.
 set -euo pipefail
 GMSH=4.15.2                       # the version that requirements.txt allows on the other platforms
 GMSH_SHA256=be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e
@@ -16,7 +18,7 @@ if [ ! -f "$out/gmsh.py" ]; then
   git clone --quiet --depth 1 --branch "$OCCT_TAG" https://github.com/Open-Cascade-SAS/OCCT.git "$work/occt"
   [ "$(git -C "$work/occt" rev-parse HEAD)" = "$OCCT_COMMIT" ] || { echo "OCCT $OCCT_TAG is not commit $OCCT_COMMIT"; exit 1; }
   cmake -S "$work/occt" -B "$work/occt-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$work/occt-install" \
-    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_LIBRARY_TYPE=Static -DBUILD_MODULE_Draw=OFF \
+    -DBUILD_LIBRARY_TYPE=Shared -DBUILD_MODULE_Draw=OFF \
     -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_ApplicationFramework=OFF -DBUILD_MODULE_DETools=OFF -DBUILD_DOC_Overview=OFF \
     -DUSE_FREETYPE=OFF -DUSE_TK=OFF -DUSE_TBB=OFF -DUSE_OPENGL=OFF -DUSE_XLIB=OFF
   cmake --build "$work/occt-build" -j "$(nproc)"
@@ -32,20 +34,31 @@ if [ ! -f "$out/gmsh.py" ]; then
     -DENABLE_CGNS=OFF -DENABLE_CAIRO=OFF -DENABLE_GMP=OFF -DENABLE_MPEG_ENCODE=OFF
   cmake --build "$work/gmsh-build" -j "$(nproc)" --target shared
   mkdir -p "$out"
-  # the library under the name gmsh.py asks for, then gmsh.py last: its presence means the folder is complete
+  # the library under the name gmsh.py asks for, the OpenCASCADE libraries it loads, and gmsh.py last: its presence
+  # means the folder is complete
   cp -L "$work/gmsh-build/libgmsh.so.${GMSH%.*}" "$out/"
-  strip --strip-unneeded "$out/libgmsh.so.${GMSH%.*}"
+  LD_LIBRARY_PATH="$work/occt-install/lib" ldd "$out/libgmsh.so.${GMSH%.*}" \
+    | awk -v top="$work/occt-install/" 'index($3, top) == 1 {print $3}' | while read -r lib; do cp -L "$lib" "$out/"; done
+  for lib in "$out"/lib*; do
+    strip --strip-unneeded "$lib"
+    patchelf --set-rpath '$ORIGIN' "$lib"
+  done
   cp "$work/gmsh-$GMSH-source/api/gmsh.py" "$out/"
 fi
 
-# self-contained: the library may need the C and C++ runtime only, and OpenCASCADE must be inside it
-needs=$(ldd "$out/libgmsh.so.${GMSH%.*}")
-echo "$needs"
-other=$(echo "$needs" | awk '{print $1}' | grep -Ev '^(linux-vdso|/lib/ld-linux-aarch64\.so|libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libgomp)\.' || true)
-[ -z "$other" ] || { echo "libgmsh needs more than the runtime: $other"; exit 1; }
+# self-contained: beyond the files of this folder the libraries may need the C and C++ runtime only
+out=$(cd "$out" && pwd -P)
+for lib in "$out"/lib*; do
+  needs=$(ldd "$lib")
+  other=$(echo "$needs" | awk -v top="$out/" 'index($3, top) != 1 {print $1}' \
+    | grep -Ev '^(linux-vdso|/lib/ld-linux-aarch64\.so|libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libgomp)\.' || true)
+  [ -z "$other" ] || { echo "$lib needs more than the runtime: $other"; echo "$needs"; exit 1; }
+done
+ls -l "$out"
+ls "$out"/libTK* > /dev/null                                # OpenCASCADE is there
 
 site=$(python -c "import sysconfig; print(sysconfig.get_path('platlib'))")
-cp "$out/gmsh.py" "$out/libgmsh.so.${GMSH%.*}" "$site/"
+cp "$out/gmsh.py" "$out"/lib* "$site/"
 python - <<'EOF'
 import gmsh
 gmsh.initialize()

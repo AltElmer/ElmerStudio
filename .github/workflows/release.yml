@@ -76,7 +76,9 @@ jobs:
 
       - name: Build gmsh (Linux aarch64)
         if: matrix.name == 'linux-aarch64'
-        run: bash packaging/gmsh_linux_aarch64.sh build/gmsh
+        run: |
+          sudo apt-get install -y --no-install-recommends patchelf
+          bash packaging/gmsh_linux_aarch64.sh build/gmsh
 
       - name: The geometry and meshing tests pass with that gmsh (Linux aarch64)
         if: matrix.name == 'linux-aarch64'
