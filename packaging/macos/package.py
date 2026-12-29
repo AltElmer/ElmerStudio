@@ -221,6 +221,7 @@ def add_application(stdlib, resources, arch):
         f.write(commit)                                      # elmerstudio/app.py reads it for About and the self-test
     shutil.copy(os.path.join(HERE, "main.py"), resources)
     shutil.copy(os.path.join(ROOT, "LICENSE"), resources)
+    shutil.copytree(os.path.join(ROOT, "packaging", "licenses"), os.path.join(resources, "licenses"))
     pin, folder = solvers.pin("elmer", f"macos-{arch}"), os.path.join(resources, "solvers")
     cache = os.environ.get("ELMERSTUDIO_SOLVER_CACHE")          # already downloaded archives, as in packaging/build.py
     if cache and os.path.isfile(os.path.join(cache, pin.file)):

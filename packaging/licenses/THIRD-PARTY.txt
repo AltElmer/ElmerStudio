@@ -1,0 +1,22 @@
+Programs and libraries of others in the Elmer Studio packages
+=============================================================
+
+Elmer Studio itself is under the GNU General Public License, version 2 or later (LICENSE).  The texts that a package of
+one of these brings along are in its *.dist-info folder; the other texts are in this folder.
+
+Component                Licence                                     Text                              Source
+Elmer FEM                GPL-2.0-or-later, libraries LGPL-2.1        in the Elmer archive              https://github.com/ElmerCSC/elmerfem and https://github.com/AltElmer/elmer-portable
+Gmsh                     GPL-2.0-or-later                            LICENSE                           https://gmsh.info
+OpenCASCADE (in Gmsh)    LGPL-2.1 with an exception                  LGPL-2.1, OCCT_LGPL_EXCEPTION     https://github.com/Open-Cascade-SAS/OCCT
+Qt, PySide6, Shiboken    LGPL-3.0-only (or GPL)                      LGPL-3.0, GPL-3.0                 https://code.qt.io and https://pypi.org/project/PySide6
+VTK                      BSD-3-Clause                                vtk-*.dist-info                   https://vtk.org
+PyVista, pyvistaqt       MIT                                         *.dist-info                       https://github.com/pyvista
+NumPy                    BSD-3-Clause and others                     numpy-*.dist-info                 https://numpy.org
+Matplotlib               Matplotlib licence (PSF-based)              matplotlib-*.dist-info            https://matplotlib.org
+Python                   PSF-2.0                                     PYTHON                            https://www.python.org
+GCC runtime libraries    GPL-3.0 with the runtime library exception  GPL-3.0 and, where present, the folders beside this file    https://gcc.gnu.org
+
+The Linux packages also have libraries of Ubuntu 22.04, on which they are built (https://packages.ubuntu.com/jammy).
+
+The libraries are shared libraries, separate files beside the program or in the folder that it unpacks: they can be
+replaced by other builds of the same version.
