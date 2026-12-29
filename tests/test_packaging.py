@@ -58,10 +58,10 @@ def test_frozen_optics_requires_its_packaged_binary(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(native, "__file__", str(tmp_path / "optical_native.py"))
     assert native.library_path().parent == tmp_path
-    with pytest.raises(RuntimeError, match="No optical CPU backend"):
+    with pytest.raises(RuntimeError, match="Missing optical library"):
         native._library()
-    with pytest.raises(RuntimeError, match="build from source"):
+    with pytest.raises(RuntimeError, match="uses its bundled"):
         native.build()
     native.library_path().write_bytes(b"not a shared library")
-    with pytest.raises(RuntimeError, match="OpenMP runtime"):
+    with pytest.raises(RuntimeError, match="Missing optical runtime|Cannot load"):
         native._library()
