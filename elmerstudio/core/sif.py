@@ -160,6 +160,61 @@ class SolverEntry:
     domains: set | None = None
 
 
+# MATC, Elmer's expression language, copies every expression and every "$" line into a buffer of 4096 characters
+# without looking at the length: a longer one is cut off, so that Elmer solves with a different expression and reports
+# success, or it crashes.  Nothing longer is ever written (check_matc).
+MATC_MAX = 4095
+
+
+def check_matc(text: str) -> None:
+    """Refuse an Elmer input file with an expression that MATC cannot hold."""
+    key = ""
+    for line in text.splitlines():
+        if line.startswith("$"):
+            n, what = len(line) - 1, f"The helper function '{line[1:].split('{')[0].replace('function', '').strip()}'"
+        else:
+            if re.match(r"\s*\w[^=\"]* = ", line):
+                key = line.split("=")[0].strip()
+            m = re.search(r'\bMATC\s+"([^"]*)"', line, re.I)
+            if m is None:
+                continue
+            n, what = len(m.group(1)), f"The expression for '{key}'"
+        if n > MATC_MAX:
+            raise SifError(f"{what} becomes {n} characters long in Elmer's input file. Elmer reads at most {MATC_MAX} and "
+                           "would calculate with a part of it. Use shorter or fewer nested functions, or tabulate the "
+                           "values in an Interpolation function.")
+
+
+def interp_terms(pts, a: str) -> list[str]:
+    """Piecewise-linear interpolation (constant outside the table) as terms of a sum in which one term is not zero."""
+    out = [f"({fmt_num(pts[0][1])})*({a}<({fmt_num(pts[0][0])}))"]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x1 > x0:
+            lo, hi = f"({fmt_num(x0)})", f"({fmt_num(x1)})"
+            out.append(f"(({fmt_num(y0)})+({fmt_num((y1 - y0) / (x1 - x0))})*({a}-{lo}))*({a}>={lo})*({a}<{hi})")
+    return out + [f"({fmt_num(pts[-1][1])})*({a}>=({fmt_num(pts[-1][0])}))"]
+
+
+def matc_sum(name: str, args: str, terms: list[str]) -> dict[str, str]:
+    """A MATC function that returns the sum of *terms*, as definition lines by function name.  Many terms are spread over
+    several functions, because a line has a limited length (MATC_MAX)."""
+    parts, size = [[]], 0
+    for x in terms:
+        if parts[-1] and size + len(x) > 3000:
+            parts.append([])
+            size = 0
+        parts[-1].append(x)
+        size += len(x) + 1
+    if len(parts) == 1:
+        return {name: f"$ function {name}({args}) {{ _{name} = {'+'.join(parts[0])} }}"}
+    out, calls = {}, []
+    for i, part in enumerate(parts, 1):
+        out.update(matc_sum(f"{name}_{i}", args, part))
+        calls.append(f"{name}_{i}({args})")
+    out.update(matc_sum(name, args, calls))
+    return out
+
+
 def _smooth_step_expr(arg: str, loc: str, width: str) -> str:
     """C2 quintic smooth Heaviside transitioning from 0 to 1 across [loc - width/2, loc + width/2]."""
     s = f"min(max((({arg})-({loc}))/({width})+0.5, 0), 1)"
@@ -318,6 +373,7 @@ class SifContext:
         self.fields = self._fields()
         self.funcs, self.interp = self._functions()
         self.variables = self._variables()
+        self.freq_terms: list[str] = []
         self.freq_expr = self._freq_expr()
 
     def add_matc_def(self, name: str, line: str):
@@ -338,7 +394,11 @@ class SifContext:
             return None
         if len(freqs) == 1:
             return fmt_num(freqs[0])
-        return "(" + "+".join(f"{fmt_num(f)}*(t>{i + 0.5})*(t<{i + 1.5})" for i, f in enumerate(freqs)) + ")"
+        terms = [f"{fmt_num(f)}*(t>{i + 0.5})*(t<{i + 1.5})" for i, f in enumerate(freqs)]
+        if len(terms) > 10:                               # a function of its own, defined where it is used (value)
+            self.freq_terms = terms
+            return "stfreq(t)"
+        return "(" + "+".join(terms) + ")"
 
     # -- active physics
     def _active_physics(self) -> list[Node]:
@@ -439,15 +499,17 @@ class SifContext:
             return SifValue(f"Real {fmt_num(float(expr))}")
         s = self._expand(str(expr).strip() or "0")
         if self.freq_expr is not None:
-            s = re.sub(r"(?<![\w.])freq(?![\w(])", self.freq_expr, s)
+            s, used = re.subn(r"(?<![\w.])freq(?![\w(])", self.freq_expr, s)
+            if used and self.freq_terms:
+                for name, line in matc_sum("stfreq", "t", self.freq_terms).items():
+                    self.add_matc_def(name, line)
         m = re.fullmatch(r"\s*(\w+)\(\s*(\w+)\s*\)\s*", s)
         if m and m.group(1) in self.interp and m.group(2) in self.fields:
             var = self.fields[m.group(2)]
             rows = "\n".join(f"      {fmt_num(x)} {fmt_num(y)}" for x, y in self.interp[m.group(1)])
             self._mark_dep([var])
             return SifValue(f"Variable {var}\n    Real\n{rows}\n    End", (var,))
-        # inline analytic functions
-        s = self._inline_funcs(s)
+        s = self.matc_expr(s)
         try:
             r = units.to_matc(s, self.params, self.fields, extra_funcs=self.extra_matc_funcs or None)
         except units.ExprError as exc:
@@ -458,7 +520,28 @@ class SifContext:
         self._mark_dep(variables)
         return SifValue(f'Variable {", ".join(variables)}\n    Real MATC "{code}"', tuple(variables))
 
+    def matc_expr(self, s: str) -> str:
+        """An expression as MATC gets it: the analytic functions written out, the interpolation functions called.  An
+        expression without fields is a number, which Studio calculates itself."""
+        s = self._inline_analytic(s)
+        try:
+            fixed = units.free_symbols(s) <= set(self.params) | set(units.CONSTANTS)
+        except units.ExprError:
+            fixed = True                                  # refused with its reason by the caller
+        if fixed:
+            return self._inline_interp(s)
+        for name, pts in self.interp.items():
+            pat = re.compile(rf"(?<![\w.]){re.escape(name)}\(")
+            if len(pts) >= 2 and pat.search(s):
+                for fn, line in matc_sum(f"sttab_{name}", "a", interp_terms(pts, "a")).items():
+                    self.add_matc_def(fn, line)
+                s = pat.sub(f"sttab_{name}(", s)
+        return s
+
     def _inline_funcs(self, s: str) -> str:
+        return self._inline_interp(self._inline_analytic(s))
+
+    def _inline_analytic(self, s: str) -> str:
         for _ in range(4):
             changed = False
             for name, (args, body) in self.funcs.items():
@@ -480,7 +563,7 @@ class SifContext:
                     m = pat.search(s)
             if not changed:
                 break
-        return self._inline_interp(s)
+        return s
 
     def _inline_interp(self, s: str) -> str:
         """Interpolation functions used inside a larger expression become piecewise-linear expressions
@@ -1483,4 +1566,5 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     if prelude:                                       # MATC helper functions, defined before any section uses them
         head, rest = text.split("\n", 1)
         text = head + "\n" + "\n".join(prelude) + "\n" + rest
+    check_matc(text)
     return SifResult(text, meta)

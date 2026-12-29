@@ -940,7 +940,7 @@ def _cd_es(n, ctx, d=None):
         return {keys[0]: ctx.value(h), keys[1]: ctx.value(ext)}
     if film_on:
         fn_name = f"_rfilm_{n.tag}"
-        g_expr = ctx._inline_funcs(ctx._expand(i))
+        g_expr = ctx.matc_expr(ctx._expand(i))
         extra_syms = [s for s in sorted(units.free_symbols(sub_eta(g_expr, "__u__")))
                       if s not in ctx.params and s not in units.CONSTANTS and s != "__u__" and s in ctx.fields]
         fmap = {"__u__": "__u__"}
@@ -949,7 +949,8 @@ def _cd_es(n, ctx, d=None):
             aname = f"_a{idx}"
             fmap[sym] = aname
             arg_names.append(aname)
-        _vars_g, matc_g = units.to_matc(sub_eta(g_expr, "__u__"), ctx.params, fmap)
+        _vars_g, matc_g = units.to_matc(sub_eta(g_expr, "__u__"), ctx.params, fmap,
+                                         extra_funcs=ctx.extra_matc_funcs or None)
         if len(_vars_g) == 1:
             matc_g_sub = re.sub(r"\btx\b", _vars_g[0], matc_g)
         else:
@@ -1180,7 +1181,7 @@ def _cd_ies(n, ctx, d=None):
         return out
     if film_on:
         fn_name = f"_rfilm_{n.tag}"
-        g_expr = ctx._inline_funcs(ctx._expand(i))
+        g_expr = ctx.matc_expr(ctx._expand(i))
         extra_syms = [s for s in sorted(units.free_symbols(sub_eta(g_expr, "__u__")))
                       if s not in ctx.params and s not in units.CONSTANTS and s != "__u__" and s in ctx.fields]
         fmap = {"__u__": "__u__"}
@@ -1189,7 +1190,8 @@ def _cd_ies(n, ctx, d=None):
             aname = f"_a{idx}"
             fmap[sym] = aname
             arg_names.append(aname)
-        _vars_g, matc_g = units.to_matc(sub_eta(g_expr, "__u__"), ctx.params, fmap)
+        _vars_g, matc_g = units.to_matc(sub_eta(g_expr, "__u__"), ctx.params, fmap,
+                                         extra_funcs=ctx.extra_matc_funcs or None)
         if len(_vars_g) == 1:
             matc_g_sub = re.sub(r"\btx\b", _vars_g[0], matc_g)
         else:
