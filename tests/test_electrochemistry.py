@@ -88,16 +88,22 @@ def test_strip_kinetics(kin, elmer):
 
 
 def test_strip_tabulated_kinetics(elmer):
-    """User-defined i(eta) through an Interpolation function of tabulated polarization data (piecewise linear)."""
+    """User-defined i(eta) through an Interpolation function of tabulated polarization data (piecewise linear).
+
+    With many points too: written out in the expression, 6 or more points were longer than the 4096 characters that
+    MATC holds, so Elmer calculated with a part of the expression or crashed."""
     V, L, W, sigma = 0.3, 2e-4, 1e-4, 20.0
-    pts = [(0.0, 0.0), (0.05, 40.0), (0.1, 150.0), (0.2, 600.0), (0.3, 2000.0)]
-    m, geo, an = strip("expr", V=V, L=L, W=W, sigma=sigma, iexpr="pol(eta)")
-    m.create("func.interp", m.global_defs, fname="pol",
-             table=[{"x": str(x), "y": str(y)} for x, y in pts])
-    sol = _solve(m, geo, "es_cd_tab_")[-1]
-    I = float(sol.evaluate(f"cd.{an.tag}.Itot", sol.frame_index("last"))[0])
-    iex = exact_current(lambda e: float(np.interp(e, *zip(*pts))), V, L, sigma)
-    assert abs(I / (iex * W) - 1) < 1e-6, (I, iex * W)
+    few = [(0.0, 0.0), (0.05, 40.0), (0.1, 150.0), (0.2, 600.0), (0.3, 2000.0)]
+    many = [(float(e), float(KINETICS["bv"](e))) for e in np.linspace(0, V, 60)]
+    for pts, law, film in ((few, "pol(eta)", 0.0), (many, "2*pol(eta)/2", 0.0), (many, "pol(eta)", 1e-5)):
+        m, geo, an = strip("expr", V=V, L=L, W=W, sigma=sigma, iexpr=law, film_on=film > 0, Rfilm=f"{film}[ohm*m^2]")
+        m.create("func.interp", m.global_defs, fname="pol",
+                 table=[{"x": repr(x), "y": repr(y)} for x, y in pts])
+        sol = _solve(m, geo, "es_cd_tab_")[-1]
+        I = float(sol.evaluate(f"cd.{an.tag}.Itot", sol.frame_index("last"))[0])
+        # the film is a resistance in series with the electrolyte
+        iex = exact_current(lambda e: float(np.interp(e, *zip(*pts))), V, L, sigma / (1 + film * sigma / L))
+        assert abs(I / (iex * W) - 1) < 1e-6, (len(pts), law, film, I, iex * W)
 
 
 def test_strip_clamped_kinetics(elmer):
