@@ -28,7 +28,7 @@ jobs:
           - os: ubuntu-24.04
             backend: elmer
             elmer_version: "9.0"
-            skip_budget: "86"       # 84 OpenFOAM/variant tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
+            skip_budget: "89"       # 87 OpenFOAM/variant tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
                                     # (the PPA's is an MPI build), test_stop_kills_the_nastran_process (its process check is written
                                     # for WSL). Counted from this job's -rs list. Raise it only with a new test of a missing solver.
           - os: ubuntu-24.04
@@ -38,8 +38,8 @@ jobs:
                                     # is written for WSL); from this job's -rs list
           - os: windows-latest      # no Elmer, OpenFOAM or OpenCourant and no OpenGL driver here; NASTRAN-95 is installed
             backend: engine
-            skip_budget: "475"      # = the -rs list: 315 Elmer, 52 ElementAssembly, 9 ElmerGrid, 80 OpenFOAM, 12 OpenCourant, 2 without a rendered
-                                    # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
+            skip_budget: "483"      # = the -rs list: 319 Elmer, 52 ElementAssembly, 9 ElmerGrid, 83 OpenFOAM, 12 OpenCourant, 2 without a rendered
+                                    # Graphics window, 2 that need a POSIX bash, 1 Linux AppImage launcher, 1 WSL process check, 1 MPI, 1 without OpenGL
     env:
       PYTHONUNBUFFERED: "1"
       ELMERSTUDIO_SKIP_BUDGET: ${{ matrix.skip_budget }}
