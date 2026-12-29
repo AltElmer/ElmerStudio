@@ -33,9 +33,9 @@ def mac(monkeypatch, tmp_path):
 def test_the_mac_gets_the_mac_elmer(mac, monkeypatch):
     p = S.pin("elmer")
     assert (p.plat, "macos-arm64" in p.file) == ("macos-arm64", True)
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")          # an Intel Mac: no build, and it says so
-    with pytest.raises(S.SolverError, match="no build for macos-x86_64"):
-        S.pin("elmer")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")          # an Intel Mac
+    p = S.pin("elmer")
+    assert (p.plat, "macos-x86_64" in p.file) == ("macos-x86_64", True)
 
 
 def test_data_and_recovery_live_in_application_support(mac):

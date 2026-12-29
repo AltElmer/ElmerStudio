@@ -349,7 +349,7 @@ def main():
         raise SystemExit("run this on Linux x86-64 (the tools in toolchain.toml are for it)")
     plat = f"macos-{args.arch}"
     if plat not in solvers.PACKAGES["elmer"]["platforms"]:       # before the downloads
-        raise SystemExit(f"no Elmer is pinned for {plat}: fill in its release in elmerstudio/core/solvers.py")
+        raise SystemExit(f"no Elmer is pinned for {plat} in elmerstudio/core/solvers.py")
     work = os.path.abspath(args.work)
     log("tools")
     tools = get_tools(os.path.join(work, "tools"), args.arch)

@@ -37,43 +37,36 @@ from dataclasses import dataclass
 # by AltElmer/elmer-portable into archives that carry every shared library beyond the operating system, plus Elmer
 # Studio's own module ElementAssembly (elmerstudio/elmer_modules).  Before the release was published the archives
 # solved Elmer's ComponentResistance test and gave the module's exact answers on clean runners (Ubuntu 22.04/24.04
-# x64 and arm64, Windows x64 and Windows on ARM) and on QEMU's baseline x86-64 CPU.  The macOS archive is compiled on
-# Linux for macOS 11 and newer, and each of its files is checked there.  It also solved both on macOS 15.
+# x64 and arm64, Windows x64 and Windows on ARM) and on QEMU's baseline x86-64 CPU.  The macOS archives (Apple silicon
+# and Intel) are compiled on Linux for macOS 11 and newer, and each of their files is checked there; these builds
+# were not run on a Mac.
 # All builds are serial.  Digests: the release's asset digests and SHA256SUMS.  Windows on ARM runs the x64 build
 # under the operating system's x64 emulation.
-# Intel Macs: fill in the next three once AltElmer/elmer-portable has published a release with the macos-x86_64 archive
-# (that release's tag, and the archive's size in bytes and SHA-256).  While they are empty there is no Intel macOS
-# package: packaging/macos/package.py --arch x86_64 stops.
-_INTEL_MAC_TAG = ""
-_INTEL_MAC_SIZE = 0
-_INTEL_MAC_SHA256 = ""
-_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-3/"
+_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-4/"
 PACKAGES: dict = {
     "elmer": {
         "title": "Elmer FEM",
         "version": "26.2.1",
-        "build": "3",
+        "build": "4",
         "license": "GPL-2.0-or-later (sources: https://github.com/ElmerCSC/elmerfem/tree/release-26.2.1)",
         "platforms": {
-            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45484040,
-                            "sha256": "e3e0a534d6e41fc59aaf4d0a95afecd25fd7dbd2be9d28a91edf5cd79e705f7e"},
-            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45484040,
-                              "sha256": "e3e0a534d6e41fc59aaf4d0a95afecd25fd7dbd2be9d28a91edf5cd79e705f7e"},
-            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39335454, "min_glibc": "2.35",
-                             "sha256": "d17a47564071a2a383182f22623e0fabd61c1c9673d9555e49dd0268a13f363a"},
-            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33508317, "min_glibc": "2.35",
-                              "sha256": "0a3825d3209c4fc3e9621444274127a70c6adc63a4c99f29c49fe249ebe935c0"},
-            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 30791884,
-                            "sha256": "dfa0cb12ea58c929962b1150f11f18c0f0532616e9518f8ebe53a7dda4982676"},
+            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45482381,
+                            "sha256": "d13f1d7b5bcb04a6a06eab1876a5bf1096b3087b028d14dd8160d8145ba00e32"},
+            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45482381,
+                              "sha256": "d13f1d7b5bcb04a6a06eab1876a5bf1096b3087b028d14dd8160d8145ba00e32"},
+            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39336704, "min_glibc": "2.35",
+                             "sha256": "745d6ade8dcaed1513f9d968078c8616635cc7f147e507716617a7a469cce152"},
+            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33506624, "min_glibc": "2.35",
+                              "sha256": "7ea41f2e101d2be6e4176c494b858c132cb73ac89301cda99874215af3a725fc"},
+            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 30793422,
+                            "sha256": "c1c057ac00796a8fd1ec7a909aed0478efffaf68c4d17354595aa7160b102179"},
+            "macos-x86_64": {"file": "elmerfem-26.2.1-macos-x86_64.tar.gz", "size": 38897163,
+                             "sha256": "a9df8f657edd57302c8f35760bedce4ac5d68d0203f9ff07147c68d42b90ddf4"},
         },
         "url": _ELMER_URL,
         "check": ["bin/ElmerSolver.exe", "bin/ElmerSolver"],     # one of these must exist after unpacking
     },
 }
-if _INTEL_MAC_SHA256:
-    PACKAGES["elmer"]["platforms"]["macos-x86_64"] = {
-        "file": "elmerfem-26.2.1-macos-x86_64.tar.gz", "size": _INTEL_MAC_SIZE, "sha256": _INTEL_MAC_SHA256,
-        "url": f"https://github.com/AltElmer/elmer-portable/releases/download/{_INTEL_MAC_TAG}/"}
 
 MARKER = ".installed.json"
 CHUNK = 1 << 20
@@ -150,7 +143,7 @@ def pin(name: str, plat: str | None = None) -> Pin:
     p = pkg["platforms"].get(plat)
     if p is None:
         raise SolverError(f"{pkg['title']} {pkg['version']} has no build for {plat}")
-    return Pin(name, pkg["version"], pkg.get("build", ""), plat, p["file"], p.get("url", pkg["url"]) + p["file"], int(p["size"]),
+    return Pin(name, pkg["version"], pkg.get("build", ""), plat, p["file"], pkg["url"] + p["file"], int(p["size"]),
                p["sha256"].lower(), list(pkg.get("check", [])), p.get("min_glibc", ""))
 
 
