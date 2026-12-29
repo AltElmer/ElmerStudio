@@ -29,6 +29,11 @@ def win(tmp_path):
     app.processEvents()
 
 
+def rendered(w):
+    """Whether the Graphics window draws: without a display or an OpenGL driver there is no image to check."""
+    return w.graphics._ok and w.graphics.plotter.interactor.isVisible() and w.graphics.plotter.ren_win.GetSize()[0] > 50
+
+
 def settle(w, limit=30):
     start = time.monotonic()
     while w.busy() and time.monotonic() - start < limit:
@@ -97,17 +102,18 @@ def test_gui_compute_plot_statistics_export_and_reopen(win, tmp_path, transient)
         time.sleep(0.01)
     assert not w.particles.timer.isActive(), "Particle animation did not finish."
     assert "physical time" in w.graphics.info.text()
-    w.graphics.snapshot(str(tmp_path / "paths.png"), 400, 300)
-    assert (tmp_path / "paths.png").stat().st_size > 1000
-    w.particles.movie(node, str(tmp_path / "paths.gif"))
-    start = time.monotonic()
-    while (w.particles.movie_timer.isActive() or w.busy()) and time.monotonic() - start < 30:
-        QApplication.processEvents()
-        time.sleep(0.005)
-    settle(w)
-    from PIL import Image
-    with Image.open(tmp_path / "paths.gif") as im:
-        assert im.n_frames == 4
+    if rendered(w):
+        w.graphics.snapshot(str(tmp_path / "paths.png"), 400, 300)
+        assert (tmp_path / "paths.png").stat().st_size > 1000
+        w.particles.movie(node, str(tmp_path / "paths.gif"))
+        start = time.monotonic()
+        while (w.particles.movie_timer.isActive() or w.busy()) and time.monotonic() - start < 30:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        settle(w)
+        from PIL import Image
+        with Image.open(tmp_path / "paths.gif") as im:
+            assert im.n_frames == 4
     filename = str(tmp_path / "particles.esm")
     project.save(model, filename, w.workdir)
     reopened, restored = project.load(filename)

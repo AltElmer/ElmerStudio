@@ -221,6 +221,8 @@ def _alternatives(node_kind):
                     alt = {p.key: val}
                     if p.key.endswith("_src") and val == "user":      # a user-defined value needs a value: 1
                         alt[p.key[:-4]] = "1"
+                    if any(q.key == val and not q.default for q in REGISTRY[node_kind].props):     # an inlet rate, too
+                        alt[val] = "1"
                     out.append((f"{p.key}={val}", alt))
         elif p.kind == "bool":
             out.append((f"{p.key}={not p.default}", {p.key: not p.default}))

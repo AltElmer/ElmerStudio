@@ -1,5 +1,6 @@
 import time
 
+import os
 import numpy as np
 import pytest
 
@@ -67,7 +68,11 @@ def test_job_resource_limit_and_symlink_boundary(tmp_path):
     try:
         with pytest.raises(ValueError, match="limits"):
             jobs.run_study("case.npz")
-        (tmp_path/"escape").symlink_to(tmp_path.parent, target_is_directory=True)
+        if os.name == "nt":                     # a symbolic link needs a privilege there, a junction does not
+            import _winapi
+            _winapi.CreateJunction(str(tmp_path.parent), str(tmp_path/"escape"))
+        else:
+            (tmp_path/"escape").symlink_to(tmp_path.parent, target_is_directory=True)
         with pytest.raises(ValueError, match="escapes"):
             jobs.path("escape/file.npz")
     finally:

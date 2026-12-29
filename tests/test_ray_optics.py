@@ -236,7 +236,7 @@ def test_ambient_exterior_with_ar_coating_and_outside_source(optical_backend, tm
     src = m.create("optics.regsrc", ph)
     src.props.update(position=f"-0.01 {W/2} {W/2}", direction="1 0 0", angular="collimated", power="1",
                      spectrum="1")
-    RO.raytrace_step(st).props.update(wavelengths="500", packets=20000, batches=4, grid="none")
+    RO.raytrace_step(st).props.update(wavelengths="500", packets=200000, batches=4, grid="none")    # 5 standard deviations
     det_in = m.create("optics.detector", ph, label="Front")
     det_in.selection.entities = [faces["x-"]]
     det_in.props["measurement"] = "entered"

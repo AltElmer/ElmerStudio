@@ -380,6 +380,7 @@ class SpectralEditor(QDialog):
                     raise ValueError(f"{wavelength:g} nm: zero or below the detection limit. "
                                      "Enter a measured value or handle this bound separately.")
                 rows.append((wavelength, absorption_from_transmittance(value, length / 1000, nonscattering=True)))
+            from ..core.optics import spectral
             spectral(rows, [rows[0][0]], "converted absorption")
             self._load_rows(rows)
         except (OSError, ValueError) as exc:

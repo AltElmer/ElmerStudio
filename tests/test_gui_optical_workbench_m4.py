@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from elmerstudio.core import ray_optics as ro
 from elmerstudio.ui import icons
-from test_gui_particles import win, settle  # noqa: F401
+from test_gui_particles import rendered, win, settle  # noqa: F401
 from test_optics import optical_backend  # noqa: F401
 from test_ray_optics import slab
 
@@ -69,13 +69,14 @@ def test_range_setup_and_volume_rendering(win, optical_backend, tmp_path):  # no
     assert opacity.GetValue(255) > 0.6
     assert scene.legends[0]["clim"] == (1.0, 2500.0)
     plotter = win.graphics.plotter
-    rendered = plotter.screenshot(return_img=True)
-    actor.SetVisibility(False)
-    plotter.render()
-    outline = plotter.screenshot(return_img=True)
-    actor.SetVisibility(True)
-    plotter.render()
-    assert np.count_nonzero(np.any(rendered[:, :, :3] != outline[:, :, :3], axis=-1)) > 100
+    if rendered(win):
+        volume = plotter.screenshot(return_img=True)
+        actor.SetVisibility(False)
+        plotter.render()
+        outline = plotter.screenshot(return_img=True)
+        actor.SetVisibility(True)
+        plotter.render()
+        assert np.count_nonzero(np.any(volume[:, :, :3] != outline[:, :, :3], axis=-1)) > 100
     capture(win, "03-volume")
 
     plot.props.update(view="isosurfaces", iso_values="1000 1500")

@@ -16,7 +16,7 @@ def test_linux_cgroup_v2_counts_parent_headroom(tmp_path):
     group = parent / "job"
     group.mkdir(parents=True)
     (tmp_path / "cgroup").write_text("0::/team/project/job\n")
-    escaped = str(mount).replace(" ", r"\040")
+    escaped = mount.as_posix().replace(" ", r"\040")
     (tmp_path / "mountinfo").write_text(f"20 1 0:29 /team {escaped} rw - cgroup2 cgroup2 rw\n")
     for target, maximum, current in ((group, "max", 400), (parent, 2048, 1600), (mount, 4096, 2800)):
         (target / "memory.max").write_text(str(maximum if maximum == "max" else maximum*MIB))
@@ -31,7 +31,7 @@ def test_linux_cgroup_v1_skips_unlimited_and_other_controllers(tmp_path):
     group = mount / "job"
     group.mkdir(parents=True)
     (tmp_path / "cgroup").write_text("8:memory:/job\n7:cpu,cpuacct:/job\n")
-    (tmp_path / "mountinfo").write_text(f"21 1 0:30 / {mount} rw - cgroup cgroup rw,memory\n")
+    (tmp_path / "mountinfo").write_text(f"21 1 0:30 / {mount.as_posix()} rw - cgroup cgroup rw,memory\n")
     for target, limit, usage in [(mount, 2**63-4096, 1024*MIB), (group, 1024*MIB, 768*MIB)]:
         (target / "memory.limit_in_bytes").write_text(str(limit))
         (target / "memory.usage_in_bytes").write_text(str(usage))

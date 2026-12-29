@@ -97,7 +97,7 @@ class OpticalLibraryManager(QDialog):
 class ProfileLibrary(QWidget):
     def __init__(self, kind, window, dialog, target):
         super().__init__(dialog)
-        self.kind, self.window, self.dialog, self.target = kind, window, dialog, target
+        self.kind, self.main_window, self.dialog, self.target = kind, window, dialog, target
         self._editor = None
         layout = QVBoxLayout(self)
         self.search = QLineEdit(placeholderText="Search properties")
@@ -472,14 +472,14 @@ class ProfileLibrary(QWidget):
             return
         label = names[0]
         expected = "optics.finish" if self.kind == "surface" else "optics.surfsrc"
-        node = self.target or self.window.tree.current()
+        node = self.target or self.main_window.tree.current()
         if node is None or node.kind not in (expected, "physics.optics"):
             self.info.setText("Select a compatible feature or Ray Optics in the model tree before opening the library.")
             return
         try:
             if node.kind == "physics.optics":
-                node = self.window.create_node(expected, node)
-            self.window.apply_optical_profile(node, self.list.entries[label].name, self.profile_record(label))
+                node = self.main_window.create_node(expected, node)
+            self.main_window.apply_optical_profile(node, self.list.entries[label].name, self.profile_record(label))
         except ValueError as exc:
             self.info.setText(str(exc))
             return

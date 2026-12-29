@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -34,7 +34,7 @@ def _unescape_mount_path(value):
 def _cgroup_headroom(proc=Path("/proc/self")):
     # A parent shared with other processes can bind before the leaf does.
     try:
-        memberships = dict((controllers, Path(path)) for _, controllers, path in
+        memberships = dict((controllers, PurePosixPath(path)) for _, controllers, path in
                            (line.split(":", 2) for line in (proc / "cgroup").read_text().splitlines()))
         mounts = (proc / "mountinfo").read_text().splitlines()
     except (OSError, ValueError):
@@ -54,12 +54,12 @@ def _cgroup_headroom(proc=Path("/proc/self")):
         else:
             continue
         mount = Path(_unescape_mount_path(fields[4]))
-        root = Path(_unescape_mount_path(fields[3]))
+        root = PurePosixPath(_unescape_mount_path(fields[3]))
         if member is None or not member.is_absolute() or ".." in member.parts:
             continue
         if member.is_relative_to(root):
             relative = member.relative_to(root)
-        elif member == Path("/"):
+        elif member == PurePosixPath("/"):
             relative = Path(".")  # cgroup namespace with the mount exposing its root
         else:
             continue
@@ -74,7 +74,7 @@ def _cgroup_headroom(proc=Path("/proc/self")):
                 used = int((path / names[1]).read_text())
             except (OSError, ValueError):
                 continue
-            label = f"Linux {'cgroup v2' if fs[0] == 'cgroup2' else 'cgroup v1'} ({path.relative_to(mount)})"
+            label = f"Linux {'cgroup v2' if fs[0] == 'cgroup2' else 'cgroup v1'} ({path.relative_to(mount).as_posix()})"
             headroom[label] = max(0, limit - used)
     return tuple(headroom.items())
 

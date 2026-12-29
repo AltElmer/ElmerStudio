@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QPushButton
 
 from elmerstudio.core import ray_optics as RO
-from test_gui_particles import win, settle  # noqa: F401  (fixture)
+from test_gui_particles import rendered, win, settle  # noqa: F401  (fixture)
 from test_optics import optical_backend  # noqa: F401  (fixture)
 from test_ray_optics import slab
 
@@ -59,8 +59,9 @@ def test_ray_tracing_study_in_gui(win, optical_backend, tmp_path, monkeypatch): 
     plots[0].props.update(view="slice", band="2", log=True)
     w.on_settings_action("Plot", plots[0])
     assert "650 nm" in w.graphics._scene.title
-    w.graphics.snapshot(str(tmp_path / "ray.png"), 400, 300)
-    assert (tmp_path / "ray.png").stat().st_size > 1000
+    if rendered(w):
+        w.graphics.snapshot(str(tmp_path / "ray.png"), 400, 300)
+        assert (tmp_path / "ray.png").stat().st_size > 1000
     result = w.rayoptics.result(plots[1])
     for view, ext in (("surface", ".vtp"), ("rays", ".vtp"), ("grid", ".vti"), ("slice", ".vtu")):
         path = str(tmp_path / f"out_{view}{ext}")

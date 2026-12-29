@@ -1,6 +1,7 @@
 """The public fixture is synthetic and intentionally includes ambiguous and unsupported records."""
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -10,7 +11,7 @@ from elmerstudio.core import optical_catalog as native, optical_library as libra
 @pytest.fixture
 def source(tmp_path):
     path = tmp_path / "synthetic.db"
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript("""
             CREATE TABLE MaterialCatalogs (Name, "Table");
             INSERT INTO MaterialCatalogs VALUES ('Test catalog','Test');
@@ -53,7 +54,7 @@ def test_catalog_dry_run_import_update_and_portability(source, tmp_path, monkeyp
     with pytest.raises(ValueError, match="multiple headers"):
         external.material_values(duplicate, 300., assume_no_scattering=True)
     assert local.read(fluor, "Fluor")["header"]["Custom"]["bytes"] == "Ug=="
-    with sqlite3.connect(source) as db:
+    with closing(sqlite3.connect(source)) as db, db:
         db.execute('UPDATE "MATL-Test" SET Description=? WHERE Name=?', ("Updated", "Clear"))
     with external.open_database(source) as db:
         assert native.import_catalog(db, dry_run=False)["conflict"] == 1

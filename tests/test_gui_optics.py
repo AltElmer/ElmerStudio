@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from elmerstudio.core import builder as B, project
 from elmerstudio.core.optical_nodes import configuration, input_signature
 from elmerstudio.core.optics import OpticalResult
-from test_gui_particles import win, settle
+from test_gui_particles import rendered, win, settle
 from test_optics import optical_backend
 
 
@@ -72,8 +72,9 @@ def test_real_optical_settings_worker_plot_statistics_persistence(win, tmp_path)
     assert w.dock_table.isVisible()
     node.props["quantity"] = "standard_error"
     w.on_settings_action("Plot", node)
-    w.graphics.snapshot(str(tmp_path / "optical.png"), 400, 300)
-    assert (tmp_path / "optical.png").stat().st_size > 1000
+    if rendered(w):
+        w.graphics.snapshot(str(tmp_path / "optical.png"), 400, 300)
+        assert (tmp_path / "optical.png").stat().st_size > 1000
     result.export(tmp_path / "fluence.csv")
     assert json.loads((tmp_path / "fluence.json").read_text())["case_sha256"] == result.metadata["case_sha256"]
     filename = str(tmp_path / "optics.esm")
