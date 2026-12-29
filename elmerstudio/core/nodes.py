@@ -222,14 +222,16 @@ register(NodeType("variables", "Variables", "var", "variables", props=[
 ]))
 
 # --------------------------------------------------------------------------- study
-STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit"]
+STEP_KINDS = ["study.stationary", "study.time", "study.eigen", "study.freq", "study.explicit", "study.raytrace"]
 _PDAE = lambda p: p.get("backend") == "pdae"  # noqa: E731
 register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=False,
-                  children=STEP_KINDS + ["study.sweep"], props=[
+                  children=lambda st: STEP_KINDS + ["study.sweep"] + (
+                      ["study.opticopt"] if any(c.kind == "study.raytrace" for c in st.children) else []), props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
                            choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM"),
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
-                                    ("pdae", "pdae-asymp (Taylor polynomials, no mesh)")],
+                                    ("pdae", "pdae-asymp (Taylor polynomials, no mesh)"),
+                                    ("optical", "Ray Optics (Monte Carlo ray tracing)")],
                            section="Study Settings",
                            tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids, and both coupled; "
                                "NASTRAN-95 solves stationary and "
@@ -237,6 +239,7 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                                "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
                                "pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, "
                                "elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; "
+                               "Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); "
                                "anything else is refused at Compute."),
                       Prop("foam_mesh", "OpenFOAM mesh:", "choice", "auto",
                            choices=[("auto", "Automatic"), ("blocks", "blockMesh"),
@@ -412,7 +415,8 @@ CMAPS = [(c, c) for c in ("RainbowLight", "Rainbow", "ThermalLight", "Thermal", 
                           "GrayScale", "Traffic", "Viridis", "Cividis", "Plasma", "Magma", "Jupiter", "Prism")]
 register(NodeType("results", "Results", "results", "results", label="Results", numbered=False, deletable=False,
                   can_disable=False, children=["results.params", "pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets",
-                                               "results.derived", "results.tables", "results.export"]))
+                                               "results.derived", "results.tables", "results.export", "results.particles",
+                                               "results.optical", "results.dose", "raytrace.plot", "raytrace.report"]))
 register(NodeType("results.params", "Parameters", "rpar", "parameters",
                   description="Postprocessing parameters evaluated without re-running the solver. "
                               "Can reference global parameters, units, and other results parameters.", props=[
@@ -422,7 +426,8 @@ register(NodeType("results.params", "Parameters", "rpar", "parameters",
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
                                                "dset.parext", "dset.revolution", "dset.mirror", "dset.array",
-                                               "dset.join", "dset.grid3d", "dset.grid2d", "dset.paramcurve"]))
+                                               "dset.join", "dset.grid3d", "dset.grid2d", "dset.paramcurve",
+                                               "dset.optical"]))
 register(NodeType("results.derived", "Derived Values", "dvals", "derived_values", label="Derived Values", numbered=False,
                   deletable=False, can_disable=False,
                   children=["eval.point", "eval.volint", "eval.surfint", "eval.avg", "eval.max", "eval.min",

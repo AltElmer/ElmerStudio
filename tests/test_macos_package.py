@@ -68,11 +68,13 @@ def _signature(code, identifier, special=()):
 
 
 def macho_file(dylibs=(SYSTEM_LIB,), rpaths=(), minos=(15, 0), cpu=ARM64, weak=(), signed=True, identifier="x", special=(),
-               filetype=6, subtype=0):
+               filetype=6, subtype=0, exports=()):
     commands = [_text_command(0x0C, d, b"\0" * 12) for d in dylibs] + [_text_command(0x80000018, d, b"\0" * 12) for d in weak]
     commands += [_text_command(0x8000001C, r) for r in rpaths]
     if minos:
         commands.append(struct.pack("<6I", 0x32, 24, 1, minos[0] << 16 | minos[1] << 8, 0, 0))
+    if exports:                                          # the symbol table goes into the signed part, at byte 2048
+        commands.append(struct.pack("<6I", 0x02, 24, 2048, len(exports), 2048 + 16 * len(exports), 1024))
     total = sum(map(len, commands)) + 16
     code_size = 32 + total + 5000                        # more than one page
     probe = len(_signature(b"\0" * code_size, identifier, special))
@@ -80,6 +82,14 @@ def macho_file(dylibs=(SYSTEM_LIB,), rpaths=(), minos=(15, 0), cpu=ARM64, weak=(
         commands.append(struct.pack("<4I", 0x1D, 16, code_size, probe))
     header = struct.pack("<8I", 0xFEEDFACF, cpu, subtype, filetype, len(commands), sum(map(len, commands)), 0, 0)
     code = (header + b"".join(commands)).ljust(code_size, b"\x07")
+    if exports:
+        names, table = b"\0", b""
+        for name, kind in exports:
+            table += struct.pack("<IBBHQ", len(names), kind, 1, 0, 0)
+            names += b"_" + name.encode() + b"\0"
+        symbols = table + names
+        assert total < 2048 and 2048 + len(symbols) <= code_size
+        code = code[:2048] + symbols + code[2048 + len(symbols):]
     return code + (_signature(code, identifier, special) if signed else b"")
 
 
@@ -197,6 +207,48 @@ def test_an_intel_package_takes_x86_64_and_nothing_else(tools, tmp_path):
     for n, wrong in enumerate((dict(), dict(cpu=X86_64, subtype=8))):          # arm64, and x86_64h
         bad = _check(tools, tmp_path / str(n), {**good, "lib/libbad.dylib": wrong}, arch="x86_64")[0]
         assert bad and all(b.startswith("lib/libbad.dylib") for b in bad) and "not x86_64" in bad[0] + bad[-1], bad
+
+
+# --------------------------------------------------------------------------- Ray Optics
+def test_the_optical_library_and_its_three_functions_are_checked(tools, tmp_path):
+    core = "site-packages/elmerstudio/core/"
+    assert "no elmerstudio/core/transport.so" in tools.verify.check_optics(str(tmp_path))[0]
+    offered = [(name, 0x0F) for name in tools.verify.OPTICAL_SYMBOLS]
+    _put(tmp_path, core + "transport.so", macho_file(exports=offered))
+    (only,) = tools.verify.check_optics(str(tmp_path))
+    assert "optical_kernel.cpp" in only
+    _put(tmp_path, core + "optical_kernel.cpp", b"source")
+    assert tools.verify.check_optics(str(tmp_path)) == []
+    # one private (N_PEXT) and one only referred to: neither can be called
+    _put(tmp_path, core + "transport.so", macho_file(exports=[offered[0], (offered[1][0], 0x1F), (offered[2][0], 0x01)]))
+    assert tools.verify.check_optics(str(tmp_path)) == [f"Ray Optics: transport.so does not export {n}"
+                                                        for n in ("optical_abg_samples", "optical_phase_samples")]
+    _put(tmp_path, core + "transport.so", b"not a library")
+    assert "cannot be read" in tools.verify.check_optics(str(tmp_path))[0]
+
+
+def test_the_optical_library_is_compiled_for_the_mac_and_without_openmp(tools, monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(tools.package, "run", lambda *cmd, **kw: calls.append([str(c) for c in cmd]))
+    for arch, triple in (("arm64", "aarch64"), ("x86_64", "x86_64")):
+        tools.package.compile_optics({"zig": "zig"}, str(tmp_path), str(tmp_path), arch)
+        cmd = calls[-1]
+        assert cmd[:4] == ["zig", "c++", "-target", f"{triple}-macos.{tools.package.MACOS_MIN}"]
+        assert "-shared" in cmd and "-fopenmp" not in cmd
+        assert cmd[cmd.index("-o") + 1].endswith(os.path.join("elmerstudio", "core", "transport.so"))
+
+
+def test_the_packaged_mac_application_takes_its_optical_library_and_never_compiles(monkeypatch, tmp_path):
+    from elmerstudio.core import optical_native
+    main = _load("macos_main_optics", os.path.join(MACOS, "main.py"))
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setenv("ELMERSTUDIO_BUNDLE", "")
+    main.prepare(str(tmp_path))
+    monkeypatch.setattr(optical_native, "__file__", str(tmp_path / "optical_native.py"))
+    monkeypatch.setattr(optical_native, "_compile", lambda *a: pytest.fail("a packaged application compiled"))
+    assert optical_native.library_path().parent == tmp_path
+    with pytest.raises(RuntimeError, match="integrity check failed"):
+        optical_native.prepare()
 
 
 # --------------------------------------------------------------------------- the seal
@@ -371,6 +423,7 @@ def test_release_notes_say_that_the_package_was_not_run_on_a_mac():
             "ElmerStudio-9.9.9-linux-aarch64.AppImage"]
     text = notes(both + ["ElmerStudio-9.9.9-macos-arm64.dmg"])
     assert "not run on a Mac" in text and "Open Anyway" in text
+    assert "one thread" in text.split("**macOS")[1] and "All three include the native optical backend" in text.split("**macOS")[0]
     assert "each file solved an example" in text.split("**macOS")[0] and "solved" not in text.split("**macOS")[1]
     assert notes(both).count("no package for it") == 2 and "not run on a Mac" not in notes(both)
     intel = notes(both + ["ElmerStudio-9.9.9-macos-x86_64.dmg"])

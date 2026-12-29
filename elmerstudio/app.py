@@ -64,6 +64,9 @@ def main(argv=None):
     extraction.clean_up_in_background()
     if argv is None:
         argv = sys.argv[1:]
+    if len(argv) == 2 and argv[0] == "--selftest-optical":
+        from .core.optical_smoke import write_report
+        return write_report(argv[1])
     if len(argv) == 3 and argv[0] == "--mesh-worker":
         from .core.meshing import run_mesh_worker
         return run_mesh_worker(argv[1], argv[2])
@@ -104,7 +107,7 @@ def main(argv=None):
     from .ui import theme
     theme.apply(app)
     from .ui.main_window import MainWindow
-    w = MainWindow(args.file, show_new=not (args.no_new or args.example or args.file))
+    w = MainWindow(args.file, elmer_home=args.elmer_home, show_new=not (args.no_new or args.example or args.file))
     w.show()
     if args.example:
         w.open_example(args.example)

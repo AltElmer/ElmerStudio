@@ -74,7 +74,7 @@ The Outlet and the pressure Inlet set the pressure on the boundary and a zero no
 [#Turbulence]
 === Turbulence
 
-The Laminar Flow interface has a *Turbulence model* setting: laminar (default), RANS k-epsilon or RANS k-omega SST. OpenFOAM solves both models. Elmer solves k-epsilon with its KESolver (see xref:ROOT:known-limitations.adoc[Known limitations]) and refuses k-omega SST with an error, so a model is never solved as laminar without notice. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
+Choose *Turbulent Flow* in the Model Wizard or *Add Physics* to start with RANS k-epsilon. *Laminar Flow* starts with the laminar model. On either node, use *Physical Model → Flow model* to select laminar, k-epsilon or k-omega SST. Both choices share the single-phase flow interface and the same conditions, variables and dataset mapping. OpenFOAM solves both models. Elmer solves k-epsilon with its KESolver (see xref:ROOT:known-limitations.adoc[Known limitations]) and refuses k-omega SST with an error, so a model is never solved as laminar without notice. The inlet turbulence state comes from two settings, the *turbulence intensity* I (default 5 %) and the *turbulence length scale* L (default 7 % of the inlet's channel height, or of its hydraulic diameter in 3D): k = 1.5 (U I)², ε = C~μ~^0.75^ k^1.5^ / L, ω = √k / (C~μ~^0.25^ L), with U the inflow speed. The same state is the initial field.
 
 [cols="2,2,2,2",options="header"]
 |===
@@ -184,3 +184,15 @@ Each of these stops *Compute* before any file is written, with the reason:
 == Out of scope
 
 Compressible and multiphase flow, species transport, conjugate heat transfer between regions, moving meshes, and RANS models other than k-epsilon and k-omega SST. xref:openfoam-versions.adoc#wider[OpenFOAM versions] lists what the distributions have for these. Use Elmer for them, or run the exported case by hand.
+
+== Engineering inlet rates
+
+In an *Inlet* select *Volumetric flow rate* or *Mass flow rate* and enter a positive rate for the entire selected group. Examples include `0.6[L/min]`, `1[m^3/h]` and `36[kg/h]`. Rates may depend on study parameters. In planar 2D, enter the rate through the modeled cross-section for one metre of physical depth.
+
+OpenFOAM distributes the group rate among its patches in proportion to meshed face area and imposes an inward normal velocity using `flowRateInletVelocity`. The constant density of the fluid converts mass rate to volumetric rate, also in Stokes flow. In a 2D axisymmetric model the rate is that of the full revolution. foam-extend gets the same normal velocity as a fixed value. Use a separate pressure outlet. Overlapping rate and other explicit flow boundary conditions are refused, and so are specified outlet rates.
+
+With Elmer, the same controls prescribe the equivalent constant normal speed from CAD length or area. Axisymmetry uses the revolved CAD boundary area. This is a nominal flux condition. Shared wall/inlet degrees of freedom and the representation of curved boundaries can change the integrated discrete flux. Check the solved flux and refine the inlet mesh as needed. Mass rate requires uniform, positive, constant density across the selected Elmer inlet group.
+
+See the https://cpp.openfoam.org/v13/flowRateInletVelocityFvPatchVectorField_8C_source.html[Foundation boundary condition] and the https://doc.openfoam.com/2306/tools/processing/boundary-conditions/rtm/derived/inlet/flowRateInletVelocity/[OpenCFD boundary condition documentation].
+
+For the engineering fields with a unit selector, bare numbers use the displayed unit. A selection change converts the displayed number without changing the saved physical value. A parameter name or bracketed expression such as `12[L/min]` keeps its original meaning. MLD denotes megalitres per day and US gpm denotes US liquid gallons per minute.

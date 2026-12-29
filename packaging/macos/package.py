@@ -8,6 +8,8 @@ Output: dist/release/ElmerStudio-<v>-macos-<arch>.dmg, a disk image with "Elmer 
   Contents/Resources/python           a relocatable CPython, with the macOS wheels of requirements.lock and Elmer Studio
   Contents/Resources/solvers          the pinned Elmer archive (elmerstudio/core/solvers.py)
 
+and, in Elmer Studio's core folder, transport.so: the Ray Optics library, compiled here with zig c++.
+
 PyInstaller, which packaging/build.py uses for Windows and Linux, has to run on the system it builds for, and GitHub
 often has no Mac to give.  Every download is pinned with its SHA-256 (toolchain.toml, requirements.lock, solvers.py).
 The method is that of https://github.com/Foadsf/floss-macos-gui-mwe.
@@ -241,14 +243,27 @@ def tidy_binaries(top, arch):
 
 
 # --------------------------------------------------------------------------- the application
+def zig_env(work):
+    cache = os.path.join(work, "zig-cache")
+    return dict(os.environ, ZIG_GLOBAL_CACHE_DIR=cache, ZIG_LOCAL_CACHE_DIR=cache)
+
+
+def compile_optics(tools, stdlib, work, arch):
+    """The Ray Optics library, next to core/optical_native.py where a frozen application looks for it: it never compiles.
+    Without -fopenmp (macOS has no OpenMP runtime of its own): one thread, the same results."""
+    core = os.path.join(stdlib, "site-packages", "elmerstudio", "core")
+    run(tools["zig"], "c++", "-target", f"{TRIPLE[arch]}-macos.{MACOS_MIN}", "-std=c++17", "-O3", "-shared",
+        "-Wl,-headerpad_max_install_names", os.path.join(core, "optical_kernel.cpp"), "-o",
+        os.path.join(core, "transport.so"), env=zig_env(work))
+
+
 def compile_launcher(tools, stdlib, exe, work, arch):
     lib = os.path.dirname(stdlib)
     include = os.path.join(os.path.dirname(os.path.dirname(tools["python"])), "include", os.path.basename(stdlib))
-    cache = os.path.join(work, "zig-cache")
     run(tools["zig"], "cc", "-target", f"{TRIPLE[arch]}-macos.{MACOS_MIN}", "-O2", "-Wall", "-Werror", "-s", "-I", include,
         os.path.join(HERE, "launcher.c"), "-L", lib, "-l" + os.path.basename(stdlib),
         "-Wl,-rpath,@executable_path/../Resources/python/lib", "-Wl,-headerpad_max_install_names", "-o", exe,
-        env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=cache, ZIG_LOCAL_CACHE_DIR=cache))
+        env=zig_env(work))
     os.chmod(exe, 0o755)
 
 
@@ -311,6 +326,7 @@ def make_app(tools, work, arch):
     tidy_binaries(resources, arch)
     log("Elmer Studio and Elmer")
     add_application(stdlib, resources, arch)
+    compile_optics(tools, stdlib, work, arch)
     compile_python(stdlib)
     log("launcher, icon, signature")
     compile_launcher(tools, stdlib, os.path.join(app, "Contents", "MacOS", "ElmerStudio"), work, arch)

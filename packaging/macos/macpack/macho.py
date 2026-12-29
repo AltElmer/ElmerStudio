@@ -20,6 +20,7 @@ BASE_SUBTYPE = {"arm64": 0, "x86_64": 3}
 EXECUTE = 2
 
 LC_ID_DYLIB, LC_RPATH, LC_CODE_SIGNATURE = 0x0D, 0x8000001C, 0x1D
+LC_SYMTAB = 0x02
 LC_LOAD_WEAK_DYLIB = 0x80000018
 LC_LOAD = {0x0C, LC_LOAD_WEAK_DYLIB, 0x8000001F, 0x20, 0x80000023}     # load, weak, re-export, lazy, upward
 LC_VERSION_MIN_MACOSX, LC_BUILD_VERSION = 0x24, 0x32
@@ -91,6 +92,23 @@ def parse(data: bytes) -> Image:
     except (struct.error, UnicodeDecodeError) as e:
         raise MachOError(f"damaged load commands: {e}") from e
     return im
+
+
+def exports(data: bytes) -> set[str]:
+    """The names a single-processor Mach-O file offers to others: external symbols defined in one of its sections,
+    without the underscore that C names get.  *data* must have passed parse()."""
+    out, off = set(), 32
+    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+        cmd, size = struct.unpack_from("<2I", data, off)
+        if cmd == LC_SYMTAB:
+            symbols, count, strings, _length = struct.unpack_from("<4I", data, off + 8)
+            for i in range(count):
+                name, kind = struct.unpack_from("<IB", data, symbols + 16 * i)
+                if kind & 0xFF == 0x0F:                  # N_SECT | N_EXT, neither private nor a debugger entry
+                    text = data[strings + name:data.index(b"\0", strings + name)].decode()
+                    out.add(text.removeprefix("_"))
+        off += size
+    return out
 
 
 def thin(data: bytes, arch: str = "arm64") -> bytes:

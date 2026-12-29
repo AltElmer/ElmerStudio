@@ -22,13 +22,14 @@ import numpy as np
 from ... import units
 from ...builder import explicit_step_refusal, physics_nodes, step_components, study_steps
 from ...model import Model, Node
-from ...physics import COUPLINGS, FEATURES, physics_def
+from ...physics import COUPLINGS, FEATURES, INLET_RATE_UNITS, inlet_rate_value, physics_def
 from ...sif import SifContext, SifError, _entities, _features, gravity_constant, parse_list, time_groups
 from .dialect import OPENCFD, FoamDialect
 from . import dicts
 from .blocks import BlockLayout
+from .gmshmesh import WEDGE
 
-SUPPORTED_PHYSICS = {"spf": "Laminar Flow", "ht": "Heat Transfer in Solids"}
+SUPPORTED_PHYSICS = {"spf": "Single-Phase Flow", "ht": "Heat Transfer in Solids"}
 SUPPORTED_FEATURES = {
     "spf": {"spf.fp", "spf.init", "spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry", "spf.open", "spf.vf", "spf.gravity"},
     "ht": {"ht.solid", "ht.init", "ht.source", "ht.temperature", "ht.heatflux", "ht.insulation", "ht.symmetry"}}
@@ -98,7 +99,7 @@ def _check_component(model: Model, study: Node, comp: Node):
         for ph in active:
             pid = physics_def(ph.kind).id
             if pid not in SUPPORTED_PHYSICS:
-                _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves Laminar Flow and "
+                _fail(f"{ph.label} is not supported by the OpenFOAM backend, which solves single-phase flow and "
                       "Heat Transfer in Solids only.")
             if pid == "spf" and ph.get("stokes", False):
                 why = ("in a time dependent study" if step.kind == "study.time" else
@@ -173,6 +174,7 @@ class FoamPlan:
     ddt: str = "steadyState"
     labels: dict = field(default_factory=dict)      # boundary -> feature label (for messages)
     sdim: int = 2
+    inlet_rates: dict = field(default_factory=dict)  # boundary -> (inlet group tag, total volumetric rate)
     axi: bool = False                         # 2D axisymmetric: a wedge, x is r and y is z
     # Nonisothermal Flow: this plan is the flow, *heat* the plan of the temperature on the same mesh
     heat: "FoamPlan | None" = None
@@ -411,6 +413,7 @@ def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: B
             P.force, P.forces = values.pop(), {}
         if P.axi and (P.force[0] or any(v[0] for v in P.forces.values())):
             _fail(f"{ph.label}: a radial volume force in an axisymmetric model is not mapped to OpenFOAM.")
+    density = P.rho
     if pid == "spf" and ph.get("stokes", False):
         # inertia is rho (u.grad)u and nothing else in a stationary flow depends on rho: a density close to zero drops it
         P.rho *= NO_INERTIA
@@ -422,14 +425,31 @@ def _plan_physics(ctx: SifContext, ex: _Expr, study: Node, step: Node, layout: B
     for f in _features(ph, "boundary"):
         if f.kind in FEATURES and FEATURES[f.kind].section == "post":
             continue
-        for b in _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb):
+        selected = _entities(ctx, f, "boundary", exterior if f.meta.get("default") else pb)
+        if f.kind == "spf.inlet" and f.get("type") in INLET_RATE_UNITS and not selected:
+            _fail(f"{f.label}: select at least one exterior inlet boundary.")
+        for b in selected:
+            earlier = per.get(b)
+            if earlier is not None and not earlier.meta.get("default") and (
+                    f.get("type") in INLET_RATE_UNITS or earlier.get("type") in INLET_RATE_UNITS):
+                _fail(f"{f.label} and {earlier.label} overlap at boundary {b}. Use disjoint flow boundary conditions.")
             per[b] = f
     for b, f in sorted(per.items()):
         if b not in exterior:
             _fail(f"{f.label} acts on interior boundary {b}; a condition between two domains would need a baffle, "
                   "which the OpenFOAM backend does not create.")
         P.labels[b] = f.label
-        P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
+        if f.kind == "spf.inlet" and f.get("type") in INLET_RATE_UNITS:
+            try:
+                rate = inlet_rate_value(f, ctx)
+            except SifError as exc:
+                raise FoamRefusal(str(exc)) from exc
+            if f.get("type") == "mass_rate":
+                rate /= density             # the real one, also in Stokes flow
+            P.inlet_rates[b] = (f.tag, rate)
+            P.bcs[b], P.patch_types[b] = ("inlet_normal", {}), "patch"
+        else:
+            P.bcs[b], P.patch_types[b] = _bc(f, ex, pid)
     for b in exterior - set(per):
         P.bcs[b], P.patch_types[b] = (("wall", {}), "wall") if pid == "spf" else (("zero", {}), "patch")
     if pid == "ht" and not transient and not any(kind in ("temp", "conv") for kind, _e in P.bcs.values()):
@@ -811,6 +831,14 @@ def plane_symmetry(P: FoamPlan, pm) -> bool:
 def boundary_specs(P: FoamPlan, pm) -> dict:
     """Per patch: the face list, outward normals, centres (SI) and the evaluated boundary values (SI, not kinematic)."""
     out = {}
+    areas, group_areas = {}, {}
+    for b, (group, _) in P.inlet_rates.items():
+        areas[b] = np.linalg.norm(pm.face_areas[pm.patch_faces(f"bnd{b}")], axis=1).sum()
+        if not np.isfinite(areas[b]) or areas[b] <= 0:
+            _fail(f"{P.labels[b]}: boundary {b} has no finite inlet area.")
+        group_areas[group] = group_areas.get(group, 0.) + areas[b]
+    # the part of the rate that enters the modelled piece: a layer of that depth of one metre, or the wedge of the full turn
+    depth = WEDGE / np.pi if P.axi else float(np.ptp(pm.points[:, 2])) if P.sdim == 2 and areas else 1.
     for b, (kind, ex) in P.bcs.items():
         fl = pm.patch_faces(f"bnd{b}")
         C = pm.face_centres[fl]
@@ -826,6 +854,13 @@ def boundary_specs(P: FoamPlan, pm) -> dict:
         pts = pm.points[corners[corners >= 0]]
         out[b] = {"kind": kind, "expr": ex, "faces": fl, "normals": n, "centres": C, "values": vals, "cells": own, "delta": d,
                   "extent": np.ptp(pts, axis=0)}
+        if b in P.inlet_rates:
+            group, rate = P.inlet_rates[b]
+            speed = rate * depth / group_areas[group]
+            if not np.isfinite(speed) or speed <= 0:
+                _fail(f"{P.labels[b]}: the specified rate and area do not yield a positive finite speed.")
+            vals["U0"] = np.full(len(fl), speed)
+            out[b]["volume_flow_rate"] = speed * areas[b]
     return out
 
 
@@ -882,7 +917,10 @@ def write_fields(P: FoamPlan, pm, case: str, start_name: str = "0"):
                 if P.sdim == 2:
                     val[:, 2] = 0.0
                 s["U"] = val
-                ub += _entry(f"bnd{b}", f"type fixedValue;\nvalue {dicts.field_value(val, nf)};")
+                condition = "type fixedValue;"
+                if "volume_flow_rate" in s and not P.dialect.extend:    # foam-extend names the entry otherwise: the same velocity
+                    condition = f"type flowRateInletVelocity;\nvolumetricFlowRate {dicts.fmt(s['volume_flow_rate'])};"
+                ub += _entry(f"bnd{b}", f"{condition}\nvalue {dicts.field_value(val, nf)};")
             elif kind == "pressure":
                 ub += _entry(f"bnd{b}", "type zeroGradient;")
             elif kind == "open":

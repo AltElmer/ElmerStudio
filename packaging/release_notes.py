@@ -11,12 +11,14 @@ Elmer Studio's own solver module, built by AltElmer/elmer-portable; pinned and c
 Studio's own data folder on first start): nothing else has to be installed.
 
 **Windows x64, Linux x86_64 and Linux aarch64 (64-bit ARM):** each file solved an example from a clean environment before this \
-release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later)."""
+release was made. Linux: glibc 2.35 or newer (Ubuntu 22.04 or later). All three include the native optical backend, verified by a \
+small packaged transport and dose check."""
 
 MACS = {"arm64": "Apple silicon", "x86_64": "Intel Macs"}
 MACOS = """**macOS on {mac} (`macos-{arch}.dmg`, macOS 15 or newer): this package was not run on a Mac before the release.** It was built on \
 Linux, where these points were checked: every program file in it is for {arch} and signed, and finds its libraries in the package or in \
-macOS. If it does not start or compute on your Mac, please open an issue. To use it, open the `.dmg` and drag Elmer Studio to \
+macOS. It includes the native optical backend (Ray Optics), built without OpenMP, so it uses one thread; like the rest it was built \
+and checked, not run. If it does not start or compute on your Mac, please open an issue. To use it, open the `.dmg` and drag Elmer Studio to \
 Applications. It has no Apple Developer ID, so macOS blocks the first start: allow it under *System Settings > Privacy & Security > \
 Open Anyway*."""
 

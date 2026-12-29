@@ -9,7 +9,8 @@ It shows what files can show, not that the program runs:
   * the application's seal lists every file with the right digest, and the executable's signature covers seal and Info.plist;
   * the macOS version the application asks for is new enough for each of its files;
   * every module that Elmer Studio imports, directly or through its dependencies, is in the package;
-  * the Elmer archive inside is the pinned one, and its programs are complete in themselves too.
+  * the Elmer archive inside is the pinned one, and its programs are complete in themselves too;
+  * the Ray Optics library is there, with the source it was made from and the functions Elmer Studio calls.
 A .dmg is unpacked with 7-Zip, a program that had no part in making it.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ import hashlib
 import os
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -34,6 +36,7 @@ from macpack import macho  # noqa: E402
 APP = "Elmer Studio.app"
 ARCHS = ("arm64", "x86_64")      # one package each; its platform is macos-<arch>
 # left out of the seal by Apple's own rules: signed in another way (Info.plist) or meaningless
+OPTICAL_SYMBOLS = ("optical_run", "optical_phase_samples", "optical_abg_samples")     # what optical_native.py calls
 UNSEALED = {"Contents/Info.plist", "Contents/PkgInfo", "Contents/_CodeSignature/CodeResources"}
 
 
@@ -156,7 +159,6 @@ def check_seal(app):
 
 def _directory(data):
     """The bytes of a signed file's SHA-256 code directory (what a cdhash is the digest of)."""
-    import struct
     sig = macho.parse(data).signature
     for i in range(struct.unpack_from(">I", sig, 8)[0]):
         at = struct.unpack_from(">I", sig, 16 + 8 * i)[0]
@@ -274,6 +276,26 @@ def check_solver(resources, arch):
     return [f"{pin.file}: {b}" for b in bad], notes, count, newest
 
 
+def check_optics(stdlib):
+    """The Ray Optics library where a frozen application looks for it (core/optical_native.py).  Its processor,
+    signature and libraries are checked with every other binary of the package."""
+    core = os.path.join(stdlib, "site-packages", "elmerstudio", "core")
+    library = os.path.join(core, "transport.so")
+    if not os.path.isfile(library):
+        return ["Ray Optics: no elmerstudio/core/transport.so"]
+    bad = []
+    if not os.path.isfile(os.path.join(core, "optical_kernel.cpp")):       # its digest goes into saved results
+        bad.append("Ray Optics: no elmerstudio/core/optical_kernel.cpp")
+    with open(library, "rb") as f:
+        data = f.read()
+    try:
+        macho.parse(data)
+        missing = sorted(set(OPTICAL_SYMBOLS) - macho.exports(data))
+    except (macho.MachOError, ValueError, struct.error) as e:
+        return bad + [f"Ray Optics: transport.so cannot be read: {e}"]
+    return bad + [f"Ray Optics: transport.so does not export {name}" for name in missing]
+
+
 def check_app(app, arch="arm64"):
     contents = os.path.join(app, "Contents")
     resources = os.path.join(contents, "Resources")
@@ -298,6 +320,7 @@ def check_app(app, arch="arm64"):
     lib = os.path.join(resources, "python", "lib")
     stdlib = os.path.join(lib, next(n for n in sorted(os.listdir(lib)) if n.startswith("python3.")))
     bad += check_imports(stdlib, also=REQUIRED)
+    bad += check_optics(stdlib)
     return bad
 
 

@@ -28,7 +28,7 @@ import threading
 import time
 
 OWNER = ".elmerstudio-owner.json"
-PURGING = ".deleting"                    # suffix of a folder being deleted (NovoSurface OS uses it too)
+PURGING = ".elmerstudio-deleting"
 _MEI = re.compile(r"^_MEI\w+$")
 QUIET_S = 600                            # an unmarked folder untouched this long is not being unpacked
 
@@ -89,9 +89,9 @@ def stale(base: str, own: str | None = None, now: float | None = None) -> list[s
         return out
     for name in names:
         d = os.path.join(base, name)
-        if not os.path.isdir(d) or os.path.normcase(os.path.abspath(d)) == own_n:
+        if os.path.islink(d) or not os.path.isdir(d) or os.path.normcase(os.path.abspath(d)) == own_n:
             continue
-        if name.startswith("_MEI") and name.endswith(PURGING):
+        if name.endswith(PURGING) and _MEI.fullmatch(name.removesuffix(PURGING)):
             out.append(d)                                   # an interrupted deletion
         elif _MEI.match(name) and _ended_run(d, now):
             out.append(d)
@@ -150,7 +150,8 @@ def purge(base: str, own: str | None = None, now: float | None = None) -> tuple[
 def clean_up_in_background() -> threading.Thread | None:
     """In a one-file build: claim this run's folder and delete earlier runs' leftovers without delaying the start."""
     own = getattr(sys, "_MEIPASS", None)
-    if not getattr(sys, "frozen", False) or not own or not os.path.isdir(own):
+    if (not getattr(sys, "frozen", False) or not own or not os.path.isdir(own)
+            or not _MEI.fullmatch(os.path.basename(os.path.normpath(own)))):
         return None
     try:
         claim(own)

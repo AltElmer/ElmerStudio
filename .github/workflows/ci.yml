@@ -28,7 +28,7 @@ jobs:
           - os: ubuntu-24.04
             backend: elmer
             elmer_version: "9.0"
-            skip_budget: "86"       # 84 OpenFOAM/variant tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
+            skip_budget: "89"       # 87 OpenFOAM/variant tests (they run in the openfoam job), 1 test that only applies to a serial Elmer
                                     # (the PPA's is an MPI build), test_stop_kills_the_nastran_process (its process check is written
                                     # for WSL). Counted from this job's -rs list. Raise it only with a new test of a missing solver.
           - os: ubuntu-24.04
@@ -38,8 +38,8 @@ jobs:
                                     # is written for WSL); from this job's -rs list
           - os: windows-latest      # no Elmer, OpenFOAM or OpenCourant and no OpenGL driver here; NASTRAN-95 is installed
             backend: engine
-            skip_budget: "475"      # = the -rs list: 315 Elmer, 52 ElementAssembly, 9 ElmerGrid, 80 OpenFOAM, 12 OpenCourant, 2 without a rendered
-                                    # Graphics window, 2 that need a POSIX bash, 1 WSL process check, 1 MPI, 1 without OpenGL
+            skip_budget: "483"      # = the -rs list: 319 Elmer, 52 ElementAssembly, 9 ElmerGrid, 83 OpenFOAM, 12 OpenCourant, 2 without a rendered
+                                    # Graphics window, 2 that need a POSIX bash, 1 Linux AppImage launcher, 1 WSL process check, 1 MPI, 1 without OpenGL
     env:
       PYTHONUNBUFFERED: "1"
       ELMERSTUDIO_SKIP_BUDGET: ${{ matrix.skip_budget }}
@@ -169,7 +169,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest setuptools   # setuptools: tests/test_packaging.py builds a wheel
+          pip install -r requirements.txt pytest setuptools pyarrow "mcp>=1.30,<2"   # setuptools: tests/test_packaging.py builds a wheel; the others: optional parts of the optics
 
       # pdae-asymp is a Python package without releases: the backend pins the commit it was tested with (install.py)
       - name: Install pdae-asymp (the commit the backend pins)
@@ -200,7 +200,7 @@ jobs:
         run: |
           set +e; source /usr/lib/openfoam/openfoam2606/etc/bashrc; set -e
           command -v simpleFoam
-          xvfb-run -a pytest tests/test_openfoam.py tests/test_nonisothermal_flow.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py tests/test_openfoam_dialects.py tests/test_openfoam_mesh.py tests/test_openfoam_forces.py -v -rs
+          xvfb-run -a pytest tests/test_openfoam.py tests/test_nonisothermal_flow.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py tests/test_openfoam_dialects.py tests/test_openfoam_mesh.py tests/test_openfoam_forces.py tests/test_flow_rate_inlet.py tests/test_gui_stabilization.py -v -rs
 
       - name: "Engine tests (Windows; no Elmer on this runner: its solver tests skip; NASTRAN-95 runs)"
         if: runner.os == 'Windows'
