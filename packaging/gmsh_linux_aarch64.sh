@@ -41,7 +41,7 @@ fi
 # self-contained: the library may need the C and C++ runtime only, and OpenCASCADE must be inside it
 needs=$(ldd "$out/libgmsh.so.${GMSH%.*}")
 echo "$needs"
-other=$(echo "$needs" | awk '{print $1}' | grep -Ev '^(linux-vdso|/lib/ld-linux|libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libgomp)\.' || true)
+other=$(echo "$needs" | awk '{print $1}' | grep -Ev '^(linux-vdso|/lib/ld-linux-aarch64\.so|libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libgomp)\.' || true)
 [ -z "$other" ] || { echo "libgmsh needs more than the runtime: $other"; exit 1; }
 
 site=$(python -c "import sysconfig; print(sysconfig.get_path('platlib'))")
