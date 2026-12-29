@@ -17,7 +17,7 @@ if [ ! -f "$out/gmsh.py" ]; then
   [ "$(git -C "$work/occt" rev-parse HEAD)" = "$OCCT_COMMIT" ] || { echo "OCCT $OCCT_TAG is not commit $OCCT_COMMIT"; exit 1; }
   cmake -S "$work/occt" -B "$work/occt-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$work/occt-install" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_LIBRARY_TYPE=Static -DBUILD_MODULE_Draw=OFF \
-    -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_ApplicationFramework=OFF -DBUILD_DOC_Overview=OFF \
+    -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_ApplicationFramework=OFF -DBUILD_MODULE_DETools=OFF -DBUILD_DOC_Overview=OFF \
     -DUSE_FREETYPE=OFF -DUSE_TK=OFF -DUSE_TBB=OFF -DUSE_OPENGL=OFF -DUSE_XLIB=OFF
   cmake --build "$work/occt-build" -j "$(nproc)"
   cmake --install "$work/occt-build" > /dev/null
