@@ -14,6 +14,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+os.cpu_count = lambda: 8            # a default that follows the computer: the pages must not
+
 import elmerstudio.core.geometry  # noqa: E402,F401  (registers geometry node types)
 import elmerstudio.core.meshing  # noqa: E402,F401
 import elmerstudio.core.nodes  # noqa: E402,F401

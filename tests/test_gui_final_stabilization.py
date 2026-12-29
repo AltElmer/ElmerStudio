@@ -133,6 +133,9 @@ def test_scientific_import_reviews_before_revisions_are_written(win, tmp_path, m
 
     def respond(button):
         dialog = QApplication.activeModalWidget()
+        if dialog is None:                      # the review is not open yet
+            QTimer.singleShot(50, lambda: respond(button))
+            return
         previews.append(dialog.findChild(QPlainTextEdit).toPlainText())
         QTest.mouseClick(dialog.findChild(QDialogButtonBox).button(button), Qt.LeftButton)
 

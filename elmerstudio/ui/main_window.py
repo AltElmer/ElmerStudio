@@ -151,6 +151,7 @@ def _inputs(model: Model, solvers=True) -> str:
 class MainWindow(QMainWindow):
     def __init__(self, open_path: str | None = None, show_new=True, elmer_home=None):
         super().__init__()
+        self._closing = False                         # the user has confirmed; waiting for the running job
         self.qs = QSettings("ElmerStudio", "ElmerStudio")
         self.inst = find_elmer(elmer_home or self.qs.value("elmer_home") or None)
         self.model: Model = B.new_model(None)
@@ -1611,8 +1612,9 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         if not self._can_replace_model():
             return False
-        if not self.dirty:
-            return True
+        return not self.dirty or self._ask_save()
+
+    def _ask_save(self) -> bool:
         r = QMessageBox.question(self, APP_NAME, f"Save changes to {self._file_name()}?",
                                  QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
         if r == QMessageBox.Save:
@@ -1777,19 +1779,26 @@ class MainWindow(QMainWindow):
             self.schedule_update()
 
     def closeEvent(self, ev):
-        if self.busy():
-            self.stop_job()
-            self.messages.add("Waiting for the active job to stop. Close again when it has finished.",
-                              "warning")
-            self.dock_msg.show()
-            ev.ignore()
-            return
+        """Ask about unsaved changes, stop the running job, and close once it has stopped: its files are in the scratch
+        folder that closing deletes.  A second close by the user does not wait any longer."""
         close_started = time.perf_counter()
-        if not self._confirm_discard():
+        waiting = self._closing
+        if not waiting:
+            if self.dirty and not self._ask_save():
+                ev.ignore()
+                return
+            self._closing = True
+            self.autosave_timer.stop()
+            self.recovery.discard()                   # closed on purpose: nothing to recover
+            self.particles.stop_animation()
+        if self.busy() and not (waiting and ev.spontaneous()):
+            if not waiting:
+                self.stop_job()
+                self.statusBar().showMessage("Closing when the running job has stopped…")
+            QTimer.singleShot(100, self.close)
             ev.ignore()
             return
         confirmed = time.perf_counter()
-        self.particles.stop_animation()
         self.stop_job()
         if self._maximized_state is not None:
             self.toggle_maximize()

@@ -246,7 +246,8 @@ register(NodeType("study.raytrace", "Ray Tracing", "ray", "optical_trace", props
     Prop("path_depth", "Path sorting depth (0 = off):", "int", 16, section="Rays",
          tip="Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the "
              "power they deliver; see Optical Report > Path sort"),
-    Prop("threads", "CPU threads:", "int", max(1, min(8, os.cpu_count() or 1)), section="Computation"),
+    Prop("threads", "CPU threads:", "int", max(1, min(8, os.cpu_count() or 1)), section="Computation",
+         tip="The number of processors of this computer, at most 8, when the step is created."),
     Prop("memory_mode", "Memory budget:", "choice", "automatic", legacy="manual", section="Computation",
          choices=[("automatic", "Automatic (runtime headroom)"), ("manual", "Manual limit")],
          tip="Estimate Resources reports the current budget. Preview and Compute measure it again."),

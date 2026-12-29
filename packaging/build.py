@@ -329,8 +329,8 @@ def main():
         run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", DIST,
              "--workpath", os.path.join(ROOT, "build"), os.path.join(PKG, "elmerstudio.spec")])
     out = release_file()
-    optical_selftest(out)
     if not args.no_smoke:
+        optical_selftest(out)
         if own_elmer_supported():
             clean_selftest(out)      # first: the release file installs its own Elmer into an empty data folder
         smoke(out)

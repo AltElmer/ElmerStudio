@@ -249,7 +249,8 @@ _Statistical batches; the standard error comes from their spread_ | | |`+16+` |I
 |Path sorting depth (0 = off) +
 _Record each ray's sequence of surface and volume events (up to this many) and rank the paths by the power they deliver; see Optical Report > Path sort_ | | |`+16+` |Integer
 5+h|Computation
-|CPU threads | | |`+8+` |Integer
+|CPU threads +
+_The number of processors of this computer, at most 8, when the step is created._ | | |`+8+` |Integer
 |Memory budget +
 _Estimate Resources reports the current budget. Preview and Compute measure it again._ | | |Automatic (runtime headroom) |Automatic (runtime headroom), Manual limit
 |Minimum memory reserve +

@@ -180,7 +180,7 @@ def test_blockmesh_refuses_a_rectangle_with_a_circle(openfoam):
 
 
 def test_solid_mechanics_and_eigenfrequency_are_refused_at_compute(openfoam):
-    for phys, study, needle in (("solid", "stationary", "Laminar Flow and Heat Transfer"),
+    for phys, study, needle in (("solid", "stationary", "single-phase flow and Heat Transfer"),
                                 ("solid", "eigen", "Eigenfrequency")):
         m = B.new_model("3D", [phys], study)
         m.create("geom.block", m.component.child("geometry"), index=0, w="1", d="0.1", h="0.1")

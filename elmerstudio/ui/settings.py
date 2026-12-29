@@ -914,7 +914,7 @@ class SettingsWindow(QWidget):
         def check(text):
             try:
                 ok, detail = validate(stored(text))
-                if ok and detail.startswith("Unit:"):
+                if ok and detail.startswith("Unit:") and p.kind != "expr":     # an expression keeps its warning
                     return False, detail.replace(" (the SI value is used as it is)", "")
                 return ok, detail
             except (ValueError, OverflowError) as exc:

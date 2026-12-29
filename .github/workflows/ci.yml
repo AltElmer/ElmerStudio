@@ -169,7 +169,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest setuptools   # setuptools: tests/test_packaging.py builds a wheel
+          pip install -r requirements.txt pytest setuptools pyarrow "mcp>=1.30,<2"   # setuptools: tests/test_packaging.py builds a wheel; the others: optional parts of the optics
 
       # pdae-asymp is a Python package without releases: the backend pins the commit it was tested with (install.py)
       - name: Install pdae-asymp (the commit the backend pins)

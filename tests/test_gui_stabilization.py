@@ -93,7 +93,11 @@ def test_shutdown_keeps_scratch_until_active_worker_finishes(win):  # noqa: F811
         release.set()
     settle(win)
     assert done.is_set()
-    assert win.close()
+    deadline = time.monotonic() + 5
+    while win.isVisible() and time.monotonic() < deadline:       # it closes by itself when the job has stopped
+        QApplication.processEvents()
+        time.sleep(.01)
+    assert not win.isVisible()
     assert not work.exists()
 
 
