@@ -239,11 +239,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Every dependency has a wheel for macOS on Apple silicon
+      - name: Every dependency has a wheel for macOS, on Apple silicon and on Intel
         run: |
           python -m pip install --upgrade pip
           pip install uv numpy pyyaml psutil pytest
           uv pip compile requirements.txt --python-platform aarch64-apple-darwin --python-version 3.12 --only-binary :all: --no-header
+          uv pip compile requirements.txt -c packaging/macos/constraints.txt --python-platform x86_64-apple-darwin --python-version 3.12 --only-binary :all: --no-header
 
       - name: The macOS code paths
         run: pytest tests/test_macos_paths.py -v -rs

@@ -40,7 +40,13 @@ from dataclasses import dataclass
 # x64 and arm64, Windows x64 and Windows on ARM) and on QEMU's baseline x86-64 CPU.  The macOS archive is compiled on
 # Linux for macOS 11 and newer, and each of its files is checked there.  It also solved both on macOS 15.
 # All builds are serial.  Digests: the release's asset digests and SHA256SUMS.  Windows on ARM runs the x64 build
-# under the operating system's x64 emulation; there is no Intel macOS build.
+# under the operating system's x64 emulation.
+# Intel Macs: fill in the next three once AltElmer/elmer-portable has published a release with the macos-x86_64 archive
+# (that release's tag, and the archive's size in bytes and SHA-256).  While they are empty there is no Intel macOS
+# package: packaging/macos/package.py --arch x86_64 stops.
+_INTEL_MAC_TAG = ""
+_INTEL_MAC_SIZE = 0
+_INTEL_MAC_SHA256 = ""
 _ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-3/"
 PACKAGES: dict = {
     "elmer": {
@@ -64,6 +70,10 @@ PACKAGES: dict = {
         "check": ["bin/ElmerSolver.exe", "bin/ElmerSolver"],     # one of these must exist after unpacking
     },
 }
+if _INTEL_MAC_SHA256:
+    PACKAGES["elmer"]["platforms"]["macos-x86_64"] = {
+        "file": "elmerfem-26.2.1-macos-x86_64.tar.gz", "size": _INTEL_MAC_SIZE, "sha256": _INTEL_MAC_SHA256,
+        "url": f"https://github.com/AltElmer/elmer-portable/releases/download/{_INTEL_MAC_TAG}/"}
 
 MARKER = ".installed.json"
 CHUNK = 1 << 20
@@ -82,7 +92,7 @@ def platform_key() -> str:
         m = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or m).lower()
         return "windows-" + ("arm64" if m in ("arm64", "aarch64") else "x64")
     if sys.platform == "darwin":
-        return "macos-" + ("arm64" if m in ("arm64", "aarch64") else "x64")
+        return "macos-" + ("arm64" if m in ("arm64", "aarch64") else "x86_64")
     return "linux-" + ("aarch64" if m in ("arm64", "aarch64") else "x86_64")
 
 
@@ -140,7 +150,7 @@ def pin(name: str, plat: str | None = None) -> Pin:
     p = pkg["platforms"].get(plat)
     if p is None:
         raise SolverError(f"{pkg['title']} {pkg['version']} has no build for {plat}")
-    return Pin(name, pkg["version"], pkg.get("build", ""), plat, p["file"], pkg["url"] + p["file"], int(p["size"]),
+    return Pin(name, pkg["version"], pkg.get("build", ""), plat, p["file"], p.get("url", pkg["url"]) + p["file"], int(p["size"]),
                p["sha256"].lower(), list(pkg.get("check", [])), p.get("min_glibc", ""))
 
 

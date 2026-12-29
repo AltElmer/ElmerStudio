@@ -1,7 +1,9 @@
-"""Checks the macOS package without a Mac:  python packaging/macos/verify.py <ElmerStudio-...-macos-arm64.dmg | Elmer Studio.app>
+"""Checks the macOS package without a Mac:  python packaging/macos/verify.py [--arch arm64|x86_64] <ElmerStudio-...-macos-<arch>.dmg | Elmer Studio.app>
+
+The processor is that of the file's name; --arch says it for an .app.
 
 It shows what files can show, not that the program runs:
-  * every Mach-O file is for arm64 only, and its signature matches the file page by page;
+  * every Mach-O file is for that processor only, and its signature matches the file page by page;
   * every library a file names is found inside the package, through the file's own search paths, or belongs to macOS,
     and no search path leads out of the package;
   * the application's seal lists every file with the right digest, and the executable's signature covers seal and Info.plist;
@@ -30,7 +32,7 @@ sys.path[:0] = [HERE, ROOT]
 from macpack import macho  # noqa: E402
 
 APP = "Elmer Studio.app"
-PLAT = "macos-arm64"
+ARCHS = ("arm64", "x86_64")      # one package each; its platform is macos-<arch>
 # left out of the seal by Apple's own rules: signed in another way (Info.plist) or meaningless
 UNSEALED = {"Contents/Info.plist", "Contents/PkgInfo", "Contents/_CodeSignature/CodeResources"}
 
@@ -59,7 +61,7 @@ def inside(path, top):
     return os.path.realpath(path).startswith(os.path.realpath(top) + os.sep)
 
 
-def check_binaries(top, exe_dir, executable=None, others_archive=False):
+def check_binaries(top, exe_dir, executable=None, others_archive=False, arch="arm64"):
     """(problems, notes, number of files, newest macOS any of them needs) of the Mach-O files below *top*.
     *others_archive*: a pinned archive that must stay as it is; files for several processors and search paths that lead
     out of it are only noted."""
@@ -75,15 +77,15 @@ def check_binaries(top, exe_dir, executable=None, others_archive=False):
         with open(path, "rb") as f:
             data = f.read()
         try:
-            thin = macho.thin(data)
+            thin = macho.thin(data, arch)
             if thin is not data:
                 (notes if others_archive else bad).append(f"{name}: holds the code of several processors")
             im = macho.parse(thin)
         except macho.MachOError as e:
             bad.append(f"{name}: {e}")
             continue
-        if im.arch != "arm64" or im.subtype != 0:
-            bad.append(f"{name}: is for {im.arch} (subtype {im.subtype}), not arm64")
+        if im.arch != arch or im.subtype != macho.BASE_SUBTYPE[arch]:
+            bad.append(f"{name}: is for {im.arch} (subtype {im.subtype}), not {arch}")
         if im.minos:
             newest = max(newest, im.minos)
         else:
@@ -253,10 +255,10 @@ RUN_ELSEWHERE = ("elmerstudio.core.backends.pdae.worker",)
 
 
 # --------------------------------------------------------------------------- the whole package
-def check_solver(resources):
+def check_solver(resources, arch):
     """The Elmer archive inside: the pinned one, and complete in itself."""
     from elmerstudio.core import solvers
-    pin = solvers.pin("elmer", PLAT)
+    pin = solvers.pin("elmer", f"macos-{arch}")
     archive = os.path.join(resources, "solvers", pin.file)
     if not os.path.isfile(archive) or solvers.sha256_of(archive) != pin.sha256:
         return [f"{pin.file}: missing, or not the pinned archive"], [], 0, (0, 0)
@@ -268,24 +270,24 @@ def check_solver(resources):
         if not os.access(solver, os.X_OK):
             return [f"{pin.file}: no program bin/ElmerSolver"], [], 0, (0, 0)
         # ElmerSolver loads the solver modules, which find Elmer's libraries through its search paths
-        bad, notes, count, newest = check_binaries(top, os.path.dirname(solver), solver, others_archive=True)
+        bad, notes, count, newest = check_binaries(top, os.path.dirname(solver), solver, others_archive=True, arch=arch)
     return [f"{pin.file}: {b}" for b in bad], notes, count, newest
 
 
-def check_app(app):
+def check_app(app, arch="arm64"):
     contents = os.path.join(app, "Contents")
     resources = os.path.join(contents, "Resources")
     with open(os.path.join(contents, "Info.plist"), "rb") as f:
         info = plistlib.load(f)
     exe = os.path.join(contents, "MacOS", info["CFBundleExecutable"])
-    bad, _notes, count, newest = check_binaries(app, os.path.dirname(exe), exe)
+    bad, _notes, count, newest = check_binaries(app, os.path.dirname(exe), exe, arch=arch)
     print(f"{count} Mach-O files, the newest needs macOS {newest[0]}.{newest[1]}")
     if count < 300:
         bad.append(f"only {count} Mach-O files")
     if not os.access(exe, os.X_OK):
         bad.append("the executable has no execute permission")
     bad += check_seal(app)
-    solver_bad, notes, solver_count, solver_newest = check_solver(resources)
+    solver_bad, notes, solver_count, solver_newest = check_solver(resources, arch)
     print(f"{solver_count} Mach-O files in the Elmer archive, the newest needs macOS {solver_newest[0]}.{solver_newest[1]}")
     if notes:
         print(f"  note, not changed because the archive is pinned: {len(notes)} remarks, e.g. {notes[0]}")
@@ -330,20 +332,25 @@ def unpack(image, dest):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("package")
-    package = os.path.abspath(ap.parse_args().package)
+    ap.add_argument("--arch", choices=ARCHS)
+    args = ap.parse_args()
+    package = os.path.abspath(args.package)
+    arch = args.arch or next((a for a in ARCHS if package.endswith(f"-macos-{a}.dmg")), None)
+    if not arch:
+        ap.error("the file's name does not say the processor: give --arch")
     with tempfile.TemporaryDirectory() as tmp:
         if os.path.isdir(package):
-            bad = check_app(package)
+            bad = check_app(package, arch)
         else:
             app, link = unpack(package, tmp)
-            bad = check_app(app)
+            bad = check_app(app, arch)
             if not link:
                 bad.append("the disk image has no link to Applications")
     for b in bad[:60]:
         print("FAIL", b)
     if bad:
         raise SystemExit(f"{len(bad)} problem(s) in {package}")
-    print(f"ok: {os.path.basename(package)} is complete, signed and for arm64 only (checked without running it)")
+    print(f"ok: {os.path.basename(package)} is complete, signed and for {arch} only (checked without running it)")
 
 
 if __name__ == "__main__":

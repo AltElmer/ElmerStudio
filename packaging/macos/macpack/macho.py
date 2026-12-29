@@ -13,7 +13,10 @@ MAGIC_64 = b"\xcf\xfa\xed\xfe"
 FAT = (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")          # 32-bit and 64-bit offsets
 OTHER = (b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf")      # 32-bit or big-endian: no Mac runs them now
 ARM64 = 0x0100000C
-CPUS = {ARM64: "arm64", 0x01000007: "x86_64"}
+X86_64 = 0x01000007
+CPUS = {ARM64: "arm64", X86_64: "x86_64"}
+# the subtype every processor of the kind runs: not arm64e, which only Apple's own programs may use, not x86_64h (Haswell)
+BASE_SUBTYPE = {"arm64": 0, "x86_64": 3}
 EXECUTE = 2
 
 LC_ID_DYLIB, LC_RPATH, LC_CODE_SIGNATURE = 0x0D, 0x8000001C, 0x1D
@@ -90,17 +93,17 @@ def parse(data: bytes) -> Image:
     return im
 
 
-def thin(data: bytes) -> bytes:
-    """The arm64 part of a file that carries several processors' code; any other file as it is."""
+def thin(data: bytes, arch: str = "arm64") -> bytes:
+    """The *arch* part of a file that carries several processors' code; any other file as it is."""
     if data[:4] not in FAT:
         return data
     wide = data[:4] == FAT[1]
     fmt, step = (">2I2Q2I", 32) if wide else (">5I", 20)
     for i in range(struct.unpack_from(">I", data, 4)[0]):
         cpu, sub, start, size = struct.unpack_from(fmt, data, 8 + step * i)[:4]
-        if cpu == ARM64 and sub & 0xFFFFFF == 0:          # not arm64e, which only Apple's own programs may use
+        if CPUS.get(cpu) == arch and sub & 0xFFFFFF == BASE_SUBTYPE[arch]:
             return data[start:start + size]
-    raise MachOError("has no arm64 code")
+    raise MachOError(f"has no {arch} code")
 
 
 def without_rpaths(data: bytes, drop) -> bytes:

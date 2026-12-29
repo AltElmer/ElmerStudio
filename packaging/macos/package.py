@@ -1,6 +1,8 @@
-"""Makes the macOS package (Apple silicon) on Linux x86-64, without a Mac:  python3.12 packaging/macos/package.py
+"""Makes a macOS package on Linux x86-64, without a Mac:  python3.12 packaging/macos/package.py [--arch arm64|x86_64]
 
-Output: dist/release/ElmerStudio-<v>-macos-arm64.dmg, a disk image with "Elmer Studio.app".  The application holds
+arm64 (Apple silicon) is the default, x86_64 is for Intel Macs.
+
+Output: dist/release/ElmerStudio-<v>-macos-<arch>.dmg, a disk image with "Elmer Studio.app".  The application holds
 
   Contents/MacOS/ElmerStudio          launcher.c, compiled with zig cc: runs Python inside its own process
   Contents/Resources/python           a relocatable CPython, with the macOS wheels of requirements.lock and Elmer Studio
@@ -41,7 +43,8 @@ from macpack import dmg, icns, macho  # noqa: E402
 
 BUNDLE_ID = "io.github.altelmer.elmerstudio"
 MACOS_MIN = "15.0"                       # what PySide6's modules and the pinned Elmer were built for; verify.py compares
-LOCK = os.path.join(HERE, "requirements.lock")
+LOCK = os.path.join(HERE, "requirements.lock")          # one for both: it names the digest of every wheel of a version
+TRIPLE = {"arm64": "aarch64", "x86_64": "x86_64"}      # what zig and uv call the processor
 
 # The parts of Qt that Elmer Studio, pyvistaqt, VTK's Qt widget and matplotlib use.  The frameworks these need are found
 # by following them; everything else of PySide6 (Qt Quick, Designer, translations, ...) stays out.
@@ -116,14 +119,17 @@ def build_libdmg(spec, folder):
     return out
 
 
-def get_tools(folder):
+def get_tools(folder, arch="arm64"):
     with open(os.path.join(HERE, "toolchain.toml"), "rb") as f:
         pins = tomllib.load(f)
     os.makedirs(folder, exist_ok=True)
     with ThreadPoolExecutor() as pool:
         libdmg = pool.submit(build_libdmg, pins["libdmg"], folder)
-        jobs = {name: pool.submit(fetch, spec, folder) for name, spec in pins.items() if "url" in spec}
-        return {**{name: job.result() for name, job in jobs.items()}, **libdmg.result()}
+        jobs = {name: pool.submit(fetch, spec, folder) for name, spec in pins.items()
+                if "url" in spec and (not name.startswith("python-") or name == f"python-{arch}")}
+        tools = {**{name: job.result() for name, job in jobs.items()}, **libdmg.result()}
+    tools["python"] = tools.pop(f"python-{arch}")
+    return tools
 
 
 # --------------------------------------------------------------------------- Python and its packages
@@ -152,21 +158,21 @@ def add_python(tools, resources):
     return stdlib
 
 
-def add_packages(tools, site, work):
+def add_packages(tools, site, work, arch):
     with open(LOCK, encoding="utf-8") as f:
         entries = lock_entries(f.read())
     chosen = os.path.join(work, "requirements.txt")
     with open(chosen, "w", encoding="utf-8") as f:
         f.writelines(text for name, text in entries.items() if name not in SKIP_WHEELS)
     run(tools["uv"], "pip", "install", "--no-config", "--target", site, "--python", sys.executable,
-        "--python-platform", "aarch64-apple-darwin", "--python-version", f"{sys.version_info[0]}.{sys.version_info[1]}",
+        "--python-platform", f"{TRIPLE[arch]}-apple-darwin", "--python-version", f"{sys.version_info[0]}.{sys.version_info[1]}",
         "--only-binary", ":all:", "--require-hashes", "--no-deps", "--link-mode", "copy", "-r", chosen,
         env=dict(os.environ, MACOSX_DEPLOYMENT_TARGET=MACOS_MIN))
     for name in ("bin", "include", "share", ".lock"):        # command line programs, headers and manuals of the wheels
         delete(os.path.join(site, name))
 
 
-def prune_qt(site):
+def prune_qt(site, arch="arm64"):
     """Leave only the Qt that is used: the modules and plugins named above and the frameworks they need."""
     top = os.path.join(site, "PySide6")
     qt = os.path.join(top, "Qt")
@@ -192,7 +198,7 @@ def prune_qt(site):
     while todo:
         path = todo.pop()
         with open(path, "rb") as f:
-            im = macho.parse(macho.thin(f.read()))
+            im = macho.parse(macho.thin(f.read(), arch))
         for name in im.dylibs:
             found = verify.locate(name, im, path, "")
             if found and found not in used:
@@ -204,7 +210,7 @@ def prune_qt(site):
             delete(os.path.join(lib, n))
 
 
-def add_application(stdlib, resources):
+def add_application(stdlib, resources, arch):
     site = os.path.join(stdlib, "site-packages")
     shutil.copytree(os.path.join(ROOT, "elmerstudio"), os.path.join(site, "elmerstudio"),
                     ignore=shutil.ignore_patterns("__pycache__", ".commit"))
@@ -213,28 +219,33 @@ def add_application(stdlib, resources):
         f.write(commit)                                      # elmerstudio/app.py reads it for About and the self-test
     shutil.copy(os.path.join(HERE, "main.py"), resources)
     shutil.copy(os.path.join(ROOT, "LICENSE"), resources)
-    solvers.main(["fetch", "elmer", os.path.join(resources, "solvers"), "--platform", verify.PLAT])
+    pin, folder = solvers.pin("elmer", f"macos-{arch}"), os.path.join(resources, "solvers")
+    cache = os.environ.get("ELMERSTUDIO_SOLVER_CACHE")          # already downloaded archives, as in packaging/build.py
+    if cache and os.path.isfile(os.path.join(cache, pin.file)):
+        os.makedirs(folder)
+        shutil.copy2(os.path.join(cache, pin.file), folder)     # fetch keeps it only if it is the pinned one
+    solvers.main(["fetch", "elmer", folder, "--platform", pin.plat])
     print(f"    Elmer Studio {VERSION}, commit {commit}", flush=True)
 
 
-def tidy_binaries(top):
-    """Only the arm64 code, and no search path that leaves the package: some wheels still name folders of the machine
+def tidy_binaries(top, arch):
+    """Only the code of one processor, and no search path that leaves the package: some wheels still name folders of the machine
     they were built on, where a user's Mac may hold another library of the same name (/usr/local/lib, Homebrew)."""
     for path in macho.binaries(top):
         with open(path, "rb") as f:
             data = f.read()
-        new = macho.without_rpaths(macho.thin(data), lambda r: not r.startswith(("@loader_path", "@executable_path")))
+        new = macho.without_rpaths(macho.thin(data, arch), lambda r: not r.startswith(("@loader_path", "@executable_path")))
         if new != data:
             with open(path, "wb") as f:
                 f.write(new)
 
 
 # --------------------------------------------------------------------------- the application
-def compile_launcher(tools, stdlib, exe, work):
+def compile_launcher(tools, stdlib, exe, work, arch):
     lib = os.path.dirname(stdlib)
     include = os.path.join(os.path.dirname(os.path.dirname(tools["python"])), "include", os.path.basename(stdlib))
     cache = os.path.join(work, "zig-cache")
-    run(tools["zig"], "cc", "-target", f"aarch64-macos.{MACOS_MIN}", "-O2", "-Wall", "-Werror", "-s", "-I", include,
+    run(tools["zig"], "cc", "-target", f"{TRIPLE[arch]}-macos.{MACOS_MIN}", "-O2", "-Wall", "-Werror", "-s", "-I", include,
         os.path.join(HERE, "launcher.c"), "-L", lib, "-l" + os.path.basename(stdlib),
         "-Wl,-rpath,@executable_path/../Resources/python/lib", "-Wl,-headerpad_max_install_names", "-o", exe,
         env=dict(os.environ, ZIG_GLOBAL_CACHE_DIR=cache, ZIG_LOCAL_CACHE_DIR=cache))
@@ -279,14 +290,14 @@ def compile_python(stdlib):
 
 
 def sign(tools, app):
-    """Ad hoc, without an Apple account: Apple silicon runs no unsigned code.  First every file, then the application."""
+    """Ad hoc, without an Apple account: Apple silicon runs no unsigned code (Intel Macs get the same signature).  First every file, then the application."""
     exe = os.path.join(app, "Contents", "MacOS", "ElmerStudio")
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
         list(pool.map(lambda p: run(tools["rcodesign"], "sign", p), [p for p in macho.binaries(app) if p != exe]))
     run(tools["rcodesign"], "sign", "--shallow", app)
 
 
-def make_app(tools, work):
+def make_app(tools, work, arch):
     app = os.path.join(work, "volume", verify.APP)
     delete(os.path.dirname(app))
     resources = os.path.join(app, "Contents", "Resources")
@@ -295,14 +306,14 @@ def make_app(tools, work):
     log("Python and its packages")
     stdlib = add_python(tools, resources)
     site = os.path.join(stdlib, "site-packages")
-    add_packages(tools, site, work)
-    prune_qt(site)
-    tidy_binaries(resources)
+    add_packages(tools, site, work, arch)
+    prune_qt(site, arch)
+    tidy_binaries(resources, arch)
     log("Elmer Studio and Elmer")
-    add_application(stdlib, resources)
+    add_application(stdlib, resources, arch)
     compile_python(stdlib)
     log("launcher, icon, signature")
-    compile_launcher(tools, stdlib, os.path.join(app, "Contents", "MacOS", "ElmerStudio"), work)
+    compile_launcher(tools, stdlib, os.path.join(app, "Contents", "MacOS", "ElmerStudio"), work, arch)
     icon = add_icon(tools, resources, work)
     with open(os.path.join(app, "Contents", "Info.plist"), "wb") as f:
         plistlib.dump(info_plist(), f)
@@ -316,16 +327,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--work", default=os.path.join(ROOT, "build", "macos"), help="folder for tools and intermediate files")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist", "release"))
+    ap.add_argument("--arch", choices=verify.ARCHS, default="arm64", help="the Mac's processor")
     args = ap.parse_args()
     if not sys.platform.startswith("linux"):
         raise SystemExit("run this on Linux x86-64 (the tools in toolchain.toml are for it)")
+    plat = f"macos-{args.arch}"
+    if plat not in solvers.PACKAGES["elmer"]["platforms"]:       # before the downloads
+        raise SystemExit(f"no Elmer is pinned for {plat}: fill in its release in elmerstudio/core/solvers.py")
     work = os.path.abspath(args.work)
     log("tools")
-    tools = get_tools(os.path.join(work, "tools"))
-    app, icon = make_app(tools, work)
+    tools = get_tools(os.path.join(work, "tools"), args.arch)
+    app, icon = make_app(tools, work, args.arch)
     log("disk image")
     os.makedirs(args.out, exist_ok=True)
-    out = os.path.join(os.path.abspath(args.out), f"ElmerStudio-{VERSION}-{verify.PLAT}.dmg")
+    out = os.path.join(os.path.abspath(args.out), f"ElmerStudio-{VERSION}-{plat}.dmg")
     dmg.build(os.path.dirname(app), APP_NAME, icon, out, work, tools["mkfs"], tools["hfsplus"], tools["dmg"])
     print(f"RELEASE FILE:\n  {out}  ({os.path.getsize(out) / 2**20:.1f} MiB)")
 

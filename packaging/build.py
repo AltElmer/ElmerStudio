@@ -5,7 +5,7 @@
 Output, the only file in dist/release/ (download and run, nothing to unpack or install):
   Windows  ElmerStudio-<v>-windows-<arch>.exe   (PyInstaller onefile)
   macOS    ElmerStudio-<v>-macos-<arch>         (PyInstaller onefile, a command-line executable)
-  Linux    ElmerStudio-<v>-linux-<arch>.AppImage (needs appimagetool)
+  Linux    ElmerStudio-<v>-linux-<arch>.AppImage (needs appimagetool; x86_64 and aarch64)
 The self-test runs on that file itself, so what is released is what was tested.
 
 The released macOS package is not made here: PyInstaller would need a Mac for it.  packaging/macos/package.py makes it
