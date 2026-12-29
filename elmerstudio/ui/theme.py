@@ -322,15 +322,15 @@ QTreeView:focus {{ border: 1px solid {p['TREE_FOCUS']}; }}
 #FieldError {{ color: {p['ERROR']}; font-size: {pt("caption"):.1f}pt; }}
 #FieldNote {{ color: {p['WARNING']}; font-size: {pt("caption"):.1f}pt; }}
 #SelectionCount {{ color: {p['MUTED']}; }}
-QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+/* Keep complex control subcontrols under Fusion, including the arrow glyphs; the palette colours them. */
+QLineEdit, QPlainTextEdit, QTextEdit {{
     background: {p['INPUT_BG']}; color: {p['TEXT']}; border: 1px solid {p['INPUT_BORDER']}; border-radius: 1px; padding: 2px 4px;
     selection-background-color: {p['ACCENT']}; selection-color: #ffffff; }}
-QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {p['INPUT_FOCUS']}; }}
+QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {p['INPUT_FOCUS']}; }}
 QLineEdit[error="true"] {{ background: {p['ERROR_BG']}; border-color: {p['ERROR']}; }}
 QLineEdit[draft="true"] {{ border-style: dashed; border-color: {p['INPUT_FOCUS']}; }}
 QLineEdit[warn="true"] {{ border-color: {p['WARNING']}; }}
 QLineEdit:read-only {{ background: {p['INPUT_RO_BG']}; color: {p['INPUT_RO_TEXT']}; }}
-QComboBox::drop-down {{ border-left: 1px solid {p['COMBO_DROP']}; width: 16px; }}
 QComboBox QAbstractItemView {{ background: {p['PANEL']}; color: {p['TEXT']}; selection-background-color: {p['ACCENT_LIGHT']}; selection-color: {p['TEXT_STRONG']}; }}
 QPushButton {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {p['BTN_TOP']}, stop:1 {p['BTN_BOT']}); border: 1px solid {p['BTN_BORDER']};
     border-radius: 2px; padding: 3px 10px; color: {p['TEXT']}; }}

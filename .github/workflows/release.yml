@@ -56,6 +56,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Provision native Windows C++17 and OpenMP
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
+      - name: Select the Windows optical compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $bin = Join-Path $env:MSYS2_ROOT 'mingw64/bin'
+          $bin >> $env:GITHUB_PATH
+          "CXX=$(Join-Path $bin 'g++.exe')" >> $env:GITHUB_ENV
+          & (Join-Path $bin 'g++.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile and invoke the Windows optical kernel from source
+        if: runner.os == 'Windows'
+        run: |
+          python -m elmerstudio.optical build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m elmerstudio --selftest-optical optical-smoke.json
+          Get-Content optical-smoke.json
+          if ((Get-Content optical-smoke.json | ConvertFrom-Json).ok -ne $true) { exit 1 }
+
       - name: Build and self-test the executable (Windows)
         if: runner.os == 'Windows'
         run: python packaging/build.py

@@ -166,6 +166,7 @@ class TablePane(QWidget):
         self._rows: list[list] = []
         self.full_precision = False
         self.scientific = False
+        self._compact = False
 
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -219,11 +220,18 @@ class TablePane(QWidget):
             for j, v in enumerate(r):
                 txt = format_cell(v, full_precision=self.full_precision, scientific=self.scientific)
                 it = QTableWidgetItem(txt)
-                it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                alignment = Qt.AlignLeft if self._compact else Qt.AlignRight
+                it.setTextAlignment(alignment | Qt.AlignVCenter)
+                if self._compact:
+                    it.setToolTip(txt)
                 self.table.setItem(i, j, it)
         self.table.resizeColumnsToContents()
+        if self._compact:
+            for j in range(len(self._cols)):
+                self.table.setColumnWidth(j, min(self.table.columnWidth(j), 320 if j else 220))
 
-    def show_table(self, title, cols, rows):
+    def show_table(self, title, cols, rows, *, compact=False):
+        self._compact = bool(compact)
         self._title = str(title or "")
         self._cols = [str(c) for c in (cols or [])]
         self._rows = [list(r) for r in (rows or [])]
@@ -332,9 +340,9 @@ class ConvergencePlot(MplCanvas):
         ax.set_xlabel("Iteration")
         ax.set_ylabel("Relative change")
         ax.set_title("Convergence Plot", fontsize=theme.plot_pt("plot_legend"))
-        ax.grid(True, which="both", color="#e1e4e8", lw=0.7)
-        for sp in ax.spines.values():
-            sp.set_color("#8a9099")
+        from .scientific_plot import scientific_axes
+
+        scientific_axes(ax)
 
     def add(self, point):
         idx, eq, kind, relc, it = point

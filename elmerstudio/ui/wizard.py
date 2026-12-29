@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QListWid
                                QStackedWidget, QTextBrowser, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from ..core.physics import BUNDLES, PHYSICS, STUDY_TYPES, WIZARD_TREE
+from ..core.physics import BUNDLES, PHYSICS, STUDY_TYPES, TURBULENT_FLOW_PRESET, WIZARD_TREE, physics_choice
 from . import icons
 
 STUDY_DESCR = {
@@ -18,6 +18,9 @@ STUDY_DESCR = {
     "eigen": "Used to compute eigenmodes and eigenfrequencies of a structure.",
     "freq": "Used to compute the response of a linear model subjected to harmonic excitation at one or "
             "several frequencies (frequency sweep).",
+    "raytrace": "Monte Carlo ray tracing of the Ray Optics interface: sources emit spectral power "
+                "that is traced through optical media, surface finishes and detectors. Results: fluence and "
+                "absorbed power, surface irradiance maps, ray paths and the optical report with energy balance.",
 }
 
 
@@ -216,7 +219,7 @@ class ModelWizard(QDialog):
                         it = QTreeWidgetItem([title])
                         it.setIcon(0, icons.icon(icon_name))
                     else:
-                        pd = PHYSICS[pid]
+                        pd = physics_choice(pid)
                         if self.sdim not in pd.dims:
                             continue
                         it = QTreeWidgetItem([f"{pd.name} ({pd.id})"])
@@ -256,7 +259,7 @@ class ModelWizard(QDialog):
             self.descr.setHtml(f"<b>{title}</b><br>Adds {' and '.join(PHYSICS[p].name for p in phys)} with a "
                                f"multiphysics coupling.")
         else:
-            pd = PHYSICS[pid]
+            pd = physics_choice(pid)
             self.descr.setHtml(f"<b>{pd.name}</b><br>{pd.description}")
 
     def _add(self):
@@ -268,7 +271,12 @@ class ModelWizard(QDialog):
             title, icon_name, phys, _c = BUNDLES[pid]
             label = title
         else:
-            icon_name, label = PHYSICS[pid].icon, f"{PHYSICS[pid].name} ({pid})"
+            pd = physics_choice(pid)
+            if pd.id == "spf" and "spf" in self._phys_ids():
+                self.descr.setHtml("One single-phase flow interface covers the component. Remove the existing flow "
+                                   "entry to choose the other initial flow model.")
+                return
+            icon_name, label = pd.icon, f"{pd.name} ({pd.id})"
         self.added.append(pid)
         li = QListWidgetItem(icons.icon(icon_name), label)
         li.setData(Qt.UserRole, pid)
@@ -321,19 +329,24 @@ class ModelWizard(QDialog):
     def _phys_ids(self):
         out = []
         for pid in self.added:
-            out += BUNDLES[pid][2] if pid.startswith("@") else [pid]
+            out += BUNDLES[pid][2] if pid.startswith("@") else [physics_choice(pid).id]
         return out
 
     def _to_study(self):
         self.stree.clear()
         ids = self._phys_ids()
-        common = set.intersection(*[set(PHYSICS[p].studies) for p in ids]) if ids else set()
+        fem = [p for p in ids if PHYSICS[p].elmer]
+        common = set.intersection(*(set(PHYSICS[p].studies) for p in fem)) if fem else set()
+        if TURBULENT_FLOW_PRESET in self.added and self.sdim == "2Daxi":
+            common.discard("time")
+        if "optics" in ids:
+            common.add("raytrace")
         gen = QTreeWidgetItem(["General Studies"])
         gen.setIcon(0, icons.icon("folder"))
         preset = QTreeWidgetItem(["Preset Studies for Selected Physics Interfaces"])
         preset.setIcon(0, icons.icon("folder"))
         first = None
-        for key in ("stationary", "time", "eigen", "freq"):
+        for key in ("stationary", "time", "eigen", "freq", "raytrace"):
             title, icon_name = STUDY_TYPES[key]
             it = QTreeWidgetItem([title])
             it.setIcon(0, icons.icon(icon_name))
@@ -357,7 +370,16 @@ class ModelWizard(QDialog):
 
     def _study_descr(self, cur, prev):
         key = cur.data(0, Qt.UserRole) if cur else None
-        self.sdescr.setHtml(f"<b>{STUDY_TYPES[key][0]}</b><br>{STUDY_DESCR[key]}" if key else "")
+        detail = ""
+        if key in ("stationary", "time") and TURBULENT_FLOW_PRESET in self.added:
+            if self.sdim == "2Daxi":
+                detail = "<p>Axisymmetric turbulent flow requires a stationary Elmer k-epsilon study.</p>"
+            elif self.added == [TURBULENT_FLOW_PRESET]:
+                detail = "<p>The study starts with the OpenFOAM backend for RANS.</p>"
+            else:
+                detail = ("<p>OpenFOAM solves one interface per step. Elmer supports stationary "
+                          "k-epsilon in 2D only. Check the study backend and selected physics before Compute.</p>")
+        self.sdescr.setHtml(f"<b>{STUDY_TYPES[key][0]}</b><br>{STUDY_DESCR[key]}{detail}" if key else "")
 
     def _done(self):
         it = self.stree.currentItem()

@@ -106,3 +106,15 @@ def test_claim_names_this_process(tmp_path):
 
 def test_a_source_checkout_does_nothing():
     assert X.clean_up_in_background() is None                  # not frozen: no unpacked copy to claim
+
+
+def test_onedir_install_and_generic_deleting_directory_are_ignored(tmp_path, monkeypatch):
+    own = tmp_path / "_internal"
+    own.mkdir()
+    unrelated = _bundle(tmp_path, "_MEIother.deleting", ours=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(own), raising=False)
+    assert X.clean_up_in_background() is None
+    assert not (own / X.OWNER).exists()
+    assert X.stale(str(tmp_path)) == []
+    assert unrelated.exists()

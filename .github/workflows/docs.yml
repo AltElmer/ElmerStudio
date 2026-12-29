@@ -47,7 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libglu1-mesa libxcursor1 libxft2 libxinerama1 libgl1
           python -m pip install --upgrade pip
-          pip install numpy gmsh
+          pip install numpy gmsh psutil
           python tools/gen_docs_reference.py
           if ! git diff --quiet -- docs/modules/reference; then
             git --no-pager diff --stat -- docs/modules/reference

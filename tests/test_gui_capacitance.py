@@ -25,10 +25,11 @@ def win():
     from elmerstudio.ui import theme
     theme.apply(app, 9.0)
     from elmerstudio.ui.main_window import MainWindow
+    mp = pytest.MonkeyPatch()                   # undone below: the next test file opens real dialogs
     for name in ("warning", "critical", "information", "question", "about"):
-        setattr(QMessageBox, name, staticmethod(lambda *a, **k: 0))
-    QDialog.exec = lambda self, *a, **k: 0
-    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: ("", ""))
+        mp.setattr(QMessageBox, name, staticmethod(lambda *a, **k: 0))
+    mp.setattr(QDialog, "exec", lambda self, *a, **k: 0)
+    mp.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: ("", "")))
     w = MainWindow(None, show_new=False)
     w.no_modal = True
     w.qs = QSettings(os.path.join(tempfile.mkdtemp(prefix="es_qs_"), "s.ini"), QSettings.IniFormat)
@@ -40,6 +41,7 @@ def win():
     w.stop_job()
     w.close()
     app.processEvents()
+    mp.undo()
 
 
 def _settle(n=15):

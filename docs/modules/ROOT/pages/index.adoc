@@ -119,7 +119,7 @@ xref:tutorials:application-library.adoc[Browse →]
 |Heat transfer |xref:reference:physics-ht.adoc[Heat Transfer in Solids]: conduction, convection by a prescribed or computed velocity, heat sources, convective heat flux, surface-to-ambient radiation.
 |Structural mechanics |xref:reference:physics-solid.adoc[Solid Mechanics]: stationary and eigenfrequency, plane stress and plane strain, rotating frames, total-force loads, spring foundations.
 |AC/DC |xref:reference:physics-es.adoc[Electrostatics], xref:reference:physics-ec.adoc[Electric Currents], xref:reference:physics-mf.adoc[Magnetic Fields] (2D and 2D axisymmetric).
-|Fluid flow |xref:reference:physics-spf.adoc[Laminar Flow], with Stokes flow as an option.
+|Fluid flow |xref:reference:physics-spf.adoc[Single-Phase Flow], with laminar, Stokes and supported RANS models.
 |Acoustics |xref:reference:physics-acpr.adoc[Pressure Acoustics, Frequency Domain], with spherical-wave radiation and an exterior field calculation.
 |Chemical species and electrochemistry |xref:reference:physics-tds.adoc[Transport of Diluted Species], xref:reference:physics-cd.adoc[Secondary Current Distribution] with Butler–Volmer, Tafel and user-defined kinetics, and tertiary coupling.
 |Mathematics |xref:reference:physics-pde.adoc[Coefficient Form PDE].

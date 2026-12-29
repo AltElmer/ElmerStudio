@@ -245,3 +245,18 @@ Results ribbon › Datasets
 _Expression in data1 and data2, e.g. abs(data1 - data2) or (data1 - data2)/max(abs(data2), 1e-12)_ | | |`+data1 - data2+` |Text
 |===
 
+[#dset-optical]
+== Ray Tracing
+
+Results ribbon › Datasets
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Data
+|Study | | | |Study
+|Optical run | | | |Production run
+|Parameter case +
+_Parametric sweep: case number 1, 2, ...; 0 = the last case (or the optimum of an optimization)_ | | |`+0+` |Integer
+|===
+

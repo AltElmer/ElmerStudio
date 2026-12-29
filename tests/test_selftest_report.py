@@ -302,13 +302,14 @@ def test_the_commit_is_written_before_pyinstaller_runs(tmp_path):
     order = []
     with patch.object(sys, "argv", ["build.py", "--no-smoke"]), \
          patch.object(build_pkg, "make_icons"), \
+         patch.object(build_pkg, "fetch_solvers", side_effect=lambda: order.append("solvers")), \
          patch.object(build_pkg, "write_commit", side_effect=lambda: order.append("commit")), \
          patch.object(build_pkg, "run", side_effect=lambda cmd, **k: order.append("pyinstaller")), \
          patch.object(build_pkg, "release_file", return_value=str(tmp_path / "x")), \
          patch.object(build_pkg, "smoke", side_effect=lambda exe: order.append("smoke")), \
          patch.object(build_pkg.os.path, "getsize", return_value=0):
         build_pkg.main()
-    assert order == ["commit", "pyinstaller"]              # written first, and smoke() skipped with --no-smoke
+    assert order == ["commit", "solvers", "pyinstaller"]              # written first, and smoke() skipped with --no-smoke
 
 
 def test_the_spec_collects_the_commit_and_builds_onefile_outside_linux():
@@ -339,3 +340,21 @@ def test_onefile_app_reads_the_commit_from_its_unpacked_data_folder(tmp_path, mo
     monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "Downloads" / "ElmerStudio-1.2.0-windows-x64.exe"))
     assert app._get_commit() == "cafe123"
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux AppImage launcher")
+def test_apprun_does_not_require_system_tools(tmp_path, monkeypatch):
+    """clean_env removes /usr/bin when the host has a distribution Elmer."""
+    monkeypatch.setattr(build_pkg, "DIST", str(tmp_path))
+    monkeypatch.setattr(build_pkg, "PKG", str(tmp_path))
+    monkeypatch.setenv("APPIMAGETOOL", "unused")
+    monkeypatch.setattr(build_pkg, "run", lambda *args, **kw: None)
+    (tmp_path / "icons").mkdir()
+    (tmp_path / "icons/elmerstudio.png").touch()
+    app = tmp_path / "ElmerStudio"
+    app.mkdir()
+    exe = app / "ElmerStudio"
+    exe.write_text('#!/bin/sh\nprintf "%s" "$1"\n')
+    exe.chmod(0o755)
+    build_pkg.appimage(str(tmp_path / "test.AppImage"))
+    argv = [str(tmp_path / "ElmerStudio.AppDir/AppRun"), "file name.esm"]
+    assert subprocess.check_output(argv, env={"PATH": ""}, text=True) == argv[1]

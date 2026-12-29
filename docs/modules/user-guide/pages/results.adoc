@@ -1,6 +1,10 @@
 = Results
 :description: Plot groups and plots, datasets, derived values, tables and export.
 
+The Model Builder groups optical plots by fluence rate, surface irradiance, absorbed power and ray paths. Optical reports, Particle Tracing and Dose Analysis have their own branches. Generated fluid-flow and heat-transfer plots are grouped by their originating physics. A saved dose provides a Distribution and CDF shortcut. Saved spectral, biological and photochemical responses appear under their respective Results branches. Double-click a shortcut to display the saved result.
+
+The groups organize the display. The node tags, hierarchy stored in the project, study associations and selected parameter cases retain their original identities. Hover over an optical result to see its study, dataset, production run selection and case. An unavailable explicit sweep case remains unavailable until the user selects a stored case or computes it.
+
 Everything under *Results* works on the solutions of your studies. You can add, change and re-plot results without solving again.
 
 [cols="1,3",options="header"]
@@ -10,6 +14,7 @@ Everything under *Results* works on the solutions of your studies. You can add, 
 |*Derived Values* |Numbers: integrals, averages, maxima and minima, point values, global quantities.
 |*Tables* |The numbers that derived values produce.
 |*Plot groups* |A 3D, 2D, 1D or polar view holding one or more plots.
+|*Particle Tracing* |xref:particle-tracing.adoc[Physical-time pathlines], scalar exposure, weighted residence-time statistics and trajectory export on existing CFD solutions.
 |*Export* |Images, data, VTU files and reports.
 |===
 

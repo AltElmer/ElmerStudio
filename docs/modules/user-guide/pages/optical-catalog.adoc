@@ -1,0 +1,73 @@
+= Optical catalog import and reuse
+:description: Load, inspect and use private optical properties in Ray Optics.
+
+== Build a private catalog
+
+. Open *Materials → Optical Property Library* and choose *Import Properties → TracePro database* from Bulk Materials. Select a local checkpointed SQLite database.
+. Browse a catalog and inspect a record. Use *Save to local catalog* to stage selected records, a complete catalog, or all available catalogs.
+. Review the dry-run counts. Save new records to retain any conflicting local versions. Choose replacement explicitly when updating source records. Import cancellation rolls back the record changes.
+. Choose *Build Native Properties* and review the physical assumptions. The batch makes supported records directly available in Bulk Materials, Surface Properties and Optical Sources.
+. Use *Import Properties → Advanced → Import Diagnostics* to inspect raw records and diagnostics. Filter by qualification or a stored wavelength. The validity interval of the active converted property may be narrower.
+
+The batch operation records opaque IDs derived from a source namespace, catalog table and exact record name. All headers of an ambiguous name group remain available in the raw snapshot. Re-importing unchanged snapshots skips duplicates. CLI imports can use separate namespaces for independently maintained sources.
+
+[source,bash]
+----
+python -m tools.import_optical_catalog /path/to/catalog.db
+python -m tools.import_optical_catalog /path/to/catalog.db --save --build-native --zero-scattering --symmetric-surfaces
+----
+
+The local SQLite store is `$XDG_CONFIG_HOME/elmerstudio/optical_catalog.sqlite3` or `~/.config/elmerstudio/optical_catalog.sqlite3` by default. Updates back up an existing store before writing. Existing `optical_materials.json` and `optical_profiles.json` remain the editable libraries in that directory. The raw and generated property tables share the native SQLite file. The library reads built-ins, generated entries and existing user files through one selection workflow. Duplicate a protected entry to make an editable copy. Applying a property records its physical values and provenance in the project. Later catalog changes leave saved project snapshots intact. The project and native catalog remain usable without the original TracePro file.
+
+== Understand the qualification labels
+
+[cols="1,3",options="header"]
+|===
+|Label |Meaning
+|Qualified |Direct conversion with a verified physical interpretation. No TracePro record is promoted to this class automatically.
+|Conditional |A converter accepts at least one reference temperature under explicit assumptions. The batch import prompts once for the relevant assumptions and records them in every affected snapshot.
+|Reference only |Browse raw data and metadata. The supported converter cannot represent the model or establish the interpretation.
+|Invalid |The import detected ambiguous headers or malformed data in the candidate conversion. The original record remains available for inspection.
+|===
+
+The converter supports isotropic index tables and Schott, Sellmeier I, Extended Schott, Herzberger and Conrady dispersion with bounded validity. Dispersion-only records require the explicit zero-absorption option and finite spectral bounds. Measured negative attenuation and conflicting repeated samples are rejected. Identical numerical repeats are folded with provenance. It converts wavelengths from µm to nm and the TracePro tabulated bulk attenuation coefficient from mm⁻¹ to m⁻¹. Intensity transmission through the bulk is exp(−μ~a~ L). A measured total transmission including interfaces cannot be used directly as a bulk absorption coefficient.
+
+Scalar surfaces require a complete passive incident-power partition with matching s and p power fractions. For opaque ABg with g = 0, the constant BRDF integrates to a reflected Lambertian fraction of πA/(B + 1). General ABg and transmitted scatter remain in Import Diagnostics. The user must accept applying the table on both sides over the relevant angles. A transmitting scalar table requires matched indices. This keeps a measured reflectance partition from being applied again as a Fresnel term.
+
+Radiometric monochromatic Lambertian and uniform sources retain their documented cone half-angle. For tables described by the source database as unweighted, advanced bulk import offers an explicit choice of discrete relative lines or piecewise-linear relative density. A source table does not establish electrical or absolute radiant power. Joint spectral–angular, germicidally weighted, advanced polarization, measured BSDF, GRIN, fluorescence and coating-stack records remain inspectable as reference data.
+
+== Build a spectral Ray Optics study
+
+. In *Model Wizard*, choose *3D → Ray Optics → Ray Tracing*. Build the geometry.
+. In *Bulk Materials*, inspect a generated medium and its reference temperature. Confirm the stored assumptions suit your use, then select *Use in Optical Medium* or add it to the component. Use *Compare* in Bulk Materials to inspect index, absorption and transmission at your optical path length. Use *Manage → New* for your own measured or modeled values. Apply *Optical Data* to an existing assigned material to preserve its thermal and flow properties. The UVT presets give internal transmission at 254 nm over 10 mm and provide no broadband inference.
+. Select an existing surface profile or create one, then apply it to a finish on selected CAD faces. A synthetic example is an opaque 90% reflector with half its reflected power in the specular component. Its incident fractions are 0.45 specular, 0.45 diffuse and 0.10 absorbed.
+. For a mercury source, identify a physically emitted spectrum and declare whether the table describes discrete lines or a sampled density. A public synthetic two-line model can use 254 and 365 nm with weights 0.6 and 0.4. Choose the angular model that represents your source, apply the reusable profile to a Surface Source, and set the emitting face, side, and physical radiant power in watts. Use xref:optical-spectral-workflow.adoc[automatic or explicit band edges] and review the launched band powers. Refine the spectral bands where the medium or detector response changes rapidly.
+. Add a detector and independent fluence measurement grid. Run a production calculation after resolving preflight warnings. Inspect the energy balance, detector power in W, volumetric scalar fluence rate in W/m² and surface irradiance. Batch uncertainty covers packet sampling. Mesh, spectral and physical model uncertainties need their own checks.
+. To calculate exposure with a separate CFD study, compute Elmer or xref:openfoam.adoc[OpenFOAM] flow, then select its solution and the intended production Optical Solution run and sweep case on Particle Tracing. The resulting trajectory integral is in J/m². Verify field coverage, recovery and residence time. See xref:particle-tracing.adoc[particle tracing and residence time] and xref:optical-transport.adoc[Ray Optics, headless execution and the optional MCP API].
+
+Raw records, converted profile exports and project archives may all contain local catalog data. Review redistribution rights before sharing any of them.
+
+== Move a local optical library between computers
+
+Close the application before copying the native library. Transfer the material and profile JSON files plus the native catalog and spectral response and survival model SQLite databases from the user configuration folder (the elmerstudio subfolder of XDG_CONFIG_HOME, or ~/.config by default). Keep a backup and preserve the provenance and licensing of each private record. The original TracePro database is unnecessary for an imported native library. Saved project snapshots travel with the project independently of this procedure.
+
+*Import Properties → Advanced → Import Diagnostics* opens with *Available for conversion*. Select *Reference only*, *Invalid* or *All records and diagnostics* to inspect other data. Conditional conversion still requires the assumptions shown for each property. Imported raw records are retained. The optical Bulk Materials tab lists materials with optical properties. Use the general Material Browser for mechanical, fluid and thermal assignment.
+
+In Bulk Materials, choose *Manage → Define from Optical Measurements* to enter a single wavelength or paste a spectral table. Supply a real refractive index and one measured ordinate: internal transmittance in percent, decadic internal optical density, absorption coefficient in m⁻¹, or the nonnegative imaginary refractive index _k_. Use vacuum wavelength in nm. Transmittance and optical density require the optical path length and a measurement corrected for interface and collection losses. Use this conversion only when scattering is negligible. The preview shows derived absorption, and the saved property retains the input table and the bounded wavelength interval. The conversion interpolates absorption between samples and assumes a constant real index within the entered range. For dispersive index or scattering, use the individual property editors.
+
+*Manage → Interpolate Material Family* interpolates real index and absorption between two compatible nonscattering properties. Enter the same physical parameter and unit at both endpoints and the target. The target must lie between the endpoints. The output uses the shared wavelength interval and retains both parent snapshots. These interpolations are engineering models and require scientific justification. Single-wavelength Water UVT presets retain their 254 nm validity. The advanced Water-UV interpolation command still derives a broadband model from two compatible Water-UV spectra and a target reference transmittance.
+
+== Edit spectral data
+
+The browser groups records by optical family. Search expands matching categories, and the category context menu can expand or collapse the whole tree. Provenance and original catalog references stay with each property. Edit or Duplicate opens a draft copy of a protected source or surface. Saving adds one editable property and selects it. Cancelling leaves the library intact. Source Profile puts the spectrum, angular law, monochromatic override and cone angle in one editor. Surface Property edits the components of one surface partition in the same dialog. The spectrum table supports rectangular copy and paste, row insertion and deletion, sorting, CSV or TSV import and export, and Undo and Redo. Undo covers a full pasted block, deletion, sort or table import. The history belongs to the open editor and Cancel leaves the stored record intact. Use the splitters, zoom controls and live plots to inspect valid ranges. Imported raw coordinate columns are separate from physical ordinates.
+
+
+Right-click a property to add it to Favorites. The context menu can filter the current family to *Favorites* or *Recently Viewed*. The active family, selected property, dialog geometry and splitter position are saved per desktop profile. Use *All Properties* to restore browsing across the family. Use polar or Cartesian projection to inspect a source's emission law. The log spectrum view displays positive ordinates on a logarithmic scale.
+
+Native JSON imports preview new names, duplicates and name conflicts. For an occupied name with different content, the preview gives the property a distinct numbered name. An identical import is skipped. Confirming the preview publishes the native batch in one file replacement. TracePro database imports continue to use the existing staging and dry-run workflow.
+
+== Conversion provenance
+
+The raw key contains the source namespace, table and case-sensitive name. Generated identity additionally records the reference temperature. Each generated record carries the raw SHA-256, converter revision, units through the native property schema and recorded assumptions. Generated records are rebuilt transactionally. A cancelled build leaves the previously generated table available. Raw data and saved user copies are separate from that rebuild.
+
+See the https://lambdares.com/hubfs/TracePro_Users_Manual_2026.pdf[TracePro 2026 User Manual], especially the material interpolation formulas, total integrated scatter and the surface-source angular definitions.
