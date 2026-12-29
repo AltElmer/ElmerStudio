@@ -78,7 +78,8 @@ def _channel(turbulence: str):
 
 def _postprocess(inst, case, func):
     launcher = "foamPostProcess -solver incompressibleFluid" if inst.dialect.modular else "simpleFoam -postProcess"
-    r = subprocess.run(inst.argv(f"{launcher} -func {func} -latestTime", case), cwd=case, env=inst.env(),
+    command = {"yPlus": "yPlusRAS"}.get(func, func) if inst.dialect.extend else f"{launcher} -func {func}"
+    r = subprocess.run(inst.argv(f"{command} -latestTime", case), cwd=case, env=inst.env(),
                        capture_output=True, text=True, errors="replace", timeout=300)
     assert r.returncode == 0, r.stdout[-800:]
     return r.stdout
@@ -127,7 +128,7 @@ def _measure(turbulence: str) -> dict:
     if turbulence != "laminar":
         yp = _postprocess(inst, case, "yPlus")
         out["yplus"] = [(float(a), float(b), float(c)) for a, b, c in
-                        re.findall(r"patch bnd\d+ y\+ : min = (\S+), max = (\S+), average = (\S+)", yp)]
+                        re.findall(r"bnd\d+\s+y\+ : min(?: =|:) ([^\s,]+),? max(?: =|:) ([^\s,]+),? average(?: =|:) (\S+)", yp)]
     _postprocess(inst, case, "wallShearStress")
     wss = os.path.join(case, t, "wallShearStress")
     fc = pm.face_centres[pm.patch_faces("bnd2")]

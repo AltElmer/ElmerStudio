@@ -176,6 +176,11 @@ def bind_results(model, sol, geo=None):
     if sol.meta.get("sweep_param") and sol.meta.get("sweep_value") is not None:
         params[sol.meta["sweep_param"]] = sol.meta["sweep_value"]
     params.update(sol.meta.get("sweep_params") or {})          # every swept parameter of this run
+    rrows = model.results_parameter_rows()
+    if rrows:
+        from . import units
+        rvals, _ = units.evaluate_parameters(rrows, overrides=params)
+        params.update(rvals)
     sol.params = params
     from .sif import global_eval_funcs
     sol.user_funcs = global_eval_funcs(model.global_defs, params)
@@ -194,6 +199,11 @@ def bind_results(model, sol, geo=None):
             for f in ph.children:
                 if f.kind == "tds.conc" and f.enabled and f.selection is not None:
                     flux = set(flux) | set(selection_entities(f, sol.meta))
+    heat = {int(b) for ph in (comp.children if comp else []) if ph.kind == "physics.ht" and ph.enabled
+            for f in ph.children if f.kind == "ht.temperature" and f.enabled and f.selection is not None
+            for b in selection_entities(f, sol.meta)}
+    if heat != sol.heat_boundaries:
+        sol.heat_boundaries, sol._heat_lump, sol._lscale = heat, None, {}
     sol.globals = gl
     if flux != sol.flux_boundaries:
         sol.flux_boundaries, sol._blump, sol._lscale = flux, None, {}
@@ -218,19 +228,26 @@ register(NodeType("study", "Study", "std", "study", deletable=True, can_disable=
                   children=lambda st: STEP_KINDS + ["study.sweep"] + (
                       ["study.opticopt"] if any(c.kind == "study.raytrace" for c in st.children) else []), props=[
                       Prop("backend", "Solver backend:", "choice", "elmer",
-                           choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM (blockMesh)"),
+                           choices=[("elmer", "Elmer"), ("openfoam", "OpenFOAM"),
                                     ("nastran", "NASTRAN-95"), ("opencourant", "OpenCourant (explicit dynamics)"),
                                     ("pdae", "pdae-asymp (Taylor polynomials, no mesh)"),
                                     ("optical", "Ray Optics (Monte Carlo ray tracing)")],
                            section="Study Settings",
-                           tip="OpenFOAM solves laminar or RANS single-phase flow and Heat Transfer in Solids on unions of axis-aligned "
-                               "rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and "
+                           tip="OpenFOAM solves Laminar Flow and Heat Transfer in Solids, and both coupled; "
+                               "NASTRAN-95 solves stationary and "
                                "eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant "
                                "solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); "
                                "pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, "
                                "elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; "
                                "Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); "
                                "anything else is refused at Compute."),
+                      Prop("foam_mesh", "OpenFOAM mesh:", "choice", "auto",
+                           choices=[("auto", "Automatic"), ("blocks", "blockMesh"),
+                                    ("component", "Mesh of the component")],
+                           section="Study Settings", visible=lambda p: p.get("backend") == "openfoam",
+                           tip="blockMesh makes rectangular cells, for unions of axis-aligned rectangles or blocks. The mesh of "
+                               "the component (Gmsh or ElmerGrid, as for Elmer) fits every shape. Automatic takes blockMesh "
+                               "where it can."),
                       Prop("plots", "Generate default plots", "bool", True, section="Study Settings"),
                       Prop("convplot", "Generate convergence plots", "bool", True, section="Study Settings",
                            visible=lambda p: not _PDAE(p)),
@@ -260,6 +277,28 @@ _phys_tbl = Prop("physics", "", "physics_table", {}, section="Physics and Variab
 _initsol = Prop("initsol", "Initial values from the solution of:", "study_ref", "", section="Values of Dependent Variables",
                 tip="Start from another study's last solution (same mesh): the initial state of a time-dependent "
                     "study, or the initial guess of a nonlinear stationary one. The other study is computed first.")
+# COMSOL: Study Extensions > Auxiliary Sweep (continuation on a physics/material/BC parameter without re-meshing)
+_AUX_SWEEP = [
+    Prop("aux_on", "Auxiliary sweep", "bool", False, section="Study Extensions",
+         tip="Ramp a physics, material, or boundary-condition parameter without re-meshing, reusing each converged "
+             "solution as the nonlinear initial guess for the next value (continuation)."),
+    Prop("aux_param", "Parameter name:", "string", "", section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on")),
+         tip="Name of a Global Parameter (e.g. load_factor, V0, alpha)"),
+    Prop("aux_values", "Parameter value list:", "string", "range(0.2,0.2,1.0)", section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on")),
+         tip="range(start,step,stop) or comma/space-separated values"),
+    Prop("aux_unit", "Parameter unit:", "string", "", section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on"))),
+    Prop("aux_cont", "Run continuation for parameter:", "choice", "on",
+         choices=[("on", "On (reuse previous solution)"), ("off", "Off (independent solves)")],
+         section="Study Extensions", visible=lambda p: bool(p.get("aux_on"))),
+    Prop("aux_backtrack", "Adaptive step bisection on non-convergence", "bool", True,
+         section="Study Extensions",
+         visible=lambda p: bool(p.get("aux_on")) and p.get("aux_cont", "on") == "on",
+         tip="Automatically bisect the continuation step (up to 4 levels) when a nonlinear step fails to converge, "
+             "marching through intermediate anchor values from the last converged solution."),
+]
 register(NodeType("study.stationary", "Stationary", "stat", "stationary", props=[
     Prop("coupling", "Max coupling iterations:", "int", 30, section="Study Settings",
          tip="Steady State Max Iterations when several physics are solved together"),
@@ -267,8 +306,9 @@ register(NodeType("study.stationary", "Stationary", "stat", "stationary", props=
          tip="Relative change at which the segregated (physics-by-physics) iteration stops"),
     Prop("coupling_relax", "Coupling damping factor:", "string", "1", section="Study Settings",
          tip="Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) "
-             "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))"),
-    _phys_tbl, _initsol]))
+             "when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G)). "
+             "With buoyancy (Nonisothermal Flow), 1 means 0.5 and the default 30 iterations mean 100"),
+    *_AUX_SWEEP, _phys_tbl, _initsol]))
 register(NodeType("study.time", "Time Dependent", "time", "time_dependent", props=[
     Prop("tunit", "Time unit:", "choice", "s", choices=[("s", "s"), ("ms", "ms"), ("min", "min"), ("h", "h"), ("d", "d")],
          section="Study Settings"),
@@ -276,7 +316,22 @@ register(NodeType("study.time", "Time Dependent", "time", "time_dependent", prop
          tip="range(start,step,stop), a list of times, or several ranges with growing steps, e.g. "
              "range(0,0.01,0.1) range(0.2,0.1,1) range(2,1,100); the solver steps from one output time to the next"),
     Prop("substeps", "Solver steps per output step:", "int", 1, section="Study Settings"),
-    Prop("bdf", "BDF order:", "choice", "2", choices=[("1", "1 (backward Euler)"), ("2", "2")], section="Study Settings"),
+    Prop("method", "Timestepping method:", "choice", "bdf",
+         choices=[("bdf", "BDF (default)"),
+                  ("bossak", "Bossak (second-order dynamics)"),
+                  ("newmark", "Newmark (second-order dynamics)")],
+         section="Study Settings",
+         tip="Time integration method. First-order equations use BDF; second-order structural dynamics default to "
+             "Bossak (alpha = -0.05) unless overridden here with Bossak (custom alpha) or Newmark (custom beta)."),
+    Prop("bdf", "BDF order:", "choice", "2", choices=[("1", "1 (backward Euler)"), ("2", "2")],
+         section="Study Settings", visible=lambda p: p.get("method", "bdf") == "bdf"),
+    Prop("bossak_alpha", "Bossak alpha:", "string", "-0.05", section="Study Settings",
+         visible=lambda p: p.get("method", "bdf") == "bossak",
+         tip="Numerical damping parameter for Bossak integration (Elmer default -0.05; 0.0 gives zero numerical "
+             "damping, equivalent to the undamped Newmark trapezoidal rule)."),
+    Prop("newmark_beta", "Newmark beta:", "string", "0.25", section="Study Settings",
+         visible=lambda p: p.get("method", "bdf") == "newmark",
+         tip="Newmark parameter beta (default 0.25: average acceleration / undamped trapezoidal rule)."),
     Prop("coupling", "Max coupling iterations per step:", "int", 10, section="Study Settings"),
     _phys_tbl, _initsol]))
 register(NodeType("study.eigen", "Eigenfrequency", "eig", "eigenfrequency", props=[
@@ -298,7 +353,7 @@ register(NodeType("study.freq", "Frequency Domain", "freq", "frequency_domain", 
          section="Study Settings"),
     Prop("freqs", "Frequencies:", "string", "500", section="Study Settings",
          tip="A single value, a list, or range(start,step,stop)"),
-    _phys_tbl]))
+    *_AUX_SWEEP, _phys_tbl]))
 register(NodeType("study.explicit", "Explicit Dynamics", "expd", "explicit_dynamics", props=[
     Prop("end_time", "End time:", "string", "1.0", section="Study Settings", unit="s",
          tip="Simulation end time (s)"),
@@ -359,13 +414,20 @@ register(NodeType("study.solver", "Solver", "s", "solver", props=[
 CMAPS = [(c, c) for c in ("RainbowLight", "Rainbow", "ThermalLight", "Thermal", "Wave", "WaveLight", "Cyclic",
                           "GrayScale", "Traffic", "Viridis", "Cividis", "Plasma", "Magma", "Jupiter", "Prism")]
 register(NodeType("results", "Results", "results", "results", label="Results", numbered=False, deletable=False,
-                  can_disable=False, children=["pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets", "results.derived",
-                                               "results.tables", "results.export", "results.particles",
+                  can_disable=False, children=["results.params", "pg3d", "pg2d", "pg1d", "pgpolar", "results.datasets",
+                                               "results.derived", "results.tables", "results.export", "results.particles",
                                                "results.optical", "results.dose", "raytrace.plot", "raytrace.report"]))
+register(NodeType("results.params", "Parameters", "rpar", "parameters",
+                  description="Postprocessing parameters evaluated without re-running the solver. "
+                              "Can reference global parameters, units, and other results parameters.", props=[
+    Prop("table", "", "table", [], section="Parameters",
+         columns=[("name", "Name"), ("expr", "Expression"), ("value", "Value"), ("descr", "Description")]),
+]))
 register(NodeType("results.datasets", "Datasets", "dsets", "dataset", label="Datasets", numbered=False, deletable=False,
                   can_disable=False, children=["dset.solution", "dset.cutline", "dset.cutpoint", "dset.cutplane",
-                                               "dset.parext", "dset.revolution", "dset.mirror", "dset.grid3d",
-                                               "dset.grid2d", "dset.paramcurve", "dset.optical"]))
+                                               "dset.parext", "dset.revolution", "dset.mirror", "dset.array",
+                                               "dset.join", "dset.grid3d", "dset.grid2d", "dset.paramcurve",
+                                               "dset.optical"]))
 register(NodeType("results.derived", "Derived Values", "dvals", "derived_values", label="Derived Values", numbered=False,
                   deletable=False, can_disable=False,
                   children=["eval.point", "eval.volint", "eval.surfint", "eval.avg", "eval.max", "eval.min",
@@ -449,6 +511,36 @@ register(NodeType("dset.mirror", "Mirror", "mir", "mirror", props=[
     Prop("axis", "Plane/line of reflection:", "choice", "x",
          choices=[("x", "x = 0 (mirror in x)"), ("y", "y = 0 (mirror in y)"), ("z", "z = 0 (mirror in z)"),
                   ("xy", "x = 0 and y = 0 (four copies)")], section="Plane Data"),
+]))
+register(NodeType("dset.array", "Array", "arr", "array",
+                  description="Repeat a 2D or 3D dataset periodically in space (unit-cell tiling for heat sinks, "
+                              "electrode arrays, and periodic structures).", props=[
+    Prop("data", "Dataset:", "dataset", "", section="Data"),
+    Prop("nx", "Size in x (copies):", "int", 2, section="Array Size"),
+    Prop("ny", "Size in y (copies):", "int", 2, section="Array Size"),
+    Prop("nz", "Size in z (copies):", "int", 1, section="Array Size", visible=lambda p: p.get("__sdim", 3) == 3),
+    Prop("dx", "Displacement, x (empty = bounding box):", "string", "", unit="LEN", section="Displacement"),
+    Prop("dy", "Displacement, y (empty = bounding box):", "string", "", unit="LEN", section="Displacement"),
+    Prop("dz", "Displacement, z (empty = bounding box):", "string", "", unit="LEN", section="Displacement",
+         visible=lambda p: p.get("__sdim", 3) == 3),
+]))
+register(NodeType("dset.join", "Join", "join", "dataset",
+                  description="Combine two datasets (Difference, Sum, Product, Quotient, or General expression). "
+                              "Uses exact point-by-point algebra when meshes match and automatic spatial "
+                              "interpolation onto Data 1's mesh when meshes or solvers differ.", props=[
+    Prop("data1", "Data 1:", "dataset", "", section="Data 1"),
+    Prop("solnum1", "Solution selection (Data 1):", "choice", "fromparent",
+         choices=[("fromparent", "From plot"), ("first", "First"), ("last", "Last")], section="Data 1"),
+    Prop("data2", "Data 2:", "dataset", "", section="Data 2"),
+    Prop("solnum2", "Solution selection (Data 2):", "choice", "fromparent",
+         choices=[("fromparent", "From plot"), ("first", "First"), ("last", "Last")], section="Data 2"),
+    Prop("method", "Combination method:", "choice", "difference",
+         choices=[("difference", "Difference (data1 - data2)"), ("sum", "Sum (data1 + data2)"),
+                  ("product", "Product (data1 * data2)"), ("quotient", "Quotient (data1 / data2)"),
+                  ("general", "General expression")], section="Combination"),
+    Prop("expr", "General expression:", "string", "data1 - data2", section="Combination",
+         visible=lambda p: p.get("method") == "general",
+         tip="Expression in data1 and data2, e.g. abs(data1 - data2) or (data1 - data2)/max(abs(data2), 1e-12)"),
 ]))
 
 _expr_tbl = Prop("exprs", "", "expr_table", [{"expr": "", "unit": "", "descr": ""}], section="Expressions",
@@ -561,8 +653,8 @@ def _plot_props(extra=(), coloring=True, inherit=True):
     return p
 
 
-_PLOT_CHILD = ["plot.deform", "plot.selection"]
-_VEC_CHILD = ["plot.deform", "plot.selection", "plot.colorexpr"]
+_PLOT_CHILD = ["plot.deform", "plot.selection", "plot.filter"]
+_VEC_CHILD = ["plot.deform", "plot.selection", "plot.filter", "plot.colorexpr"]
 register(NodeType("plot.surface", "Surface", "surf", "surface_plot", children=_PLOT_CHILD, props=_plot_props(
     [Prop("edges", "Show element edges", "bool", False, section="Coloring and Style"),
      Prop("wireframe", "Wireframe", "bool", False, section="Coloring and Style")])))
@@ -624,10 +716,10 @@ register(NodeType("plot.streamline", "Streamline", "str", "streamline", children
          visible=lambda p: p.get("ltype", "line") != "line"),
     Prop("cmap", "Color table:", "choice", "RainbowLight", choices=CMAPS, section="Coloring and Style"),
     Prop("tube", "Line type: tube", "bool", False, section="Coloring and Style", visible=lambda p: False)]))
-register(NodeType("plot.mesh", "Mesh", "mesh", "mesh_plot", children=["plot.selection"], props=[
+register(NodeType("plot.mesh", "Mesh", "mesh", "mesh_plot", children=["plot.selection", "plot.filter"], props=[
     Prop("data", "Dataset:", "dataset", "fromparent", section="Data"),
     Prop("quality", "Color by element quality", "bool", False, section="Coloring and Style")]))
-register(NodeType("plot.line", "Line", "lin", "line_graph", children=["plot.selection", "plot.colorexpr", "plot.deform"], props=[
+register(NodeType("plot.line", "Line", "lin", "line_graph", children=["plot.selection", "plot.filter", "plot.colorexpr", "plot.deform"], props=[
     Prop("data", "Dataset:", "dataset", "fromparent", section="Data"),
     Prop("expr", "Expression (empty = uniform color):", "rexpr", "", section="Expression"),
     Prop("ltype", "Line type:", "choice", "line", choices=[("line", "Line"), ("tube", "Tube")], section="Coloring and Style"),
@@ -651,10 +743,20 @@ register(NodeType("plot.deform", "Deformation", "def", "deformation", props=[
 register(NodeType("plot.selection", "Selection", "sel", "selection_node", selection="boundary", props=[
     Prop("level", "Geometric entity level:", "choice", "boundary",
          choices=[("domain", "Domain"), ("boundary", "Boundary"), ("edge", "Edge")], section="Selection")]))
+register(NodeType("plot.filter", "Filter", "filt", "selection_node",
+                  description="Show only elements where a logical expression evaluates to nonzero (e.g. T > 320, "
+                              "x > 0.05 && y < 0.02, mises > 1e7).", props=[
+    Prop("expr", "Logical expression for inclusion:", "rexpr", "1", section="Element Selection",
+         tip="Nonzero keeps the point/element, e.g. T > 320, (x > 0) && (y < 0.05), mises > 1e7"),
+    Prop("element_nodes", "Element nodes to fulfill expression:", "choice", "all",
+         choices=[("all", "All"), ("any", "At least one")], section="Element Selection"),
+    Prop("invert", "Invert filter", "bool", False, section="Element Selection")]))
 register(NodeType("plot.colorexpr", "Color Expression", "col", "legend", props=[
     Prop("expr", "Expression:", "rexpr", "", section="Expression"),
     Prop("unit", "Unit:", "runit", "", section="Expression"),
     Prop("cmap", "Color table:", "choice", "RainbowLight", choices=CMAPS, section="Coloring and Style"),
+    Prop("reverse", "Reverse color table", "bool", False, section="Coloring and Style"),
+    Prop("symmetric", "Symmetrize color range", "bool", False, section="Coloring and Style"),
     Prop("colorleg", "Color legend", "bool", True, section="Coloring and Style")]))
 _LINESTYLE = [Prop("lstyle", "Line style:", "choice", "-", choices=[("-", "Solid"), ("--", "Dashed"), (":", "Dotted"),
                                                                     ("-.", "Dash-dot"), ("none", "None")], section="Coloring and Style"),

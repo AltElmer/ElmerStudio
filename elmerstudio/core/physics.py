@@ -237,7 +237,8 @@ feature("ht.symmetry", "Symmetry", "sym", "feature_boundary", "boundary", "bc", 
 
 def _ht_solvers(ph, ctx):
     s = {"Equation": "Heat Equation", "Procedure": ("HeatSolve", "HeatSolver"), "Variable": "Temperature",
-         "Stabilize": True, "Optimize Bandwidth": True}
+         "Stabilize": True, "Optimize Bandwidth": True,
+         "Calculate Loads": True}        # reaction loads: the conservative heat flow through fixed-T boundaries
     s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 20), tol=1e-7)))
     flux = {"Equation": "Heat Flux Solver", "Procedure": ("FluxSolver", "FluxSolver"),
             "Calculate Flux": True, "Flux Variable": "Temperature", "Flux Coefficient": "Heat Conductivity",
@@ -415,8 +416,28 @@ def _solid_solvers(ph, ctx):
     else:
         s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 20))))
     if ctx.step.kind == "study.time":
-        # second order in time: Elmer's Bossak scheme (its default for such systems, alpha = -0.05)
-        s["Timestepping Method"] = "Bossak"
+        tm = ctx.step.get("method", "bdf")
+        if tm == "bossak":
+            from . import units
+            from .sif import SifError
+            try:
+                alpha = float(complex(units.evaluate(str(ctx.step.get("bossak_alpha", "-0.05")), ctx.params)).real)
+            except Exception as exc:
+                raise SifError(f"Time Dependent: invalid Bossak alpha ({exc})") from exc
+            s["Timestepping Method"] = "Bossak"
+            s["Bossak Alpha"] = alpha
+        elif tm == "newmark":
+            from . import units
+            from .sif import SifError
+            try:
+                beta = float(complex(units.evaluate(str(ctx.step.get("newmark_beta", "0.25")), ctx.params)).real)
+            except Exception as exc:
+                raise SifError(f"Time Dependent: invalid Newmark beta ({exc})") from exc
+            s["Timestepping Method"] = "Newmark"
+            s["Newmark Beta"] = beta
+        else:
+            # second order in time: Elmer's Bossak scheme (its default for such systems, alpha = -0.05)
+            s["Timestepping Method"] = "Bossak"
     elif ctx.step.kind == "study.freq":
         # time harmonic, (K + i w C - w^2 M) u = F with the loads as amplitudes, solved as a complex system:
         # Elmer writes the real part as "displacement" and the imaginary part as "displacement im".  Stresses

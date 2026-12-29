@@ -379,6 +379,25 @@ class Model:
         vals, _ = units.evaluate_parameters(self.parameter_rows(), overrides)
         return vals
 
+    def results_parameter_rows(self) -> list[tuple[str, str]]:
+        """Postprocessing parameters under Results (editable without re-solving)."""
+        rows = []
+        res = self.results
+        if res is None:
+            return rows
+        for n in res.children:
+            if n.kind == "results.params" and n.enabled:
+                for r in n.props.get("table", []):
+                    name = str(r.get("name", "")).strip()
+                    if name and re.match(r"^[A-Za-z_]\w*$", name):
+                        rows.append((name, str(r.get("expr", ""))))
+        return rows
+
+    def results_parameters(self, overrides: dict | None = None) -> dict:
+        """Global parameters merged with Results > Parameters (results parameters may reference global ones)."""
+        vals, _ = units.evaluate_parameters(self.parameter_rows() + self.results_parameter_rows(), overrides)
+        return vals
+
     def eval(self, expr, overrides=None, default=None):
         try:
             v = units.evaluate(expr, self.parameters(overrides))

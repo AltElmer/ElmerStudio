@@ -66,7 +66,7 @@ PLANES = {"xz": ((1, 0, 0), (0, 0, 1)), "xy": ((1, 0, 0), (0, 1, 0)), "yz": ((0,
 
 def _len(text, model, scale):
     """A length entry in the geometry unit; an explicit unit (``1[m]``) is converted."""
-    params = model.parameters() if model is not None else {}
+    params = model.results_parameters() if model is not None else {}
     v = float(units.evaluate(str(text), params))
     return v / scale if "[" in str(text) else v
 
@@ -259,6 +259,36 @@ def _restrict(g, feat):
     return g.extract_cells(cells) if len(cells) else g.extract_cells([])
 
 
+def _apply_filter(g, sol, feat, fi):
+    """Apply a Filter subnode (plot.filter): keep cells where a logical expression holds."""
+    flt = _sub(feat, "plot.filter")
+    if flt is None or g is None or not g.n_cells:
+        return g
+    expr = str(flt.get("expr", "") or "").strip()
+    if not expr:
+        return g
+    vals = np.asarray(sol.evaluate(expr, fi), float)
+    if vals.ndim == 0 or vals.size == 1:
+        vals = np.full(len(sol.topo.nodes), float(np.ravel(vals)[0]))
+    mask_all = np.isfinite(vals) & (vals != 0)
+    if flt.get("invert", False):
+        mask_all = ~mask_all
+    orig = g.point_data["vtkOriginalPointIds"] if "vtkOriginalPointIds" in g.point_data else None
+    mask = mask_all[np.asarray(orig, dtype=np.int64)] if orig is not None else mask_all
+    if len(mask) != g.n_points:
+        return g
+    mode = flt.get("element_nodes", "all")
+    keep = []
+    for cid in range(g.n_cells):
+        pids = g.get_cell(cid).point_ids
+        if not pids:
+            continue
+        ok = bool(np.all(mask[pids])) if mode == "all" else bool(np.any(mask[pids]))
+        if ok:
+            keep.append(cid)
+    return g.extract_cells(keep) if keep else g.extract_cells([])
+
+
 def _color_values(sol, feat, fi, n):
     """Values of a Color Expression subnode (or None)."""
     ce = _sub(feat, "plot.colorexpr")
@@ -349,7 +379,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
                 g.points = nodes
                 g.point_data["f"] = v
                 g.point_data[X0] = ref
-                g = _restrict(g, f)
+                g = _apply_filter(_restrict(g, f), sol, f, fi)
                 ds = g.extract_surface(nonlinear_subdivision=1)
                 sc.items.append((ds, _surface_kw(f, cmap, clim, sdim, show_edges)))
                 edge_source = nodes if edge_source is None else edge_source
@@ -358,7 +388,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
                 g.points = nodes
                 g.point_data["f"] = v
                 g.point_data[X0] = ref
-                g = _restrict(g, f)
+                g = _apply_filter(_restrict(g, f), sol, f, fi)
                 planes = []                       # (normal axis index, coordinate)
                 lo, hi = np.min(nodes, axis=0), np.max(nodes, axis=0)
                 if k == "plot.slice":
@@ -392,7 +422,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
                 g.points = nodes
                 g.point_data["f"] = v
                 g.point_data[X0] = ref
-                g = _restrict(g, f)
+                g = _apply_filter(_restrict(g, f), sol, f, fi)
                 lv = max(1, int(f.get("levels", 5)))
                 iso_vals = np.linspace(clim[0], clim[1], lv + 2)[1:-1]
                 try:
@@ -416,7 +446,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
                 g.points = nodes
                 g.point_data["f"] = v
                 g.point_data[X0] = ref
-                g = _restrict(g, f)
+                g = _apply_filter(_restrict(g, f), sol, f, fi)
                 lv = max(1, int(f.get("levels", 20)))
                 iso_vals = list(np.linspace(clim[0], clim[1], lv + 2)[1:-1])
                 ctype = f.props.get("ctype") or ("filled" if f.props.get("filled") else "lines")
@@ -464,7 +494,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
             cvals, cinfo = _color_values(sol, f, fi, len(nodes))
             if cvals is not None:
                 g.point_data["c"] = cvals
-            g = _restrict(g, f)
+            g = _apply_filter(_restrict(g, f), sol, f, fi)
             if f.get("positioning", "grid") == "grid":
                 lo, hi = np.min(nodes, axis=0), np.max(nodes, axis=0)
                 ns = [max(1, int(f.get(key, 15))) for key in ("xg", "yg", "zg")]
@@ -508,7 +538,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
             col = f.get("color", "red")
             if cinfo is not None:
                 ce, clabel, cunit = cinfo
-                cm = colormap(ce.get("cmap", "RainbowLight"))
+                cm = colormap(ce.get("cmap", "RainbowLight"), ce.get("reverse", False))
                 cl = _clim(ce, np.asarray(pdata.point_data["c"]))
                 sc.items.append((arrows, dict(scalars="c", cmap=cm, clim=cl)))
                 _legend(sc, pg, ce, cm, cl, cunit)
@@ -576,7 +606,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
                 if sl.n_points:
                     if cinfo is not None:
                         ce, _cl, cunit = cinfo
-                        cm = colormap(ce.get("cmap", "RainbowLight"))
+                        cm = colormap(ce.get("cmap", "RainbowLight"), ce.get("reverse", False))
                         clim = _clim(ce, np.asarray(sl.point_data["c"]))
                         sc.items.append((sl, dict(scalars="c", cmap=cm, clim=clim, line_width=2, lighting=ltype != "line")))
                         _legend(sc, pg, ce, cm, clim, cunit)
@@ -595,7 +625,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
         elif k == "plot.mesh":
             g = sol.bulk_grid().copy()
             g.points = nodes
-            g = _restrict(g, f)
+            g = _apply_filter(_restrict(g, f), sol, f, fi)
             if f.get("quality", False) and "quality" in g.cell_data:
                 cm = colormap("Traffic", True)
                 sc.items.append((g.extract_surface(), dict(scalars="quality", cmap=cm, clim=(0, 1), show_edges=True,
@@ -618,7 +648,7 @@ def build_scene(pg: Node, sol, fi: int, sdim: int, axi=False, revolution=None, v
                 except Exception as exc:
                     titles.append(f"Line: error in '{expr}' ({exc})")
                     expr = ""
-            g = _restrict(g, f)
+            g = _apply_filter(_restrict(g, f), sol, f, fi)
             is_curve = isinstance(g, pv.PolyData) and g.n_cells and g.n_lines == g.n_cells      # curve datasets
             ed = g if (sdim == 2 or is_curve) else g.extract_surface().extract_feature_edges(
                 30, boundary_edges=True, non_manifold_edges=True, manifold_edges=False)

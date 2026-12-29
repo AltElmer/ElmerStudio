@@ -13,7 +13,7 @@ REFERENCE_PAGES = [
     ("mesh", ["mesh"]),
     ("studies", ["study"]),
     ("datasets", ["dset"]),
-    ("derived-values", ["eval", "table"]),
+    ("derived-values", ["eval", "table", "results.params"]),
     ("plots", ["pg3d", "pg2d", "pg1d", "pgpolar", "plot"]),
     ("particle-tracing", ["results.particles", "particle"]),
     ("optical-transport", ["results.optical", "optical", "raytrace"]),

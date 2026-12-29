@@ -21,6 +21,7 @@
 ** xref:magnetic-energy.adoc[Magnetic energy and inductance]
 ** xref:elmer.adoc[Elmer under the hood]
 ** xref:openfoam.adoc[OpenFOAM backend]
+*** xref:openfoam-versions.adoc[OpenFOAM versions]
 ** xref:nastran.adoc[NASTRAN-95 backend]
 ** xref:opencourant.adoc[OpenCourant backend]
 ** xref:pdae.adoc[pdae-asymp backend: no mesh]

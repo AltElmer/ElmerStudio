@@ -27,6 +27,9 @@ CATALOG = [
     ("ht.tfluxx", "temperature flux", 0, "Conductive heat flux, x component", "W/m^2", "scalar"),
     ("ht.tfluxy", "temperature flux", 1, "Conductive heat flux, y component", "W/m^2", "scalar"),
     ("ht.tfluxz", "temperature flux", 2, "Conductive heat flux, z component", "W/m^2", "scalar"),
+    # at fixed-temperature boundaries, from the reaction loads: exact in total, where the gradient of the drawn
+    # temperature misses most of the flux through a boundary layer that the mesh does not resolve
+    ("ht.ntflux", "temperature loads", "-bflux", "Normal total heat flux (outward)", "W/m^2", "scalar"),
     ("solid.u_vec", "displacement", "vec", "Displacement field", "m", "vector"),
     ("solid.disp", "displacement", "mag", "Displacement magnitude", "m", "scalar"),
     ("u", "displacement", 0, "Displacement field, x component", "m", "scalar"),
@@ -739,9 +742,9 @@ class Solution:
                 v = np.sqrt(np.sum(np.atleast_2d(a.T).T ** 2, axis=1) + np.sum(np.atleast_2d(b.T).T ** 2, axis=1))
             elif comp in ("bflux", "-bflux"):       # reaction (Loads) -> boundary flux density
                 loads = (a if a.ndim == 1 else a[:, 0]) * self.load_scale(src, arr)
-                v = self.boundary_projection(loads) if self.sdim == 3 else None
+                v = self.boundary_projection(loads, self.reaction_boundaries(src)) if self.sdim == 3 else None
                 if v is None:
-                    A = self.boundary_lumped()
+                    A = self._reaction_measure(src)
                     with np.errstate(divide="ignore", invalid="ignore"):
                         v = np.where(A > 0, loads / np.where(A > 0, A, 1.0), np.nan)
                 if comp == "-bflux":
@@ -824,15 +827,31 @@ class Solution:
     efc: dict = {}             # exterior field calculations {efc1: acoustics.ExteriorField}
     globals: dict = {}         # {name: (array, boundary numbers, factor)}: sums of nodal reactions (electrode currents)
     flux_boundaries: set = set()   # boundaries where a reaction flux exists (others are insulating)
+    heat_boundaries: set = set()   # the same for the temperature: its boundaries are not those of the electrodes, and
+    #                                a corner node's load must not be spread over a boundary of another physics
 
-    def boundary_projection(self, loads):
+    def reaction_boundaries(self, src: str) -> set:
+        """The boundaries whose nodes carry the reaction of the array *src* ("temperature loads", "phil loads")."""
+        return self.heat_boundaries if src == "temperature loads" else self.flux_boundaries
+
+    def _reaction_measure(self, src: str):
+        """Lumped measure of the reaction boundaries of *src* (see boundary_lumped)."""
+        if src != "temperature loads":
+            return self.boundary_lumped()
+        if self._heat_lump is None:
+            self._heat_lump = self.boundary_lumped(self.heat_boundaries) if self.heat_boundaries \
+                else np.zeros(len(self.topo.nodes))
+        return self._heat_lump
+    _heat_lump = None
+
+    def boundary_projection(self, loads, boundaries=None):
         """Flux density j on the reaction boundaries of a 3D model from nodal loads L: solve M j = L with the
         consistent boundary mass matrix (matrix-free conjugate gradients).
 
         Dividing loads by a lumped measure is exact in total but, on 6-node triangles, a uniform flux has zero
         load at the corner nodes, so the corners read zero and a face looks spotted.  The consistent projection
         is smooth and still integrates to the sum of the loads.  None when the boundary is not triangulated."""
-        tm = self._tri_mass(self.flux_boundaries)
+        tm = self._tri_mass(self.flux_boundaries if boundaries is None else boundaries)
         if tm is None:
             return None
         nodes, conns, mats = tm
@@ -939,8 +958,8 @@ class Solution:
             return memo[src]
         scale = 1.0
         F, L = arr.get(src[: -len(" loads")] + " flux"), arr.get(src)
-        if F is not None and L is not None and self.flux_boundaries:
-            A = self.boundary_lumped()
+        if F is not None and L is not None and self.reaction_boundaries(src):
+            A = self._reaction_measure(src)
             on = A > 0
             est = float(np.sum(np.linalg.norm(np.atleast_2d(F.T).T, axis=1)[on] * A[on]))
             got = float(np.sum(np.abs(L if L.ndim == 1 else L[:, 0])[on]))
@@ -1084,6 +1103,72 @@ class Solution:
             pos = j
         return "".join(out) + e[pos:], vals
 
+    def _side_operators(self, e: str, i: int) -> tuple[str, dict]:
+        """Evaluate COMSOL-style side(dom, expr), up(expr), and down(expr) interface operators.
+
+        - side(dom, expr): evaluates *expr* using domain *dom*'s per-body values on domain *dom*'s nodes (0 elsewhere).
+        - down(expr) / up(expr): across an interface shared by two or more domains, down() takes the lower-numbered
+          adjacent domain's side and up() takes the higher-numbered adjacent domain's side (matching COMSOL's upside /
+          downside disambiguation for thin layers and discontinuous fluxes).
+        """
+        vals: dict = {}
+        pat = re.compile(r"(?<![\w.])(up|down|side)\s*\(")
+        if not pat.search(e):
+            return e, vals
+        doms = sorted(int(d) for d in self.topo.bulk)
+        out, pos = [], 0
+        while True:
+            m = pat.search(e, pos)
+            if not m:
+                break
+            depth, j = 1, m.end()
+            while j < len(e) and depth:
+                depth += {"(": 1, ")": -1}.get(e[j], 0)
+                j += 1
+            if depth:
+                break
+            op = m.group(1)
+            raw_arg = e[m.end():j - 1]
+            key = f"sideop{len(vals)}_"
+            n = len(self.topo.nodes)
+            if op == "side":
+                # split top-level comma: side(domain_id, expr)
+                cdepth, split_at = 0, -1
+                for idx, ch in enumerate(raw_arg):
+                    if ch == "," and cdepth == 0:
+                        split_at = idx
+                        break
+                    cdepth += {"(": 1, ")": -1}.get(ch, 0)
+                if split_at < 0:
+                    raise units.ExprError("side() requires two arguments: side(domain, expr)")
+                dom_id = int(round(float(units.evaluate(raw_arg[:split_at], self.params))))
+                inner = raw_arg[split_at + 1:].strip()
+                arr = np.zeros(n, dtype=float)
+                if dom_id in self.topo.bulk:
+                    mask = self._node_mask("domain", [dom_id])
+                    ev = self.evaluate(inner, i, side=dom_id)
+                    if mask is not None:
+                        arr[mask] = ev[mask]
+                vals[key] = arr
+            else:
+                arr = np.zeros(n, dtype=float)
+                seen = np.zeros(n, dtype=bool)
+                order = doms if op == "down" else list(reversed(doms))
+                for d in order:
+                    mask = self._node_mask("domain", [d])
+                    if mask is None:
+                        continue
+                    take = mask & ~seen
+                    if not np.any(take):
+                        continue
+                    ev = self.evaluate(raw_arg, i, side=d)
+                    arr[take] = ev[take]
+                    seen |= take
+                vals[key] = arr
+            out.append(e[pos:m.start()] + key)
+            pos = j
+        return "".join(out) + e[pos:], vals
+
     def evaluate(self, expr: str, i: int | None = None, side: int | None = None) -> np.ndarray:
         """*expr* on the nodes.  *side*: a domain number; fields that jump at material interfaces then hold that
         domain's values at its nodes (see sides()), which is what an integral over the domain needs."""
@@ -1092,6 +1177,9 @@ class Solution:
         fparams = fp[i] if 0 <= i < len(fp) else {}
         names = {**self.params, **fparams, **self.names(i, side)}
         e = _dotted(self._expand(self._own(expr)))
+        if side is None:
+            e, svals = self._side_operators(e, i)
+            names.update(svals)
         if self.sides(i):
             e, vals = self._domain_operators(e, i)
             names.update(vals)

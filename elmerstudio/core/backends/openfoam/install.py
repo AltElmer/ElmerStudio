@@ -1,20 +1,23 @@
 """Locate an OpenFOAM installation and build the command lines that run its utilities in a case folder.
 
-OpenFOAM's binaries resolve only after its ``etc/bashrc`` is sourced.  Three ways to get there:
+Any distribution will do: OpenCFD's (openfoam.com), the Foundation's (openfoam.org) or foam-extend.  Which one it is, and
+its version, are read from etc/bashrc (dialect.py knows what differs between them).  OpenFOAM's binaries resolve only after
+that file is sourced.  Three ways to get there:
 
-* ``msys``: the ESI Windows (MinGW) tree.  ``etc/bashrc`` must be sourced inside the tree's OWN bundled msys64 bash,
+* ``msys``: the OpenCFD Windows (MinGW) tree.  ``etc/bashrc`` must be sourced inside the tree's OWN bundled msys64 bash,
   with HOME=/home/ofuser and MSYSTEM=MSYS, and case paths translated by that bash's cygpath;
-* ``linux``: a Linux install (the openfoam.com packages put it in /usr/lib/openfoam/openfoamNNNN);
+* ``linux``: a Linux install (/usr/lib/openfoam/openfoamNNNN, /opt/openfoamN, ~/OpenFOAM/OpenFOAM-N, foam-extend-N.N);
 * ``wsl``: a Linux install inside WSL, driven from Windows through wsl.exe (case paths through wslpath).
 
-Discovery order: explicit setting -> OPENFOAM_ROOT -> WM_PROJECT_DIR -> common install locations -> (Windows) WSL.
-OPENFOAM_ROOT may name a Windows tree, a Linux project directory, or ``wsl:/usr/lib/openfoam/openfoam2606``.
+Discovery order: explicit setting -> OPENFOAM_ROOT -> WM_PROJECT_DIR -> common install locations -> (Windows) WSL; the
+newest version first within a location.  OPENFOAM_ROOT may name a Windows tree, a Linux project directory, or
+``wsl:/usr/lib/openfoam/openfoam2606``.
 """
 from __future__ import annotations
 
 import glob
 import os
-import re
+import posixpath
 import shutil
 import signal
 import subprocess
@@ -22,7 +25,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .dialect import FOUNDATION, OPENCFD
+from .dialect import DEV, FoamDialect, dialect_for, identify
 
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -54,11 +57,11 @@ class FoamInstall:
     bashrc: str               # as the bash sees it
     kind: str                 # msys | linux | wsl
     version: str = ""
+    family: str = ""          # OpenCFD | Foundation | foam-extend; "" = from the version
 
     @property
-    def dialect(self):
-        # Foundation uses major releases. OpenCFD uses vYYMM.
-        return FOUNDATION if re.fullmatch(r"(?:1[3-9]|[2-9]\d)", self.version) else OPENCFD
+    def dialect(self) -> FoamDialect:
+        return dialect_for(self.family or identify(self.version)[0], self.version)
 
     def env(self) -> dict:
         env = dict(os.environ)
@@ -87,7 +90,10 @@ class FoamInstall:
         """bash -lc "source etc/bashrc; cd <case>; exec <command>": the exit code is the command's, and the
         command's process id goes to .foam_pid so that Stop can kill it inside WSL."""
         c = self.posix_path(case).replace("'", "'\\''")
-        inner = f"source '{self.bashrc}' >/dev/null 2>&1; cd '{c}' || exit 97; echo $$ > .foam_pid; exec {command}"
+        # foam-extend's bashrc looks for itself in ~/foam unless told where it is
+        where = f"export FOAM_INST_DIR='{posixpath.dirname(posixpath.dirname(posixpath.dirname(self.bashrc)))}'; " \
+            if self.dialect.extend else ""
+        inner = f"{where}source '{self.bashrc}' >/dev/null 2>&1; cd '{c}' || exit 97; echo $$ > .foam_pid; exec {command}"
         if self.kind == "wsl":
             return [self.bash, "-e", "bash", "-lc", inner]
         return [self.bash, "-lc", inner]
@@ -124,7 +130,7 @@ class FoamInstall:
 
     def describe(self) -> str:
         where = {"msys": "Windows (bundled msys64)", "linux": "Linux", "wsl": "WSL"}[self.kind]
-        return f"OpenFOAM {self.dialect.family} {self.version} ({where}) at {self.root}"
+        return f"{self.dialect.name}, {where}, at {self.root}"
 
 
 def _windows_tree(root: str) -> FoamInstall | None:
@@ -136,7 +142,8 @@ def _windows_tree(root: str) -> FoamInstall | None:
     if not rcs:
         return None
     proj = os.path.basename(os.path.dirname(os.path.dirname(rcs[0])))
-    return FoamInstall(root, bash, f"/home/ofuser/OpenFOAM/{proj}/etc/bashrc", "msys", proj.replace("OpenFOAM-", ""))
+    return FoamInstall(root, bash, f"/home/ofuser/OpenFOAM/{proj}/etc/bashrc", "msys", proj.replace("OpenFOAM-", ""),
+                       "OpenCFD")
 
 
 def _linux_tree(root: str) -> FoamInstall | None:
@@ -144,75 +151,98 @@ def _linux_tree(root: str) -> FoamInstall | None:
     bash = shutil.which("bash") or "/bin/bash"
     if not os.path.isfile(rc) or not os.path.isfile(bash):
         return None
-    return FoamInstall(root, bash, rc, "linux", _version_of(root))
+    family, version = identify(root, _read(rc), _read(os.path.join(root, "META-INFO", "api-info")))
+    return FoamInstall(root, bash, rc, "linux", version, family)
 
 
-def _version_of(root: str) -> str:
+def _read(path: str) -> str:
     try:
-        rc = (Path(root) / "etc" / "bashrc").read_text(errors="replace")
+        return Path(path).read_text(errors="replace")
     except OSError:
-        rc = ""
-    version = re.search(r"(?m)^\s*export WM_PROJECT_VERSION=['\"]?(v?\d+)\b", rc)
-    if version:
-        return version[1]
-    if short := re.fullmatch(r"(?i)openfoam-?(\d{1,2})", os.path.basename(os.path.normpath(root))):
-        return short[1]
-    m = re.search(r"(v?\d{4})", os.path.basename(os.path.normpath(root)))
-    return ("v" + m.group(1).lstrip("v")) if m else os.path.basename(os.path.normpath(root))
+        return ""
 
 
+def _newest_first(installs: list[FoamInstall]) -> list[FoamInstall]:
+    """Releases before development versions; within them the newest first.  The family orders versions that cannot be
+    compared: OpenCFD's year and month against the Foundation's counter."""
+    families = ("foam-extend", "Foundation", "OpenCFD")
+    return sorted(installs, key=lambda i: (i.dialect.note() is None, i.dialect.version != DEV,
+                                           families.index(i.dialect.family), i.dialect.version), reverse=True)
+
+
+# where Linux packages and source builds put the project folder (~ is the home folder)
+_PLACES = ("/usr/lib/openfoam/openfoam*", "/opt/openfoam*", "/opt/OpenFOAM/OpenFOAM-*", "/opt/OpenFOAM*/OpenFOAM-*",
+           "~/OpenFOAM/OpenFOAM-*", "/usr/lib/foam/foam-extend-*", "/opt/foam/foam-extend-*", "/opt/foam-extend-*",
+           "/usr/local/foam/foam-extend-*", "~/foam/foam-extend-*")
 _WSL: dict = {}
 
 
-def _wsl_tree(root: str | None = None) -> FoamInstall | None:
-    """An OpenFOAM inside the default WSL distribution (looked up once per process)."""
+def _wsl_trees(root: str | None = None) -> list[FoamInstall]:
+    """The OpenFOAMs inside the default WSL distribution, newest first (looked up once per process)."""
     wsl = shutil.which("wsl") if os.name == "nt" else None
     if not wsl:
-        return None
+        return []
     key = root or ""
     if key not in _WSL:
-        probe = f"ls -d {root}/etc/bashrc" if root else "ls -d /usr/lib/openfoam/openfoam*/etc/bashrc /opt/openfoam*/etc/bashrc"
+        places = [f"'{root}'"] if root else _PLACES
+        probe = ("for d in " + " ".join(places) + "; do [ -f \"$d/etc/bashrc\" ] || continue; echo \"@@ $d\"; "
+                 "grep -E '^ *export WM_(PROJECT|FORK|PROJECT_VERSION)=' \"$d/etc/bashrc\"; "
+                 "cat \"$d/META-INFO/api-info\"; done 2>/dev/null")
         try:
-            r = subprocess.run([wsl, "-e", "bash", "-lc", probe + " 2>/dev/null"], capture_output=True, text=True,
-                               timeout=60, creationflags=_NOWIN)
-            rcs = sorted((ln.strip() for ln in r.stdout.splitlines() if ln.strip().endswith("/etc/bashrc")), reverse=True)
+            r = subprocess.run([wsl, "-e", "bash", "-lc", probe], capture_output=True, text=True, timeout=60,
+                               creationflags=_NOWIN)
+            text = r.stdout
         except (OSError, subprocess.SubprocessError):
-            rcs = []
-        _WSL[key] = rcs[0] if rcs else None
-    rc = _WSL[key]
-    if not rc:
-        return None
-    proj = rc[: -len("/etc/bashrc")]
-    return FoamInstall(proj, wsl, rc, "wsl", _version_of(proj))
+            text = ""
+        found = []
+        for part in text.split("@@ ")[1:]:
+            proj, _, info = part.partition("\n")
+            proj = proj.strip()
+            family, version = identify(proj, info, info)
+            found.append(FoamInstall(proj, wsl, proj + "/etc/bashrc", "wsl", version, family))
+        _WSL[key] = _newest_first(found)
+    return _WSL[key]
 
 
 def _candidates() -> list[str]:
-    c = [os.environ.get("OPENFOAM_ROOT", ""), os.environ.get("WM_PROJECT_DIR", "")]
     home = os.path.expanduser("~")
     if os.name == "nt":
         pats = [os.path.join(r, "OpenFOAM*", "v*") for r in ("C:\\", home, os.path.join(home, "Apps"))]
         pats += [os.path.join(r, "OpenFOAM*") for r in ("C:\\", home, os.path.join(home, "Apps"),
                                                          os.environ.get("ProgramFiles", r"C:\Program Files"))]
     else:
-        pats = ["/usr/lib/openfoam/openfoam*", "/opt/openfoam*", "/opt/OpenFOAM*/OpenFOAM-*",
-                os.path.join(home, "OpenFOAM", "OpenFOAM-*")]
-    for p in pats:
-        c.extend(sorted(glob.glob(p), reverse=True))
-    return c
+        pats = [os.path.expanduser(p) for p in _PLACES]
+    return [d for p in pats for d in sorted(glob.glob(p), reverse=True)]
+
+
+def _tree(root: str) -> FoamInstall | None:
+    if root.lower().startswith("wsl"):
+        return next(iter(_wsl_trees(root.split(":", 1)[1] if ":" in root else None)), None)
+    if not os.path.isdir(root):
+        return None
+    return _windows_tree(root) if os.name == "nt" else _linux_tree(root)
+
+
+def installed(preferred: str | None = None) -> list[FoamInstall]:
+    """Every OpenFOAM on this machine: the one asked for first, then the newest of the tested versions."""
+    asked = [t for r in (preferred, os.environ.get("OPENFOAM_ROOT"), os.environ.get("WM_PROJECT_DIR")) if r and (t := _tree(r))]
+    found = _newest_first([t for r in _candidates() if (t := _tree(r))]) + _wsl_trees()
+    out, seen = [], set()
+    for t in asked + found:
+        key = (t.kind, os.path.realpath(t.root) if t.kind != "wsl" else t.root)
+        if key not in seen:
+            seen.add(key)
+            out.append(t)
+    return out
+
+
+def spec(inst: FoamInstall) -> str:
+    """What OPENFOAM_ROOT and the Preferences call this installation."""
+    return f"wsl:{inst.root}" if inst.kind == "wsl" else inst.root
 
 
 def find_openfoam(preferred: str | None = None) -> FoamInstall | None:
-    seen = set()
-    for root in ([preferred] if preferred else []) + _candidates():
-        if not root or root in seen:
-            continue
-        seen.add(root)
-        if root.lower().startswith("wsl"):
-            inst = _wsl_tree(root.split(":", 1)[1] if ":" in root else None)
-        elif not os.path.isdir(root):
-            continue
-        else:
-            inst = _windows_tree(root) if os.name == "nt" else _linux_tree(root)
-        if inst is not None:
-            return inst
-    return _wsl_tree() if os.name == "nt" else None
+    for root in (preferred, os.environ.get("OPENFOAM_ROOT"), os.environ.get("WM_PROJECT_DIR")):
+        if root and (t := _tree(root)):
+            return t                                        # without asking WSL, which takes seconds to start
+    return next(iter(installed()), None)

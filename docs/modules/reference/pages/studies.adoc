@@ -15,7 +15,9 @@ Study ribbon
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Study Settings
 |Solver backend +
-_OpenFOAM solves laminar or RANS single-phase flow and Heat Transfer in Solids on unions of axis-aligned rectangles or blocks, meshed by blockMesh; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM (blockMesh), NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh), Ray Optics (Monte Carlo ray tracing)
+_OpenFOAM solves Laminar Flow and Heat Transfer in Solids, and both coupled; NASTRAN-95 solves stationary and eigenfrequency Solid Mechanics and stationary Heat Transfer in Solids; OpenCourant solves Solid Mechanics in one Explicit Dynamics step (wave propagation, impact); pdae-asymp solves heat transfer, electrostatics, electric currents, diffusion, elasticity, eigenfrequencies and acoustics with Taylor polynomials, without a mesh; Ray Optics traces a Ray Tracing step (chosen automatically when the study has one); anything else is refused at Compute._ | | |Elmer |Elmer, OpenFOAM, NASTRAN-95, OpenCourant (explicit dynamics), pdae-asymp (Taylor polynomials, no mesh), Ray Optics (Monte Carlo ray tracing)
+|OpenFOAM mesh +
+_blockMesh makes rectangular cells, for unions of axis-aligned rectangles or blocks. The mesh of the component (Gmsh or ElmerGrid, as for Elmer) fits every shape. Automatic takes blockMesh where it can._ | | |Automatic |Automatic, blockMesh, Mesh of the component
 |Generate default plots | | |On |Check box
 |Generate convergence plots | | |On |Check box
 5+h|Parallel Computing
@@ -47,7 +49,18 @@ _Steady State Max Iterations when several physics are solved together_ | | |`+30
 |Coupling tolerance +
 _Relative change at which the segregated (physics-by-physics) iteration stops_ | | |`+1e-6+` |Text
 |Coupling damping factor +
-_Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G))_ | | |`+1+` |Text
+_Under-relaxation of every coupled physics between segregated iterations; lower it (e.g. 0.5, 0.25) when the coupled iteration oscillates and grows (a loop gain G > 1 needs a factor below 2/(1+G)). With buoyancy (Nonisothermal Flow), 1 means 0.5 and the default 30 iterations mean 100_ | | |`+1+` |Text
+5+h|Study Extensions
+|Auxiliary sweep +
+_Ramp a physics, material, or boundary-condition parameter without re-meshing, reusing each converged solution as the nonlinear initial guess for the next value (continuation)._ | | |Off |Check box
+|Parameter name +
+_Name of a Global Parameter (e.g. load_factor, V0, alpha)_ | | | |Text
+|Parameter value list +
+_range(start,step,stop) or comma/space-separated values_ | | |`+range(0.2,0.2,1.0)+` |Text
+|Parameter unit | | | |Text
+|Run continuation for parameter | | |On (reuse previous solution) |On (reuse previous solution), Off (independent solves)
+|Adaptive step bisection on non-convergence +
+_Automatically bisect the continuation step (up to 4 levels) when a nonlinear step fails to converge, marching through intermediate anchor values from the last converged solution._ | | |On |Check box
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 5+h|Values of Dependent Variables
@@ -68,7 +81,13 @@ Study ribbon
 |Output times +
 _range(start,step,stop), a list of times, or several ranges with growing steps, e.g. range(0,0.01,0.1) range(0.2,0.1,1) range(2,1,100); the solver steps from one output time to the next_ | | |`+range(0,0.1,1)+` |Text
 |Solver steps per output step | | |`+1+` |Integer
+|Timestepping method +
+_Time integration method. First-order equations use BDF; second-order structural dynamics default to Bossak (alpha = -0.05) unless overridden here with Bossak (custom alpha) or Newmark (custom beta)._ | | |BDF (default) |BDF (default), Bossak (second-order dynamics), Newmark (second-order dynamics)
 |BDF order | | |2 |1 (backward Euler), 2
+|Bossak alpha +
+_Numerical damping parameter for Bossak integration (Elmer default -0.05; 0.0 gives zero numerical damping, equivalent to the undamped Newmark trapezoidal rule)._ | | |`+-0.05+` |Text
+|Newmark beta +
+_Newmark parameter beta (default 0.25: average acceleration / undamped trapezoidal rule)._ | | |`+0.25+` |Text
 |Max coupling iterations per step | | |`+10+` |Integer
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
@@ -106,6 +125,17 @@ Study ribbon
 |Frequency unit | | |Hz |Hz, kHz, MHz
 |Frequencies +
 _A single value, a list, or range(start,step,stop)_ | | |`+500+` |Text
+5+h|Study Extensions
+|Auxiliary sweep +
+_Ramp a physics, material, or boundary-condition parameter without re-meshing, reusing each converged solution as the nonlinear initial guess for the next value (continuation)._ | | |Off |Check box
+|Parameter name +
+_Name of a Global Parameter (e.g. load_factor, V0, alpha)_ | | | |Text
+|Parameter value list +
+_range(start,step,stop) or comma/space-separated values_ | | |`+range(0.2,0.2,1.0)+` |Text
+|Parameter unit | | | |Text
+|Run continuation for parameter | | |On (reuse previous solution) |On (reuse previous solution), Off (independent solves)
+|Adaptive step bisection on non-convergence +
+_Automatically bisect the continuation step (up to 4 levels) when a nonlinear step fails to converge, marching through intermediate anchor values from the last converged solution._ | | |On |Check box
 5+h|Physics and Variables Selection
 |Physics and Variables Selection | | | |Table
 |===

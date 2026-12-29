@@ -28,8 +28,8 @@ from ..core.elmer import elmer_version, find_elmer, write_case
 from ..core.examples import EXAMPLES
 from ..core.geometry import (WP_KINDS, GeometryError, GeometryResult, apply_named_selections, build_geometry,
                              object_names_before)
-from ..core.materials import MATPROPS
-from ..core.meshing import SIZE_CHOICES, build_mesh
+from ..core.materials import MATPROPS, save_user_material
+from ..core.meshing import SIZE_CHOICES, MeshCancelled, MeshRunner, build_mesh
 from ..core.model import REGISTRY, Model, Node, is_axisymmetric, level_plural, space_dim, type_title
 from ..core.physics import COUPLINGS, PHYSICS, STUDY_TYPES, physics_choice, physics_def
 from ..core.results import Solution, compatible_units
@@ -74,6 +74,8 @@ class Job(QThread):
             self.done.emit(r)
         except StudyCancelled:
             self.failed.emit("Computation stopped by the user.", "")
+        except MeshCancelled:
+            self.failed.emit("Meshing stopped by the user.", "")
         except Exception as exc:  # report everything to the GUI thread
             self.failed.emit(str(exc), traceback.format_exc())
 
@@ -94,6 +96,11 @@ def _own_elmer_unavailable() -> str | None:
     except solvers.SolverError as e:
         why = str(e)
     return f"{why}: set an Elmer installation folder in File > Preferences" if why else None
+
+
+def _foam_text(inst) -> str:
+    """An OpenFOAM installation, and what to know about its version."""
+    return "\n".join(x for x in (inst.describe(), inst.dialect.refusal() or inst.dialect.note()) if x)
 
 
 def _caps_text(inst) -> str:
@@ -264,6 +271,8 @@ class MainWindow(QMainWindow):
         a("open", "Open...", "open", self.file_open, "Ctrl+O")
         a("save", "Save", "save", self.file_save, "Ctrl+S")
         a("save_as", "Save As...", "save_as", self.file_save_as, "Ctrl+Shift+S")
+        a("save_model_only", "Save Model Only (Exclude Solutions)...", "save_as", self.file_save_model_only,
+          tip="Save the model tree and geometry assets without solution files for smaller archives and sharing")
         a("undo", "Undo", "undo", self.undo, "Ctrl+Z")
         a("redo", "Redo", "redo", self.redo, ["Ctrl+Y", "Ctrl+Shift+Z"])
         a("delete", "Delete", "delete", lambda: self.delete_node(self.tree.current()), "Delete")
@@ -280,6 +289,8 @@ class MainWindow(QMainWindow):
         a("compute", "Compute", "compute", self.compute, "Ctrl+=")
         a("stop", "Stop", "stop", self.stop_job)
         a("prefs", "Preferences...", "preferences", self.preferences)
+        a("command_palette", "Command Palette...", "app", self.show_command_palette, "Ctrl+K",
+          tip="Search and run commands, jump to a model node, add physics, or open an example (Ctrl+K)")
         a("help", "Help", "help", self.context_help, "F1", tip="Help on the selected node")
         a("docs", "Documentation", "help", self.open_docs, "Ctrl+F1", tip="The documentation's front page")
         a("about", f"About {APP_NAME}", "app", self.about)
@@ -326,6 +337,7 @@ class MainWindow(QMainWindow):
                 r.add_quick_sep()
             else:
                 r.add_quick(self.act[n])
+        r.add_right(self.act["command_palette"])
         r.add_right(self.act["help"])
         self.recent_menu = QMenu("Recent", self)
         fm = QMenu(self)
@@ -335,7 +347,7 @@ class MainWindow(QMainWindow):
         fm.addMenu(self.recent_menu)
         fm.addAction(self.act["recovery_files"])
         fm.addSeparator()
-        for n in ("save", "save_as"):
+        for n in ("save", "save_as", "save_model_only"):
             fm.addAction(self.act[n])
         fm.addSeparator()
         ex = fm.addMenu(icons.icon("app"), "Application Libraries")
@@ -525,6 +537,7 @@ class MainWindow(QMainWindow):
         t = r.add_tab("Mesh")
         g = t.add_group("Mesh")
         g.add_large(self._a("mesh_build2", "Build\nMesh", "mesh", self.build_mesh))
+        g.add_large(self.act["stop"])
         g.add_large(self._a("mesh_size2", "Element\nSize", "mesh_size", menu=self.m_size))
         g = t.add_group("Generators")
         g.add_large(self._a("mesh_ftet", "Free\nTetrahedral", "free_tet", lambda: self.add_mesh_node("mesh.ftet")))
@@ -580,7 +593,7 @@ class MainWindow(QMainWindow):
         g = t.add_group("Attributes")
         g.add_large(self._a("r_def", "Deformation", "deformation", lambda: self.add_plot("plot.deform")))
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon, (lambda kk=k: self.add_plot(kk)))
-                     for k in ("plot.selection", "plot.colorexpr")])
+                     for k in ("plot.selection", "plot.filter", "plot.colorexpr")])
         g = t.add_group("Datasets")
         g.add_large(self._a("dose_analysis", "Optical Dose\nAnalysis", "optical_report",
                             lambda: self.create_node("results.dose", self.model.results)))
@@ -596,7 +609,10 @@ class MainWindow(QMainWindow):
                      for k in ("dset.parext", "dset.revolution", "dset.mirror")])
         g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
                              (lambda kk=k: self.add_results_child("results.datasets", kk)))
-                     for k in ("dset.grid3d", "dset.grid2d", "dset.paramcurve")])
+                     for k in ("dset.array", "dset.join", "dset.paramcurve")])
+        g.add_small([self._a(f"r_{k}", REGISTRY[k].title, REGISTRY[k].icon,
+                             (lambda kk=k: self.add_results_child("results.datasets", kk)))
+                     for k in ("dset.grid3d", "dset.grid2d")])
         g = t.add_group("Evaluation")
         g.add_large(self._a("r_glob", "Global\nEvaluation", "global_evaluation",
                             lambda: self.add_results_child("results.derived", "eval.global")))
@@ -611,6 +627,12 @@ class MainWindow(QMainWindow):
                              (lambda kk=k: self.add_results_child("results.export", kk)))
                      for k in ("export.image", "export.anim", "export.data", "export.vtu")])
         g.add_large(self._a("r_report", "Report", "report", lambda: self.add_results_child("results.export", "export.report")))
+        g = t.add_group("Definitions")
+        g.add_small([self._a("r_params", "Parameters", "parameters",
+                             lambda: self.create_node("results.params", self.model.results),
+                             tip="Add postprocessing parameters under Results (editable without re-solving)"),
+                     self._a("r_import_tbl", "Import Table", "import", self.import_table_dialog,
+                             tip="Import CSV, TSV, or text data into Results > Tables for comparison plots")])
 
         # --- Developer
         t = r.add_tab("Developer")
@@ -638,7 +660,7 @@ class MainWindow(QMainWindow):
         g.add_small(plots[12:14] + plots[16:17])
         g = t.add_group("Attributes")
         g.add_large(self.act["r_def"])
-        g.add_small([self.act["r_plot.selection"], self.act["r_plot.colorexpr"]])
+        g.add_small([self.act["r_plot.selection"], self.act["r_plot.filter"], self.act["r_plot.colorexpr"]])
         r.set_tab_visible("Plot Group", False)
         for a in self.act.values():                    # a command chosen in a minimized ribbon folds it again
             a.triggered.connect(r.command_triggered)
@@ -688,6 +710,8 @@ class MainWindow(QMainWindow):
         self.progress = ProgressPane(self)
         self.logpane = LogPane(self)
         self.table = TablePane(self)
+        self.table.importRequested.connect(self._on_table_imported)
+        self.table.plotGraphRequested.connect(self._on_table_plot_graph)
         self.messages.nodeLinkClicked.connect(self.goto_tag)
         self.dock_msg = self._dock("Messages", "messages", self.messages, Qt.BottomDockWidgetArea)
         self.dock_prog = self._dock("Progress", "progress", self.progress, Qt.BottomDockWidgetArea)
@@ -919,11 +943,16 @@ class MainWindow(QMainWindow):
 
     @property
     def foam(self):
-        """The OpenFOAM installation (looked up once; None when there is none)."""
+        """The OpenFOAM installation chosen in the Preferences, or the best one found (looked up once; None when there
+        is none)."""
         if not hasattr(self, "_foam"):
             from ..core.backends.openfoam.install import find_openfoam
-            self._foam = find_openfoam()
+            self._foam = find_openfoam(self.qs.value("openfoam_home") or None)
         return self._foam
+
+    @foam.setter
+    def foam(self, inst):
+        self._foam = inst
 
     def foam_unavailable(self, study: Node) -> str | None:
         """Why *study* cannot be computed with OpenFOAM, from what is known without building the geometry."""
@@ -932,7 +961,9 @@ class MainWindow(QMainWindow):
             return None
         why = check_model(self.model, study)
         if why is None and self.foam is None:
-            why = "OpenFOAM was not found: set OPENFOAM_ROOT to its installation"
+            why = "OpenFOAM was not found: choose its folder in the Preferences"
+        elif why is None:
+            why = self.foam.dialect.refusal()
         return why
 
     @property
@@ -1276,7 +1307,7 @@ class MainWindow(QMainWindow):
         sa(a["stop"], None if self.busy() else "Nothing is running")
         sa(a["mesh_clear"], nocomp or (None if self.mesh is not None else "There is no mesh"))
         pl = cur if cur is not None and cur.kind.startswith("plot.") else None
-        for kind in ("plot.deform", "plot.selection", "plot.colorexpr"):
+        for kind in ("plot.deform", "plot.selection", "plot.filter", "plot.colorexpr"):
             ok = pl is not None and kind in REGISTRY[pl.kind].child_kinds(pl)
             sa(a["r_def" if kind == "plot.deform" else f"r_{kind}"],
                None if ok else f"Select a plot that takes a {REGISTRY[kind].title} attribute")
@@ -1667,7 +1698,7 @@ class MainWindow(QMainWindow):
             return self.file_save_as()
         return self._save_to(self.file_path)
 
-    def _save_to(self, fn: str, relabel=False) -> bool:
+    def _save_to(self, fn: str, relabel=False, include_solutions: bool | None = None) -> bool:
         """Write the model to *fn*; the window's file name, model label and saved revision change only once the
         file is written (a failed Save As leaves the previous file current)."""
         label = self.model.root.label
@@ -1676,8 +1707,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Saving {os.path.basename(fn)}…")
         self.statusBar().repaint()
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        inc = self.qs.value("save_solutions", True, bool) if include_solutions is None else bool(include_solutions)
         try:
-            project.save(self.model, fn, self.workdir, include_solutions=self.qs.value("save_solutions", True, bool))
+            project.save(self.model, fn, self.workdir, include_solutions=inc)
         except Exception as exc:
             self.model.root.label = label
             self.statusBar().showMessage("Save failed. See Messages.", 5000)
@@ -1693,7 +1725,8 @@ class MainWindow(QMainWindow):
         self.tree.file_name = self._file_name()
         self.tree.refresh()
         self._update_title()
-        self.messages.add(f"Saved file: {fn}")
+        suffix = " (model only, solutions excluded)" if not inc else ""
+        self.messages.add(f"Saved file: {fn}{suffix}")
         self._add_recent(fn)
         self.recovery.discard()
         self._checkpoint_rev = None
@@ -1711,6 +1744,20 @@ class MainWindow(QMainWindow):
             fn += FILE_EXT
         self.qs.setValue("last_dir", os.path.dirname(fn))
         return self._save_to(fn, relabel=True)
+
+    def file_save_model_only(self, fn: str | None = None) -> bool:
+        """Save the model without solution data (work/) for compact sharing."""
+        if fn is None:
+            base = self._file_name()
+            fn, _ = QFileDialog.getSaveFileName(self, "Save Model Only (Exclude Solutions)",
+                                                os.path.join(self.qs.value("last_dir", ""), base),
+                                                f"{APP_NAME} model (*{FILE_EXT})")
+        if not fn:
+            return False
+        if not fn.endswith(FILE_EXT):
+            fn += FILE_EXT
+        self.qs.setValue("last_dir", os.path.dirname(fn))
+        return self._save_to(fn, relabel=True, include_solutions=False)
 
     def _add_recent(self, fn):
         rec = [r for r in (self.qs.value("recent", []) or []) if r != fn]
@@ -2492,14 +2539,18 @@ class MainWindow(QMainWindow):
         return sol
 
     def sweep_info(self, dset: Node | None):
-        """(parameter name, unit) of the dataset study's parametric sweep."""
+        """(parameter name, unit) of the dataset study's parametric or auxiliary sweep."""
         if dset is not None and dset.kind != "dset.solution":
             dset = root_dataset(self.model, dset) or dset
         st = self.model.by_tag(dset.get("study", "")) if dset is not None else None
         sw = B.study_sweep(st) if st is not None else None
-        if sw is None:
-            return None, ""
-        return sw.get("pname", ""), str(sw.get("punit", "") or "")
+        if sw is not None:
+            return sw.get("pname", ""), str(sw.get("punit", "") or "")
+        if st is not None:
+            for step in B.study_steps(st):
+                if step.get("aux_on") and str(step.get("aux_param", "")).strip():
+                    return str(step.get("aux_param", "")).strip(), str(step.get("aux_unit", "") or "")
+        return None, ""
 
     def sweep_solutions(self, dset: Node | None) -> list:
         """[(parameter value, Solution)] over a parametric sweep (last study step), or [] without a sweep."""
@@ -2780,6 +2831,9 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction(icons.icon("materials"), "Add Material from Library", self.show_material_browser)
             m.addAction(icons.icon("material"), "Blank Material", self.add_blank_material)
+        if k == "material":
+            m.addSeparator()
+            m.addAction(icons.icon("save"), "Save to User Library", lambda: self.save_material_to_library(node))
         if k == "mesh":
             m.addSeparator()
             m.addAction(icons.icon("mesh"), "Build All", self.build_mesh)
@@ -2810,6 +2864,9 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("image_export"), "Image Snapshot...", self.graphics.snapshot_dialog)
         if k.startswith("eval."):
             m.addAction(icons.icon("compute"), "Evaluate", lambda: self.evaluate_node(node))
+        if k == "results.tables":
+            m.addSeparator()
+            m.addAction(icons.icon("import"), "Import Data File...", self.import_table_dialog)
         if k == "results":
             m.addSeparator()
         if k == "results.optical":
@@ -3097,7 +3154,7 @@ class MainWindow(QMainWindow):
 
     def add_plot(self, kind):
         cur = self.tree.current()
-        if kind in ("plot.deform", "plot.selection", "plot.colorexpr"):
+        if kind in ("plot.deform", "plot.selection", "plot.filter", "plot.colorexpr"):
             if cur is not None and cur.kind.startswith("plot.") and kind in REGISTRY[cur.kind].child_kinds(cur):
                 self.create_node(kind, cur)
             else:
@@ -3143,6 +3200,7 @@ class MainWindow(QMainWindow):
         self.create_node(kind, c)
 
     def show_material_browser(self):
+        self.matbrowser.reload()
         self.dock_mat.show()
         self.dock_mat.raise_()
 
@@ -3160,6 +3218,17 @@ class MainWindow(QMainWindow):
         self.tree.refresh(select=node)
         self.on_node_selected(node)
         self.messages.add(f"Applied optical properties from {name} to {node.label}.")
+    def save_material_to_library(self, node: Node):
+        """Save a model Material node into the persistent user material library."""
+        if node is None or node.kind != "material":
+            return
+        name = (node.label or "").strip() or "Custom Material"
+        vals = dict(node.props.get("values") or {})
+        col = node.props.get("color") or [180, 190, 200]
+        note = str(node.meta.get("note") or "")
+        path = save_user_material(name, vals, category="User", color=col, note=note)
+        self.matbrowser.reload(select_name=name)
+        self.messages.add(f"Saved material '{name}' to user library ({path}).")
 
     def add_library_material(self, name):
         comp = self.model.component
@@ -3181,13 +3250,14 @@ class MainWindow(QMainWindow):
             self.create_node("material", comp.child("materials"))
 
     # ================================================================== jobs
-    def _start_job(self, fn, title, on_done, on_event=None, node=None):
+    def _start_job(self, fn, title, on_done, on_event=None, node=None, runner=None):
         if self.job is not None:
             # queue it (a newer request with the same title replaces an older queued one)
-            self._queue = [q for q in getattr(self, "_queue", []) if q[1] != title] + [(fn, title, on_done, on_event, node)]
+            self._queue = [q for q in getattr(self, "_queue", []) if q[1] != title] + [(fn, title, on_done, on_event, node, runner)]
             self.statusBar().showMessage(f"{title}: queued", 3000)
             return True
         self.job = Job(fn, self)
+        self.job.runner = runner
         # bound methods of this QObject => queued delivery on the GUI thread
         self._job_cb = (title, on_done, on_event, node)
         self.job.done.connect(self._on_job_done)
@@ -3224,8 +3294,8 @@ class MainWindow(QMainWindow):
     def _next_job(self):
         q = getattr(self, "_queue", [])
         if q and self.job is None:
-            fn, title, on_done, on_event, node = q.pop(0)
-            self._start_job(fn, title, on_done, on_event, node)
+            fn, title, on_done, on_event, node, runner = q.pop(0)
+            self._start_job(fn, title, on_done, on_event, node, runner=runner)
         if self.job is None:
             try:
                 self.recovery.note_job(None)
@@ -3271,8 +3341,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, f"{title} failed:\n\n{msg}")
 
     def stop_job(self):
-        """Stop: drop the queued jobs and stop the running one (a solver is killed; a geometry or mesh build, which
-        cannot be interrupted, finishes in the background and its result is discarded)."""
+        """Stop: drop the queued jobs and stop the running one (a solver or mesh build is terminated cleanly; a
+        geometry build finishes in the background and its result is discarded)."""
         dropped = len(getattr(self, "_queue", []))
         self._queue = []
         self._pending_after_geo = None
@@ -3379,14 +3449,15 @@ class MainWindow(QMainWindow):
         model_snapshot = self._snapshot()
         rev = self.rev
         comp = self.model.component
+        runner = MeshRunner(model_snapshot, inst=self.inst)
 
         def work(emit):
-            return build_mesh(model_snapshot, inst=self.inst)
+            return runner.run()
 
         def done(res):
             with self.model.scoped(comp):
                 self._mesh_done(res, rev, then)
-        self._start_job(work, "Building mesh", done, node=comp.child("mesh"))
+        self._start_job(work, "Building mesh", done, node=comp.child("mesh"), runner=runner)
 
     def _mesh_done(self, res, rev, then):
         self.mesh = res
@@ -3480,6 +3551,7 @@ class MainWindow(QMainWindow):
             from ..core.ray_optics import raytrace_step
             raytrace_step(st_snap).props["mode"] = "preview"
         mesh_cache = {t: sl["mesh"] for t, sl in self._slots.items() if sl["mesh"] is not None and not sl["mesh_stale"]}
+        foam = self.foam if study_backend(study) == "openfoam" else None
         self.conv.reset()
         # (pdae-asymp raises a degree instead of iterating: the progress window shows it)
         if study.get("convplot", True) and study_backend(study) != "pdae" and self.central.indexOf(self.conv) < 0:
@@ -3491,6 +3563,7 @@ class MainWindow(QMainWindow):
 
         def work(emit):
             r = StudyRunner(model_snapshot, st_snap, self.workdir, self.inst, on_event=emit, mesh_cache=mesh_cache)
+            r.foam = foam
             r.pdae_preferred = self.pdae.python if getattr(self, "_pdae", None) is not None else None
             holder["runner"] = r
             self.job.runner = r
@@ -3599,7 +3672,7 @@ class MainWindow(QMainWindow):
 
         try:
             OpticalLibraryManager(self, node if isinstance(node, Node) else None).exec()
-            self.matbrowser.refresh()
+            self.matbrowser.reload()
         except (OSError, ValueError, KeyError) as exc:
             self.messages.add(str(exc), "error")
 
@@ -3650,7 +3723,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.messages.add(f"{node.label}: {exc}", "error", node=node)
             return
-        self.matbrowser.refresh()
+        self.matbrowser.reload()
         self.messages.add(f"Saved '{node.label}' to the user optical library ({path}).")
 
     def convert_optical_legacy(self, node):
@@ -3687,12 +3760,17 @@ class MainWindow(QMainWindow):
 
     def clear_solutions(self):
         import shutil
+        had = bool(self.sol_cache) or any(os.path.isdir(os.path.join(self.workdir, st.tag)) for st in self.model.studies())
         for st in self.model.studies():
             shutil.rmtree(os.path.join(self.workdir, st.tag), ignore_errors=True)
         self.sol_cache.clear()
+        if had:
+            self.dirty = True
+            self._update_title()
         self.messages.add("All solutions cleared.")
         if self.geo is not None:
             self.graphics.show_geometry(self.geo)
+        self.schedule_update()
 
     # -- results
     def plot(self, pg: Node | None):
@@ -3781,6 +3859,87 @@ class MainWindow(QMainWindow):
             self.tree.refresh(select=node)
         tbl.props["columns"] = cols
         tbl.props["rows"] = [[float(x) if isinstance(x, (int, float)) else str(x) for x in r] for r in rows]
+
+    def import_table_dialog(self, fn: str | None = None):
+        """Import a CSV/TSV/TXT file into Results > Tables and show it in the Table pane."""
+        try:
+            return self.table.import_file(fn)
+        except Exception as exc:
+            self.messages.add(f"Table import failed: {exc}", "error")
+            if not self.no_modal:
+                QMessageBox.warning(self, APP_NAME, f"Could not import table:\n\n{exc}")
+            return False
+
+    def _on_table_imported(self, title: str, cols: list, rows: list):
+        tables = self.model.results.child("results.tables") if self.model.results else None
+        if tables is None:
+            return
+        self._push_undo()
+        tbl = self.model.create("table", tables, label=title or None)
+        tbl.props["columns"] = list(cols)
+        tbl.props["rows"] = [list(r) for r in rows]
+        self.tree.refresh(select=tbl)
+        self.dock_table.raise_()
+        self.messages.add(f"Imported table '{tbl.label}': {len(rows)} rows, {len(cols)} columns.")
+
+    def _on_table_plot_graph(self, title: str, cols: list, rows: list):
+        tables = self.model.results.child("results.tables") if self.model.results else None
+        if tables is None:
+            return
+        tbl = next((t for t in tables.children if t.label == title and t.props.get("columns") == cols), None)
+        if tbl is None:
+            tbl = self.model.create("table", tables, label=title or None)
+            tbl.props["columns"] = list(cols)
+            tbl.props["rows"] = [list(r) for r in rows]
+        pg = self.create_node("pg1d", self.model.results)
+        tg = self.create_node("plot.tablegraph", pg)
+        tg.props["table"] = tbl.tag
+        self.tree.refresh(select=tg)
+        self.plot(pg)
+
+    def palette_entries(self):
+        """Build the live searchable catalog for the Ctrl+K Command Palette."""
+        from .command_palette import PaletteEntry
+        entries = []
+        # 1. Enabled actions / commands
+        for name, act in self.act.items():
+            if name == "command_palette" or not act.isEnabled() or act.menu() is not None:
+                continue
+            label = act.text().replace("\n", " ").strip()
+            if not label:
+                continue
+            sc = act.shortcut().toString(QKeySequence.NativeText)
+            entries.append(PaletteEntry("Command", label, act.toolTip(), act.trigger, sc))
+        # 2. Model Builder nodes (jump directly to any node)
+        for node in self.model.root.walk():
+            parent_lbl = node.parent.label if node.parent is not None else ""
+            entries.append(PaletteEntry(
+                "Node", node.label, parent_lbl,
+                lambda n=node: (self.tree.select(n), self.focus_pane("settings")),
+            ))
+        # 3. Physics interfaces for active component
+        if self.model.component is not None:
+            sd = self.model.component.get("sdim")
+            for pid, pd in PHYSICS.items():
+                if sd in pd.dims:
+                    entries.append(PaletteEntry(
+                        "Add Physics", pd.name, pd.category,
+                        lambda p=pid: self.add_physics(p),
+                    ))
+        # 4. Application Library examples
+        for key, (title, _fn) in EXAMPLES.items():
+            entries.append(PaletteEntry(
+                "Example", title, key,
+                lambda k=key: self.open_example(k),
+            ))
+        return entries
+
+    def show_command_palette(self):
+        """Open the Ctrl+K fuzzy Command Palette."""
+        from .command_palette import CommandPalette
+        dlg = CommandPalette(self.palette_entries(), self)
+        if dlg.exec() and dlg.chosen is not None:
+            dlg.chosen.callback()
 
     def evaluate_click(self, scene, item, x0):
         """A click on a 2D/3D result plot (COMSOL): the plotted expressions at that point, one row per click in the
@@ -4270,6 +4429,25 @@ class MainWindow(QMainWindow):
         self.messages.add(f"Elmer installed (Elmer Studio's own): {inst.solver} {elmer_version(inst)}")
         return True
 
+    def apply_appearance(self, mode: str | None = None, font_pt: float | None = None):
+        """Apply desktop theme ('light' or 'dark') and base font size live without restarting."""
+        if mode is not None:
+            self.qs.setValue("ui_theme", mode)
+        if font_pt is not None:
+            self.qs.setValue("font_pt", float(font_pt))
+        app = QApplication.instance()
+        if app is not None:
+            theme.apply(app, font_pt=font_pt, mode=mode)
+        if hasattr(self, "ribbon"):
+            self.ribbon.refresh_metrics()
+        if hasattr(self, "settings"):
+            self.settings.refresh()
+        if hasattr(self, "tree"):
+            self.tree.refresh()
+        if hasattr(self, "matbrowser"):
+            self.matbrowser.reload()
+        self.messages.add(f"Appearance updated: {theme.current_mode()} theme, {theme.current_pt():g} pt font.")
+
     def preferences(self):
         dlg = QDialog(self)
         dlg.setWindowTitle("Preferences")
@@ -4305,6 +4483,48 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         f.addRow("Elmer installation or build folder:", w)
         f.addRow("", info)
+        row_of = QHBoxLayout()
+        cb_of = QComboBox()
+        cb_of.setEditable(True)
+        cb_of.setToolTip("The OpenFOAM project folder (the one with etc/bashrc) of openfoam.com, openfoam.org or "
+                         "foam-extend; wsl:/usr/lib/openfoam/openfoam2606 for one inside WSL")
+        cb_of.lineEdit().setPlaceholderText("empty: found automatically")
+        cb_of.setEditText(self.qs.value("openfoam_home") or "")
+        b_of = QPushButton("Browse...")
+        b_of.clicked.connect(lambda: (lambda d: d and cb_of.setEditText(d))(QFileDialog.getExistingDirectory(dlg, "OpenFOAM project folder")))
+        det_of = QPushButton("Detect")
+        det_of.setToolTip("List every OpenFOAM on this computer")
+        info_of = QLabel(_foam_text(self._foam) if getattr(self, "_foam", None) else "")
+        info_of.setWordWrap(True)
+
+        def show_of(*_a):
+            from ..core.backends.openfoam.install import find_openfoam, spec
+            text = cb_of.currentText().strip()
+            got = find_openfoam(text or None)
+            wrong = got is None or (text and spec(got) != text)
+            info_of.setText("<span style='color:#c0392b'>OpenFOAM not found</span>" if wrong else _foam_text(got))
+
+        def detect_of():
+            from ..core.backends.openfoam.install import installed, spec
+            text = cb_of.currentText()
+            cb_of.clear()
+            for i in installed():
+                cb_of.addItem(spec(i))
+                cb_of.setItemData(cb_of.count() - 1, i.describe(), Qt.ToolTipRole)
+            n = cb_of.count()
+            cb_of.setEditText(text)
+            show_of()
+            if n > 1:
+                info_of.setText(info_of.text() + f"\n{n} versions found: choose one from the list")
+        det_of.clicked.connect(detect_of)
+        cb_of.activated.connect(show_of)
+        for wd, stretch in ((cb_of, 1), (b_of, 0), (det_of, 0)):
+            row_of.addWidget(wd, stretch)
+        w_of = QWidget()
+        w_of.setLayout(row_of)
+        row_of.setContentsMargins(0, 0, 0, 0)
+        f.addRow("OpenFOAM installation folder:", w_of)
+        f.addRow("", info_of)
         row_nas = QHBoxLayout()
         le_nas = QLineEdit(self.nastran.root if self.nastran else (self.qs.value("nastran_home") or ""))
         b_nas = QPushButton("Browse...")
@@ -4369,13 +4589,19 @@ class MainWindow(QMainWindow):
         cb.setChecked(self.qs.value("save_solutions", True, bool))
         f.addRow("", cb)
         # desktop and graphics appearance (COMSOL: Preferences > User Interface and Graphics)
+        uth = QComboBox()
+        for key, text in (("light", "Light"), ("dark", "Dark")):
+            uth.addItem(text, key)
+        uth.setCurrentIndex(max(0, uth.findData(theme.current_mode())))
+        uth.setToolTip("Desktop color palette (applies immediately without restarting).")
+        f.addRow("Interface theme:", uth)
         font = QDoubleSpinBox()
         font.setRange(7.0, 16.0)
         font.setSingleStep(0.5)
         font.setSuffix(" pt")
         font.setValue(float(self.qs.value("font_pt", theme.BASE_PT)))
         font.setToolTip("Base text size of the desktop and the plots; display scaling (100-200 %) applies on top. "
-                        "Takes effect when Elmer Studio starts again.")
+                        "Applies immediately without restarting.")
         f.addRow("Font size:", font)
         gth = QComboBox()
         for key, text in (("light", "Light gradient"), ("white", "White"), ("dark", "Dark")):
@@ -4400,11 +4626,14 @@ class MainWindow(QMainWindow):
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
         f.addRow(bb)
-        dlg.resize(620, 380)
+        dlg.resize(620, 410)
         if dlg.exec():
-            if abs(font.value() - float(self.qs.value("font_pt", theme.BASE_PT))) > 1e-6:
-                self.qs.setValue("font_pt", font.value())
-                self.messages.add(f"Font size {font.value():g} pt: restart Elmer Studio to apply it.")
+            new_mode = uth.currentData()
+            new_font = font.value()
+            theme_changed = new_mode != theme.current_mode()
+            font_changed = abs(new_font - theme.current_pt()) > 1e-6
+            if theme_changed or font_changed:
+                self.apply_appearance(mode=new_mode, font_pt=new_font)
             self.qs.setValue("graphics_theme", gth.currentData())
             self.qs.setValue("export_theme", eth.currentData())
             self.graphics.export_theme = eth.currentData()
@@ -4432,10 +4661,20 @@ class MainWindow(QMainWindow):
                     if inst:
                         self.messages.add(f"Elmer: {inst.solver} {elmer_version(inst)}; {_caps_text(inst)}")
                     self.update_actions()
+            home = cb_of.currentText().strip()
+            if home != (self.qs.value("openfoam_home") or ""):
+                from ..core.backends.openfoam.install import find_openfoam, spec
+                found = find_openfoam(home or None)
+                if home and (found is None or spec(found) != home):
+                    QMessageBox.warning(self, APP_NAME, "OpenFOAM was not found in that folder.")
+                else:
+                    self.qs.setValue("openfoam_home", home)
+                    self.foam = found
+                    self.messages.add(_foam_text(found) if found else "OpenFOAM was not found")
             from ..core.backends.nastran.install import find_nastran
             nas = find_nastran(le_nas.text().strip() or None)
             if nas:
-                self.nastran = nas
+                self._nastran = nas
                 self.qs.setValue("nastran_home", nas.root)
                 self.messages.add(f"NASTRAN-95: {nas.describe()}")
             elif le_nas.text().strip():

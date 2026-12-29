@@ -1,7 +1,12 @@
-"""The blockMesh mesh read back from constant/polyMesh, and Studio's topology (mesh.npz) built from it."""
+"""The mesh of a case read back from constant/polyMesh, and Studio's topology (mesh.npz) of a blockMesh mesh.
+
+Face and cell centres are computed as OpenFOAM computes them (primitiveMeshFaceCentresAndAreas, primitiveMeshCellCentresAndVols),
+because boundary values and wall distances must belong to the same points.
+"""
 from __future__ import annotations
 
 import os
+from functools import cached_property
 
 import numpy as np
 
@@ -23,9 +28,8 @@ class PolyMesh:
         self.zones = dicts.read_cell_zones(os.path.join(pm, "cellZones"))
         self.n_cells = int(self.owner.max()) + 1 if len(self.owner) else 0
         self.n_internal = len(self.neighbour)
-        self.face_centres = self.points[self.faces].mean(axis=1)
-        self.hexes = self._hexes()
-        self.cell_centres = self.points[self.hexes].mean(axis=1)
+        self.face_centres, self.face_areas = self._face_geometry()
+        self.cell_centres, self.volumes = self._cell_geometry()
 
     def patch(self, name: str) -> dict | None:
         return next((p for p in self.patches if p["name"] == name), None)
@@ -34,7 +38,47 @@ class PolyMesh:
         p = self.patch(name)
         return np.arange(p["startFace"], p["startFace"] + p["nFaces"]) if p else np.zeros(0, np.int64)
 
-    def _hexes(self) -> np.ndarray:
+    def _face_geometry(self):
+        """Centre and area vector of every face, from the triangles between its edges and the mean of its corners."""
+        has = self.faces >= 0
+        size = has.sum(axis=1)
+        P = np.where(has[:, :, None], self.points[self.faces], 0.0)
+        mid = P.sum(axis=1) / size[:, None]
+        nxt = np.where((np.arange(P.shape[1]) + 1)[None, :] < size[:, None], np.arange(P.shape[1]) + 1, 0)
+        Q = np.take_along_axis(P, nxt[:, :, None], axis=1)
+        tri = 0.5 * np.cross(Q - P, mid[:, None, :] - P) * has[:, :, None]
+        area = tri.sum(axis=1)
+        w = np.linalg.norm(tri, axis=2)
+        total = w.sum(axis=1)
+        centre = np.einsum("ij,ijk->ik", w, P + Q + mid[:, None, :]) / 3 / np.where(total > 0, total, 1)[:, None]
+        return np.where((total > 0)[:, None], centre, mid), area
+
+    def _cell_geometry(self):
+        """Centre and volume of every cell, from the pyramids between its faces and the mean of their centres."""
+        n, ni = self.n_cells, self.n_internal
+        cell = np.concatenate([self.owner, self.neighbour])
+        C = np.concatenate([self.face_centres, self.face_centres[:ni]])
+        S = np.concatenate([self.face_areas, -self.face_areas[:ni]])
+
+        def total(v):
+            return np.column_stack([np.bincount(cell, v[:, i], n) for i in range(3)])
+        mid = total(C) / np.bincount(cell, minlength=n)[:, None]
+        pyr = np.einsum("ij,ij->i", S, C - mid[cell]) / 3
+        vol = np.bincount(cell, pyr, n)
+        return total(pyr[:, None] * (0.75 * C + 0.25 * mid[cell])) / np.where(vol != 0, vol, 1)[:, None], vol
+
+    def non_orthogonality(self) -> float:
+        """The largest angle (degrees) between a face's normal and the line between the two cells it separates."""
+        ni = self.n_internal
+        if not ni:
+            return 0.0
+        d = self.cell_centres[self.neighbour] - self.cell_centres[self.owner[:ni]]
+        S = self.face_areas[:ni]
+        c = np.einsum("ij,ij->i", d, S) / (np.linalg.norm(d, axis=1) * np.linalg.norm(S, axis=1))
+        return float(np.degrees(np.arccos(np.clip(c.min(), -1, 1))))
+
+    @cached_property
+    def hexes(self) -> np.ndarray:
         """Corner points of every (axis-aligned box) cell in hexahedron order."""
         nf = len(self.faces)
         cell_of = np.concatenate([self.owner, self.neighbour])

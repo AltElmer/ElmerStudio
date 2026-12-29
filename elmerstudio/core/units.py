@@ -173,7 +173,10 @@ def preprocess(expr: str) -> str:
 
     s = _attach_units(s, unit)
     s = s.replace("^", "**")
-    return s
+    s = re.sub(r"&&", " and ", s)
+    s = re.sub(r"\|\|", " or ", s)
+    s = re.sub(r"!(?!=)", " not ", s)
+    return s.strip()
 
 
 _BIN = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
@@ -203,10 +206,15 @@ def _safe_eval(node, names: dict, funcs: dict):
             return v
         if isinstance(node.op, ast.Not):
             return np.logical_not(v)
-    if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in _CMP:
-        a = _safe_eval(node.left, names, funcs)
-        b = _safe_eval(node.comparators[0], names, funcs)
-        return _CMP[type(node.ops[0])](a, b).astype(float) if isinstance(a, np.ndarray) else float(_CMP[type(node.ops[0])](a, b))
+    if isinstance(node, ast.Compare) and node.ops and all(type(op) in _CMP for op in node.ops):
+        left = _safe_eval(node.left, names, funcs)
+        acc = None
+        for op, comp in zip(node.ops, node.comparators):
+            right = _safe_eval(comp, names, funcs)
+            cur = _CMP[type(op)](left, right)
+            acc = cur if acc is None else np.logical_and(acc, cur)
+            left = right
+        return acc.astype(float) if isinstance(acc, np.ndarray) else float(acc)
     if isinstance(node, ast.BoolOp):
         vals = [_safe_eval(v, names, funcs) for v in node.values]
         out = vals[0]

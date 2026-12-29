@@ -8,7 +8,7 @@ rectangle, a curved face) is refused: the grid cells inside a domain must add up
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -62,8 +62,7 @@ def analyse(model: Model, overrides=None) -> BlockLayout:
     import gmsh
     comp = model.component
     if is_axisymmetric(comp):
-        raise BlockRefusal("2D axisymmetric components are not supported by the OpenFOAM backend (a wedge mesh is "
-                           "not verified yet); use Elmer.")
+        raise BlockRefusal("A 2D axisymmetric component needs a wedge, which is made from the component's own mesh.")
     with session("blockmesh"):
         gb = GeometryBuilder(model, comp.child("geometry"), overrides)
         geo = gb.build(display=False)
@@ -82,13 +81,13 @@ def analyse(model: Model, overrides=None) -> BlockLayout:
                 what = "Boundary" if sd == 2 else "Edge"
                 shape = "curved" if t != "Line" else "not parallel to an axis"
                 raise BlockRefusal(f"{what} {num} is {shape} ({t}): blockMesh meshes only unions of axis-aligned "
-                                   f"{'rectangles' if sd == 2 else 'blocks'}. Use Elmer for this geometry.")
+                                   f"{'rectangles' if sd == 2 else 'blocks'}. The component's own mesh fits every shape.")
         if sd == 3:
             for num, tag in geo.tag_of[bnd_level].items():
                 t = _gtype(2, tag)
                 if t != "Plane" or len(_axis_aligned(geo.bbox_of[bnd_level][num], tol)) != 1:
                     raise BlockRefusal(f"Boundary {num} is not a plane normal to an axis ({t}): blockMesh meshes only "
-                                       "unions of axis-aligned blocks. Use Elmer for this geometry.")
+                                       "unions of axis-aligned blocks. The component's own mesh fits every shape.")
         # exact vertex coordinates (bounding boxes carry OpenCASCADE's tolerance padding)
         vxyz = {num: np.array(gmsh.model.getValue(0, tag, []), float) for num, tag in geo.tag_of["point"].items()}
         exact = {}
@@ -131,7 +130,7 @@ def analyse(model: Model, overrides=None) -> BlockLayout:
             if not (abs(vol - meas) <= 1e-7 * max(abs(meas), 1e-300)):
                 raise BlockRefusal(f"Domain {num} is not a union of axis-aligned {'rectangles' if sd == 2 else 'blocks'} "
                                    f"(the blocks cover {vol:.6g} of its {'area' if sd == 2 else 'volume'} {meas:.6g}). "
-                                   "Use Elmer for this geometry.")
+                                   "The component's own mesh fits every shape.")
         layout = BlockLayout(geo, sd, coords, cells)
         _classify_faces(layout, tol)
         _sizes(model, layout, gb)
@@ -228,6 +227,9 @@ def _sizes(model: Model, L: BlockLayout, gb: GeometryBuilder):
                                        "domains or a Distribution.")
             elif ch.kind == "mesh.distribution":
                 dists.append(ch)
+            elif ch.kind == "mesh.bl":
+                raise BlockRefusal(f"{ch.label}: Boundary Layers have no blockMesh equivalent; use a Distribution with an "
+                                   "element ratio, or the component's own mesh.")
     hdom = {}
     for d in geo.numbers["domain"]:
         h = min(hmax, local.get(d, hmax))
@@ -296,6 +298,42 @@ def _grading_text(g) -> str:
     if isinstance(g, (list, tuple)):
         return "(" + " ".join(f"({a:g} {b:g} {r:.12g})" for a, b, r in g) + ")"
     return f"{float(g):.12g}"
+
+
+def one_grading_per_block(L: BlockLayout) -> BlockLayout:
+    """The same mesh from blocks with one expansion ratio per direction: an interval graded in sections (a symmetric
+    Distribution) is cut into them.  foam-extend's blockMesh does not know sections."""
+    coords, counts, grading, first = [], [], [], []         # first[a][i]: the new index of grid line i along axis a
+    for a in range(3):
+        x, n, g, at = [L.coords[a][0]], [], [], [0]
+        for q in range(len(L.coords[a]) - 1):
+            lo, hi, total, given = L.coords[a][q], L.coords[a][q + 1], L.counts[a][q], L.grading[a][q]
+            sections = given if isinstance(given, (list, tuple)) else [(1.0, 1.0, given)]
+            left, done = total, 0.0
+            for k, (length, cells, ratio) in enumerate(sections):
+                c = left if k == len(sections) - 1 else min(max(int(round(total * cells)), 1), left - 1)
+                left, done = left - c, done + length
+                x.append(hi if k == len(sections) - 1 else lo + (hi - lo) * done)
+                n.append(c)
+                g.append(ratio)
+            at.append(len(x) - 1)
+        coords.append(np.array(x))
+        counts.append(n)
+        grading.append(g)
+        first.append(at)
+    if all(len(first[a]) == len(coords[a]) for a in range(3)):
+        return L
+    widths = [np.diff(first[a]) for a in range(3)]
+    cells = L.cells
+    for a in range(3):
+        cells = np.repeat(cells, widths[a], axis=a)
+    faces = {}
+    for b, items in L.faces.items():
+        faces[b] = []
+        for a, p in items:
+            span = [[first[k][p[k]]] if k == a else range(first[k][p[k]], first[k][p[k] + 1]) for k in range(3)]
+            faces[b] += [(a, (i, j, k)) for i in span[0] for j in span[1] for k in span[2]]
+    return replace(L, coords=coords, counts=counts, grading=grading, cells=cells, faces=faces)
 
 
 def block_mesh_dict(L: BlockLayout, patch_types: dict) -> str:
