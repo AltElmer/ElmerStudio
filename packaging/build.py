@@ -315,6 +315,7 @@ def main():
     ap.add_argument("--clean-only", metavar="FILE", help="only run the clean-machine self-test on a release file")
     ap.add_argument("--smoke-only", metavar="FILE", help="only run the example, plot and window self-test on a release file")
     args = ap.parse_args()
+    os.makedirs(DIST, exist_ok=True)          # the self-tests write their reports there
     if args.clean_only:
         optical_selftest(os.path.abspath(args.clean_only))
         clean_selftest(os.path.abspath(args.clean_only))

@@ -42,26 +42,26 @@ from dataclasses import dataclass
 # were not run on a Mac.
 # All builds are serial.  Digests: the release's asset digests and SHA256SUMS.  Windows on ARM runs the x64 build
 # under the operating system's x64 emulation.
-_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-4/"
+_ELMER_URL = "https://github.com/AltElmer/elmer-portable/releases/download/v26.2.1-5/"
 PACKAGES: dict = {
     "elmer": {
         "title": "Elmer FEM",
         "version": "26.2.1",
-        "build": "4",
+        "build": "5",
         "license": "GPL-2.0-or-later (sources: https://github.com/ElmerCSC/elmerfem/tree/release-26.2.1)",
         "platforms": {
-            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45482381,
-                            "sha256": "d13f1d7b5bcb04a6a06eab1876a5bf1096b3087b028d14dd8160d8145ba00e32"},
-            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45482381,
-                              "sha256": "d13f1d7b5bcb04a6a06eab1876a5bf1096b3087b028d14dd8160d8145ba00e32"},
-            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39336704, "min_glibc": "2.35",
-                             "sha256": "745d6ade8dcaed1513f9d968078c8616635cc7f147e507716617a7a469cce152"},
-            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33506624, "min_glibc": "2.35",
-                              "sha256": "7ea41f2e101d2be6e4176c494b858c132cb73ac89301cda99874215af3a725fc"},
-            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 30793422,
-                            "sha256": "c1c057ac00796a8fd1ec7a909aed0478efffaf68c4d17354595aa7160b102179"},
-            "macos-x86_64": {"file": "elmerfem-26.2.1-macos-x86_64.tar.gz", "size": 38897163,
-                             "sha256": "a9df8f657edd57302c8f35760bedce4ac5d68d0203f9ff07147c68d42b90ddf4"},
+            "windows-x64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45485608,
+                            "sha256": "1a600339e5203e34a35d5688dc1378b9d0c8d366f2019e8953bfbe9fe685eb74"},
+            "windows-arm64": {"file": "elmerfem-26.2.1-windows-x86_64.tar.gz", "size": 45485608,
+                              "sha256": "1a600339e5203e34a35d5688dc1378b9d0c8d366f2019e8953bfbe9fe685eb74"},
+            "linux-x86_64": {"file": "elmerfem-26.2.1-linux-x86_64.tar.gz", "size": 39338027, "min_glibc": "2.35",
+                             "sha256": "b115a083a2247dbb2dbf2b7b3ec05b4dc3486ef06ba70ff2a8a2ce337e4f2cda"},
+            "linux-aarch64": {"file": "elmerfem-26.2.1-linux-arm64.tar.gz", "size": 33510481, "min_glibc": "2.35",
+                              "sha256": "29d79b468f21ea50035fbc245ddc013b6d8755a8817382806a92aa3c349851a4"},
+            "macos-arm64": {"file": "elmerfem-26.2.1-macos-arm64.tar.gz", "size": 30795719,
+                            "sha256": "513a1e0d83f9a67afb669b84d82669dc03d31ad7bbb198de8cc0aa4b52ebe880"},
+            "macos-x86_64": {"file": "elmerfem-26.2.1-macos-x86_64.tar.gz", "size": 38895867,
+                             "sha256": "23eee5d650ebd15feda1728f6bb85238149504c0a74f46cc96259f877e73cf57"},
         },
         "url": _ELMER_URL,
         "check": ["bin/ElmerSolver.exe", "bin/ElmerSolver"],     # one of these must exist after unpacking
