@@ -449,6 +449,8 @@ def convergence_problems(conv, spec) -> list[str]:
 
 
 def write_case(case_dir: str, elmer_mesh, sif_text: str):
+    from .sif import check_matc
+    check_matc(sif_text)
     os.makedirs(case_dir, exist_ok=True)
     elmer_mesh.write(os.path.join(case_dir, "mesh"))
     with open(os.path.join(case_dir, "case.sif"), "w") as f:
