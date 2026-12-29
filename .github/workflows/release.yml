@@ -97,7 +97,8 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: mingw-w64-x86_64-gcc
+          # MSYS2 makes OpenMP (libgomp-1.dll) a package of its own, which gcc no longer pulls in
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-libgomp
 
       - name: Select the Windows optical compiler
         if: runner.os == 'Windows'
