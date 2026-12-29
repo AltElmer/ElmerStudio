@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 
 # --------------------------------------------------------------------------- the pins
-# Elmer FEM 26.2.1: the unmodified upstream release (ElmerCSC/elmerfem tag release-26.2.1, commit a19504ac), built
+# Elmer FEM 26.2.1: the upstream release with two fixes (ElmerCSC/elmerfem tag release-26.2.1, commit a19504ac), built
 # by AltElmer/elmer-portable into archives that carry every shared library beyond the operating system, plus Elmer
 # Studio's own module ElementAssembly (elmerstudio/elmer_modules).  Before the release was published the archives
 # solved Elmer's ComponentResistance test and gave the module's exact answers on clean runners (Ubuntu 22.04/24.04

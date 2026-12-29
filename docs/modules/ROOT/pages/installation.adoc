@@ -60,7 +60,7 @@ python -m venv .venv
 [#install-elmer]
 == 2. Elmer
 
-The release executable carries Elmer FEM 26.2.1: the unmodified upstream release (tag `release-26.2.1` of ElmerCSC/elmerfem), built into self-contained archives by https://github.com/AltElmer/elmer-portable[AltElmer/elmer-portable]. Each build is pinned in `elmerstudio/core/solvers.py` by version, download address, size and SHA-256. On the first start Elmer Studio checks the copy it carries against that SHA-256 and unpacks it into its own data folder:
+The release executable carries Elmer FEM 26.2.1: the upstream release (tag `release-26.2.1` of ElmerCSC/elmerfem) with two fixes, built into self-contained archives by https://github.com/AltElmer/elmer-portable[AltElmer/elmer-portable]. Each build is pinned in `elmerstudio/core/solvers.py` by version, download address, size and SHA-256. On the first start Elmer Studio checks the copy it carries against that SHA-256 and unpacks it into its own data folder:
 
 * Windows: `%LOCALAPPDATA%\ElmerStudio\solvers`
 * macOS: `~/Library/Application Support/ElmerStudio/solvers`
