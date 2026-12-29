@@ -77,7 +77,8 @@ jobs:
       - name: Build gmsh (Linux aarch64)
         if: matrix.name == 'linux-aarch64'
         run: |
-          sudo apt-get install -y --no-install-recommends patchelf
+          # the GL headers and stubs are for OpenCASCADE's linker only; the library check below allows neither
+          sudo apt-get install -y --no-install-recommends patchelf libgl-dev libegl-dev
           bash packaging/gmsh_linux_aarch64.sh build/gmsh
 
       - name: The geometry and meshing tests pass with that gmsh (Linux aarch64)
