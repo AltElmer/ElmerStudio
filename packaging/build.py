@@ -294,7 +294,7 @@ def smoke(exe):
     if not isinstance(elmer, bool):
         raise SystemExit(f"selftest report has no boolean 'elmer' field: {elmer!r}")
     stages = report.get("stages", {})
-    required_stages = ["geometry", "mesh", "ui"] + (["compute", "plot"] if elmer else [])
+    required_stages = ["geometry", "mesh", "ui", "integral"] + (["compute", "plot"] if elmer else [])
     for stage in required_stages:
         if stages.get(stage) not in ("built", "converged", "rendered", "ok"):
             raise SystemExit(f"selftest stage {stage} failed: {stages.get(stage)!r}")

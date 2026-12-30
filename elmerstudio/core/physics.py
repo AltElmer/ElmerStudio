@@ -631,9 +631,18 @@ feature("es.scharge", "Space Charge Density", "scd", "feature_domain", "domain",
         equation=r"$\nabla\cdot\mathbf{D} = \rho_V$")
 
 
+# How StatElecSolver and StatCurrentSolver make nodal fields from the field in the elements.  Elmer's devel branch
+# (StatElecSolver since 08dd9686b, 2026-09-16) weights each element's value at a node with the integral of the node's
+# shape function.  That is zero at the corners of a 6-node triangle and negative at those of a 10-node tetrahedron, so
+# with quadratic elements the corner values were round-off divided by round-off (issue #49).  Equal weights are right
+# for every element, and the releases know the keyword too.
+NODAL_AVERAGE = {"Constant Weights": True}
+
+
 def _es_solvers(ph, ctx):
     s = {"Equation": "Electrostatics", "Procedure": ("StatElecSolve", "StatElecSolver"), "Variable": "Potential",
-         "Calculate Electric Field": True, "Calculate Electric Flux": True, "Calculate Electric Energy": True}
+         "Calculate Electric Field": True, "Calculate Electric Flux": True, "Calculate Electric Energy": True,
+         **NODAL_AVERAGE}
     # capacitance matrix: triggered by any es.terminal (Capacitance Body) boundary feature
     terminals = [f for f in ph.children if f.kind == "es.terminal" and f.enabled]
     if terminals:
@@ -681,7 +690,7 @@ feature("ec.ncd", "Normal Current Density", "ncd", "feature_boundary", "boundary
 
 def _ec_solvers(ph, ctx):
     s = {"Equation": "Static Current", "Procedure": ("StatCurrentSolve", "StatCurrentSolver"), "Variable": "Potential",
-         "Variable DOFs": 1, "Calculate Volume Current": True, "Calculate Joule Heating": True}
+         "Variable DOFs": 1, "Calculate Volume Current": True, "Calculate Joule Heating": True, **NODAL_AVERAGE}
     s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 20))))
     return [s]
 
@@ -1290,7 +1299,8 @@ def _cd_solvers(ph, ctx):
         nl["Nonlinear System Relaxation Factor"] = min(float(nl.get("Nonlinear System Relaxation Factor", 1.0)), 0.7)
     if back == "statcurrent":
         s = {"Equation": "Current Distribution", "Procedure": ("StatCurrentSolve", "StatCurrentSolver"), "Variable": "phil",
-             "Variable DOFs": 1, "Calculate Volume Current": True, "Calculate Joule Heating": True, "Calculate Loads": True}
+             "Variable DOFs": 1, "Calculate Volume Current": True, "Calculate Joule Heating": True, "Calculate Loads": True,
+             **NODAL_AVERAGE}
         cond = "Electric Conductivity"
     elif back == "heat":
         s = {"Equation": "Current Distribution", "Procedure": ("HeatSolve", "HeatSolver"), "Variable": "phil",

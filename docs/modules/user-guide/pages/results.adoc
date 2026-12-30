@@ -102,6 +102,8 @@ The _Unit_ list offers the units of the expression's quantity (°C, °F or K for
 
 Parameters in result expressions take the values the solution was computed with. If you change a parameter after computing, the existing solution keeps the old value, and *Messages* says which parameters differ from the model until you compute again. Parameters added after the solve are available for postprocessing.
 
+With quadratic elements, the electric field of Electrostatics (`+es.E+`, `+es.normE+`) is the gradient of the solved potential, at each node the average over the elements that meet there, so its error falls with the square of the element size. The displacement field and the energy density (`+es.normD+`, `+es.We+`) are the values that Elmer wrote; Elmer 26.2.1 averages them over each element, so they converge with the element size only. A VTK export holds all fields as Elmer wrote them.
+
 == Datasets
 
 With several components, every component has its own *Solution* dataset per study, and a plot or evaluation sees the component of its dataset. See xref:models-and-files.adoc#components[Several components]. A plot group, plot or evaluation whose study is out of date gets the asterisk mark too, with _Shows Study 1, which is out of date_ in its tooltip.

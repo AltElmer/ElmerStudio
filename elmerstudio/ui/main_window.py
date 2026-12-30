@@ -3852,12 +3852,15 @@ class MainWindow(QMainWindow):
                                       "warning")
         sweep = self.sweep_solutions(ds)
         sw_label, sw_unit = self.sweep_info(ds)
+        problems = []
         try:
             cols, rows = evaluate_derived(node, self.model, sol, sel, ents, sweep or None, sw_label, sw_unit,
-                                          points=points)
+                                          points=points, problems=problems)
         except Exception as exc:
             self.messages.add(f"{node.label}: {exc}", "error")
             return
+        for p in problems:                       # say why a value is nan
+            self.messages.add(f"{node.label}: {p}", "error")
         self.table.show_table(node.label, cols, rows)
         self.dock_table.raise_()
         tables = self.model.results.child("results.tables")

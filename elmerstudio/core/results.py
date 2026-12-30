@@ -632,8 +632,12 @@ class Solution:
                 cols = [out[f"{base} {j}"] for j in (1, 2, 3) if f"{base} {j}" in out]
                 if all(np.ndim(c) == 1 for c in cols):
                     out[base] = np.column_stack(cols + [np.zeros(n)] * (3 - len(cols)))
+        E = self._field_of_potential(out, np.asarray(g.points) if g.n_points == n else self.topo.nodes * self.scale) \
+            if not fr.mode else None
+        if E is not None:
+            out["electric field"] = E
         comps = ("xx", "yy", "zz", "xy", "yz", "xz")
-        if "stress" not in out and "stress_xx" in out:       # ResultOutputSolve writes tensor components apart
+        if "stress" not in out and "stress_xx" in out:      # ResultOutputSolve writes tensor components apart
             out["stress"] = np.column_stack([out.get(f"stress_{c}", np.zeros(n)) for c in comps])
         if "stress" not in out and self.meta.get("backend") == "nastran":
             t = stress_tensor(out, n)          # a NASTRAN solution saved before it wrote the "stress" array
@@ -652,6 +656,34 @@ class Solution:
         if self.moving and getattr(self, "_mesh_index", 0) == 0:   # deforming electrodes: displacement from the start
             out["mesh displacement"] = (np.asarray(self.topo.nodes, float) - self.initial_nodes()) * self.scale
         self._cache = {i: out}
+        return out
+
+    def _field_of_potential(self, arr: dict, points):
+        """Electrostatics on quadratic elements: E = -grad V from the shape functions of the solved potential, at each
+        node the mean over its elements, in place of the "electric field" that Elmer wrote.  None: keep Elmer's.
+
+        Up to 26.2.1 StatElecSolver gives all nodes of an element its mean field, so E converges with the element size
+        like that of linear elements, however smooth V is; builds between 2026-09-16 and the "Constant Weights" of
+        physics.NODAL_AVERAGE wrote noise at the corner nodes (issue #49).  A solution of either is right after this.
+        *points*: the nodes (m) as the solver had them."""
+        V, E = arr.get("potential"), arr.get("electric field")
+        solved = {str(s.get("equation", "")).lower() for s in self.meta.get("solvers") or []}
+        if (V is None or E is None or np.ndim(E) != 2 or self.meta.get("backend", "elmer") != "elmer"
+                or "electrostatics" not in solved or "magnetic flux density" in arr or "potential im" in arr):
+            return None                    # with Magnetic Fields, "electric field" has -dA/dt in it
+        grid = self.topo.bulk_grid()
+        quadratic = np.array([_VTK_DIM.get(int(t), -1) == self.sdim and int(t) >= 21 for t in grid.celltypes], bool)
+        if not quadratic.any():
+            return None
+        grid.points = points
+        grid.point_data["V"] = np.asarray(V, float).reshape(len(points), -1)[:, 0]
+        doms = (self.meta.get("var_domains") or {}).get("potential")
+        cells = np.arange(grid.n_cells) if doms is None else np.where(np.isin(grid.cell_data["dom"], doms))[0]
+        part = grid.extract_cells(cells)
+        at = np.asarray(part.point_data["vtkOriginalPointIds"])
+        grad = np.asarray(part.compute_derivative(scalars="V", gradient="grad").point_data["grad"])
+        out = np.array(E, dtype=float)
+        out[at] = -grad[:, :out.shape[1]]
         return out
 
     def available(self, i: int | None = None) -> list[tuple]:
@@ -1445,6 +1477,14 @@ def _split_quadratic_edges(g):
     for k in g.point_data.keys():
         out.point_data[k] = np.asarray(g.point_data[k])
     return out
+
+
+def unit_edge_integral() -> float:
+    """1 integrated over a quadratic edge of length 1, the way of a Line Integration: 1.0 (the package's self-test)."""
+    import pyvista as pv
+    g = pv.UnstructuredGrid({21: np.array([[0, 1, 2]])}, np.array([[0.0, 0, 0], [1, 0, 0], [0.5, 0, 0]]))
+    g.point_data["f"] = np.ones(3)
+    return float(_split_quadratic_edges(g).integrate_data().point_data["f"][0])
 
 
 # interface prefixes: tds.tflux, and a second instance's tds1.tflux
