@@ -1052,6 +1052,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
 
     # ---- boundaries (merged across physics)
     bc = {b: {} for b in boundaries}
+    spf_wall_dw: dict[int, str] = {}
     for ph in ctx.active:
         ctx._current_physics = ph
         pb = phys_bnds[ph.tag]
@@ -1071,6 +1072,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                     per[b] = _stack_solid_bc(per[b], kws)       # a constraint and a load act together
                 else:
                     per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
+                    if f.kind == "spf.wall" and kws.get("Wall Law") and "Boundary Layer Thickness" in kws:
+                        spf_wall_dw[b] = ctx._inline_funcs(ctx._expand(str(f.get("delta_w", "")).strip()))
+                    elif physics_def(ph.kind).id == "spf":
+                        spf_wall_dw.pop(b, None)
         for b, kws in per.items():
             if b in bc:
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:
@@ -1180,6 +1185,56 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             var_domains[nm] = sorted(int(d) for d in sdoms)
     meta["var_domains"] = var_domains
     meta["pairs"] = meta_pairs
+    # Turbulence metadata for results.py (nuT = Cmu*k^2/epsilon, muT = rho*nuT, wall-law u_tau and y+)
+    for ph in ctx.active:
+        if physics_def(ph.kind).id != "spf":
+            continue
+        tmodel = ph.get("turbulence_model", "laminar")
+        if tmodel in (None, "", "laminar"):
+            continue
+        def _const_or_expr(expr_text: str):
+            try:
+                if units.free_symbols(expr_text) <= set(ctx.params) | set(units.CONSTANTS):
+                    return float(np.real(units.evaluate(expr_text, ctx.params)))
+            except (units.ExprError, TypeError, ValueError):
+                pass
+            return expr_text
+
+        def _mat_float(val, default: float) -> float:
+            if isinstance(val, (int, float)):
+                return float(val)
+            if isinstance(val, SifValue):
+                m_num = re.match(r"Real\s+([-+\d.eE]+)$", val.text.strip())
+                if m_num:
+                    return float(m_num.group(1))
+            return default
+
+        tdoms: dict[str, dict] = {}
+        pdom = set(phys_domains[ph.tag])
+        fp_by_dom: dict[int, Node] = {}
+        for f in _features(ph, "domain"):
+            if f.kind == "spf.fp":
+                for d in _entities(ctx, f, "domain", pdom):
+                    fp_by_dom[d] = f
+        cmu_vals = []
+        for d in sorted(pdom):
+            fp = fp_by_dom.get(d)
+            if fp is None:
+                continue
+            rho_s = ctx._inline_funcs(ctx._expand(ctx._mat_expr(fp, "rho", d)))
+            mu_s = ctx._inline_funcs(ctx._expand(ctx._mat_expr(fp, "mu", d)))
+            cmu_d = _mat_float(mat[d].get("KE Cmu", 0.09), 0.09)
+            cmu_vals.append(cmu_d)
+            tdoms[str(d)] = {"rho": _const_or_expr(rho_s), "mu": _const_or_expr(mu_s), "cmu": cmu_d}
+        twalls = {str(b): _const_or_expr(expr_s) for b, expr_s in sorted(spf_wall_dw.items()) if b in bc}
+        meta["turbulence"] = {
+            "model": tmodel,
+            "backend": "elmer",
+            "cmu": cmu_vals[0] if cmu_vals else 0.09,
+            "domains": tdoms,
+            "walls": twalls,
+        }
+        break
     analysis = str(step.get("analysis", "modal") or "modal") if eigen else "modal"
     meta["analysis"] = analysis
     if eigen:

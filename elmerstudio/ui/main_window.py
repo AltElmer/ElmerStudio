@@ -4097,17 +4097,7 @@ class MainWindow(QMainWindow):
                 np.savetxt(fn, np.column_stack(cols), delimiter=",", header=hdr, comments="% ")
             elif node.kind == "export.vtu":
                 sol = self.solution_of(self._dataset_for(node))
-                src_file = sol.frames[sol.frame_index("last")].file
-                # Add solution validity marker to VTU field data
-                validity = getattr(sol, "validity_label", None)
-                if validity and validity != "converged":
-                    import pyvista as pv
-                    grid = pv.read(src_file)
-                    grid.field_data["SolutionStatus"] = np.array([validity])
-                    grid.save(fn)
-                else:
-                    import shutil
-                    shutil.copy(src_file, fn)
+                sol.export_vtu(fn, sol.frame_index("last"))
             elif node.kind == "export.report":
                 self.write_report(fn, node.get("images", True))
             self.messages.add(f"Exported: {fn}")

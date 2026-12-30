@@ -73,6 +73,11 @@ Variables available in result expressions (plots, datasets, derived values). A v
 |`+spf.w+` |Velocity field, z component |`+m/s+` |scalar
 |`+spf.k+` |Turbulent kinetic energy |`+m^2/s^2+` |scalar
 |`+spf.ep+` |Turbulent dissipation rate |`+m^2/s^3+` |scalar
+|`+spf.om+` |Specific dissipation rate |`+1/s+` |scalar
+|`+spf.muT+` |Turbulent dynamic viscosity |`+Pa*s+` |scalar
+|`+spf.nuT+` |Turbulent kinematic viscosity |`+m^2/s+` |scalar
+|`+spf.yPlus+` |Wall dimensionless distance y+ |`+1+` |scalar
+|`+spf.u_tau+` |Friction velocity |`+m/s+` |scalar
 |`+p+` |Pressure |`+Pa+` |scalar
 |`+acpr.p_t+` |Total acoustic pressure (real part) |`+Pa+` |scalar
 |`+acpr.p_im+` |Total acoustic pressure (imaginary part) |`+Pa+` |scalar
@@ -150,6 +155,9 @@ A plot or evaluation can show a quantity in any unit of its family (the *Unit* l
 * `+ohm+`, `+mohm+`, `+kohm+`, `+Mohm+`
 * `+H+`, `+mH+`, `+uH+`, `+nH+`
 * `+F+`, `+mF+`, `+uF+`, `+nF+`, `+pF+`
+* `+Pa*s+`, `+mPa*s+`
+* `+m^2/s+`, `+cm^2/s+`, `+mm^2/s+`
+* `+1/s+`, `+1/min+`
 
 == Color tables
 

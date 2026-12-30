@@ -298,7 +298,7 @@ capabilities:
     features:
       domain: ["spf.fp", "spf.vf", "spf.gravity", "spf.init"]
       boundary: ["spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry", "spf.open"]
-    result_variables: ["spf.U", "spf.p", "spf.normU"]
+    result_variables: ["spf.U", "spf.p", "spf.normU", "spf.k", "spf.ep", "spf.om", "spf.muT", "spf.nuT", "spf.yPlus", "spf.u_tau"]
     notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon on Elmer and OpenFOAM, k-omega SST on OpenFOAM."
 
   - id: acpr

@@ -22,7 +22,8 @@ from .elmer import (ElmerInstall, RunState, parallel_problem, partition_command,
                     write_case)
 from .meshing import build_mesh
 from .model import Model, Node
-from .results import mode_shape_problems, topology_to_npz, write_solution_meta
+from .results import (Solution, mode_shape_problems, topology_to_npz, turbulence_yplus_warning,
+                      write_solution_meta)
 from .sif import build_sif, parse_list
 
 
@@ -741,6 +742,7 @@ class StudyRunner:
                                 rs_a = self._run_elmer(afolder, step, job, total,
                                                        solver_variables(sif.text), circuit_sources(sif.text))
                                 meta_a = dict(sif.meta)
+                                meta_a["warnings"] = list(sif.meta.get("warnings") or [])
                                 meta_a["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
                                                         if n.selection is not None and n.selection.named}
                                 for tag, (_lvl, ents) in getattr(mesh.geometry, "named", {}).items():
@@ -755,6 +757,13 @@ class StudyRunner:
                                 status_a, diags_a = judge_run(rs_a, sif.meta, afolder, step.label)
                                 meta_a.update({"status": status_a, "diagnostics": diags_a,
                                                "params": dict(self.model.parameters({aux_pname: aval}))})
+                                if status_a != "failed" and meta_a.get("turbulence"):
+                                    sol_a = Solution(afolder, meta_a)
+                                    sol_a.params = meta_a["params"]
+                                    ywarn_a = turbulence_yplus_warning(sol_a)
+                                    if ywarn_a:
+                                        meta_a["warnings"].append(ywarn_a)
+                                        self.emit("warning", ywarn_a)
                                 write_solution_meta(afolder, meta_a)
                                 with open(os.path.join(afolder, "model.json"), "w") as f:
                                     f.write(self.model.to_json())
@@ -832,6 +841,7 @@ class StudyRunner:
                                 self.emit("live", (folder, live))
                             rs = self._run_elmer(folder, step, job, total, solver_variables(sif.text), circuit_sources(sif.text))
                             meta = dict(sif.meta)
+                            meta["warnings"] = list(sif.meta.get("warnings") or [])
                             meta["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
                                                   if n.selection is not None and n.selection.named}
                             # the geometry selections themselves, so that results made later (a Line Graph on a Box Selection)
@@ -858,6 +868,13 @@ class StudyRunner:
                                          "params": dict(self.model.parameters(overrides))})
                             if ctrl.node is not None:            # the potential this solution was computed with
                                 meta["params"][ctrl.param] = ctrl.phi
+                            if status != "failed" and meta.get("turbulence"):
+                                sol_t = Solution(folder, meta)
+                                sol_t.params = meta["params"]
+                                ywarn = turbulence_yplus_warning(sol_t)
+                                if ywarn:
+                                    meta["warnings"].append(ywarn)
+                                    self.emit("warning", ywarn)
                             write_solution_meta(folder, meta)
                             with open(os.path.join(folder, "model.json"), "w") as f:
                                 f.write(self.model.to_json())

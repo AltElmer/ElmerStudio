@@ -219,6 +219,11 @@ No settings.
 |`+spf.w+` |Velocity field, z component |`+m/s+`
 |`+spf.k+` |Turbulent kinetic energy |`+m^2/s^2+`
 |`+spf.ep+` |Turbulent dissipation rate |`+m^2/s^3+`
+|`+spf.om+` |Specific dissipation rate |`+1/s+`
+|`+spf.muT+` |Turbulent dynamic viscosity |`+Pa*s+`
+|`+spf.nuT+` |Turbulent kinematic viscosity |`+m^2/s+`
+|`+spf.yPlus+` |Wall dimensionless distance y+ |`+1+`
+|`+spf.u_tau+` |Friction velocity |`+m/s+`
 |`+p+` |Pressure |`+Pa+`
 |===
 

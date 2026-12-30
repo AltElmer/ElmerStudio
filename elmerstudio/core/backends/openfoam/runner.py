@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ...builder import step_components, study_steps, study_sweep
-from ...results import topology_to_npz, write_solution_meta
+from ...results import Solution, topology_to_npz, turbulence_yplus_warning, write_solution_meta
 from . import build
 from . import gmshmesh
 from .blocks import BlockLayout
@@ -482,6 +482,16 @@ class FoamStudy:
                                   "iteration changed " + ", ".join(f"{k} by {v:.3g}" for k, v in rs.change.items()))
         outputs = output_dirs(case, P)
         status, diagnostics = judge_foam(rs, P, outputs, step.label, executable=executable)
+        post_warnings: list[str] = []
+        if status != "failed" and P.physics == "spf" and P.turbulence:
+            for func in ("yPlus", "wallShearStress"):
+                cmd = P.dialect.postprocess_command(P, func, latest_only=not P.transient)
+                rs_pp = self._run(cmd, case, logs, job, total, step)
+                if rs_pp.returncode != 0 or rs_pp.fatal:
+                    err = fatal_message(rs_pp) or f"exit code {rs_pp.returncode}"
+                    msg = f"{step.label}: OpenFOAM {func} post-processing failed: {err}"
+                    post_warnings.append(msg)
+                    r.emit("warning", msg)
         if status != "failed":
             conv = Converter if blocks else MeshConverter
             convs = [conv(P, pm, specs, topo, pmap)]
@@ -492,6 +502,12 @@ class FoamStudy:
                 convs[0].write_vtu(arrays, os.path.join(folder, "results", f"case_t{i:04d}.vtu"))
         meta = self._meta(P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start)
         meta.update({"mesh_stats": topo.stats, "comp": comp.tag, "xrefs": {}})
+        meta["warnings"] = list(meta.get("warnings") or []) + post_warnings
+        if status != "failed" and P.physics == "spf" and P.turbulence:
+            ywarn = turbulence_yplus_warning(Solution(folder, meta))
+            if ywarn:
+                meta["warnings"].append(ywarn)
+                r.emit("warning", ywarn)
         write_solution_meta(folder, meta)
         with open(os.path.join(folder, "model.json"), "w") as f:
             f.write(r.model.to_json())
@@ -644,4 +660,6 @@ class FoamStudy:
                      "tunit": step.get("tunit", "s"), "returncode": rs.returncode, "elapsed": time.time() - t_start,
                      "status": status, "diagnostics": diagnostics, "params": dict(r.model.parameters(
                          dict(combo) if combo else None))})
+        if P.physics == "spf" and P.turbulence:
+            meta["turbulence"] = {"model": P.turbulence, "backend": "openfoam", "rho": P.rho}
         return meta

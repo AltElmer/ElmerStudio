@@ -149,6 +149,17 @@ class FoamDialect:
             return None
         return "fluid" if P.heat is not None else "incompressibleFluid"
 
+    def postprocess_command(self, P, func: str, latest_only: bool = True) -> str:
+        """Command line that writes an OpenFOAM post-processing field (*yPlus*, *wallShearStress*)."""
+        when = " -latestTime" if latest_only else " -noZero"
+        if self.extend:
+            cmd = {"yPlus": "yPlusRAS"}.get(func, func)
+            return cmd + when
+        if self.modular:
+            solver = self.module(P) or "incompressibleFluid"
+            return f"foamPostProcess -solver {solver} -func {func}{when}"
+        return f"{self.command(P)} -postProcess -func {func}{when}"
+
     def control(self, P) -> str:
         module = self.module(P)
         return f"application     {self.command(P)};\n" + (f"solver          {module};\n" if module else "")

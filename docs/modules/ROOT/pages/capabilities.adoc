@@ -466,7 +466,7 @@ Circuit quantities and node voltages (cir.v_<node>) are read from SaveScalars (s
 
 ==== Result variables
 
-* spf.U, spf.p, spf.normU
+* spf.U, spf.p, spf.normU, spf.k, spf.ep, spf.om, spf.muT, spf.nuT, spf.yPlus, spf.u_tau
 
 ==== Notes
 

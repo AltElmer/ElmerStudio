@@ -394,3 +394,153 @@ def test_parallel_transient_returns_every_output_time(openfoam):
     ser, par = frames(1), frames(2)
     assert len(par.frames) == len(ser.frames) > 1
     assert np.allclose(par.names(len(par.frames) - 1)["u"], ser.names(len(ser.frames) - 1)["u"], atol=1e-6)
+
+
+# ------------------------------------------------------------------ turbulence results & postprocess (no OpenFOAM)
+def _write_foam_vol_field(path: str, cls: str, obj: str, dims: str, internal: str, patches: dict[str, str]):
+    body = "".join(f"    {name}\n    {{\n        {val}\n    }}\n" for name, val in patches.items())
+    dicts.write(path, dicts.header(cls, obj, "100")
+                + f"dimensions      {dims};\n\ninternalField   {internal};\n\nboundaryField\n{{\n{body}}}\n")
+
+
+def _synthetic_foam_case(tmp_path, turbulence: str | None, yp_val: float = 65.0):
+    """Build a real 2D OpenFOAM polyMesh (via gmshmesh, no OpenFOAM binary needed) and synthetic time 100/ fields."""
+    from elmerstudio.core.backends.openfoam import gmshmesh
+    from elmerstudio.core.backends.openfoam.case import write_fields
+    from elmerstudio.core.backends.openfoam.convert import MeshConverter
+    from elmerstudio.core.results import topology_to_npz, write_solution_meta
+
+    m, geo, st = _channel_model(turbulence=turbulence or "laminar")
+    st.props["foam_mesh"] = "component"
+    layout = gmshmesh.lay_out(m, st)
+    P = plan_case(m, st, study_steps(st)[0], layout)
+    case = str(tmp_path / "foam")
+    pm = gmshmesh.write_mesh(layout, case, P.patch_types)
+    specs = write_fields(P, pm, case, "0")
+    topo, pmap = gmshmesh.topology(layout)
+    tdir = os.path.join(case, "100")
+    os.makedirs(tdir, exist_ok=True)
+
+    nc = pm.n_cells
+    p_all = {f"bnd{b}": "type zeroGradient;" for b in sorted(specs)}
+    p_all["frontAndBack"] = "type empty;"
+    _write_foam_vol_field(os.path.join(tdir, "U"), "volVectorField", "U", "[0 1 -1 0 0 0 0]",
+                          "uniform (1 0 0)", {**p_all, **{f"bnd{b}": "type fixedValue; value uniform (0 0 0);"
+                                                          for b, s in specs.items() if s["kind"] == "wall"}})
+    _write_foam_vol_field(os.path.join(tdir, "p"), "volScalarField", "p", "[0 2 -2 0 0 0 0]",
+                          "uniform 0", p_all)
+    if turbulence:
+        # Deliberately set nut != 0.09*k^2/epsilon so tests prove Studio reads OpenFOAM's nut, not a second formula!
+        k_val, ep_val, om_val, nut_val = 0.5, 10.0, 222.0, 0.012345
+        p_k = {**p_all, **{f"bnd{b}": f"type kqRWallFunction; value uniform {k_val};"
+                           for b, s in specs.items() if s["kind"] == "wall"}}
+        _write_foam_vol_field(os.path.join(tdir, "k"), "volScalarField", "k", "[0 2 -2 0 0 0 0]",
+                              f"uniform {k_val}", p_k)
+        if turbulence == "k_epsilon":
+            p_ep = {**p_all, **{f"bnd{b}": f"type epsilonWallFunction; value uniform {ep_val};"
+                                for b, s in specs.items() if s["kind"] == "wall"}}
+            _write_foam_vol_field(os.path.join(tdir, "epsilon"), "volScalarField", "epsilon", "[0 2 -3 0 0 0 0]",
+                                  f"uniform {ep_val}", p_ep)
+        else:
+            p_om = {**p_all, **{f"bnd{b}": f"type omegaWallFunction; value uniform {om_val};"
+                                for b, s in specs.items() if s["kind"] == "wall"}}
+            _write_foam_vol_field(os.path.join(tdir, "omega"), "volScalarField", "omega", "[0 0 -1 0 0 0 0]",
+                                  f"uniform {om_val}", p_om)
+        p_nut = {**p_all, **{f"bnd{b}": f"type nutkWallFunction; value uniform {nut_val};"
+                             for b, s in specs.items() if s["kind"] == "wall"}}
+        _write_foam_vol_field(os.path.join(tdir, "nut"), "volScalarField", "nut", "[0 2 -1 0 0 0 0]",
+                              f"uniform {nut_val}", p_nut)
+        # Nonuniform yPlus and wallShearStress on wall patches
+        p_yp, p_wss = dict(p_all), dict(p_all)
+        for b, s in sorted(specs.items()):
+            if s["kind"] == "wall":
+                nf = len(s["faces"])
+                p_yp[f"bnd{b}"] = f"type calculated; value {dicts.field_value(np.full(nf, yp_val), nf)};"
+                tau = np.tile(np.array([-0.16, 0.0, 0.0]), (nf, 1))        # |tau_w/rho| = 0.16 -> u_tau = 0.4 m/s
+                p_wss[f"bnd{b}"] = f"type calculated; value {dicts.field_value(tau, nf)};"
+        _write_foam_vol_field(os.path.join(tdir, "yPlus"), "volScalarField", "yPlus", "[0 0 0 0 0 0 0]",
+                              "uniform 0", p_yp)
+        _write_foam_vol_field(os.path.join(tdir, "wallShearStress"), "volVectorField", "wallShearStress",
+                              "[0 2 -2 0 0 0 0]", "uniform (0 0 0)", p_wss)
+
+    folder = str(tmp_path / "sol")
+    os.makedirs(os.path.join(folder, "results"), exist_ok=True)
+    topology_to_npz(topo, os.path.join(folder, "mesh.npz"))
+    conv = MeshConverter(P, pm, specs, topo, pmap)
+    arr = conv.convert_time(tdir)
+    conv.write_vtu(arr, os.path.join(folder, "results", "case_t0001.vtu"))
+    meta = {"kind": "study.stationary", "physics": ["spf"], "axi": False, "backend": "openfoam",
+            "status": "converged", "foam": {"rho": P.rho}}
+    if turbulence:
+        meta["turbulence"] = {"model": turbulence, "backend": "openfoam", "rho": P.rho}
+    write_solution_meta(folder, meta)
+    walls = [b for b, s in sorted(specs.items()) if s["kind"] == "wall"]
+    return Solution(folder), P, walls
+
+
+def test_openfoam_turbulence_fields_converted_from_solver_output(tmp_path):
+    """OpenFOAM results come from the solver's own fields (nut, omega, yPlus, wallShearStress), not a second formula,
+    and k-omega SST exposes spf.om (1/s) without exposing spf.ep."""
+    from elmerstudio.core import units
+    from elmerstudio.core.results import turbulence_yplus_warning
+
+    for model in ("k_epsilon", "k_omega_sst"):
+        sol, P, walls = _synthetic_foam_case(tmp_path / model, model, yp_val=65.0)
+        avail = {a: u for a, _l, u, _k in sol.available()}
+        assert avail["spf.muT"] == "Pa*s" and avail["spf.nuT"] == "m^2/s"
+        assert avail["spf.yPlus"] == "1" and avail["spf.u_tau"] == "m/s"
+        assert avail["spf.k"] == "m^2/s^2"
+        if model == "k_epsilon":
+            assert avail["spf.ep"] == "m^2/s^3" and "spf.om" not in avail
+        else:
+            assert avail["spf.om"] == "1/s" and "spf.ep" not in avail
+            assert np.allclose(sol.evaluate("spf.om", 0), 222.0, rtol=1e-6)
+            with pytest.raises(units.ExprError):
+                sol.evaluate("spf.ep", 0)
+        # nut = 0.012345 (deliberately != 0.09*0.5^2/10 = 0.00225) proves OpenFOAM's own nut is used
+        nuT = sol.evaluate("spf.nuT", 0)
+        muT = sol.evaluate("spf.muT", 0)
+        assert np.allclose(nuT, 0.012345, rtol=1e-6)
+        assert np.allclose(muT, P.rho * 0.012345, rtol=1e-6)
+        # Wall y+ and u_tau on walls, NaN in interior; point_eval on wall midpoint; wall average
+        wmask = sol._node_mask("boundary", walls)
+        assert np.allclose(sol.evaluate("spf.yPlus", 0)[wmask], 65.0, rtol=1e-6)
+        assert np.allclose(sol.evaluate("spf.u_tau", 0)[wmask], 0.4, rtol=1e-6)
+        assert np.all(np.isnan(sol.evaluate("spf.yPlus", 0)[~wmask]))
+        assert abs(sol.point_eval("spf.yPlus", 0, [[0.0317, 0.0]])[0] - 65.0) < 1e-6
+        assert np.isnan(sol.point_eval("spf.yPlus", 0, [[0.0317, 0.5 * H]])[0])
+        assert abs(sol.integrate("spf.yPlus", 0, "boundary", walls, average=True) - 65.0) < 1e-6
+        assert turbulence_yplus_warning(sol, 0) is None
+
+    # Out-of-range wall y+ on OpenFOAM produces a warning with mesh advice
+    sol_low, _P, _w = _synthetic_foam_case(tmp_path / "low", "k_omega_sst", yp_val=12.0)
+    warn = turbulence_yplus_warning(sol_low, 0)
+    assert warn is not None and "100.0%" in warn and "below 30" in warn and "coarsen the near-wall mesh" in warn
+
+
+def test_openfoam_laminar_conversion_offers_no_turbulence_results(tmp_path):
+    """Negative control: laminar OpenFOAM conversion writes and offers no turbulence results."""
+    from elmerstudio.core import units
+    sol, _P, _w = _synthetic_foam_case(tmp_path / "lam", None)
+    avail = {a for a, *_ in sol.available()}
+    for name in ("spf.k", "spf.ep", "spf.om", "spf.muT", "spf.nuT", "spf.yPlus", "spf.u_tau"):
+        assert name not in avail, name
+        with pytest.raises(units.ExprError):
+            sol.evaluate(name, 0)
+
+
+def test_openfoam_postprocess_commands_by_dialect():
+    """Post-processing CLI commands match OpenCFD, Foundation modular (foamPostProcess), and foam-extend (yPlusRAS)."""
+    from elmerstudio.core.backends.openfoam.dialect import FOUNDATION, OPENCFD, FoamDialect
+    P_steady = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence="k_omega_sst")
+    P_trans = FoamPlan("spf", "pimpleFoam", True, {}, sdim=2, turbulence="k_epsilon")
+    ext = FoamDialect("foam-extend", 5.0)
+    assert OPENCFD.postprocess_command(P_steady, "yPlus", True) == "simpleFoam -postProcess -func yPlus -latestTime"
+    assert (OPENCFD.postprocess_command(P_trans, "wallShearStress", False)
+            == "pimpleFoam -postProcess -func wallShearStress -noZero")
+    assert (FOUNDATION.postprocess_command(P_steady, "yPlus", True)
+            == "foamPostProcess -solver incompressibleFluid -func yPlus -latestTime")
+    assert (FOUNDATION.postprocess_command(P_trans, "wallShearStress", False)
+            == "foamPostProcess -solver incompressibleFluid -func wallShearStress -noZero")
+    assert ext.postprocess_command(P_steady, "yPlus", True) == "yPlusRAS -latestTime"
+    assert ext.postprocess_command(P_steady, "wallShearStress", True) == "wallShearStress -latestTime"

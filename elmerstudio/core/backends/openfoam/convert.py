@@ -21,9 +21,19 @@ from .case import FoamPlan
 from .gmshmesh import WEDGE
 
 # boundary kinds whose face value is fixed, per field
-DIRICHLET = {"U": {"wall", "inlet_normal", "inlet_field"}, "p": {"pressure", "pressure_normal", "open"}, "T": {"temp"}}
+DIRICHLET = {
+    "U": {"wall", "inlet_normal", "inlet_field"},
+    "p": {"pressure", "pressure_normal", "open"},
+    "T": {"temp"},
+    "turb": {"wall", "inlet_normal", "inlet_field"},
+}
 # boundary kinds whose face value is a physical condition and enters the fit (flux, Robin, symmetry, slip)
-INFORMATIVE = {"U": {"slip", "symmetry"}, "p": {"symmetry"}, "T": {"flux", "conv"}}
+INFORMATIVE = {
+    "U": {"slip", "symmetry"},
+    "p": {"symmetry"},
+    "T": {"flux", "conv"},
+    "turb": {"pressure", "pressure_normal", "open", "slip", "symmetry"},
+}
 
 
 class Converter:
@@ -192,6 +202,8 @@ class Converter:
             out["velocity"] = vel
             # kinematic -> Pa, and the potential of a uniform volume force, which the solver did not see
             out["pressure"] = self.nodal("p", p) * P.rho + self.pm.points[self.point_map] @ P.force
+            if P.turbulence:
+                out.update(self._turbulence_fields(tdir))
         else:
             T = _read_field(os.path.join(tdir, "T"), 1, nc)
             out["temperature"] = self.nodal("T", T)
@@ -238,6 +250,81 @@ class Converter:
                 W[fit] = np.linalg.pinv(np.hstack([np.ones((len(idx), 1)), D[:, fit] / h]))[1:] / h
                 self._gops.append((idx, W))
         return np.array([W @ samples[idx] for idx, W in self._gops])
+
+    def nodal_scalar_file(self, path: str, nonnegative: bool = True) -> np.ndarray:
+        """Convert an OpenFOAM scalar field (k, epsilon, omega, nut) to node values, using the boundary face values
+        that OpenFOAM wrote on each patch when present and the owner cell value otherwise."""
+        cell = _read_field(path, 1, self.pm.n_cells)
+        bvals = []
+        for b, s in sorted(self.specs.items()):
+            nf = len(s["faces"])
+            v = dicts.read_boundary_field(path, f"bnd{b}", 1, nf)
+            bvals.append(cell[s["cells"]] if v is None else v)
+        samples = np.concatenate([cell] + bvals) if bvals else cell
+        out = self._apply("turb", samples)
+        return np.maximum(out, 0.0) if nonnegative else out
+
+    def wall_nodal(self, patch_values: dict[int, np.ndarray]) -> np.ndarray:
+        """Area-weighted projection of per-face wall values onto wall nodes; non-wall nodes are NaN."""
+        n = len(self.point_map)
+        num = np.zeros(n, dtype=float)
+        den = np.zeros(n, dtype=float)
+        for b, vals in sorted(patch_values.items()):
+            s = self.specs.get(b)
+            if s is None or len(vals) != len(s["faces"]):
+                continue
+            fl = s["faces"]
+            area = np.linalg.norm(self.pm.face_areas[fl], axis=1)
+            corners = self.pm.faces[fl]
+            nodes = np.where(corners >= 0, self._node_of[np.where(corners >= 0, corners, 0)], -1)
+            on = (corners >= 0) & (nodes >= 0)
+            w = np.broadcast_to(area[:, None], corners.shape)
+            v = np.broadcast_to(np.asarray(vals, float)[:, None], corners.shape)
+            np.add.at(num, nodes[on], (w * v)[on])
+            np.add.at(den, nodes[on], w[on])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(den > 0.0, num / np.where(den > 0.0, den, 1.0), np.nan)
+
+    def _turbulence_fields(self, tdir: str) -> dict:
+        """Turbulence node arrays read directly from the fields OpenFOAM wrote (no second formula)."""
+        P = self.P
+        out: dict = {}
+        k_path = os.path.join(tdir, "k")
+        if os.path.isfile(k_path):
+            out["kinetic energy"] = self.nodal_scalar_file(k_path)
+        if P.turbulence == "k_epsilon":
+            ep_path = os.path.join(tdir, "epsilon")
+            if os.path.isfile(ep_path):
+                out["kinetic dissipation"] = self.nodal_scalar_file(ep_path)
+        elif P.turbulence == "k_omega_sst":
+            om_path = os.path.join(tdir, "omega")
+            if os.path.isfile(om_path):
+                out["specific dissipation"] = self.nodal_scalar_file(om_path)
+        nut_path = os.path.join(tdir, "nut")
+        if os.path.isfile(nut_path):
+            nut = self.nodal_scalar_file(nut_path)
+            out["turbulent viscosity"] = nut
+            out["turbulent dynamic viscosity"] = P.rho * nut
+        wall_bnds = [b for b, s in sorted(self.specs.items()) if s["kind"] == "wall"]
+        yp_path = os.path.join(tdir, "yPlus")
+        if wall_bnds and os.path.isfile(yp_path):
+            yp_faces = {}
+            for b in wall_bnds:
+                v = dicts.read_boundary_field(yp_path, f"bnd{b}", 1, len(self.specs[b]["faces"]))
+                if v is not None:
+                    yp_faces[b] = v
+            if yp_faces:
+                out["wall yplus"] = self.wall_nodal(yp_faces)
+        wss_path = os.path.join(tdir, "wallShearStress")
+        if wall_bnds and os.path.isfile(wss_path):
+            ut_faces = {}
+            for b in wall_bnds:
+                tau = dicts.read_boundary_field(wss_path, f"bnd{b}", 3, len(self.specs[b]["faces"]))
+                if tau is not None:
+                    ut_faces[b] = np.sqrt(np.linalg.norm(tau, axis=1))
+            if ut_faces:
+                out["friction velocity"] = self.wall_nodal(ut_faces)
+        return out
 
     def write_vtu(self, arrays: dict, path: str):
         from ...results import Topology

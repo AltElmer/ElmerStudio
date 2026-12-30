@@ -84,7 +84,6 @@ The OpenFOAM backend (see xref:user-guide:openfoam.adoc[OpenFOAM backend]) solve
 
 * Laminar Flow (with RANS k-epsilon or k-omega SST turbulence and wall functions) and Heat Transfer in Solids only, one of them per study step or both coupled by Nonisothermal Flow (laminar, with or without buoyancy), stationary or time dependent. The turbulence models are verified in stationary channel flow (Dean's correlation, the log law and the wall y^+^ range); turbulent time-dependent runs are not verified;
 * no conjugate heat transfer between regions, compressible or multiphase flow, species transport or moving mesh;
-* no turbulent viscosity, ω or wall y^+^ among Studio's results: run OpenFOAM's `yPlus` function on the case in `foam/`;
 * one constant density and viscosity (or k, ρ, C~p~) for all domains; volume forces constant in each domain;
 * curved boundaries are followed by straight element sides, also with second-order elements in the Mesh node;
 * the outlet sets p = p~0~ with a zero normal velocity gradient. It equals Studio's traction outlet only where the flow leaves parallel;

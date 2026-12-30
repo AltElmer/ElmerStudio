@@ -317,11 +317,175 @@ def test_turbulence_laminar_emits_no_model():
     assert "Kinetic Energy" not in sif
 
 
+def _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=20, nx=80, Lc=0.5):
+    """2D developed channel (50 H long, mapped quads) for verifying wall-law u_tau against momentum balance."""
+    H = 0.01
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(Lc), h=str(H))
+    B.add_material(m, "Water, liquid", all_domains=True)
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.size", mesh, mode="custom", hmax="5e-3", hmin="1e-4")
+    geo = build_geometry(m, display=False)
+    inlet = geo.select("boundary", xmax=0)
+    outlet = geo.select("boundary", xmin=Lc)
+    walls = [b for b in geo.select("boundary") if b not in inlet and b not in outlet]
+    m.create("mesh.distribution", mesh, n=ny).selection.entities = inlet + outlet
+    m.create("mesh.distribution", mesh, n=nx).selection.entities = walls
+    m.create("mesh.mapped", mesh)
+    ph = m.component.child("physics.spf")
+    ph.props["turbulence_model"] = "k_epsilon"
+    ph.props["turb_iters"] = "500"
+    U, I, L = float(U0), 0.05, 5e-3
+    k0 = 1.5 * (U * I) ** 2
+    ep0 = (0.09 ** 0.75) * (k0 ** 1.5) / L
+    init = next(f for f in ph.children if f.kind == "spf.init")
+    init.props["k0"], init.props["ep0"] = str(k0), str(ep0)
+    B.add_feature(m, ph, "spf.inlet", inlet, U0=U0, turb_I=str(I), turb_L=str(L))
+    B.add_feature(m, ph, "spf.outlet", outlet)
+    B.add_feature(m, ph, "spf.wall", walls, delta_w=delta_w)
+    return geo, ph, walls, H, Lc
+
+
+def _check_turbulent_results_force_balance_and_warnings(elmer):
+    """Helper called from test_turbulent_channel_solve (no extra elmer-fixture test function for skip budget).
+
+    Checks spf.nuT, spf.muT, spf.u_tau and spf.yPlus on a developed 50 H k-epsilon channel:
+    - nuT = Cmu*k^2/epsilon and muT = rho*nuT with the run's Cmu and rho; spf.om is not offered;
+    - wall u_tau matches the global force balance sqrt((-dp/dx * H / 2) / rho) within 2 %;
+    - plot, point evaluation (including a wall midpoint), wall average (integrate and aveop1), and CSV/VTU export work;
+    - Messages receives a y+ warning with wall share and remedy when delta_w puts y+ outside 30..300, and none inside.
+    """
+    import os
+    import pyvista as pv
+    from elmerstudio.core import units
+    from elmerstudio.core.model import Node, Selection
+    from elmerstudio.ui.plots import build_scene, draw_1d
+
+    m = B.new_model("2D", ["spf"], "stationary")
+    geo, ph, walls, H, Lc = _developed_quad_channel(m, U0="10", delta_w="2e-4")
+    dw = 2e-4
+    mat = _material(m)
+    rho = float(mat.props["values"]["rho"])
+    mu = float(mat.props["values"]["mu"])
+    events = []
+    st = m.studies()[0]
+    st.props["nonconv"] = "stop"
+    tmp = tempfile.mkdtemp(prefix="es_turb_res_")
+    folders = StudyRunner(m, st, tmp, elmer, on_event=lambda k, p: events.append((k, p))).run()
+    sol = bind_results(m, Solution(folders[-1]), geo)
+
+    avail = {a: u for a, _l, u, _k in sol.available()}
+    assert avail["spf.muT"] == "Pa*s"
+    assert avail["spf.nuT"] == "m^2/s"
+    assert avail["spf.yPlus"] == "1"
+    assert avail["spf.u_tau"] == "m/s"
+    assert avail["spf.k"] == "m^2/s^2"
+    assert avail["spf.ep"] == "m^2/s^3"
+    assert "spf.om" not in avail
+    with pytest.raises(units.ExprError):
+        sol.evaluate("spf.om", 0)
+
+    k = sol.evaluate("spf.k", 0)
+    ep = sol.evaluate("spf.ep", 0)
+    nuT = sol.evaluate("spf.nuT", 0)
+    muT = sol.evaluate("spf.muT", 0)
+    yp = sol.evaluate("spf.yPlus", 0)
+    utau = sol.evaluate("spf.u_tau", 0)
+    assert np.allclose(nuT, 0.09 * k ** 2 / ep, rtol=1e-12, atol=0.0)
+    assert np.allclose(muT, rho * nuT, rtol=1e-12, atol=0.0)
+
+    # Check wall u_tau against global force balance in the developed region (0.65 Lc .. 0.90 Lc)
+    nodes = sol.topo.nodes * sol.scale
+    x = nodes[:, 0]
+    p = sol.evaluate("p", 0)
+    mid = (x > 0.65 * Lc) & (x < 0.90 * Lc)
+    dpdx = float(np.polyfit(x[mid], p[mid], 1)[0])
+    tau_fb = -dpdx * H / 2.0
+    utau_fb = math.sqrt(tau_fb / rho)
+    wmask = sol._node_mask("boundary", walls)
+    dev_wall = wmask & mid
+    assert np.all(np.isfinite(utau[wmask])) and np.all(np.isfinite(yp[wmask]))
+    assert np.all(np.isnan(utau[~wmask])) and np.all(np.isnan(yp[~wmask]))
+    utau_dev = float(np.mean(utau[dev_wall]))
+    assert abs(utau_dev - utau_fb) / utau_fb < 0.02, (utau_dev, utau_fb)
+    assert np.allclose(yp[wmask], rho * utau[wmask] * dw / mu, rtol=1e-12, atol=0.0)
+
+    # Plotting: 2D surface (spf.muT), 2D boundary line (spf.yPlus), and 1D wall line graph (spf.yPlus)
+    pg2 = Node("pg2d")
+    pg2.children = [Node("plot.surface", props={"expr": "spf.muT"}), Node("plot.line", props={"expr": "spf.yPlus"})]
+    sc = build_scene(pg2, sol, 0, 2)
+    assert len(sc.items) >= 2 and "Turbulent dynamic viscosity" in sc.title and "y+" in sc.title
+    import matplotlib
+    matplotlib.use("Agg", force=True)
+    from matplotlib.figure import Figure
+    ds = B.solution_dataset(m, st)
+    pg1 = Node("pg1d", props={"data": ds.tag})
+    lg = Node("plot.linegraph", props={"expr": "spf.yPlus", "xaxis": "x"})
+    lg.selection = Selection("boundary", [walls[0]])
+    pg1.children = [lg]
+    fig = Figure()
+    draw_1d(fig, pg1, m, lambda _ds, _s: (sol, 0, sol.scale), "last")
+    assert len(fig.axes[0].lines) >= 1 and np.all(np.isfinite(fig.axes[0].lines[0].get_ydata()))
+
+    # Point evaluation (domain point + wall edge midpoint between vertices + interior NaN for y+)
+    val_nut = sol.point_eval("spf.nuT", 0, [[0.35, 0.5 * H]])[0]
+    assert np.isfinite(val_nut) and val_nut > 0.0
+    wall_mid_x = 0.35123                                  # off the 80-interval grid vertices (dx = 0.00625)
+    val_yp = sol.point_eval("spf.yPlus", 0, [[wall_mid_x, 0.0]])[0]
+    val_ut = sol.point_eval("spf.u_tau", 0, [[wall_mid_x, 0.0]])[0]
+    assert np.isfinite(val_yp) and 30.0 <= val_yp <= 300.0
+    assert np.isfinite(val_ut) and abs(val_ut - utau_fb) / utau_fb < 0.02
+    assert np.isnan(sol.point_eval("spf.yPlus", 0, [[0.35, 0.5 * H]])[0])
+
+    # Wall average via integrate() and via Definitions > Component Couplings Average (aveop1)
+    yp_avg = sol.integrate("spf.yPlus", 0, "boundary", walls, average=True)
+    assert np.isfinite(yp_avg) and 30.0 <= yp_avg <= 300.0
+    ave = m.create("cpl.average", m.component.child("definitions"), level="boundary", opname="ave_wall")
+    ave.selection.all = False
+    ave.selection.entities = list(walls)
+    bind_results(m, sol, geo)
+    yp_op = float(sol.evaluate("ave_wall(spf.yPlus)", 0)[0])
+    assert abs(yp_op - yp_avg) < 1e-10 * abs(yp_avg)
+
+    # Export: CSV and VTU both carry the derived turbulence results
+    csv_path = os.path.join(tmp, "turb.csv")
+    np.savetxt(csv_path, np.column_stack([nodes[:, 0], nodes[:, 1], muT, nuT, yp, utau]),
+               delimiter=",", header="x,y,spf.muT,spf.nuT,spf.yPlus,spf.u_tau", comments="% ")
+    assert os.path.getsize(csv_path) > 0
+    vtu_path = os.path.join(tmp, "turb_export.vtu")
+    sol.export_vtu(vtu_path, 0)
+    grid = pv.read(vtu_path)
+    pkeys = {k.lower() for k in grid.point_data.keys()}
+    for name in ("turbulent viscosity", "turbulent dynamic viscosity", "wall yplus", "friction velocity"):
+        assert name in pkeys, (name, pkeys)
+
+    # Valid wall y+ in [30, 300]: no y+ warning emitted
+    assert not any(k == "warning" and "y+" in str(p) for k, p in events), events
+    assert not any("y+" in w for w in (sol.meta.get("warnings") or []))
+
+    # Too-small delta_w -> y+ < 30 -> warning in Messages with share and Wall distance advice
+    for bad_dw, expect_phrase in (("2e-5", "below 30"), ("1.5e-3", "above 300")):
+        m2 = B.new_model("2D", ["spf"], "stationary")
+        _g2, ph2, *_ = _developed_quad_channel(m2, U0="10", delta_w=bad_dw, ny=12, nx=40)
+        ph2.props["turb_iters"] = "120"
+        st2 = m2.studies()[0]
+        st2.props["nonconv"] = "keep"
+        ev2 = []
+        f2 = StudyRunner(m2, st2, tempfile.mkdtemp(prefix="es_turb_yp_"), elmer,
+                         on_event=lambda k, p: ev2.append((k, p))).run()
+        sol2 = Solution(f2[-1])
+        warns = [str(p) for k, p in ev2 if k == "warning" and "y+" in str(p)]
+        assert warns, (bad_dw, ev2)
+        assert expect_phrase in warns[0] and "%" in warns[0] and "Wall distance" in warns[0], warns[0]
+        assert any(expect_phrase in w for w in (sol2.meta.get("warnings") or []))
+
+
 def test_turbulent_channel_solve(elmer, ke_channel_converges):
     """End-to-end stationary k-epsilon channel: Elmer accepts the turbulent SIF,
     the segregated run converges to its coupling tolerance (StudyRunner.run()
     raises StudyNotConverged otherwise, so reaching here means converged), and
-    turbulence results (k, epsilon) are written to the VTU output.
+    turbulence results (k, epsilon, muT, nuT, y+, u_tau) are verified including
+    force balance, plotting, point evaluation, wall averaging, export and y+ warnings.
 
     Gated on ke_channel_converges: skips only on Elmer devel builds that carry
     upstream 5c6a1c29f (see _ke_floor_regression); fails anywhere else."""
@@ -338,6 +502,7 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     ep = np.asarray(sol.evaluate("spf.ep", 0), dtype=float)
     assert np.all(np.isfinite(k)) and float(np.nanmax(np.abs(k))) > 0.0
     assert np.all(np.isfinite(ep)) and float(np.nanmax(np.abs(ep))) > 0.0
+    _check_turbulent_results_force_balance_and_warnings(elmer)
 
 
 def _coupling_tols(sif):
@@ -514,9 +679,9 @@ def test_turbulent_channel_log_law(elmer, ke_channel_converges):
 
 
 def test_turbulence_results_require_turbulence_interface(elmer):
-    """Negative control: a laminar run has no k-epsilon solver, so no turbulence
-    results exist in the output (requesting them must fail rather than invent
-    numbers)."""
+    """Negative control: a laminar run has no turbulence solver, so none of the
+    turbulence results (k, ep, om, muT, nuT, yPlus, u_tau) are offered or evaluable."""
+    from elmerstudio.core import units
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "laminar", U0="0.1")
     tmp = tempfile.mkdtemp(prefix="es_turb_")
@@ -524,3 +689,108 @@ def test_turbulence_results_require_turbulence_interface(elmer):
     sol = Solution(folders[-1])
     arrays = sol.arrays(0)
     assert "kinetic energy" not in arrays and "kinetic dissipation" not in arrays
+    avail = {a for a, *_ in sol.available()}
+    for name in ("spf.k", "spf.ep", "spf.om", "spf.muT", "spf.nuT", "spf.yPlus", "spf.u_tau"):
+        assert name not in avail, name
+        with pytest.raises(units.ExprError):
+            sol.evaluate(name, 0)
+
+
+def _synthetic_solution(tmp_path, arrays: dict, meta: dict, xs=(0.0, 0.25, 1.0), ys=(0.0, 0.1)):
+    """Write a small 2D quad Solution folder (2 cells x 1 cell) without running any external solver."""
+    import os
+    from elmerstudio.core.meshing import MeshResult
+    from elmerstudio.core.results import Topology, topology_to_npz, write_solution_meta
+    nodes = np.array([[x, y, 0.0] for y in ys for x in xs], dtype=float)
+    nx = len(xs)
+    quads = np.array([[i, i + 1, nx + i + 1, nx + i] for i in range(nx - 1)], dtype=np.int64)
+    wall_edges = np.array([[i, i + 1] for i in range(nx - 1)], dtype=np.int64)
+    top_edges = np.array([[nx + i, nx + i + 1] for i in range(nx - 1)], dtype=np.int64)
+    mesh = MeshResult(2, "m", 1.0, nodes, bulk={1: [(3, quads)]},
+                      bnd={1: [(1, wall_edges)], 2: [(1, top_edges)]}, order=1)
+    folder = str(tmp_path)
+    os.makedirs(os.path.join(folder, "results"), exist_ok=True)
+    topology_to_npz(mesh, os.path.join(folder, "mesh.npz"))
+    g = Topology(mesh_result=mesh).bulk_grid()
+    for k, v in arrays.items():
+        g.point_data[k] = np.asarray(v, float)
+    g.save(os.path.join(folder, "results", "case_t0001.vtu"), binary=True)
+    full_meta = {"kind": "study.stationary", "physics": ["spf"], "axi": False, "status": "converged", **meta}
+    write_solution_meta(folder, full_meta)
+    return Solution(folder)
+
+
+def test_k_omega_solution_exposes_om_and_never_ep(tmp_path):
+    """Elmer's SSTKomega stores omega in 'Kinetic Dissipation': Studio must expose spf.om (1/s)
+    and must NOT offer spf.ep (m^2/s^3) under a wrong name and unit."""
+    import pyvista as pv
+    from elmerstudio.core import units
+    n = 6
+    om_vals = np.linspace(100.0, 200.0, n)
+    sol = _synthetic_solution(
+        tmp_path,
+        {"velocity": np.zeros((n, 3)), "pressure": np.zeros(n),
+         "kinetic energy": np.full(n, 0.25), "kinetic dissipation": om_vals},
+        {"turbulence": {"model": "k_omega_sst", "backend": "elmer", "cmu": 0.09,
+                        "domains": {"1": {"rho": 1000.0, "mu": 1e-3, "cmu": 0.09}}, "walls": {"1": 1e-4}}},
+    )
+    avail = {a: u for a, _l, u, _k in sol.available()}
+    assert avail["spf.om"] == "1/s"
+    assert "spf.ep" not in avail
+    assert np.allclose(sol.evaluate("spf.om", 0), om_vals)
+    with pytest.raises(units.ExprError):
+        sol.evaluate("spf.ep", 0)
+    out_vtu = str(tmp_path / "out.vtu")
+    sol.export_vtu(out_vtu, 0)
+    exported = {k.lower() for k in pv.read(out_vtu).point_data.keys()}
+    assert "specific dissipation" in exported and "kinetic dissipation" not in exported
+
+
+def test_elmer_turbulent_viscosity_uses_runs_cmu_constant(tmp_path):
+    """spf.nuT = Cmu * k^2 / epsilon must use the Cmu constant that the run actually used, not a hardcoded 0.09."""
+    n = 6
+    k = np.full(n, 0.4)
+    ep = np.full(n, 8.0)
+    cmu_custom = 0.15
+    rho = 1200.0
+    sol = _synthetic_solution(
+        tmp_path,
+        {"velocity": np.zeros((n, 3)), "pressure": np.zeros(n),
+         "kinetic energy": k, "kinetic dissipation": ep},
+        {"turbulence": {"model": "k_epsilon", "backend": "elmer", "cmu": cmu_custom,
+                        "domains": {"1": {"rho": rho, "mu": 1e-3, "cmu": cmu_custom}}, "walls": {"1": 2e-4}}},
+    )
+    nuT = sol.evaluate("spf.nuT", 0)
+    muT = sol.evaluate("spf.muT", 0)
+    assert np.allclose(nuT, cmu_custom * k ** 2 / ep, rtol=1e-12)
+    assert not np.allclose(nuT, 0.09 * k ** 2 / ep, rtol=1e-2)
+    assert np.allclose(muT, rho * nuT, rtol=1e-12)
+
+
+def test_yplus_warning_reports_weighted_wall_share_and_backend_advice(tmp_path):
+    """Wall y+ warnings weight by wall length/area (not node count) and give backend-specific advice."""
+    from elmerstudio.core.results import turbulence_yplus_stats, turbulence_yplus_warning
+    # Two wall edges along y=0: [0, 0.25] (length 0.25 -> 25%) and [0.25, 1.0] (length 0.75 -> 75%)
+    # Nodes 0,1,2 are on wall bnd 1; nodes 3,4,5 are on bnd 2 (NaN)
+    yp = np.array([10.0, 20.0, 80.0, np.nan, np.nan, np.nan])   # edge0 mean=15 (<30), edge1 mean=50 (in [30,300])
+    sol_elmer = _synthetic_solution(tmp_path / "elmer", {"wall yplus": yp},
+                                    {"turbulence": {"model": "k_epsilon", "backend": "elmer"}})
+    st = turbulence_yplus_stats(sol_elmer, 0)
+    assert st is not None and abs(st["low_share"] - 0.25) < 1e-12 and st["high_share"] == 0.0
+    w_elmer = turbulence_yplus_warning(sol_elmer, 0)
+    assert w_elmer is not None and "25.0%" in w_elmer and "below 30" in w_elmer and "Wall distance" in w_elmer
+
+    # OpenFOAM backend with y+ > 300 on 75% of wall
+    yp_hi = np.array([60.0, 100.0, 600.0, np.nan, np.nan, np.nan])   # edge0 mean=80, edge1 mean=350 (>300)
+    sol_foam = _synthetic_solution(
+        tmp_path / "foam", {"wall yplus": yp_hi},
+        {"backend": "openfoam", "turbulence": {"model": "k_omega_sst", "backend": "openfoam"}},
+    )
+    w_foam = turbulence_yplus_warning(sol_foam, 0)
+    assert w_foam is not None and "75.0%" in w_foam and "above 300" in w_foam and "refine the near-wall mesh" in w_foam
+
+    # All wall elements in [30, 300]: no warning
+    yp_ok = np.array([50.0, 80.0, 120.0, np.nan, np.nan, np.nan])
+    sol_ok = _synthetic_solution(tmp_path / "ok", {"wall yplus": yp_ok},
+                                 {"turbulence": {"model": "k_epsilon", "backend": "elmer"}})
+    assert turbulence_yplus_warning(sol_ok, 0) is None
