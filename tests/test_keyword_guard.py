@@ -193,6 +193,8 @@ def _model(pid, sdim, study, kinds=()):
     g = m.component.child("geometry")
     if sdim == "3D":
         m.create("geom.block", g, index=0, w="1", d="1", h="1")
+    elif sdim == "2Daxi" and any(k == "mf.coil" and p.get("type") == "massive" for k, p in kinds):
+        m.create("geom.rectangle", g, index=0, w="1", h="1", x="1")
     else:
         m.create("geom.rectangle", g, index=0, w="1", h="1")
     B.add_material(m, "Water, liquid" if pid in ("spf", "acpr", "tds") else "Copper", all_domains=True)

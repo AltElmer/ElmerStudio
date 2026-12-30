@@ -351,11 +351,15 @@ class SifContext:
         # asked for by the physics: elemental fields to write per body (they jump at material interfaces), and
         # Elmer's global results ("res: ...") to write with SaveScalars
         self.side_fields: list[str] = []
+        self.side_scalars: list[str] = []
         self.save_scalars = False
         self.matc_defs: dict[str, str] = {}
         self.extra_matc_funcs: set[str] = set()
         self.components: list[dict] = []          # Elmer Circuit components (cir)
         self._seen_components: set[tuple] = set()
+        self.circuit_bf_extra: dict[str, float] = {}
+        self.circuit_offsets: dict[str, float] = {}
+        self.circuit_nodes: dict[str, str] = {}
         self._current_physics: Node | None = None
         self.active = self._active_physics()
         # Seed initial guess for current-controlled electrodes when build_sif is called outside CurrentControl
@@ -1222,17 +1226,21 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         # Elmer 9 keeps a harmonic solution as a complex mode ("<var> HarmonicMode1"): write both parts
         out_solver["Eigen Vector Component"] = "complex"
     solvers.append(SolverEntry(None, out_solver, True))
-    if ctx.side_fields and not eigen:
+    if (ctx.side_fields or ctx.side_scalars) and not eigen:
         # Elmer's nodal fields are continuous, so a field that jumps at a material interface (H at a permeability
-        # step) is averaged across it.  Its elemental twin, averaged within each body only, goes to a second file
-        # whose nodes are doubled at the body interfaces; the first file keeps the nodal fields, for the plots.
+        # step, or Joule heating at a conductor/air boundary) is averaged across it.  Its elemental twin, averaged
+        # within each body only, goes to a second file whose nodes are doubled at the body interfaces; the first
+        # file keeps the nodal fields, for the plots.
         side = {**out_solver, "Equation": "Result Output Sides", "Output File Name": SIDES_NAME,
                 "Discontinuous Bodies": True}
-        fields = list(dict.fromkeys(ctx.side_fields))
-        for j, name in enumerate(fields, 1):
+        vfields = list(dict.fromkeys(ctx.side_fields))
+        sfields = list(dict.fromkeys(ctx.side_scalars))
+        for j, name in enumerate(vfields, 1):
             side[f"Vector Field {j}"] = name
+        for j, name in enumerate(sfields, 1):
+            side[f"Scalar Field {j}"] = name
         solvers.append(SolverEntry(None, side, True))
-        meta["side_fields"] = fields
+        meta["side_fields"] = vfields + sfields
     if ctx.save_scalars:
         solvers.append(SolverEntry(None, {"Equation": "Save Scalars", "Procedure": ("SaveData", "SaveScalars"),
                                           "Filename": SCALARS_FILE, "Parallel Reduce": True,
@@ -1270,6 +1278,11 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                 idx[key] = len(secs)
             assign[d] = idx[key]
         return secs, assign
+
+    if ctx.circuit_bf_extra:
+        target_doms = [d for d in domains if bf[d]] or domains[:1]
+        for d in target_doms:
+            bf[d].update(ctx.circuit_bf_extra)
 
     mat_secs, body_mat = dedupe(mat)
     bf_secs, body_bf = dedupe(bf)
@@ -1511,7 +1524,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     for i, comp in enumerate(ctx.components, 1):
         w(f"Component {i}")
         for k, v in comp.items():
-            w(kw_line(k, v))
+            if not k.startswith("__"):
+                w(kw_line(k, v))
         w("End\n")
     for i, kw in enumerate(eq_sections, 1):
         w(f"Equation {i}")
@@ -1560,6 +1574,14 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             w("  Pressure = Real 0.0\nEnd\n")
     meta["solvers"] = [{"sid": s.sid, "physics": s.physics.tag if s.physics else None,
                         "equation": s.keywords.get("Equation"), "post": s.post} for s in solvers]
+    coil_labels = {str(i): str(comp["__label__"]) for i, comp in enumerate(ctx.components, 1)
+                   if comp.get("Component Type") == "Coil" and comp.get("__label__")}
+    if coil_labels:
+        meta["coil_labels"] = coil_labels
+    if ctx.circuit_offsets:
+        meta["circuit_offsets"] = dict(ctx.circuit_offsets)
+    if ctx.circuit_nodes:
+        meta["circuit_nodes"] = dict(ctx.circuit_nodes)
     meta["nonlinear"] = sorted(ctx.nonlinear)
     text = "\n".join(L) + "\n"
     prelude = [line for call, line in units.MATC_PRELUDE.items() if call in text]

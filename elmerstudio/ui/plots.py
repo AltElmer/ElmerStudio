@@ -855,6 +855,8 @@ def _reduce(f: Node, s, expr, fi, model):
         pt = [ev("px"), ev("py")] + ([ev("pz")] if s.sdim == 3 else [])
         return float(s.point_eval(expr, fi, [pt])[0])
     v = s.evaluate(expr, fi)
+    if np.all(np.isnan(v)):
+        return float("nan")
     if how == "global" or np.ptp(v) == 0:
         return float(np.nanmean(v))
     return float({"max": np.nanmax, "min": np.nanmin, "avg": np.nanmean}[how](v))
@@ -1263,7 +1265,7 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
                     vals = [float(x) for x in s.point_eval(e, fi, points)]
                 elif kind == "eval.global":
                     v = s.evaluate(e, fi)
-                    vals = [float(np.nanmean(v))]          # operators like aveop1(T) are constant fields
+                    vals = [float("nan") if np.all(np.isnan(v)) else float(np.nanmean(v))]
                 else:
                     vals = [float("nan")]
                 u = r.get("unit")
