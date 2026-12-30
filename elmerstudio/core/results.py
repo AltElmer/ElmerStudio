@@ -626,6 +626,14 @@ class Solution:
                 unit = "A" if qty == "i" else "V"
                 what = "current" if qty == "i" else "voltage"
                 out.append((f"cir.{elem}_{qty}", f"{elem} {what}", unit, val))
+        node_map = self.meta.get("circuit_nodes") or {}
+        if node_map:
+            gnd = np.complex128(0.0) if freq_study else np.float64(0.0)
+            out.append(("cir.v_0", "Node 0 voltage (ground)", "V", gnd))
+            for stem, node_name in sorted(node_map.items(), key=lambda kv: kv[1]):
+                val, _is_cplx = read(stem)
+                if val is not None:
+                    out.append((f"cir.v_{node_name}", f"Node {node_name} voltage", "V", val))
         return out
 
     def scalar(self, name: str, i: int) -> float | complex | None:

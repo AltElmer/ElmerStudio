@@ -358,6 +358,7 @@ class SifContext:
         self._seen_components: set[tuple] = set()
         self.circuit_bf_extra: dict[str, float] = {}
         self.circuit_offsets: dict[str, float] = {}
+        self.circuit_nodes: dict[str, str] = {}
         self._current_physics: Node | None = None
         self.active = self._active_physics()
         # Seed initial guess for current-controlled electrodes when build_sif is called outside CurrentControl
@@ -1574,6 +1575,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         meta["coil_labels"] = coil_labels
     if ctx.circuit_offsets:
         meta["circuit_offsets"] = dict(ctx.circuit_offsets)
+    if ctx.circuit_nodes:
+        meta["circuit_nodes"] = dict(ctx.circuit_nodes)
     meta["nonlinear"] = sorted(ctx.nonlinear)
     text = "\n".join(L) + "\n"
     prelude = [line for call, line in units.MATC_PRELUDE.items() if call in text]

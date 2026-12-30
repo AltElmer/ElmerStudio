@@ -745,6 +745,7 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     if V == 1.0:
         _check_dc_negative_two_coils_and_zero_source(elmer)
         _check_rlc_stationary_inductor_wire_and_capacitor_open(elmer)
+        _check_m4_series_equivalence_and_two_source_dc(elmer)
 
 
 def test_massive_coil_dc_current_is_v_sigma_a(elmer):
@@ -824,6 +825,7 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
     assert rows[0][4] == pytest.approx(L * 1e3, rel=1e-2)
     _check_harmonic_sweep_and_zero_source(elmer, L)
     _check_rlc_harmonic_resonance_with_coil(elmer, L)
+    _check_m4_freq_equivalence_and_current_divider(elmer, L)
 
 
 def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
@@ -884,6 +886,7 @@ def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
     np.testing.assert_allclose(line.get_xdata(), ts, rtol=1e-6)
     np.testing.assert_allclose(line.get_ydata(), is_, rtol=1e-6)
     _check_rlc_transient_underdamped_overdamped_and_convergence(elmer)
+    _check_m4_time_equivalence_and_power(elmer)
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -1775,3 +1778,494 @@ def _check_rlc_transient_underdamped_overdamped_and_convergence(elmer):
             " + cir.capacitor1_v + cir.capacitor3_v", k
         )[0])
         assert kvl2 == pytest.approx(0.0, abs=1e-9)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# M3 correction (I0 with Current Source / Voltage Source warning) and M4 (parallel branches, multiple sources).
+
+
+def test_m3_correction_i0_with_isource_refused_and_vsource_warns():
+    """Time Dependent series loop: I0 != I_src with a Current Source is refused with both values in the message;
+    nonzero I0 with a Voltage Source and a coil proceeds with a warning in ctx.warnings / meta['warnings']."""
+    def build(source, src_val, i0_val):
+        m = B.new_model("2D", ["mf", "cir"], "time")
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+        geo = build_geometry(m, display=False)
+        dom = list(geo.select("domain"))
+        B.add_material(m, "Copper", all_domains=True)
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="10", cross_section="1e-4")
+        cir = comp.child("physics.cir")
+        m.create("cir.inductor", cir, L="5[mH]", I0=i0_val)
+        if source == "cir.isource":
+            B.add_feature(m, cir, "cir.isource", dom, I0=src_val)
+        else:
+            B.add_feature(m, cir, "cir.vsource", dom, V0=src_val)
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        step.props["times"] = "range(0,1e-4,5e-4)"
+        return build_sif(m, st, step, geo, 10)
+
+    # Current source 2 A vs inductor I0 = 0.5 A -> refused with both values in the message
+    with pytest.raises(ValueError) as exc_info:
+        build("cir.isource", "2[A]", "0.5[A]")
+    msg = str(exc_info.value)
+    assert "0.5" in msg and "2" in msg
+
+    # Matching current source 2 A and inductor I0 = 2 A -> accepted
+    sif_match = build("cir.isource", "2[A]", "2[A]")
+    assert sif_match.meta.get("circuit_offsets") == {"i_inductor1": 2.0}
+
+    # Voltage source + nonzero I0 + coil -> runs with a clear warning about Az = 0 and coil inductance share
+    sif_warn = build("cir.vsource", "1[V]", "0.5[A]")
+    warns = sif_warn.meta.get("warnings") or []
+    assert any("0.5" in w and "coil" in w.lower() and "inductance" in w.lower() for w in warns), warns
+
+    # Negative control: Voltage source + I0 = 0 -> no coil-I0 warning
+    sif_ok = build("cir.vsource", "1[V]", "0[A]")
+    warns_ok = sif_ok.meta.get("warnings") or []
+    assert not any("initial current" in w.lower() for w in warns_ok), warns_ok
+
+
+def test_network_nodes_settings_partial_refusal_and_old_saved_model():
+    """Node p and Node n live in section 'Electrical Circuit' on mf.coil and every cir.* element; mixing blank and
+    filled nodes refuses and names the blank elements; an old saved model without p/n opens with identical SIF."""
+    from elmerstudio.core.model import REGISTRY, Model
+
+    for kind in ("mf.coil", "cir.resistor", "cir.inductor", "cir.capacitor", "cir.vsource", "cir.isource"):
+        props = {p.key: p for p in REGISTRY[kind].props}
+        assert "p" in props and "n" in props, kind
+        assert props["p"].label == "Node p:" and props["n"].label == "Node n:"
+        assert props["p"].section == "Electrical Circuit" and props["n"].section == "Electrical Circuit"
+        assert props["p"].default == "" and props["n"].default == ""
+    for src_kind in ("cir.vsource", "cir.isource"):
+        desc = (REGISTRY[src_kind].description or "").lower()
+        assert "leaves" in desc and "node p" in desc, src_kind
+
+    # Partial nodes filled -> refuse and name the blank elements
+    m = B.new_model("2D", ["mf", "cir"], "stationary")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+    geo = build_geometry(m, display=False)
+    dom = list(geo.select("domain"))
+    B.add_material(m, "Copper", all_domains=True)
+    coil = B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="10", cross_section="1e-4")
+    cir = comp.child("physics.cir")
+    res = m.create("cir.resistor", cir, R="10[ohm]")
+    B.add_feature(m, cir, "cir.vsource", dom, V0="1[V]", p="1", n="0")
+    st = m.studies()[0]
+    with pytest.raises(ValueError) as exc_info:
+        build_sif(m, st, B.study_steps(st)[0], geo, 10)
+    err = str(exc_info.value)
+    assert coil.label in err and res.label in err, err
+
+    # Old saved model (no p/n keys in props) opens and gives the exact same SIF byte-for-byte across all study types
+    for kind in ("stationary", "time", "study.freq"):
+        m_new = B.new_model("2D", ["mf", "cir"], kind)
+        c = m_new.component
+        m_new.create("geom.rectangle", c.child("geometry"), index=0, w="0.1", h="0.05")
+        g = build_geometry(m_new, display=False)
+        d = list(g.select("domain"))
+        B.add_material(m_new, "Copper", all_domains=True)
+        B.add_feature(m_new, c.child("physics.mf"), "mf.coil", d, type="stranded", N="100", cross_section="1e-4")
+        cir_n = c.child("physics.cir")
+        m_new.create("cir.resistor", cir_n, R="10[ohm]")
+        B.add_feature(m_new, cir_n, "cir.vsource", d, V0="1[V]")
+        step_n = B.study_steps(m_new.studies()[0])[0]
+        if kind == "time":
+            step_n.props["times"] = "range(0,1e-4,1e-3)"
+        elif kind == "study.freq":
+            step_n.props["freqs"] = "50"
+        sif_new = build_sif(m_new, m_new.studies()[0], step_n, g, 10).text
+
+        raw = m_new.to_dict()
+        def _strip_pn(node_dict):
+            pr = node_dict.get("props")
+            if isinstance(pr, dict):
+                pr.pop("p", None)
+                pr.pop("n", None)
+            for ch in node_dict.get("children", []):
+                _strip_pn(ch)
+        _strip_pn(raw["root"])
+        m_old = Model.from_dict(raw)
+        g_old = build_geometry(m_old, display=False)
+        st_old = m_old.studies()[0]
+        sif_old = build_sif(m_old, st_old, B.study_steps(st_old)[0], g_old, 10).text
+        assert sif_old == sif_new, kind
+
+
+def test_network_topology_and_initial_value_refusals():
+    """Refuse every ill-posed network before running: equal nodes, no ground, 1-connection node, ungrounded part,
+    V-source loop, DC V-source/inductor loop, I-source cut, DC I-source/capacitor cut, and conflicting V0/I0."""
+    def build_net(study_kind, coils_pn, elems):
+        m = B.new_model("2D", ["mf", "cir"], study_kind)
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+        for idx in range(len(coils_pn)):
+            m.create("geom.rectangle", comp.child("geometry"), index=idx + 1,
+                     w="0.02", h="0.02", x=str(-0.04 + 0.05 * idx), y="-0.01")
+        geo = build_geometry(m, display=False)
+        doms = list(geo.select("domain"))
+        B.add_material(m, "Copper", all_domains=True)
+        for idx, (cp, cn) in enumerate(coils_pn):
+            B.add_feature(m, comp.child("physics.mf"), "mf.coil", [doms[idx]],
+                          type="stranded", N="10", cross_section="4e-4", p=cp, n=cn)
+        cir = comp.child("physics.cir")
+        for kind, kw in elems:
+            if kind in ("cir.vsource", "cir.isource"):
+                B.add_feature(m, cir, kind, [doms[0]], **kw)
+            else:
+                m.create(kind, cir, **kw)
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        if study_kind == "time":
+            step.props["times"] = "range(0,1e-4,5e-4)"
+        elif study_kind == "study.freq":
+            step.props["freqs"] = "100"
+        return build_sif(m, st, step, geo, 10)
+
+    # 1. Both nodes equal
+    with pytest.raises(ValueError, match="(?i)same|distinct"):
+        build_net("stationary", [("1", "0")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.resistor", {"R": "10", "p": "1", "n": "1"}),
+        ])
+    # 2. No ground node '0'
+    with pytest.raises(ValueError, match="(?i)ground"):
+        build_net("stationary", [("1", "2")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "2"}),
+        ])
+    # 3. Node with one connection
+    with pytest.raises(ValueError, match="(?i)one connection"):
+        build_net("stationary", [("1", "0")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.resistor", {"R": "10", "p": "1", "n": "dangling"}),
+        ])
+    # 4. Disconnected part without connection to ground
+    with pytest.raises(ValueError, match="(?i)not connected to ground"):
+        build_net("stationary", [("1", "0")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.resistor", {"R": "10", "p": "a", "n": "b"}),
+            ("cir.resistor", {"R": "20", "p": "a", "n": "b"}),
+        ])
+    # 5. Loop of voltage sources (parallel V sources and 3-V loop) across all study types
+    for kind in ("stationary", "time", "study.freq"):
+        with pytest.raises(ValueError, match="(?i)voltage source"):
+            build_net(kind, [("1", "0")], [
+                ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+                ("cir.vsource", {"V0": "2", "p": "1", "n": "0"}),
+            ])
+    with pytest.raises(ValueError, match="(?i)voltage source"):
+        build_net("time", [("2", "0")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.vsource", {"V0": "2", "p": "2", "n": "1"}),
+            ("cir.vsource", {"V0": "3", "p": "2", "n": "0"}),
+        ])
+    # 6. DC loop of voltage source and inductor (refused in stationary; allowed in time and freq)
+    with pytest.raises(ValueError, match="(?i)inductor|voltage source|loop"):
+        build_net("stationary", [("1", "0")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.inductor", {"L": "1[mH]", "p": "1", "n": "0"}),
+        ])
+    assert build_net("time", [("1", "0")], [
+        ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+        ("cir.inductor", {"L": "1[mH]", "p": "1", "n": "0"}),
+    ]).text
+    # 7. Cut of current sources (two in series) across all study types
+    for kind in ("stationary", "time", "study.freq"):
+        with pytest.raises(ValueError, match="(?i)current source|cut"):
+            build_net(kind, [("2", "0")], [
+                ("cir.isource", {"I0": "1", "p": "1", "n": "0"}),
+                ("cir.isource", {"I0": "2", "p": "2", "n": "1"}),
+            ])
+    # 8. DC cut of current source and capacitor (refused in stationary; allowed in time and freq)
+    with pytest.raises(ValueError, match="(?i)capacitor|current source|cut"):
+        build_net("stationary", [("2", "0")], [
+            ("cir.isource", {"I0": "1", "p": "1", "n": "0"}),
+            ("cir.capacitor", {"C": "1[uF]", "p": "1", "n": "2"}),
+        ])
+    assert build_net("study.freq", [("2", "0")], [
+        ("cir.isource", {"I0": "1", "p": "1", "n": "0"}),
+        ("cir.capacitor", {"C": "1[uF]", "p": "1", "n": "2"}),
+    ]).text
+    # 9. Time Dependent initial-value contradictions:
+    # (a) Inductors sharing a node with only inductors and/or current sources
+    with pytest.raises(ValueError, match="(?i)initial current|kirchhoff"):
+        build_net("time", [("2", "0")], [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.inductor", {"L": "1[mH]", "I0": "0.5", "p": "1", "n": "a"}),
+            ("cir.inductor", {"L": "2[mH]", "I0": "0.2", "p": "a", "n": "2"}),
+        ])
+    with pytest.raises(ValueError, match="(?i)initial current|kirchhoff"):
+        build_net("time", [("2", "0")], [
+            ("cir.isource", {"I0": "2", "p": "1", "n": "0"}),
+            ("cir.inductor", {"L": "1[mH]", "I0": "0.5", "p": "1", "n": "2"}),
+        ])
+    # Consistent 3-inductor node (1.0 in, 0.4 + 0.6 out) -> accepted
+    assert build_net("time", [("3", "0")], [
+        ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+        ("cir.inductor", {"L": "1[mH]", "I0": "1.0", "p": "1", "n": "a"}),
+        ("cir.inductor", {"L": "2[mH]", "I0": "0.4", "p": "a", "n": "3"}),
+        ("cir.inductor", {"L": "3[mH]", "I0": "0.6", "p": "a", "n": "0"}),
+    ]).text
+    # (b) Capacitors in a loop with voltage sources (or other capacitors) with contradicting V0
+    with pytest.raises(ValueError, match="(?i)initial voltage|kirchhoff"):
+        build_net("time", [("1", "0")], [
+            ("cir.vsource", {"V0": "5", "p": "1", "n": "0"}),
+            ("cir.capacitor", {"C": "1[uF]", "V0": "2", "p": "1", "n": "0"}),
+        ])
+    with pytest.raises(ValueError, match="(?i)initial voltage|kirchhoff"):
+        build_net("time", [("1", "0")], [
+            ("cir.vsource", {"V0": "5", "p": "1", "n": "0"}),
+            ("cir.capacitor", {"C": "1[uF]", "V0": "2", "p": "1", "n": "2"}),
+            ("cir.capacitor", {"C": "2[uF]", "V0": "1", "p": "2", "n": "0"}),
+        ])
+    # Consistent loop V0_1 + V0_2 == Vsrc (2 + 3 == 5) -> accepted
+    assert build_net("time", [("1", "0")], [
+        ("cir.vsource", {"V0": "5", "p": "1", "n": "0"}),
+        ("cir.capacitor", {"C": "1[uF]", "V0": "2", "p": "1", "n": "2"}),
+        ("cir.capacitor", {"C": "2[uF]", "V0": "3", "p": "2", "n": "0"}),
+    ]).text
+
+
+def test_network_node_voltages_in_solution_unit(tmp_path):
+    """Solution._circuit_scalars exposes cir.v_<node> (plus cir.v_0 = 0 V) from meta['circuit_nodes'] in real and
+    complex studies without leaking internal vn_* stems."""
+    sol_s = _synthetic_solution(
+        tmp_path / "net_s", "study.stationary",
+        meta_extra={"circuit_nodes": {"vn_1": "1", "vn_out": "out"}},
+        scalars_cols=["res: vn_1", "res: vn_out", "res: i_resistor1", "res: v_resistor1"],
+        scalars_rows=[[10.0, 3.5, 0.65, 6.5]],
+    )
+    avail = {a[0]: a[2] for a in sol_s.available(0)}
+    assert avail["cir.v_1"] == "V" and avail["cir.v_out"] == "V" and avail["cir.v_0"] == "V"
+    assert "cir.vn_1" not in avail and "cir.1_v" not in avail
+    assert float(sol_s.evaluate("cir.v_1", 0)[0]) == pytest.approx(10.0)
+    assert float(sol_s.evaluate("cir.v_out", 0)[0]) == pytest.approx(3.5)
+    assert float(sol_s.evaluate("cir.v_0", 0)[0]) == pytest.approx(0.0)
+
+    sol_f = _synthetic_solution(
+        tmp_path / "net_f", "study.freq",
+        meta_extra={"freqs": [100.0], "circuit_nodes": {"vn_a": "a"}},
+        scalars_cols=["res: vn_a re", "res: vn_a im"],
+        scalars_rows=[[2.5, -1.25]],
+    )
+    assert float(sol_f.evaluate("real(cir.v_a)", 0)[0]) == pytest.approx(2.5)
+    assert float(sol_f.evaluate("imag(cir.v_a)", 0)[0]) == pytest.approx(-1.25)
+    assert float(sol_f.evaluate("abs(cir.v_0)", 0)[0]) == pytest.approx(0.0)
+
+
+def _check_m4_series_equivalence_and_two_source_dc(elmer):
+    """Stationary M4 checks:
+    1. Same series loop with blank nodes vs explicit nodes (1, 2, 0) gives identical results.
+    2. Multi-source (2 voltage sources + 1 current source) network with 2 coils in parallel, checked against an
+       independent numpy nodal solver and verified for exact power conservation."""
+    # 1. Series loop equivalence (Stationary)
+    N, R_ext, V = 100, 10.0, 2.0
+    m_b, geo_b, _cb, _ab = _series_circuit_model("stationary", N=N, R_ext=R_ext, V=V, size="5")
+    fb, _ = _run_case(m_b, elmer, "es_m4_eqb_")
+    sol_b = Solution(fb)
+    bind_results(m_b, sol_b, geo_b)
+
+    m_n, geo_n, _cn, _an = _series_circuit_model("stationary", N=N, R_ext=R_ext, V=V, size="5")
+    coil_n = next(c for c in m_n.component.child("physics.mf").children if c.kind == "mf.coil")
+    coil_n.props.update({"p": "2", "n": "0"})
+    for ch in m_n.component.child("physics.cir").children:
+        if ch.kind == "cir.vsource":
+            ch.props.update({"p": "1", "n": "0"})
+        elif ch.kind == "cir.resistor":
+            ch.props.update({"p": "1", "n": "2"})
+    fn, _ = _run_case(m_n, elmer, "es_m4_eqn_")
+    sol_n = Solution(fn)
+    bind_results(m_n, sol_n, geo_n)
+    for var in ("mf.ICoil_1", "mf.VCoil_1", "cir.vsource1_i", "cir.vsource1_v", "cir.resistor1_i", "cir.resistor1_v"):
+        assert float(sol_n.evaluate(var, 0)[0]) == pytest.approx(float(sol_b.evaluate(var, 0)[0]), rel=1e-6), var
+    assert float(sol_n.evaluate("cir.v_1", 0)[0]) == pytest.approx(V, rel=1e-9)
+    assert float(sol_n.evaluate("cir.v_2", 0)[0]) == pytest.approx(float(sol_b.evaluate("mf.VCoil_1", 0)[0]), rel=1e-6)
+    assert float(sol_n.evaluate("cir.v_0", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+
+    # 2. Multi-source (V1=10 V, V2=4 V, I3=0.5 A) + 2 coils in parallel (N1=100, N2=200)
+    m = B.new_model("2D", ["mf", "cir"], "stationary")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+    m.create("geom.rectangle", comp.child("geometry"), index=1, w=str(COIL_W), h=str(COIL_W), x="-0.04", y="-0.01")
+    m.create("geom.rectangle", comp.child("geometry"), index=2, w=str(COIL_W), h=str(COIL_W), x="0.02", y="-0.01")
+    geo = build_geometry(m, display=False)
+    c1 = geo.select("domain", xmin=-0.041, xmax=-0.019, ymin=-0.011, ymax=0.011)
+    c2 = geo.select("domain", xmin=0.019, xmax=0.041, ymin=-0.011, ymax=0.011)
+    air = [d for d in geo.select("domain") if d not in c1 + c2]
+    B.add_material(m, "Copper", domains=c1 + c2)
+    B.add_material(m, "Air", domains=air)
+    area = COIL_W * COIL_W
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", c1, type="stranded", N="100",
+                  cross_section=f"{area}[m^2]", p="mid", n="0")
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", c2, type="stranded", N="200",
+                  cross_section=f"{area}[m^2]", p="mid", n="0")
+    cir = comp.child("physics.cir")
+    B.add_feature(m, cir, "cir.vsource", c1, V0="10[V]", p="in1", n="0")
+    m.create("cir.vsource", cir, V0="4[V]", p="in2", n="0")
+    m.create("cir.isource", cir, I0="0.5[A]", p="mid", n="0")
+    m.create("cir.resistor", cir, R="5[ohm]", p="in1", n="mid")
+    m.create("cir.resistor", cir, R="8[ohm]", p="in2", n="mid")
+    comp.child("mesh").props["size"] = "5"
+    f_net, _ = _run_case(m, elmer, "es_m4_2src_")
+    sol = Solution(f_net)
+    bind_results(m, sol, geo)
+
+    # Independent small nodal solver (pure conductance matrix + fixed-node elimination, separate from product code)
+    R1, R2 = 5.0, 8.0
+    Rc1 = 100**2 / (SIGMA_CU * area)
+    Rc2 = 200**2 / (SIGMA_CU * area)
+    V1, V2, I3 = 10.0, 4.0, 0.5
+    # Nodes [in1, in2, mid]: in1=V1, in2=V2 fixed; solve G_mid * V_mid = V1/R1 + V2/R2 + I3
+    G_mat = np.array([[1.0, 0.0, 0.0],
+                      [0.0, 1.0, 0.0],
+                      [-1.0 / R1, -1.0 / R2, 1.0 / R1 + 1.0 / R2 + 1.0 / Rc1 + 1.0 / Rc2]])
+    rhs = np.array([V1, V2, I3])
+    v_in1, v_in2, v_mid = np.linalg.solve(G_mat, rhs)
+    i_r1 = (v_in1 - v_mid) / R1
+    i_r2 = (v_in2 - v_mid) / R2
+    i_c1 = v_mid / Rc1
+    i_c2 = v_mid / Rc2
+
+    assert float(sol.evaluate("cir.v_in1", 0)[0]) == pytest.approx(v_in1, rel=1e-6)
+    assert float(sol.evaluate("cir.v_in2", 0)[0]) == pytest.approx(v_in2, rel=1e-6)
+    assert float(sol.evaluate("cir.v_mid", 0)[0]) == pytest.approx(v_mid, rel=1e-4)
+    assert float(sol.evaluate("cir.vsource1_i", 0)[0]) == pytest.approx(i_r1, rel=1e-4)
+    assert float(sol.evaluate("cir.vsource2_i", 0)[0]) == pytest.approx(i_r2, rel=1e-4)
+    assert float(sol.evaluate("cir.isource1_i", 0)[0]) == pytest.approx(I3, rel=1e-9)
+    assert float(sol.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(i_c1, rel=1e-4)
+    assert float(sol.evaluate("mf.ICoil_2", 0)[0]) == pytest.approx(i_c2, rel=1e-4)
+    # Power conservation: sources deliver exactly what resistors and coils absorb
+    p_src = float(sol.evaluate(
+        "cir.vsource1_v*cir.vsource1_i + cir.vsource2_v*cir.vsource2_i + cir.isource1_v*cir.isource1_i", 0
+    )[0])
+    p_abs = float(sol.evaluate(
+        "cir.resistor1_v*cir.resistor1_i + cir.resistor2_v*cir.resistor2_i"
+        " + mf.VCoil_1*mf.ICoil_1 + mf.VCoil_2*mf.ICoil_2", 0
+    )[0])
+    assert p_src == pytest.approx(p_abs, rel=1e-8) and p_src > 0.0
+
+
+def _check_m4_freq_equivalence_and_current_divider(elmer, L_coil):
+    """Frequency Domain M4 checks:
+    1. Same series loop with blank nodes vs explicit nodes at 50 Hz gives identical complex results.
+    2. Current divider driven by a 2 A current source at 200 Hz with a real coil in branch 1 and R2 + C in branch 2,
+       checked against independent complex arithmetic in numpy and active-power balance."""
+    # 1. Series loop equivalence (Frequency Domain)
+    m_b, geo_b, _cb, _ab = _series_circuit_model("study.freq", N=100, R_ext=10.0, V=1.0, freq=50.0, size="5")
+    fb, _ = _run_case(m_b, elmer, "es_m4_fb_")
+    sol_b = Solution(fb)
+    bind_results(m_b, sol_b, geo_b)
+
+    m_n, geo_n, _cn, _an = _series_circuit_model("study.freq", N=100, R_ext=10.0, V=1.0, freq=50.0, size="5")
+    coil_n = next(c for c in m_n.component.child("physics.mf").children if c.kind == "mf.coil")
+    coil_n.props.update({"p": "2", "n": "0"})
+    for ch in m_n.component.child("physics.cir").children:
+        if ch.kind == "cir.vsource":
+            ch.props.update({"p": "1", "n": "0"})
+        elif ch.kind == "cir.resistor":
+            ch.props.update({"p": "1", "n": "2"})
+    fn, _ = _run_case(m_n, elmer, "es_m4_fn_")
+    sol_n = Solution(fn)
+    bind_results(m_n, sol_n, geo_n)
+    for fn_op in ("real", "imag"):
+        for var in ("mf.ICoil_1", "mf.VCoil_1", "cir.resistor1_v"):
+            assert float(sol_n.evaluate(f"{fn_op}({var})", 0)[0]) == pytest.approx(
+                float(sol_b.evaluate(f"{fn_op}({var})", 0)[0]), rel=1e-6, abs=1e-9
+            )
+
+    # 2. Current divider at f = 200 Hz: I_s = 2 A into node 'a'; branch 1 = R1(5) + coil(N=100),
+    #    branch 2 = R2(12) + C(50 uF)
+    f, Is, R1, R2, Cval = 200.0, 2.0, 5.0, 12.0, 50e-6
+    w = 2.0 * math.pi * f
+    R_coil = 100**2 / (SIGMA_CU * COIL_W**2)
+    Z_coil = complex(R_coil, w * L_coil)
+    Z1 = R1 + Z_coil
+    Z2 = complex(R2, -1.0 / (w * Cval))
+    I1_want = Is * Z2 / (Z1 + Z2)
+    I2_want = Is * Z1 / (Z1 + Z2)
+    Va_want = Is * (Z1 * Z2) / (Z1 + Z2)
+    Vb_want = I1_want * Z_coil
+    Vc_want = I2_want * complex(0.0, -1.0 / (w * Cval))
+
+    m, geo, coil, _air = _series_circuit_model("study.freq", N=100, R_ext=R1, V=1.0, freq=f, with_resistor=False)
+    next(c for c in m.component.child("physics.mf").children if c.kind == "mf.coil").props.update({"p": "b", "n": "0"})
+    cir = m.component.child("physics.cir")
+    cir.children.clear()
+    B.add_feature(m, cir, "cir.isource", coil, I0=f"{Is}[A]", phase="0", p="a", n="0")
+    m.create("cir.resistor", cir, R=f"{R1}[ohm]", p="a", n="b")
+    m.create("cir.resistor", cir, R=f"{R2}[ohm]", p="a", n="c")
+    m.create("cir.capacitor", cir, C=f"{Cval}[F]", p="c", n="0")
+    f_div, _ = _run_case(m, elmer, "es_m4_div_")
+    sol = Solution(f_div)
+    bind_results(m, sol, geo)
+
+    def cpx(expr):
+        return complex(float(sol.evaluate(f"real({expr})", 0)[0]), float(sol.evaluate(f"imag({expr})", 0)[0]))
+
+    I1_got, I2_got = cpx("mf.ICoil_1"), cpx("cir.capacitor1_i")
+    Va_got, Vb_got, Vc_got = cpx("cir.v_a"), cpx("cir.v_b"), cpx("cir.v_c")
+    assert abs(I1_got - I1_want) / abs(I1_want) < 0.015
+    assert abs(I2_got - I2_want) / abs(I2_want) < 0.015
+    assert abs(Va_got - Va_want) / abs(Va_want) < 0.015
+    assert abs(Vb_got - Vb_want) / abs(Vb_want) < 0.015
+    assert abs(Vc_got - Vc_want) / abs(Vc_want) < 0.015
+    assert abs(I1_got + I2_got - Is) < 1e-9
+    # Active power conservation: 0.5 Re(V_src I_src*) == sum 0.5 Re(V_k I_k*)
+    p_src = 0.5 * (cpx("cir.isource1_v") * cpx("cir.isource1_i").conjugate()).real
+    p_abs = 0.5 * sum(
+        (cpx(v) * cpx(i).conjugate()).real
+        for v, i in (("cir.resistor1_v", "cir.resistor1_i"), ("cir.resistor2_v", "cir.resistor2_i"),
+                     ("mf.VCoil_1", "mf.ICoil_1"), ("cir.capacitor1_v", "cir.capacitor1_i"))
+    )
+    assert p_src == pytest.approx(p_abs, rel=1e-7) and p_src > 0.0
+
+
+def _check_m4_time_equivalence_and_power(elmer):
+    """Time Dependent M4 check: same series RLC loop (with nonzero V0 and I0) once with blank nodes and once with
+    explicit nodes gives identical currents and voltages at every saved time, exact node voltage differences, and
+    exact instantaneous power balance."""
+    def make_case(with_nodes):
+        m, geo, _c, _a = _series_circuit_model("time", N=1, R_ext=4.0, V=1.0, size="9")
+        cir = m.component.child("physics.cir")
+        m.create("cir.inductor", cir, L="10[mH]", I0="0.5[A]")
+        m.create("cir.capacitor", cir, C="100[uF]", V0="2[V]")
+        if with_nodes:
+            next(c for c in m.component.child("physics.mf").children if c.kind == "mf.coil").props.update(
+                {"p": "1", "n": "2"}
+            )
+            for ch in cir.children:
+                if ch.kind == "cir.vsource":
+                    ch.props.update({"p": "1", "n": "0"})
+                elif ch.kind == "cir.resistor":
+                    ch.props.update({"p": "2", "n": "3"})
+                elif ch.kind == "cir.inductor":
+                    ch.props.update({"p": "3", "n": "4"})
+                elif ch.kind == "cir.capacitor":
+                    ch.props.update({"p": "4", "n": "0"})
+        st = B.study_steps(m.studies()[0])[0]
+        st.props["times"] = "range(0,2e-4,1.2e-3)"
+        st.props["substeps"] = 4
+        folder, _ = _run_case(m, elmer, "es_m4_tn_" if with_nodes else "es_m4_tb_")
+        sol = Solution(folder)
+        bind_results(m, sol, geo)
+        return sol
+
+    sol_b = make_case(False)
+    sol_n = make_case(True)
+    assert len(sol_b.frames) == len(sol_n.frames) == 6
+    for k in range(len(sol_n.frames)):
+        for var in ("mf.ICoil_1", "mf.VCoil_1", "cir.vsource1_i", "cir.resistor1_v",
+                    "cir.inductor1_i", "cir.inductor1_v", "cir.capacitor1_v"):
+            assert float(sol_n.evaluate(var, k)[0]) == pytest.approx(
+                float(sol_b.evaluate(var, k)[0]), rel=1e-5, abs=1e-7
+            ), (k, var)
+        assert float(sol_n.evaluate("cir.v_4 - cir.v_0 - cir.capacitor1_v", k)[0]) == pytest.approx(0.0, abs=1e-9)
+        assert float(sol_n.evaluate("cir.v_2 - cir.v_3 - cir.resistor1_v", k)[0]) == pytest.approx(0.0, abs=1e-9)
+        p_src = float(sol_n.evaluate("cir.vsource1_v * cir.vsource1_i", k)[0])
+        p_abs = float(sol_n.evaluate(
+            "mf.VCoil_1*mf.ICoil_1 + cir.resistor1_v*cir.resistor1_i"
+            " + cir.inductor1_v*cir.inductor1_i + cir.capacitor1_v*cir.capacitor1_i", k
+        )[0])
+        assert p_src == pytest.approx(p_abs, abs=1e-8)

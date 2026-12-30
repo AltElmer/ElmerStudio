@@ -1407,6 +1407,19 @@ feature("mf.ecd", "External Current Density", "ecd", "feature_domain", "domain",
         props=[Prop("Jz", "External current density, out-of-plane component:", default="1e6", unit="A/m^2",
                     section="External Current Density", symbol="J_e,z")],
         equation=r"$\mathbf{J} = \mathbf{J}_e$")
+def _cir_node_props(passive=True):
+    """Node p / Node n settings shared by mf.coil and every cir.* element (blank = single series loop)."""
+    flow = ("Voltage is V(p) - V(n); positive current flows from p through the element to n."
+            if passive else
+            "Voltage is V(p) - V(n); positive current leaves the source at p and enters at n.")
+    return [
+        Prop("p", "Node p:", "string", "", section="Electrical Circuit",
+             tip=f"Positive terminal node (blank for single series loop; '0' is ground). {flow}"),
+        Prop("n", "Node n:", "string", "", section="Electrical Circuit",
+             tip="Negative terminal node (blank for single series loop; '0' is ground)"),
+    ]
+
+
 feature("mf.coil", "Coil excitation", "coil", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: _mf_coil(n, ctx, d),
         props=[
@@ -1418,6 +1431,7 @@ feature("mf.coil", "Coil excitation", "coil", "feature_domain", "domain", "bodyf
                  visible=lambda p: p.get("type") == "stranded"),
             Prop("N", "Number of turns:", default="1", unit="1", section="Coil", symbol="N"),
             Prop("cross_section", "Coil cross section:", default="1e-4", unit="m^2", section="Coil", symbol="A_c"),
+            *_cir_node_props(passive=True),
         ],
         equation=r"$\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)$"),
 feature("mf.mi", "Magnetic Insulation", "mi", "default_feature", "boundary", "bc",
@@ -1479,6 +1493,8 @@ def _mf_coil(n, ctx, d=None):
         comp["Master Bodies"] = d
     comp["Name"] = f"{ctype.capitalize()} Coil {d if d is not None else ''}".strip()
     comp["__label__"] = n.label
+    comp["__p__"] = str(n.get("p", "") or "").strip()
+    comp["__n__"] = str(n.get("n", "") or "").strip()
     ctx.components.append(comp)
     return jd
 
@@ -1576,35 +1592,8 @@ def _cir_isource(n, ctx, d=None):
     return _cir_source_value(n, ctx, "I0", "Current amplitude")
 
 
-def _generate_circuit_matc_definitions(ctx, ph):
-    """MATC circuit definition for Elmer's CircuitsAndDynamics, one series loop: the source, then every coil
-    (``mf.coil``, an Elmer Component) and every passive element (``cir.resistor``, ``cir.inductor``, ``cir.capacitor``).
-
-    Layout (Elmer solves A * dx/dt + B * x = f in Time Dependent and (j*w*A + B) * x = f in Frequency Domain):
-      variables  i_src, v_src, then a current and a voltage per element (name.N, N from 1; row/column index N-1):
-                 i_component(c), v_component(c) for coil Component c; i_<tag>, v_<tag> for R, L and C
-      row 0      the source equation:  B(0,1) = 1 with ``source.1``  ->  v_src = source   (voltage source)
-                                       B(0,0) = 1                     ->  i_src = source   (current source)
-      row 1      Kirchhoff voltage law:  -v_src + sum(v_element) = 0  (with ``source.2 = -sum(V0)`` in transient)
-      row 2j     Kirchhoff current law:  i_src - i_element(j) = 0     (with ``source.(2j+1) = I0`` for shifted L)
-      row 2j+1   the element's own law: empty for coils (Elmer fills it); resistor v - R*i = 0; inductor
-                 L*di/dt - v = 0 (wire v = 0 at DC); capacitor C*dv/dt - i = 0 (open circuit i = 0 at DC).
-
-    Elmer ignores Initial Condition sections on circuit variables, so nonzero transient capacitor initial voltage V0
-    and inductor initial current I0 use the exact constant shift tilde_v = v - V0 and tilde_i = i - I0 (zero at t = 0)
-    with offsets recorded in ``ctx.circuit_offsets`` so ``Solution`` restores the physical voltages and currents."""
-    coils = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") == "Coil"]
-    passives = [c for c in ph.children if c.kind in ("cir.resistor", "cir.inductor", "cir.capacitor") and c.enabled]
-    sources = [c for c in ph.children if c.kind in ("cir.vsource", "cir.isource") and c.enabled]
-    if not coils and not passives and not sources:
-        return
-    if len(sources) != 1:
-        raise ValueError("Electrical Circuit: a series circuit needs exactly one Voltage Source or Current Source "
-                         f"(found {len(sources)})")
-    if not coils:
-        raise ValueError("Electrical Circuit: Elmer's circuit solver requires at least one enabled Coil excitation "
-                         "(Magnetic Fields) in the model; a circuit without a coil cannot run in Elmer")
-    src = sources[0]
+def _cir_parse_passives(ctx, passives):
+    """Validate and extract numeric values for enabled passive circuit elements."""
     parsed = []
     for el in passives:
         ename = _cir_source_name(el)
@@ -1629,6 +1618,290 @@ def _generate_circuit_matc_definitions(ctx, ph):
             if not math.isfinite(V0):
                 raise ValueError(f"{el.label}: initial voltage must be finite (got {V0:g} V)")
             parsed.append((el.kind, el, ename, Cval, V0))
+    return parsed
+
+
+def _cir_warn_inductor_i0_with_coil(ctx, el, i0):
+    ctx.warnings.append(
+        f"{el.label}: nonzero initial current I0 = {i0:g} A with a Magnetic Fields coil starts with zero "
+        "magnetic field in the coil (Az = 0), so the current at the start is lower than I0 by the share of "
+        "the coil's inductance"
+    )
+
+
+def _generate_circuit_network_matc(ctx, coils, sources, passives):
+    """Sparse-tableau MATC circuit definition for an arbitrary connected network with parallel branches and
+    multiple sources. Coils come first so every v_component(c) sits at row index 2c-1 (left empty for Elmer)."""
+    if not sources:
+        raise ValueError("Electrical Circuit: add at least one Voltage Source or Current Source")
+    if not coils:
+        raise ValueError("Electrical Circuit: Elmer's circuit solver requires at least one enabled Coil excitation "
+                         "(Magnetic Fields) in the model; a circuit without a coil cannot run in Elmer")
+    parsed_passives = _cir_parse_passives(ctx, passives)
+    # Build uniform branch records: (kind, label, ename, p, n, val, init_val, cid)
+    branches = []
+    for cid, c in coils:
+        lbl = str(c.get("__label__") or c.get("Name") or f"Coil {cid}")
+        branches.append(("mf.coil", lbl, f"component({cid})", c.get("__p__", ""), c.get("__n__", ""), 0.0, 0.0, cid))
+    for s in sources:
+        sname = _cir_source_name(s)
+        key, what = ("V0", "Voltage amplitude") if s.kind == "cir.vsource" else ("I0", "Current amplitude")
+        amp = _real_const(ctx, s.get(key, "1"), what)
+        if not math.isfinite(amp):
+            raise ValueError(f"{s.label}: {what.lower()} must be finite (got {amp:g})")
+        # Always provide source body-force keywords so sources without a domain selection also work
+        ctx.circuit_bf_extra.update(_cir_source_value(s, ctx, key, what))
+        sp = str(s.get("p", "") or "").strip()
+        sn = str(s.get("n", "") or "").strip()
+        branches.append((s.kind, s.label, sname, sp, sn, amp, 0.0, None))
+    for kind, el, ename, val, init_v in parsed_passives:
+        ep = str(el.get("p", "") or "").strip()
+        en = str(el.get("n", "") or "").strip()
+        branches.append((kind, el.label, ename, ep, en, val, init_v, None))
+
+    # Validate node names, distinct endpoints, ground, degree >= 2, and connectivity to ground
+    nodes_by_lower: dict[str, str] = {}
+    deg: dict[str, list[str]] = {}
+    for _k, lbl, _en, p, n, _v, _iv, _cid in branches:
+        for nm in (p, n):
+            if not re.fullmatch(r"[A-Za-z0-9_]+", nm):
+                raise ValueError(f"Electrical Circuit: {lbl} has invalid node name '{nm}' "
+                                 "(use letters, digits and underscores only)")
+            prev = nodes_by_lower.get(nm.lower())
+            if prev is not None and prev != nm:
+                raise ValueError(f"Electrical Circuit: node names '{prev}' and '{nm}' differ only in case")
+            nodes_by_lower[nm.lower()] = nm
+        if p == n:
+            raise ValueError(f"Electrical Circuit: {lbl} has the same Node p and Node n ('{p}'); "
+                             "connect it between two distinct nodes")
+        deg.setdefault(p, []).append(lbl)
+        deg.setdefault(n, []).append(lbl)
+
+    nodes = set(deg)
+    if "0" not in nodes:
+        raise ValueError("Electrical Circuit: no ground node '0' found; connect at least one element to node '0'")
+    for u in sorted(nodes):
+        if len(deg[u]) < 2:
+            raise ValueError(f"Electrical Circuit: node '{u}' has only one connection ({deg[u][0]}); "
+                             "every node must have at least two connections")
+
+    def _reachable(allowed_branches, start="0"):
+        adj: dict[str, list[str]] = {u: [] for u in nodes}
+        for b in allowed_branches:
+            adj[b[3]].append(b[4])
+            adj[b[4]].append(b[3])
+        seen = {start}
+        stack = [start]
+        while stack:
+            cur = stack.pop()
+            for nb in adj[cur]:
+                if nb not in seen:
+                    seen.add(nb)
+                    stack.append(nb)
+        return seen
+
+    reached = _reachable(branches)
+    if reached != nodes:
+        missing = ", ".join(sorted(nodes - reached))
+        raise ValueError(f"Electrical Circuit: node(s) {missing} are not connected to ground node '0'")
+
+    stationary = ctx.step.kind == "study.stationary"
+    transient = ctx.step.kind == "study.time"
+
+    # Refuse loops of voltage sources (and inductors at DC / stationary) via Union-Find
+    loop_kinds = ("cir.vsource", "cir.inductor") if stationary else ("cir.vsource",)
+    parent = {u: u for u in nodes}
+
+    def _find(u):
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
+
+    for b in branches:
+        if b[0] not in loop_kinds:
+            continue
+        rp, rn = _find(b[3]), _find(b[4])
+        if rp == rn:
+            if stationary and any(x[0] == "cir.inductor" for x in branches):
+                raise ValueError(f"Electrical Circuit: {b[1]} closes a loop of Voltage Sources and/or Inductors "
+                                 "in a Stationary (DC) study (inductors act as wires at DC)")
+            raise ValueError(f"Electrical Circuit: {b[1]} closes a loop of ideal Voltage Sources")
+        parent[rp] = rn
+
+    # Refuse cuts of current sources (and capacitors at DC / stationary)
+    cut_kinds = ("cir.isource", "cir.capacitor") if stationary else ("cir.isource",)
+    if _reachable([b for b in branches if b[0] not in cut_kinds]) != nodes:
+        if stationary and any(x[0] == "cir.capacitor" for x in branches):
+            raise ValueError("Electrical Circuit: Current Sources and/or Capacitors form a cut with no DC path "
+                             "to ground in a Stationary (DC) study (capacitors are open circuits at DC)")
+        raise ValueError("Electrical Circuit: Current Sources form a cutset (e.g. current sources in series) "
+                         "that overconstrains Kirchhoff's current law")
+
+    # Transient initial-value consistency checks
+    if transient:
+        # (a) Cutsets containing only inductors and current sources: net initial current across cut must be 0
+        non_li = [b for b in branches if b[0] not in ("cir.inductor", "cir.isource")]
+        unvisited = set(nodes)
+        comps = []
+        while unvisited:
+            comp_nodes = _reachable(non_li, next(iter(unvisited)))
+            comps.append(comp_nodes)
+            unvisited -= comp_nodes
+        if len(comps) > 1:
+            for cset in comps:
+                crossing = [b for b in branches if b[0] in ("cir.inductor", "cir.isource")
+                            and ((b[3] in cset) ^ (b[4] in cset))]
+                if not crossing:
+                    continue
+                net = 0.0
+                scale = 1.0
+                parts = []
+                for b in crossing:
+                    val = b[6] if b[0] == "cir.inductor" else b[5]
+                    scale = max(scale, abs(val))
+                    # Leaving cset: passive inductor leaves at p (+val); source leaves p into node (-val)
+                    if b[0] == "cir.inductor":
+                        net += val if b[3] in cset else -val
+                    else:
+                        net += -val if b[3] in cset else val
+                    parts.append(f"{b[1]} ({val:g} A)")
+                if abs(net) > 1e-12 * scale:
+                    raise ValueError("Electrical Circuit: contradicting initial current / Current Source values "
+                                     f"violate Kirchhoff's current law at t = 0 ({', '.join(parts)})")
+        # (b) Loops containing only capacitors and voltage sources: sum of initial/source voltages must be 0
+        cv_edges = [b for b in branches if b[0] in ("cir.vsource", "cir.capacitor")]
+        cv_adj: dict[str, list[tuple[str, float, object]]] = {u: [] for u in nodes}
+        for b in cv_edges:
+            v0 = b[5] if b[0] == "cir.vsource" else b[6]
+            cv_adj[b[3]].append((b[4], -v0, b))     # phi[n] = phi[p] - v0
+            cv_adj[b[4]].append((b[3], v0, b))      # phi[p] = phi[n] + v0
+        phi: dict[str, float] = {}
+        for start in sorted(nodes):
+            if start in phi or not cv_adj[start]:
+                continue
+            phi[start] = 0.0
+            stack = [start]
+            while stack:
+                u = stack.pop()
+                for nb, dv, _b in cv_adj[u]:
+                    if nb not in phi:
+                        phi[nb] = phi[u] + dv
+                        stack.append(nb)
+        for b in cv_edges:
+            v0 = b[5] if b[0] == "cir.vsource" else b[6]
+            diff = (phi[b[3]] - phi[b[4]]) - v0
+            scale = max(1.0, abs(v0), abs(phi[b[3]]), abs(phi[b[4]]))
+            if abs(diff) > 1e-12 * scale:
+                raise ValueError(f"Electrical Circuit: {b[1]} ({v0:g} V) contradicts Kirchhoff's voltage law at t = 0 "
+                                 f"in a loop of Capacitors and/or Voltage Sources (loop voltage mismatch {diff:g} V)")
+        # (c) Warn when nonzero inductor I0 is paired with a coil whose field starts at Az = 0
+        for kind, el, _ename, _val, init_v in parsed_passives:
+            if kind == "cir.inductor" and init_v != 0.0:
+                _cir_warn_inductor_i0_with_coil(ctx, el, init_v)
+
+    # Assemble Sparse Tableau MATC system
+    non_gnd = sorted(u for u in nodes if u != "0")
+    node_col = {u: 2 * len(branches) + idx for idx, u in enumerate(non_gnd)}
+    nv = 2 * len(branches) + len(non_gnd)
+    L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
+         f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
+         f"$ C.1.Mre = zeros({nv},{nv})", f"$ C.1.Mim = zeros({nv},{nv})"]
+    names = []
+    for b in branches:
+        names += [f"i_{b[2]}", f"v_{b[2]}"]
+    for u in non_gnd:
+        vname = f"vn_{u}"
+        names.append(vname)
+        ctx.circuit_nodes[vname.lower()] = u
+    L += [f'$ C.1.name.{k} = "{nm}"' for k, nm in enumerate(names, 1)]
+
+    for j, (kind, _lbl, ename, p, n, val, init_v, _cid) in enumerate(branches):
+        r_bv, r_el = 2 * j, 2 * j + 1
+        L.append(f"$ C.1.B({r_bv},{2 * j + 1}) = 1")
+        if p != "0":
+            L.append(f"$ C.1.B({r_bv},{node_col[p]}) = -1")
+        if n != "0":
+            L.append(f"$ C.1.B({r_bv},{node_col[n]}) = 1")
+        if transient and kind == "cir.capacitor" and init_v != 0.0:
+            kw = f"cir_v0_{ename}"
+            L.append(f'$ C.1.source.{r_bv + 1} = "{kw}"')
+            ctx.circuit_bf_extra[kw] = -init_v
+            ctx.circuit_offsets[f"v_{ename.lower()}"] = init_v
+        if kind == "mf.coil":
+            continue                        # row 2j+1 left empty: Elmer writes the coil's FEM law here
+        if kind == "cir.vsource":
+            L.append(f"$ C.1.B({r_el},{2 * j + 1}) = 1")
+            L.append(f'$ C.1.source.{r_el + 1} = "{ename}"')
+        elif kind == "cir.isource":
+            L.append(f"$ C.1.B({r_el},{2 * j}) = 1")
+            L.append(f'$ C.1.source.{r_el + 1} = "{ename}"')
+        elif kind == "cir.resistor":
+            L.append(f"$ C.1.B({r_el},{2 * j + 1}) = 1")
+            L.append(f"$ C.1.B({r_el},{2 * j}) = {-val!r}")
+        elif kind == "cir.inductor":
+            L.append(f"$ C.1.A({r_el},{2 * j}) = {val!r}")
+            L.append(f"$ C.1.B({r_el},{2 * j + 1}) = -1")
+            if transient and init_v != 0.0:
+                ctx.circuit_offsets[f"i_{ename.lower()}"] = init_v
+        else:
+            L.append(f"$ C.1.A({r_el},{2 * j + 1}) = {val!r}")
+            L.append(f"$ C.1.B({r_el},{2 * j}) = -1")
+
+    for u in non_gnd:
+        r_kcl = node_col[u]
+        i0_net = 0.0
+        for j, (kind, _lbl, _en, p, n, _val, init_v, _cid) in enumerate(branches):
+            sign = -1 if kind in ("cir.vsource", "cir.isource") else 1
+            if p == u:
+                L.append(f"$ C.1.B({r_kcl},{2 * j}) = {sign}")
+                if transient and kind == "cir.inductor":
+                    i0_net += init_v
+            elif n == u:
+                L.append(f"$ C.1.B({r_kcl},{2 * j}) = {-sign}")
+                if transient and kind == "cir.inductor":
+                    i0_net -= init_v
+        if transient and i0_net != 0.0:
+            kw = f"cir_i0_node_{u}"
+            L.append(f'$ C.1.source.{r_kcl + 1} = "{kw}"')
+            ctx.circuit_bf_extra[kw] = -i0_net
+    ctx.circuit_matc_defs = L
+
+
+def _generate_circuit_matc_definitions(ctx, ph):
+    """MATC circuit definition for Elmer's CircuitsAndDynamics.
+
+    When Node p and Node n are blank on every enabled element, emits the single series loop (byte-for-byte identical
+    to saved models from before network nodes existed). When nodes are specified on every enabled element, emits the
+    general sparse-tableau network (parallel branches, multiple sources, multiple coils). Mixing blank and filled
+    nodes is refused."""
+    coils = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") == "Coil"]
+    passives = [c for c in ph.children if c.kind in ("cir.resistor", "cir.inductor", "cir.capacitor") and c.enabled]
+    sources = [c for c in ph.children if c.kind in ("cir.vsource", "cir.isource") and c.enabled]
+    if not coils and not passives and not sources:
+        return
+    node_entries = (
+        [(str(c.get("__label__") or c.get("Name") or f"Coil {cid}"), c.get("__p__", ""), c.get("__n__", ""))
+         for cid, c in coils]
+        + [(el.label, str(el.get("p", "") or "").strip(), str(el.get("n", "") or "").strip())
+           for el in sources + passives]
+    )
+    if any(p or n for _lbl, p, n in node_entries):
+        missing = [lbl for lbl, p, n in node_entries if not p or not n]
+        if missing:
+            raise ValueError("Electrical Circuit: either leave Node p and Node n blank on all elements "
+                             "(single series loop) or set both on every element; missing node(s) on: "
+                             + ", ".join(missing))
+        _generate_circuit_network_matc(ctx, coils, sources, passives)
+        return
+    if len(sources) != 1:
+        raise ValueError("Electrical Circuit: a series circuit needs exactly one Voltage Source or Current Source "
+                         f"(found {len(sources)})")
+    if not coils:
+        raise ValueError("Electrical Circuit: Elmer's circuit solver requires at least one enabled Coil excitation "
+                         "(Magnetic Fields) in the model; a circuit without a coil cannot run in Elmer")
+    src = sources[0]
+    parsed = _cir_parse_passives(ctx, passives)
     caps = [p for p in parsed if p[0] == "cir.capacitor"]
     inds = [p for p in parsed if p[0] == "cir.inductor"]
     if ctx.step.kind == "study.stationary" and caps:
@@ -1644,6 +1917,17 @@ def _generate_circuit_matc_definitions(ctx, ph):
         if any(abs(p[4] - ref_i0) > 1e-12 * max(1.0, abs(p[4]), abs(ref_i0)) for p in inds[1:]):
             raise ValueError("Electrical Circuit: Inductors in series must have the same initial current I0 "
                              "(Kirchhoff's current law requires equal current in a single series loop)")
+    if transient and inds:
+        if src.kind == "cir.isource":
+            i_src = _real_const(ctx, src.get("I0", "1"), "Current amplitude")
+            for _k, el, _en, _lv, i0 in inds:
+                if abs(i0 - i_src) > 1e-12 * max(1.0, abs(i0), abs(i_src)):
+                    raise ValueError(f"Electrical Circuit: {el.label} initial current I0 = {i0:g} A contradicts "
+                                     f"{src.label} ({i_src:g} A) in a series loop")
+        else:
+            for _k, el, _en, _lv, i0 in inds:
+                if i0 != 0.0:
+                    _cir_warn_inductor_i0_with_coil(ctx, el, i0)
     nv = 2 * (1 + len(coils) + len(parsed))
     L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
          f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
@@ -1693,30 +1977,45 @@ def _generate_circuit_matc_definitions(ctx, ph):
 
 feature("cir.resistor", "Resistor", "resistor", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {},
-        props=[Prop("R", "Resistance:", default="10", unit="ohm", section="Resistor")],
-        equation=r"$V = R\,I$")
+        props=[Prop("R", "Resistance:", default="10", unit="ohm", section="Resistor"),
+               *_cir_node_props(passive=True)],
+        equation=r"$V = R\,I$",
+        description="Linear resistor. Voltage is V(p) - V(n); positive current flows from Node p through the "
+                    "resistor to Node n.")
 feature("cir.inductor", "Inductor", "inductor", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {},
         props=[Prop("L", "Inductance:", default="1e-3", unit="H", section="Inductor"),
                Prop("I0", "Initial current:", default="0", unit="A", section="Inductor",
-                    tip="Initial inductor current at t = 0 (Time Dependent studies only)")],
-        equation=r"$V = L\,\frac{dI}{dt}$")
+                    tip="Initial inductor current at t = 0 (Time Dependent studies only)"),
+               *_cir_node_props(passive=True)],
+        equation=r"$V = L\,\frac{dI}{dt}$",
+        description="Ideal inductor. Voltage is V(p) - V(n); positive current flows from Node p through the "
+                    "inductor to Node n.")
 feature("cir.capacitor", "Capacitor", "capacitor", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {},
         props=[Prop("C", "Capacitance:", default="1e-6", unit="F", section="Capacitor"),
                Prop("V0", "Initial voltage:", default="0", unit="V", section="Capacitor",
-                    tip="Initial capacitor voltage at t = 0 (Time Dependent studies only)")],
-        equation=r"$I = C\,\frac{dV}{dt}$")
+                    tip="Initial capacitor voltage at t = 0 (Time Dependent studies only)"),
+               *_cir_node_props(passive=True)],
+        equation=r"$I = C\,\frac{dV}{dt}$",
+        description="Ideal capacitor. Voltage is V(p) - V(n); positive current flows from Node p through the "
+                    "capacitor to Node n.")
 feature("cir.vsource", "Voltage Source", "vsource", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: _cir_vsource(n, ctx, d),
         props=[Prop("V0", "Voltage amplitude:", default="1", unit="V", section="Voltage Source"),
-               Prop("phase", "Phase:", default="0", unit="deg", section="Voltage Source")],
-        equation=r"$V = V_0 e^{j\phi}$ (harmonic) or $V = V_0$ (stationary/transient)")
+               Prop("phase", "Phase:", default="0", unit="deg", section="Voltage Source"),
+               *_cir_node_props(passive=False)],
+        equation=r"$V = V_0 e^{j\phi}$ (harmonic) or $V = V_0$ (stationary/transient)",
+        description="Ideal voltage source. Voltage is V(p) - V(n); positive current leaves the source at Node p "
+                    "and enters at Node n (matching the single series loop convention).")
 feature("cir.isource", "Current Source", "isource", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: _cir_isource(n, ctx, d),
         props=[Prop("I0", "Current amplitude:", default="1", unit="A", section="Current Source"),
-               Prop("phase", "Phase:", default="0", unit="deg", section="Current Source")],
-        equation=r"$I = I_0 e^{j\phi}$ (harmonic) or $I = I_0$ (stationary/transient)")
+               Prop("phase", "Phase:", default="0", unit="deg", section="Current Source"),
+               *_cir_node_props(passive=False)],
+        equation=r"$I = I_0 e^{j\phi}$ (harmonic) or $I = I_0$ (stationary/transient)",
+        description="Ideal current source. Voltage is V(p) - V(n); positive current leaves the source at Node p "
+                    "and enters at Node n (matching the single series loop convention).")
 
 
 def _cir_derived(ph, sd, st):
@@ -1746,18 +2045,21 @@ define_physics(PhysicsDef(
     boundary=[], mat_props=[], solvers=_cir_solvers,
     derived=_cir_derived,
     studies=("stationary", "time", "freq"),
-    description="A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any "
-                "number of Resistors, Inductors (with optional initial current I0), Capacitors (with optional initial "
-                "voltage V0) and coils (Magnetic Fields interface; at least one enabled coil is required by Elmer) in "
-                "a single loop. Coil current, voltage, resistance, impedance and inductance (mf.ICoil_1, mf.VCoil_1, "
-                "mf.RCoil_1, mf.ZCoil_1, mf.LCoil_1) and element currents and voltages (cir.<element>_i, "
-                "cir.<element>_v; complex in Frequency Domain, with real(), imag() and abs()) are Studio results. "
-                "Offered in 2D Cartesian models only, checked against closed forms: DC Ohm's law for stranded and "
-                "massive coils, stationary inductor (wire) and capacitor (open circuit), frequency-domain coil "
-                "impedance and series R-L-C resonance with a real coil in the loop, and transient R-L and underdamped "
-                "and overdamped R-L-C step responses with initial voltage and current. Not checked: massive coils in "
-                "the frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models, "
-                "parallel branches and several sources are not available.",
+    description="Lumped electrical circuits for Elmer's CircuitsAndDynamics solvers: Voltage Sources, Current Sources, "
+                "Resistors, Inductors (with optional initial current I0), Capacitors (with optional initial voltage "
+                "V0) and Magnetic Fields coils (at least one enabled coil is required by Elmer). Leaving Node p and "
+                "Node n blank on every element builds a single series loop; setting Node p and Node n on every "
+                "element (with '0' as ground) builds a general network with parallel branches, multiple sources and "
+                "multiple coils. Coil current, voltage, resistance, impedance and inductance (mf.ICoil_1, mf.VCoil_1, "
+                "mf.RCoil_1, mf.ZCoil_1, mf.LCoil_1), element currents and voltages (cir.<element>_i, cir.<element>_v) "
+                "and node voltages (cir.v_<node>; complex in Frequency Domain, with real(), imag() and abs()) are "
+                "Studio results. Offered in 2D Cartesian models only, checked against closed forms and nodal solvers: "
+                "DC Ohm's law for stranded and massive coils, stationary inductor (wire) and capacitor (open circuit), "
+                "frequency-domain coil impedance, series R-L-C resonance and current divider with a real coil, "
+                "multi-source networks with parallel coils and power balance, and transient R-L and underdamped and "
+                "overdamped R-L-C step responses with initial voltage and current. Not checked: massive coils in the "
+                "frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models are not "
+                "available.",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 
