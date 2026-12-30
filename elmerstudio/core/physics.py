@@ -1478,6 +1478,14 @@ def _mf_coil(n, ctx, d=None):
     ctype = n.get("type", "stranded")
     if ctype not in ("stranded", "massive"):
         raise ValueError(f"Coil type '{ctype}' is not supported (use stranded or massive)")
+    if ctype == "massive" and ctx.axi and d is not None and ctx.geo is not None:
+        bb = ctx.geo.bbox_of.get("domain", {}).get(d)
+        if bb is not None and bb[0] <= 1e-9 * max(abs(bb[3] - bb[0]), 1.0):
+            raise ValueError(
+                f"{n.label}: in a 2D axisymmetric model, a massive coil cannot touch the symmetry axis r = 0 "
+                "(J = sigma*V/(2*pi*r) has no limit at r = 0, so the resistance falls to zero with mesh "
+                "refinement); move the coil off r = 0 or use a stranded coil"
+            )
     cross_section = _real_const(ctx, n.get("cross_section", "1e-4"), "Coil cross section")
     turns = _real_const(ctx, n.get("N", "1"), "Number of turns") if ctype == "stranded" else 1.0
 
@@ -1524,6 +1532,7 @@ def _mf_solvers(ph, ctx):
             "Separate Magnetic Energy": True, "Calculate Joule Heating": True,
             **projection_linsys(ctx), "__post__": True}
     ctx.side_fields += ["magnetic flux density e", "magnetic field strength e"]
+    ctx.side_scalars += ["joule heating e"]
     ctx.save_scalars = True
     return [s, calc]
 

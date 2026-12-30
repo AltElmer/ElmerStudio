@@ -351,6 +351,7 @@ class SifContext:
         # asked for by the physics: elemental fields to write per body (they jump at material interfaces), and
         # Elmer's global results ("res: ...") to write with SaveScalars
         self.side_fields: list[str] = []
+        self.side_scalars: list[str] = []
         self.save_scalars = False
         self.matc_defs: dict[str, str] = {}
         self.extra_matc_funcs: set[str] = set()
@@ -1225,17 +1226,21 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         # Elmer 9 keeps a harmonic solution as a complex mode ("<var> HarmonicMode1"): write both parts
         out_solver["Eigen Vector Component"] = "complex"
     solvers.append(SolverEntry(None, out_solver, True))
-    if ctx.side_fields and not eigen:
+    if (ctx.side_fields or ctx.side_scalars) and not eigen:
         # Elmer's nodal fields are continuous, so a field that jumps at a material interface (H at a permeability
-        # step) is averaged across it.  Its elemental twin, averaged within each body only, goes to a second file
-        # whose nodes are doubled at the body interfaces; the first file keeps the nodal fields, for the plots.
+        # step, or Joule heating at a conductor/air boundary) is averaged across it.  Its elemental twin, averaged
+        # within each body only, goes to a second file whose nodes are doubled at the body interfaces; the first
+        # file keeps the nodal fields, for the plots.
         side = {**out_solver, "Equation": "Result Output Sides", "Output File Name": SIDES_NAME,
                 "Discontinuous Bodies": True}
-        fields = list(dict.fromkeys(ctx.side_fields))
-        for j, name in enumerate(fields, 1):
+        vfields = list(dict.fromkeys(ctx.side_fields))
+        sfields = list(dict.fromkeys(ctx.side_scalars))
+        for j, name in enumerate(vfields, 1):
             side[f"Vector Field {j}"] = name
+        for j, name in enumerate(sfields, 1):
+            side[f"Scalar Field {j}"] = name
         solvers.append(SolverEntry(None, side, True))
-        meta["side_fields"] = fields
+        meta["side_fields"] = vfields + sfields
     if ctx.save_scalars:
         solvers.append(SolverEntry(None, {"Equation": "Save Scalars", "Procedure": ("SaveData", "SaveScalars"),
                                           "Filename": SCALARS_FILE, "Parallel Reduce": True,

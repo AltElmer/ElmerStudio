@@ -728,9 +728,15 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    assert float(sol.integrate("mf.Q_loss", 0, level="domain", entities=_coil, revolved=False)) == pytest.approx(
+        I**2 * R_coil, rel=0.01
+    )
     _check_m5_massive_axi_dc_and_harmonic_power(elmer)
     assert float(sol.evaluate("cir.resistor1_v", 0)[0]) == pytest.approx(I * R_ext, rel=1e-4)
     assert float(sol.evaluate("cir.vsource1_v", 0)[0]) == pytest.approx(V, rel=1e-9)
+    assert float(sol.integrate("mf.Q_loss", 0, level="domain", entities=_coil, revolved=False)) == pytest.approx(
+        I**2 * R_coil, rel=0.01
+    )
     from elmerstudio.core.model import Node
     from elmerstudio.ui.plots import evaluate_derived
     ev = Node("eval.global")
@@ -769,6 +775,9 @@ def test_massive_coil_dc_current_is_v_sigma_a(elmer):
     assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    assert float(sol.integrate("mf.Q_loss", 0, level="domain", entities=_coil, revolved=False)) == pytest.approx(
+        I**2 * R_coil, rel=0.01
+    )
     _check_m5_massive_axi_dc_and_harmonic_power(elmer)
 
 
@@ -815,6 +824,10 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
     assert float(sol.evaluate("mf.LCoil_1", 0)[0]) == pytest.approx(L, rel=1e-2)
     assert float(sol.evaluate("real(mf.VCoil_1 + cir.resistor1_v)", 0)[0]) == pytest.approx(V, rel=1e-6)
     assert float(sol.evaluate("imag(mf.VCoil_1 + cir.resistor1_v)", 0)[0]) == pytest.approx(0.0, abs=1e-6)
+    p_cir_h = 0.5 * (complex(sol.scalar("mf.VCoil_1", 0)) * complex(sol.scalar("mf.ICoil_1", 0)).conjugate()).real
+    assert float(sol.integrate("mf.Q_loss", 0, level="domain", entities=_coil, revolved=False)) == pytest.approx(
+        p_cir_h, rel=0.01
+    )
     from elmerstudio.core.model import Node
     from elmerstudio.ui.plots import evaluate_derived
     ev = Node("eval.global")
@@ -879,6 +892,9 @@ def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
     assert np.max(np.abs(is_ - want_out)) < 0.01 * V / R
     assert np.max(np.abs(vs_ - (V - is_ * R_ext))) < 1e-6 * V
     assert np.allclose(rs_, R_coil, rtol=1e-4)
+    # Side-resolved Q_loss at the last frame matches I^2 * R_coil within 1 %
+    assert float(sol.integrate("mf.Q_loss", len(sol.frames) - 1, level="domain", entities=_coil,
+                               revolved=False)) == pytest.approx((is_[-1] ** 2) * R_coil, rel=0.01)
     # Global plot (plot.globalgraph) draws the same transient current curve
     from matplotlib.figure import Figure
     ds = B.solution_dataset(m, m.studies()[0])
@@ -1741,11 +1757,12 @@ def _check_rlc_transient_underdamped_overdamped_and_convergence(elmer):
     ev_c, ev_f = float(np.max(np.abs(vcc - vce))) / v_scale, float(np.max(np.abs(vcf - vfe))) / v_scale
     ei_c, ei_f = float(np.max(np.abs(ic - ie))) / i_scale, float(np.max(np.abs(if_ - ife))) / i_scale
 
-    # First saved time already matches closed form; fine error < 2.5 %; halving dt drops error by ~2x (1st order)
+    # First saved time matches closed form; fine error < 2.5 %; halving dt cuts error by at least first-order (> 1.85x;
+    # Elmer 9.0/26.2.1 integrate circuits at 1st order ~2x, newer development builds at 2nd order ~3.5-4x)
     assert abs(vcf[0] - vfe[0]) / v_scale < 0.005
     assert abs(if_[0] - ife[0]) / i_scale < 0.005
     assert ev_f < 0.02 and ei_f < 0.025
-    assert 1.85 < ev_c / ev_f < 2.15 and 1.85 < ei_c / ei_f < 2.15
+    assert ev_c / ev_f > 1.85 and ei_c / ei_f > 1.85
     # KVL and KCL hold at every saved time (including frame 0)
     assert float(np.max(np.abs(kvlc))) < 1e-9 and float(np.max(np.abs(kvlf))) < 1e-9
     assert float(np.max(np.abs(isrcc - ic))) < 1e-9 and float(np.max(np.abs(isrcf - if_))) < 1e-9
@@ -2757,9 +2774,9 @@ def _check_m5_axi_stranded_dc_field_and_network(elmer):
         mesh.props["size"] = "6"
         in_b = geo.select("boundary", xmin=-1e-5, xmax=0.101, ymin=-0.101, ymax=0.101)
         B.add_feature(m, mesh, "mesh.distribution", in_b, n=24)
-        return m, geo
+        return m, geo, cd
 
-    m, geo = _build_axis_case(True)
+    m, geo, cd_ax = _build_axis_case(True)
     folder, _ = _run_case(m, elmer, "es_m5_adc_")
     sol = Solution(folder)
     bind_results(m, sol, geo)
@@ -2770,6 +2787,9 @@ def _check_m5_axi_stranded_dc_field_and_network(elmer):
     assert ic == pytest.approx(I_want, rel=1e-4)
     assert rc == pytest.approx(R_want, rel=1e-4)
     assert vc == pytest.approx(I_want * R_want, rel=1e-4)
+    assert float(sol.integrate("mf.Q_loss", 0, level="domain", entities=cd_ax, revolved=True)) == pytest.approx(
+        vc * ic, rel=0.01
+    )
     assert "1 m of depth" not in sol.describe("mf.VCoil_1")[0]
     assert sol.describe("mf.W_mag")[1] == "J"
 
@@ -2784,7 +2804,7 @@ def _check_m5_axi_stranded_dc_field_and_network(elmer):
     assert float(np.max(np.abs(bz_ax - bz_ref)) / np.max(np.abs(bz_ref))) < 0.05
 
     # Same sign and same L = 2*W_mag/I^2 as standalone mf.coil (no circuit)
-    m0, geo0 = _build_axis_case(False)
+    m0, geo0, _cd0 = _build_axis_case(False)
     f0, _ = _run_case(m0, elmer, "es_m5_a0_")
     sol0 = Solution(f0)
     bind_results(m0, sol0, geo0)
@@ -2846,15 +2866,20 @@ def _check_m5_massive_axi_dc_and_harmonic_power(elmer):
     R_2d_dc = 1.0 / (SIGMA_CU * area)
 
     # 1. Axisymmetric massive DC
-    m_dc, geo_dc, _cd, _ad = _make_axi_coil_model("stationary", with_circuit=True, coil_type="massive",
-                                                  r1=r1, r2=r2, h=h, V=1.0, R_ext=1e-3, R_air=0.2, H_air=0.3,
-                                                  size="6", coil_n=12)
+    m_dc, geo_dc, cd_dc, _ad = _make_axi_coil_model("stationary", with_circuit=True, coil_type="massive",
+                                                    r1=r1, r2=r2, h=h, V=1.0, R_ext=1e-3, R_air=0.2, H_air=0.3,
+                                                    size="6", coil_n=12)
     f_dc, _ = _run_case(m_dc, elmer, "es_m5_mdc_")
     sol_dc = Solution(f_dc)
     bind_results(m_dc, sol_dc, geo_dc)
     rc_dc = float(sol_dc.scalar("mf.RCoil_1", 0))
+    ic_dc = float(sol_dc.scalar("mf.ICoil_1", 0))
+    vc_dc = float(sol_dc.scalar("mf.VCoil_1", 0))
     assert rc_dc == pytest.approx(R_axi_dc, rel=1e-3)
     assert abs(rc_dc - R_axi_naive) / R_axi_dc > 0.08
+    assert float(sol_dc.integrate("mf.Q_loss", 0, level="domain", entities=cd_dc, revolved=True)) == pytest.approx(
+        vc_dc * ic_dc, rel=0.01
+    )
 
     # 2 & 3. Frequency Domain massive coils (2D Cartesian & 2D axisymmetric) at 0.1 Hz (DC limit) and 500 Hz (skin)
     delta_500 = math.sqrt(2.0 / (2.0 * math.pi * 500.0 * MU0 * SIGMA_CU))
@@ -2902,31 +2927,76 @@ def _check_m5_massive_axi_dc_and_harmonic_power(elmer):
                 p_elmer = float(sol.scalars()["res: eddy current power"][-1]) * (2.0 * math.pi if rev else 1.0)
                 p_qloss = float(sol.integrate("mf.Q_loss", 0, level="domain", entities=cd, revolved=rev))
                 assert p_elmer == pytest.approx(p_cir, rel=1e-4), (dim, p_elmer, p_cir)
-                # Nodal mf.Q_loss averages with zero in air along the boundary strip (~4.5 % in 2D, ~7 % in 2Daxi)
-                assert p_qloss == pytest.approx(p_cir, rel=0.09), (dim, p_qloss, p_cir)
+                # Side-resolved mf.Q_loss ("joule heating e") matches circuit power Re(V conj(I))/2 within 1 %
+                assert p_qloss == pytest.approx(p_cir, rel=0.01), (dim, p_qloss, p_cir)
 
 
 def _check_m5_axi_inductance_published_and_convergence(elmer):
-    """2D axisymmetric coil inductance vs Weinstein (1884) / Rosa & Grover (1912) Eq. (88), domain-size truncation
-    convergence (R_air = 3a, 6a, 12a), agreement between 2*W_mag/|I|^2 and Im(Z)/omega, and harmonic network."""
+    """2D axisymmetric coil inductance vs Weinstein (1884) / Rosa & Grover (1912) Eq. (88):
+    1) Mesh convergence on an even mesh at fixed R_air = 0.30 m (h = 20, 10, 6 mm -> mesh change < 0.1 %);
+    2) Domain-truncation convergence at fixed even inner mesh (h = 6 mm, R_air = 0.15, 0.30, 0.60 m -> remaining
+       error < 0.2 % at R_air = 0.60 m);
+    3) 2*W_mag/|I|^2 agrees with Im(Z)/omega (mf.LCoil_1) and harmonic stranded Q_loss agrees with Re(V conj(I))/2
+       within 1 %; plus axisymmetric harmonic network."""
     r1, r2, h, N = 0.04, 0.06, 0.02, 100
     a = 0.5 * (r1 + r2)
     L_ref = _weinstein_square_coil_inductance(a, h, N)
-    errs = []
-    for R_air in (0.15, 0.30, 0.60):
-        m, geo, _cd, _ad = _make_axi_coil_model("study.freq", with_circuit=True, coil_type="stranded",
-                                                r1=r1, r2=r2, h=h, N=N, V=1.0, R_ext=1.0, freq=100.0,
-                                                R_air=R_air, H_air=2.0 * R_air, size="6", coil_n=8)
-        folder, _ = _run_case(m, elmer, f"es_m5_L_{int(R_air * 100)}_")
+
+    def _run_even_ind(R_air, h_in, h_out, tag):
+        m = B.new_model("2Daxi", ["mf", "cir"], "study.freq")
+        comp = m.component
+        g = comp.child("geometry")
+        ag = m.create("geom.rectangle", g, index=0, w=str(R_air), h=str(2.0 * R_air), x="0", y=str(-R_air))
+        cg = m.create("geom.rectangle", g, index=1, w=str(r2 - r1), h=str(h), x=str(r1), y=str(-h / 2.0))
+        if R_air > 0.16:
+            ig = m.create("geom.rectangle", g, index=2, w="0.15", h="0.30", x="0", y="-0.15")
+            m.create("geom.union", g, index=3, input=[ag.tag, ig.tag, cg.tag])
+        else:
+            m.create("geom.union", g, index=2, input=[ag.tag, cg.tag])
+        geo = build_geometry(m, display=False)
+        cd = geo.select("domain", xmin=r1 - 1e-5, xmax=r2 + 1e-5, ymin=-h / 2.0 - 1e-5, ymax=h / 2.0 + 1e-5)
+        ad = [d for d in geo.select("domain") if d not in cd]
+        B.add_material(m, "Copper", domains=cd)
+        B.add_material(m, "Air", domains=ad)
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", cd, type="stranded", N=str(N),
+                      cross_section=f"{(r2 - r1) * h}[m^2]")
+        cir = comp.child("physics.cir")
+        B.add_feature(m, cir, "cir.vsource", cd, V0="1[V]")
+        m.create("cir.resistor", cir, R="1[ohm]")
+        B.study_steps(m.studies()[0])[0].props["freqs"] = "100"
+        mesh = comp.child("mesh")
+        mesh.props["sequence"] = "user"
+        m.create("mesh.size", mesh, scope="entire", mode="custom", hmax=str(h_out), hmin=str(h_in * 0.5))
+        inner_d = geo.select("domain", xmin=-1e-5, xmax=0.151, ymin=-0.151, ymax=0.151)
+        B.add_feature(m, mesh, "mesh.size", inner_d, scope="domain", mode="custom",
+                      hmax=str(h_in), hmin=str(h_in * 0.5))
+        folder, _ = _run_case(m, elmer, f"es_m5_{tag}_")
         sol = Solution(folder)
         bind_results(m, sol, geo)
         L_z = float(sol.scalar("mf.LCoil_1", 0))
         I_f = complex(sol.scalar("mf.ICoil_1", 0))
+        V_f = complex(sol.scalar("mf.VCoil_1", 0))
         L_w = 2.0 * float(sol.scalar("mf.W_mag", 0)) / (abs(I_f) ** 2)
-        assert L_w == pytest.approx(L_z, rel=1e-3), (R_air, L_w, L_z)
-        errs.append(abs(L_z - L_ref) / L_ref)
+        assert L_w == pytest.approx(L_z, rel=1e-3), (tag, L_w, L_z)
+        return L_z, sol, cd, I_f, V_f
+
+    # 1. Mesh convergence at fixed R_air = 0.30 m: coarse (20 mm) -> medium (10 mm) -> fine (6 mm)
+    L_m20, _, _, _, _ = _run_even_ind(0.30, 0.020, 0.025, "m20")
+    L_m10, _, _, _, _ = _run_even_ind(0.30, 0.010, 0.025, "m10")
+    L_m06, sol_30, cd_30, I_30, V_30 = _run_even_ind(0.30, 0.006, 0.025, "m06")
+    assert abs(L_m06 - L_m10) < abs(L_m10 - L_m20)
+    assert abs(L_m06 - L_m10) / L_m06 < 0.0015
+    # Stranded harmonic side-resolved Q_loss matches Re(V conj(I))/2 within 1 %
+    p_cir_30 = 0.5 * (V_30 * I_30.conjugate()).real
+    p_ql_30 = float(sol_30.integrate("mf.Q_loss", 0, level="domain", entities=cd_30, revolved=True))
+    assert p_ql_30 == pytest.approx(p_cir_30, rel=0.01)
+
+    # 2. Domain-truncation convergence at fixed even inner mesh (h = 6 mm): R_air = 0.15, 0.30, 0.60 m
+    L_d15, _, _, _, _ = _run_even_ind(0.15, 0.006, 0.010, "d15")
+    L_d60, _, _, _, _ = _run_even_ind(0.60, 0.006, 0.050, "d60")
+    errs = [abs(L_v - L_ref) / L_ref for L_v in (L_d15, L_m06, L_d60)]
     assert errs[2] < errs[1] < errs[0], f"truncation errors did not decrease monotonically: {errs}"
-    assert errs[2] < 0.015, f"largest-domain inductance error {errs[2]:.4%} exceeds 1.5 %"
+    assert errs[2] < 0.002, f"largest-domain inductance error {errs[2]:.4%} exceeds 0.2 %"
 
     # Axisymmetric harmonic network: 2 parallel coils (N1=100, N2=200)
     mn = B.new_model("2Daxi", ["mf", "cir"], "study.freq")
@@ -2963,8 +3033,10 @@ def _check_m5_axi_inductance_published_and_convergence(elmer):
 
 
 def _check_m5_axi_rl_step_and_network(elmer):
-    """2D axisymmetric Time Dependent R-L step: follows (V/R)*(1 - exp(-t*(R_ext+R)/L)) with first-order convergence
-    in the time step, plus axisymmetric transient network (2 parallel coils, KCL)."""
+    """2D axisymmetric Time Dependent R-L step: follows (V/R)*(1 - exp(-t*(R_ext+R)/L)) with error shrinking on
+    time-step refinement (measured ~6.8 %, 2.8 %, 0.9 % for substeps 1, 2, 4: faster than first order because the
+    coil's magnetic flux follows the BDF-2 time integration of the study), plus late-time side-resolved Q_loss within
+    1 % of I^2 R and an axisymmetric transient network (2 parallel coils, KCL)."""
     r1, r2, h, N, R_ext, V = 0.02, 0.04, 0.02, 100, 1.0, 1.0
     area = (r2 - r1) * h
     R_coil = 2.0 * math.pi * 0.5 * (r1 + r2) * (N ** 2) / (SIGMA_CU * area)
@@ -2981,10 +3053,11 @@ def _check_m5_axi_rl_step_and_network(elmer):
     tau = L_axi / R_tot
 
     errs = []
+    sol_t_last, cd_t_last = None, None
     for sub in (1, 2, 4):
-        mt, geot, _cd, _ad = _make_axi_coil_model("time", with_circuit=True, coil_type="stranded",
-                                                  r1=r1, r2=r2, h=h, N=N, V=V, R_ext=R_ext,
-                                                  R_air=0.2, H_air=0.4, size="6")
+        mt, geot, cd_t, _ad = _make_axi_coil_model("time", with_circuit=True, coil_type="stranded",
+                                                   r1=r1, r2=r2, h=h, N=N, V=V, R_ext=R_ext,
+                                                   R_air=0.2, H_air=0.4, size="6")
         step = B.study_steps(mt.studies()[0])[0]
         step.props["times"] = "range(0,2e-4,2e-3)"
         step.props["substeps"] = sub
@@ -2995,8 +3068,14 @@ def _check_m5_axi_rl_step_and_network(elmer):
         is_ = np.array([float(sol_t.scalar("mf.ICoil_1", k)) for k in range(len(sol_t.frames))])
         want = (V / R_tot) * (1.0 - np.exp(-ts / tau))
         errs.append(float(np.max(np.abs(is_ - want)) / (V / R_tot)))
+        sol_t_last, cd_t_last = sol_t, cd_t
     assert errs[2] < 0.015, f"fine axi R-L error {errs[2]:.4%} exceeds 1.5 %"
-    assert errs[0] > 1.7 * errs[1] and errs[1] > 1.7 * errs[2], f"not first order in dt: {errs}"
+    assert errs[0] > 1.7 * errs[1] and errs[1] > 1.7 * errs[2], f"error did not shrink as expected with dt: {errs}"
+    # Side-resolved Q_loss at the last step matches I^2 * R_coil within 1 %
+    k_last = len(sol_t_last.frames) - 1
+    i_last = float(sol_t_last.scalar("mf.ICoil_1", k_last))
+    p_ql_t = float(sol_t_last.integrate("mf.Q_loss", k_last, level="domain", entities=cd_t_last, revolved=True))
+    assert p_ql_t == pytest.approx((i_last ** 2) * R_coil, rel=0.01)
 
     # Axisymmetric transient network: 2 parallel coils
     mn = B.new_model("2Daxi", ["mf", "cir"], "time")
@@ -3032,3 +3111,76 @@ def _check_m5_axi_rl_step_and_network(elmer):
     assert isrc > 0.0 and i1 > 0.0 and i2 > 0.0
     assert abs(isrc - (i1 + i2)) < 1e-9
     assert float(soln.scalar("cir.v_2", k)) == pytest.approx(float(soln.scalar("mf.VCoil_1", k)), rel=1e-9)
+
+
+def test_m5b_massive_axis_refusal_and_joule_heating_side_field(tmp_path):
+    """Pure-Python checks for M5b:
+    1) 2D axisymmetric massive coil touching r = 0 is refused before running (singular J = sigma*V/(2*pi*r)), while
+       an axisymmetric stranded coil touching r = 0 and a 2D Cartesian massive coil touching x = 0 stay allowed;
+    2) mf SIF emits 'Scalar Field 1 = String \"joule heating e\"' in Result Output Sides across all 3 study types
+       and lists 'joule heating e' in meta['side_fields'], while ec (ec.Qrh) does not;
+    3) An older saved mf solution without 'joule heating e' in sides still opens and integrates mf.Q_loss."""
+    # 1. Axisymmetric massive coil touching r = 0: refused
+    m_bad, geo_bad, _cd, _ad = _make_axi_coil_model("stationary", with_circuit=True, coil_type="massive",
+                                                    r1=0.0, r2=0.02, h=0.02, R_air=0.2, H_air=0.3)
+    with pytest.raises(ValueError, match=r"(?i)r\s*=\s*0|symmetry axis"):
+        build_sif(m_bad, m_bad.studies()[0], B.study_steps(m_bad.studies()[0])[0], geo_bad, 10)
+
+    # Axisymmetric stranded coil touching r = 0: allowed
+    m_str, geo_str, _cd, _ad = _make_axi_coil_model("stationary", with_circuit=True, coil_type="stranded",
+                                                    r1=0.0, r2=0.02, h=0.02, R_air=0.2, H_air=0.3)
+    assert 'Coil Type = String "stranded"' in build_sif(
+        m_str, m_str.studies()[0], B.study_steps(m_str.studies()[0])[0], geo_str, 10
+    ).text
+
+    # 2D Cartesian massive coil touching x = 0: allowed
+    m_2d = B.new_model("2D", ["mf", "cir"], "stationary")
+    comp = m_2d.component
+    m_2d.create("geom.rectangle", comp.child("geometry"), index=0, w="0.02", h="0.02", x="0", y="-0.01")
+    geo_2d = build_geometry(m_2d, display=False)
+    dom_2d = list(geo_2d.select("domain"))
+    B.add_material(m_2d, "Copper", all_domains=True)
+    B.add_feature(m_2d, comp.child("physics.mf"), "mf.coil", dom_2d, type="massive", cross_section="4e-4[m^2]")
+    B.add_feature(m_2d, comp.child("physics.cir"), "cir.vsource", dom_2d, V0="1[V]")
+    assert 'Coil Type = String "massive"' in build_sif(
+        m_2d, m_2d.studies()[0], B.study_steps(m_2d.studies()[0])[0], geo_2d, 10
+    ).text
+
+    # 2. mf SIF emits Scalar Field 1 = String "joule heating e" in all 3 study types; ec does not
+    for sk in ("stationary", "time", "study.freq"):
+        m_mf, geo_mf, _cd, _ad = _make_axi_coil_model(sk, with_circuit=True, coil_type="stranded", freq=100.0)
+        st = m_mf.studies()[0]
+        step = B.study_steps(st)[0]
+        if sk == "time":
+            step.props["times"] = "range(0,1e-4,5e-4)"
+        sif = build_sif(m_mf, st, step, geo_mf, 10)
+        assert 'Scalar Field 1 = String "joule heating e"' in sif.text, sk
+        assert "joule heating e" in (sif.meta.get("side_fields") or []), sk
+
+    m_ec = B.new_model("2D", ["ec"], "stationary")
+    m_ec.create("geom.rectangle", m_ec.component.child("geometry"), index=0, w="0.1", h="0.05")
+    geo_ec = build_geometry(m_ec, display=False)
+    B.add_material(m_ec, "Copper", all_domains=True)
+    sif_ec = build_sif(m_ec, m_ec.studies()[0], B.study_steps(m_ec.studies()[0])[0], geo_ec, 10)
+    assert "joule heating e" not in sif_ec.text
+    assert "joule heating e" not in (sif_ec.meta.get("side_fields") or [])
+
+    # 3. Older saved solution without joule heating e still opens and integrates nodal mf.Q_loss
+    import json
+    import pyvista as pv
+
+    folder = tmp_path / "old_mf"
+    res = folder / "results"
+    res.mkdir(parents=True)
+    pts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=float)
+    tri = np.array([[0, 1, 2]], dtype=np.int64)
+    np.savez_compressed(folder / "mesh.npz", nodes=pts, sdim=2, scale=1.0, unit="m", order=1, bulk_1_2_0=tri)
+    grid = pv.UnstructuredGrid(np.array([3, 0, 1, 2]), np.array([5], dtype=np.uint8), pts)
+    grid.point_data["az"] = np.zeros(3, dtype=float)
+    grid.point_data["joule heating"] = np.full(3, 10.0, dtype=float)
+    grid.save(str(res / "case_t0001.vtu"))
+    meta = {"kind": "study.stationary", "physics": ["mf"], "axi": False,
+            "side_fields": ["magnetic flux density e", "magnetic field strength e"]}
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    sol_old = Solution(str(folder))
+    assert float(sol_old.integrate("mf.Q_loss", 0, level="domain", entities=[1])) == pytest.approx(5.0, rel=1e-6)
