@@ -1542,8 +1542,9 @@ define_physics(PhysicsDef(
     derived=lambda ph, sd, st: [{"label": "Magnetic Energy (mf)", "kind": "eval.global", "exprs": ["mf.W_mag"]}],
     description="Magnetic fields of out-of-plane currents and coils (2D, 2D axisymmetric): magnetostatics, Time "
                 "Dependent eddy currents (field diffusion in a conducting slab, 2D Cartesian) and Frequency Domain "
-                "eddy currents (skin depth and Joule loss, 2D Cartesian). Elmer MagnetoDynamics2D and "
-                "MagnetoDynamics2DHarmonic.",
+                "eddy currents (skin depth and Joule loss in a conducting slab in 2D Cartesian, and a conducting "
+                "cylinder against the Bessel closed form plus massive coils in 2D axisymmetric). Elmer "
+                "MagnetoDynamics2D and MagnetoDynamics2DHarmonic.",
     equation=r"$\nabla\times(\mu_0^{-1}\mu_r^{-1}\nabla\times\mathbf{A}) = \mathbf{J}_e$"))
 
 
@@ -2163,7 +2164,7 @@ def _cir_derived(ph, sd, st):
 
 define_physics(PhysicsDef(
     "cir", "Electrical Circuit", "physics_cir", "AC/DC", "Electric Circuits",
-    dims=("2D",),
+    dims=("2D", "2Daxi"),
     depvars={},
     defaults=[], domain=["cir.resistor", "cir.inductor", "cir.capacitor", "cir.vsource", "cir.isource"],
     boundary=[], mat_props=[], solvers=_cir_solvers,
@@ -2177,13 +2178,16 @@ define_physics(PhysicsDef(
                 "multiple coils. Coil current, voltage, resistance, impedance and inductance (mf.ICoil_1, mf.VCoil_1, "
                 "mf.RCoil_1, mf.ZCoil_1, mf.LCoil_1), element currents and voltages (cir.<element>_i, cir.<element>_v) "
                 "and node voltages (cir.v_<node>; complex in Frequency Domain, with real(), imag() and abs()) are "
-                "Studio results. Offered in 2D Cartesian models only, checked against closed forms and nodal solvers: "
-                "DC Ohm's law for stranded and massive coils, stationary inductor (wire) and capacitor (open circuit), "
-                "frequency-domain coil impedance, series R-L-C resonance and current divider with a real coil, "
-                "multi-source networks with parallel coils and power balance, and transient R-L and underdamped and "
-                "overdamped R-L-C step responses with initial voltage and current. Not checked: massive coils in the "
-                "frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models are not "
-                "available.",
+                "Studio results. Offered in 2D Cartesian (per 1 m of depth) and 2D axisymmetric (full 2 pi turn) "
+                "models; 3D models are not available. Checked against closed forms and nodal solvers: DC Ohm's law "
+                "for stranded and massive coils (including the logarithmic resistance 2 pi / (sigma h ln(r2/r1)) in "
+                "2D axisymmetric), axial field against Biot-Savart, axisymmetric coil inductance against Weinstein's "
+                "published formula and 2 W_mag / I^2, stationary inductor (wire) and capacitor (open circuit), "
+                "frequency-domain coil impedance for stranded and massive coils (low frequency and skin-depth "
+                "regimes, matching circuit power Re(V conj(I))/2 against coil loss), series R-L-C resonance and "
+                "current divider with a real coil, multi-source networks with parallel coils and power balance, and "
+                "transient R-L and underdamped and overdamped R-L-C step responses with initial voltage and current. "
+                "Not checked: time-varying sources (values are constants).",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 

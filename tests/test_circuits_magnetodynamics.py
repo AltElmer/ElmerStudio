@@ -376,6 +376,7 @@ def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
     assert abs(float(np.median(ratio)) - 1.0) < 0.02, f"median Q_loss / (sigma*w^2*|A|^2/2) = {np.median(ratio):.3f}"
     assert np.mean(np.abs(ratio - 1.0) < 0.05) > 0.9
     _check_transient_eddy_current_diffusion_in_slab(elmer)
+    _check_m5_axi_harmonic_eddy_currents_bessel(elmer)
 
 
 def _stranded_coil_model(with_circuit=False):
@@ -727,6 +728,7 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    _check_m5_massive_axi_dc_and_harmonic_power(elmer)
     assert float(sol.evaluate("cir.resistor1_v", 0)[0]) == pytest.approx(I * R_ext, rel=1e-4)
     assert float(sol.evaluate("cir.vsource1_v", 0)[0]) == pytest.approx(V, rel=1e-9)
     from elmerstudio.core.model import Node
@@ -747,6 +749,7 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
         _check_rlc_stationary_inductor_wire_and_capacitor_open(elmer)
         _check_m4_series_equivalence_and_two_source_dc(elmer)
         _check_m4b_multi_domain_coil_blank_vs_nodes(elmer)
+        _check_m5_axi_stranded_dc_field_and_network(elmer)
 
 
 def test_massive_coil_dc_current_is_v_sigma_a(elmer):
@@ -766,6 +769,7 @@ def test_massive_coil_dc_current_is_v_sigma_a(elmer):
     assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
     assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    _check_m5_massive_axi_dc_and_harmonic_power(elmer)
 
 
 def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy(elmer):
@@ -827,6 +831,7 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
     _check_harmonic_sweep_and_zero_source(elmer, L)
     _check_rlc_harmonic_resonance_with_coil(elmer, L)
     _check_m4_freq_equivalence_and_current_divider(elmer, L)
+    _check_m5_axi_inductance_published_and_convergence(elmer)
 
 
 def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
@@ -888,6 +893,7 @@ def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
     np.testing.assert_allclose(line.get_ydata(), is_, rtol=1e-6)
     _check_rlc_transient_underdamped_overdamped_and_convergence(elmer)
     _check_m4_time_equivalence_and_power(elmer)
+    _check_m5_axi_rl_step_and_network(elmer)
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -2499,3 +2505,530 @@ def _check_m4b_multi_domain_coil_blank_vs_nodes(elmer):
     # Only user nodes (0, 1, 2) appear as cir.v_* results; no internal coil node leaks out
     v_nodes = {a[0] for a in sol_n.available(0) if a[0].startswith("cir.v_")}
     assert v_nodes == {"cir.v_0", "cir.v_1", "cir.v_2"}, v_nodes
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# M5: 2D axisymmetric circuits (stranded & massive, series & network, DC/harmonic/transient) and axi eddy currents.
+
+
+def _weinstein_square_coil_inductance(a: float, c: float, N: int) -> float:
+    """Self-inductance of a circular coil of square cross-section (b = c) and mean radius a,
+    Weinstein (1884) / Rosa & Grover (1912), Bull. Bur. Stand. 8(1), Eq. (88), p. 136:
+        L = mu0 * N^2 * a * ((1 + c^2 / (24 a^2)) * ln(8a / c) + 0.03657 * (c / a)^2 - 1.194914)
+    Stated accuracy: better than 0.01 % for c / a <= 0.5 (verified below to 0.0002 % against Neumann quadrature)."""
+    return MU0 * (N ** 2) * a * ((1.0 + (c ** 2) / (24.0 * a * a)) * math.log(8.0 * a / c)
+                                 + 0.03657 * ((c / a) ** 2) - 1.194914)
+
+
+def _biot_savart_rect_axis_bz(r1: float, r2: float, h: float, z_eval: float, j_phi: float, nr=40, nz=40) -> float:
+    """Numerical Biot-Savart integral of circular current rings over [r1, r2] x [-h/2, h/2] on the axis r = 0."""
+    rs = np.linspace(r1, r2, nr + 1)
+    rc = 0.5 * (rs[:-1] + rs[1:])
+    dr = (r2 - r1) / nr
+    zs = np.linspace(-h / 2.0, h / 2.0, nz + 1)
+    zc = 0.5 * (zs[:-1] + zs[1:])
+    dz = h / nz
+    R, Z = np.meshgrid(rc, zc, indexing="ij")
+    return 0.5 * MU0 * j_phi * float(np.sum((R ** 2) / ((R ** 2 + (z_eval - Z) ** 2) ** 1.5)) * dr * dz)
+
+
+def _ellipke_agm(m):
+    """Complete elliptic integrals K(m), E(m) for parameter m = k^2 in [0, 1) via AGM."""
+    m = np.asarray(m, dtype=float)
+    a = np.ones_like(m)
+    b = np.sqrt(np.maximum(1.0 - m, 1e-300))
+    c_sum = 0.5 * m
+    p = 0.5
+    for _ in range(14):
+        an = 0.5 * (a + b)
+        bn = np.sqrt(a * b)
+        cn = 0.5 * (a - b)
+        p *= 2.0
+        c_sum = c_sum + p * cn * cn
+        a, b = an, bn
+    K = 0.5 * math.pi / a
+    return K, K * (1.0 - c_sum)
+
+
+def _bessel_i1(z: complex, terms: int = 40) -> complex:
+    """Modified Bessel function I_1(z) for complex z via its convergent power series."""
+    s = 0j
+    hz = 0.5 * z
+    term = hz
+    for k in range(terms):
+        s += term
+        term *= (hz * hz) / ((k + 1) * (k + 2))
+        if abs(term) < 1e-16 * (abs(s) + 1e-30):
+            break
+    return s
+
+
+def _make_axi_coil_model(study, with_circuit=True, coil_type="stranded", r1=0.01, r2=0.03, h=0.02,
+                         N=100, V=1.0, R_ext=1.0, freq=100.0, R_air=0.3, H_air=0.6,
+                         size="6", I_alone=1.0, coil_n=None, axis_n=None):
+    """Build a 2D axisymmetric single-coil model (with or without Electrical Circuit) through Studio's builder."""
+    m = B.new_model("2Daxi", ["mf", "cir"] if with_circuit else ["mf"], study)
+    comp = m.component
+    g = comp.child("geometry")
+    air_g = m.create("geom.rectangle", g, index=0, w=str(R_air), h=str(H_air), x="0", y=str(-H_air / 2.0))
+    coil_g = m.create("geom.rectangle", g, index=1, w=str(r2 - r1), h=str(h), x=str(r1), y=str(-h / 2.0))
+    m.create("geom.union", g, index=2, input=[air_g.tag, coil_g.tag])
+    geo = build_geometry(m, display=False)
+    coil_d = geo.select("domain", xmin=r1 - 1e-5, xmax=r2 + 1e-5, ymin=-h / 2.0 - 1e-5, ymax=h / 2.0 + 1e-5)
+    air_d = [d for d in geo.select("domain") if d not in coil_d]
+    assert len(coil_d) == 1 and len(air_d) == 1
+    B.add_material(m, "Copper", domains=coil_d)
+    B.add_material(m, "Air", domains=air_d)
+    area = (r2 - r1) * h
+    kw = {"type": coil_type, "N": str(N), "cross_section": f"{area}[m^2]"}
+    if not with_circuit:
+        kw["I"] = f"{I_alone}[A]"
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", coil_d, **kw)
+    if with_circuit:
+        cir = comp.child("physics.cir")
+        B.add_feature(m, cir, "cir.vsource", coil_d, V0=f"{V}[V]")
+        m.create("cir.resistor", cir, R=f"{R_ext}[ohm]")
+    step = B.study_steps(m.studies()[0])[0]
+    if study == "study.freq":
+        step.props["freqs"] = str(freq)
+    mesh = comp.child("mesh")
+    mesh.props["size"] = str(size)
+    if coil_n is not None or axis_n is not None:
+        mesh.props["sequence"] = "user"
+        if coil_n is not None:
+            B.add_feature(m, mesh, "mesh.distribution", list(geo.adj_down["domain"][coil_d[0]]), n=coil_n)
+        if axis_n is not None:
+            B.add_feature(m, mesh, "mesh.distribution", geo.select("boundary", xmax=1e-6), n=axis_n)
+    return m, geo, coil_d, air_d
+
+
+def test_m5_axi_circuit_registry_sif_and_results(tmp_path):
+    """Pure-Python checks for M5: cir offers 2Daxi, docs/descriptions reflect 2Daxi and harmonic massive coils,
+    2Daxi SIFs emit Axi Symmetric + circuit MATC in all 3 studies (series & network, stranded & massive),
+    axi Solution results report full-turn units without '1 m of depth', and Weinstein/Biot-Savart references
+    self-check against direct numerical quadrature."""
+    from elmerstudio.core.physics import PHYSICS
+
+    cir_def = PHYSICS["cir"]
+    assert "2D" in cir_def.dims and "2Daxi" in cir_def.dims
+    desc_l = cir_def.description.lower()
+    assert "2d cartesian models only" not in desc_l
+    assert "not checked: massive coils in the frequency domain" not in desc_l
+    assert "axisymmetric" in desc_l
+
+    # SIF generation in 2Daxi for all 3 study types (stranded series, massive series, and stranded network)
+    for sk in ("stationary", "time", "study.freq"):
+        m, geo, _cd, _ad = _make_axi_coil_model(sk, coil_type="stranded", freq=100.0)
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        if sk == "time":
+            step.props["times"] = "range(0,1e-4,5e-4)"
+        sif = build_sif(m, st, step, geo, 10)
+        assert 'Coordinate System = String "Axi Symmetric"' in sif.text
+        assert 'Component Type = String "Coil"' in sif.text
+        assert 'Coil Type = String "stranded"' in sif.text
+        assert "$ Circuits = 1" in sif.text
+        assert sif.meta["axi"] is True
+        if sk == "study.freq":
+            assert "CircuitsAndDynamicsHarmonic" in sif.text
+        else:
+            assert "CircuitsAndDynamics" in sif.text
+
+    m_mas, geo_mas, _cd, _ad = _make_axi_coil_model("study.freq", coil_type="massive", freq=500.0)
+    sif_mas = build_sif(m_mas, m_mas.studies()[0], B.study_steps(m_mas.studies()[0])[0], geo_mas, 10)
+    assert 'Coil Type = String "massive"' in sif_mas.text
+    assert 'Coordinate System = String "Axi Symmetric"' in sif_mas.text
+
+    # Synthetic axi vs planar Solution: full-turn labels (no '1 m of depth'), units A/V/ohm/H/J, 2*pi on W_mag
+    cols = ["res: magnetic field energy", "res: i_component(1) re", "res: i_component(1) im",
+            "res: v_component(1) re", "res: v_component(1) im"]
+    rows = [[0.01, 2.0, 0.0, 1.0, 2.0 * math.pi * 100.0 * 0.005 * 2.0]]
+    sol_axi = _synthetic_solution(tmp_path / "axi", "study.freq",
+                                  meta_extra={"axi": True, "freqs": [100.0], "coil_labels": {"1": "Coil 1"}},
+                                  scalars_cols=cols, scalars_rows=rows)
+    assert sol_axi.describe("mf.W_mag")[1] == "J"
+    assert float(sol_axi.scalar("mf.W_mag", 0)) == pytest.approx(2.0 * math.pi * 0.01, rel=1e-12)
+    for nm, unit in (("mf.ICoil_1", "A"), ("mf.VCoil_1", "V"), ("mf.RCoil_1", "ohm"),
+                     ("mf.ZCoil_1", "ohm"), ("mf.LCoil_1", "H")):
+        lbl, u = sol_axi.describe(nm)
+        assert u == unit and "1 m of depth" not in lbl, (nm, lbl, u)
+    assert float(sol_axi.scalar("mf.LCoil_1", 0)) == pytest.approx(0.005, rel=1e-12)
+
+    # Independent self-check of Weinstein (1884) Eq. (88) against direct AGM Neumann filament quadrature
+    r1, r2, h, N = 0.04, 0.06, 0.02, 100
+    rc = 0.5 * (np.linspace(r1, r2, 17)[:-1] + np.linspace(r1, r2, 17)[1:])
+    zc = 0.5 * (np.linspace(-h / 2, h / 2, 17)[:-1] + np.linspace(-h / 2, h / 2, 17)[1:])
+    dr, dz = (r2 - r1) / 16.0, h / 16.0
+    R, Z = np.meshgrid(rc, zc, indexing="ij")
+    R, Z = R.ravel(), Z.ravel()
+    m_k = 4.0 * R[:, None] * R[None, :] / ((R[:, None] + R[None, :]) ** 2 + (Z[:, None] - Z[None, :]) ** 2)
+    diag = np.eye(len(R), dtype=bool)
+    m_safe = np.where(diag, 0.5, m_k)
+    K, E = _ellipke_agm(m_safe)
+    k = np.sqrt(m_safe)
+    M = MU0 * np.sqrt(R[:, None] * R[None, :]) * ((2.0 / k - k) * K - (2.0 / k) * E)
+    M = np.where(diag, (MU0 * R * (np.log(8.0 * R / (0.223525 * (dr + dz))) - 2.0))[:, None], M)
+    L_neumann = float((N / len(R)) ** 2 * np.sum(M))
+    L_weinstein = _weinstein_square_coil_inductance(0.05, 0.02, N)
+    assert L_weinstein == pytest.approx(L_neumann, rel=1e-4)
+
+    # Independent self-check of Biot-Savart quadrature against thin-ring limit Bz(0, 0) = mu0 I / (2 r)
+    eps = 1e-4
+    bz_thin = _biot_savart_rect_axis_bz(0.05 - eps, 0.05 + eps, 2 * eps, 0.0, 1.0 / (4 * eps * eps), nr=8, nz=8)
+    assert bz_thin == pytest.approx(MU0 / (2.0 * 0.05), rel=1e-4)
+
+
+def _check_m5_axi_harmonic_eddy_currents_bessel(elmer):
+    """2D axisymmetric Frequency Domain eddy currents in a solid copper cylinder (r in [0, a], a = 10 mm, f = 500 Hz,
+    Az(a) = A0 = 1 Wb/m, natural BC on top/bottom) against the Bessel closed form:
+        A_phi(r) = A0 * I_1(gamma * r) / I_1(gamma * a),   gamma = sqrt(j * omega * mu0 * sigma),
+        Q_loss(r) = 0.5 * sigma * omega^2 * |A_phi(r)|^2."""
+    import cmath
+
+    a, H, A0, f = 0.01, 0.005, 1.0, 500.0
+    w = 2.0 * math.pi * f
+    gamma = cmath.sqrt(1j * w * MU0 * SIGMA_CU)
+    m = B.new_model("2Daxi", ["mf"], "study.freq")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w=str(a), h=str(H), x="0", y=str(-H / 2.0))
+    geo = build_geometry(m, display=False)
+    B.add_material(m, "Copper", all_domains=True)
+    mf = comp.child("physics.mf")
+    outer = geo.select("boundary", xmin=a - 1e-6)
+    tb = geo.select("boundary", ymin=H / 2.0 - 1e-6) + geo.select("boundary", ymax=-H / 2.0 + 1e-6)
+    B.add_feature(m, mf, "mf.pot", outer, A0=f"{A0}[Wb/m]")
+    B.add_feature(m, mf, "mf.pmc", tb)
+    B.study_steps(m.studies()[0])[0].props["freqs"] = str(f)
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", tb, n=40)
+    B.add_feature(m, mesh, "mesh.distribution", outer + geo.select("boundary", xmax=1e-6), n=4)
+    folder, _ = _run_case(m, elmer, "es_m5_cyl_")
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    rs = np.array([0.002, 0.004, 0.006, 0.008, 0.009])
+    pts = np.column_stack([rs, np.zeros(len(rs))])
+    az_num = (np.asarray(sol.point_eval("az_re", 0, pts), float)
+              + 1j * np.asarray(sol.point_eval("az_im", 0, pts), float))
+    az_ref = np.array([A0 * _bessel_i1(gamma * r) / _bessel_i1(gamma * a) for r in rs])
+    assert float(np.max(np.abs(az_num - az_ref)) / A0) < 1e-3
+    q_num = np.asarray(sol.point_eval("mf.Q_loss", 0, pts), float)
+    q_ref = 0.5 * SIGMA_CU * (w ** 2) * (np.abs(az_ref) ** 2)
+    assert float(np.max(np.abs(q_num - q_ref)) / np.max(q_ref)) < 1e-3
+
+
+def _check_m5_axi_stranded_dc_field_and_network(elmer):
+    """2D axisymmetric stranded coil DC:
+    1) R_dc = 2*pi*r_mean*N^2 / (sigma * A_c) and full-turn results (no '1 m of depth');
+    2) Axis field Bz(0, z) matches numerical Biot-Savart integral of circular rings over the coil cross section,
+       with the same positive sign as mf.coil alone, and default Magnetic Insulation keeps Az = 0 on r = 0;
+    3) mf.W_mag (full turn, J) matches 2*W/I^2 of mf.coil alone;
+    4) Axisymmetric DC network (2 parallel coils + resistor + source) satisfies KCL and Ohm's law."""
+    r1, r2, h, N, R_ext, V = 0.04, 0.06, 0.02, 100, 1.0, 1.0
+    area = (r2 - r1) * h
+    r_mean = 0.5 * (r1 + r2)
+    R_want = 2.0 * math.pi * r_mean * (N ** 2) / (SIGMA_CU * area)
+    I_want = V / (R_ext + R_want)
+
+    def _build_axis_case(with_circuit):
+        m = B.new_model("2Daxi", ["mf", "cir"] if with_circuit else ["mf"], "stationary")
+        comp = m.component
+        g = comp.child("geometry")
+        ag = m.create("geom.rectangle", g, index=0, w="0.4", h="0.8", x="0", y="-0.4")
+        ig = m.create("geom.rectangle", g, index=1, w="0.10", h="0.20", x="0", y="-0.10")
+        cg = m.create("geom.rectangle", g, index=2, w=str(r2 - r1), h=str(h), x=str(r1), y=str(-h / 2.0))
+        m.create("geom.union", g, index=3, input=[ag.tag, ig.tag, cg.tag])
+        geo = build_geometry(m, display=False)
+        cd = geo.select("domain", xmin=r1 - 1e-5, xmax=r2 + 1e-5, ymin=-h / 2.0 - 1e-5, ymax=h / 2.0 + 1e-5)
+        ad = [d for d in geo.select("domain") if d not in cd]
+        B.add_material(m, "Copper", domains=cd)
+        B.add_material(m, "Air", domains=ad)
+        kw = {"type": "stranded", "N": str(N), "cross_section": f"{area}[m^2]"}
+        if not with_circuit:
+            kw["I"] = "1[A]"
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", cd, **kw)
+        if with_circuit:
+            cir = comp.child("physics.cir")
+            B.add_feature(m, cir, "cir.vsource", cd, V0=f"{V}[V]")
+            m.create("cir.resistor", cir, R=f"{R_ext}[ohm]")
+        mesh = comp.child("mesh")
+        mesh.props["sequence"] = "user"
+        mesh.props["size"] = "6"
+        in_b = geo.select("boundary", xmin=-1e-5, xmax=0.101, ymin=-0.101, ymax=0.101)
+        B.add_feature(m, mesh, "mesh.distribution", in_b, n=24)
+        return m, geo
+
+    m, geo = _build_axis_case(True)
+    folder, _ = _run_case(m, elmer, "es_m5_adc_")
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    ic = float(sol.scalar("mf.ICoil_1", 0))
+    vc = float(sol.scalar("mf.VCoil_1", 0))
+    rc = float(sol.scalar("mf.RCoil_1", 0))
+    wmag = float(sol.scalar("mf.W_mag", 0))
+    assert ic == pytest.approx(I_want, rel=1e-4)
+    assert rc == pytest.approx(R_want, rel=1e-4)
+    assert vc == pytest.approx(I_want * R_want, rel=1e-4)
+    assert "1 m of depth" not in sol.describe("mf.VCoil_1")[0]
+    assert sol.describe("mf.W_mag")[1] == "J"
+
+    # Field on the axis r = 0 vs numerical Biot-Savart ring integral, and Az(r=0) = 0
+    zs = np.array([-0.06, -0.03, 0.0, 0.03, 0.06])
+    pts = np.column_stack([np.zeros(len(zs)), zs])
+    az_ax = np.asarray(sol.point_eval("mf.Az", 0, pts), float)
+    bz_ax = np.asarray(sol.point_eval("mf.By", 0, pts), float)
+    bz_ref = np.array([_biot_savart_rect_axis_bz(r1, r2, h, z, N * ic / area) for z in zs])
+    assert float(np.max(np.abs(az_ax))) < 1e-12
+    assert np.all(bz_ax > 0.0) and np.all(bz_ref > 0.0)
+    assert float(np.max(np.abs(bz_ax - bz_ref)) / np.max(np.abs(bz_ref))) < 0.05
+
+    # Same sign and same L = 2*W_mag/I^2 as standalone mf.coil (no circuit)
+    m0, geo0 = _build_axis_case(False)
+    f0, _ = _run_case(m0, elmer, "es_m5_a0_")
+    sol0 = Solution(f0)
+    bind_results(m0, sol0, geo0)
+    bz0 = float(sol0.point_eval("mf.By", 0, np.array([[0.0, 0.0]]))[0])
+    assert bz0 > 0.0 and bz0 == pytest.approx(bz_ax[2] / ic, rel=1e-4)
+    L_cir = 2.0 * wmag / (ic ** 2)
+    L_alone = 2.0 * float(sol0.scalar("mf.W_mag", 0)) / (1.0 ** 2)
+    assert L_cir == pytest.approx(L_alone, rel=1e-4)
+
+    # Axisymmetric DC network: 2 parallel coils (N1=100, N2=200) fed through R_ext = 1 ohm from V = 2 V
+    mn = B.new_model("2Daxi", ["mf", "cir"], "stationary")
+    comp = mn.component
+    g = comp.child("geometry")
+    ag = mn.create("geom.rectangle", g, index=0, w="0.2", h="0.4", x="0", y="-0.2")
+    g1 = mn.create("geom.rectangle", g, index=1, w="0.02", h="0.02", x="0.02", y="0.02")
+    g2 = mn.create("geom.rectangle", g, index=2, w="0.02", h="0.02", x="0.02", y="-0.04")
+    mn.create("geom.union", g, index=3, input=[ag.tag, g1.tag, g2.tag])
+    geon = build_geometry(mn, display=False)
+    c1 = geon.select("domain", xmin=0.019, xmax=0.041, ymin=0.019, ymax=0.041)
+    c2 = geon.select("domain", xmin=0.019, xmax=0.041, ymin=-0.041, ymax=-0.019)
+    ad = [d for d in geon.select("domain") if d not in c1 + c2]
+    B.add_material(mn, "Copper", domains=c1 + c2)
+    B.add_material(mn, "Air", domains=ad)
+    mf = comp.child("physics.mf")
+    B.add_feature(mn, mf, "mf.coil", c1, type="stranded", N="100", cross_section="4e-4[m^2]", p="2", n="0")
+    B.add_feature(mn, mf, "mf.coil", c2, type="stranded", N="200", cross_section="4e-4[m^2]", p="2", n="0")
+    cir = comp.child("physics.cir")
+    B.add_feature(mn, cir, "cir.vsource", c1, V0="2[V]", p="1", n="0")
+    mn.create("cir.resistor", cir, R="1[ohm]", p="1", n="2")
+    comp.child("mesh").props["size"] = "7"
+    fn, _ = _run_case(mn, elmer, "es_m5_anet_")
+    soln = Solution(fn)
+    bind_results(mn, soln, geon)
+    R1 = 2.0 * math.pi * 0.03 * (100 ** 2) / (SIGMA_CU * 4e-4)
+    R2 = 2.0 * math.pi * 0.03 * (200 ** 2) / (SIGMA_CU * 4e-4)
+    Rpar = (R1 * R2) / (R1 + R2)
+    Is_ref = 2.0 / (1.0 + Rpar)
+    V2_ref = Is_ref * Rpar
+    assert float(soln.scalar("cir.vsource1_i", 0)) == pytest.approx(Is_ref, rel=1e-4)
+    assert float(soln.scalar("cir.v_2", 0)) == pytest.approx(V2_ref, rel=1e-4)
+    assert float(soln.scalar("mf.ICoil_1", 0)) == pytest.approx(V2_ref / R1, rel=1e-4)
+    assert float(soln.scalar("mf.ICoil_2", 0)) == pytest.approx(V2_ref / R2, rel=1e-4)
+
+
+def _check_m5_massive_axi_dc_and_harmonic_power(elmer):
+    """Massive coil checks:
+    1) 2D axisymmetric DC resistance = 2*pi / (sigma * h * ln(r2/r1)) for r1 = 0.01, r2 = 0.03 (differs by 9.86 % > 5 %
+       from the naive 2*pi*r_mean / (sigma * A));
+    2) Low-frequency (0.1 Hz) massive coil resistance matches DC resistance in both 2D Cartesian and 2D axisymmetric;
+    3) High-frequency (500 Hz, skin depth delta = 2.91 mm < 20 mm coil width) massive coil in both 2D Cartesian and
+       2D axisymmetric: circuit power Re(V conj(I))/2 matches Elmer's eddy-current power scalar and the volume integral
+       of mf.Q_loss over the coil (and Re(Z) > 2 * R_dc due to skin effect)."""
+    r1, r2, h = 0.01, 0.03, 0.02
+    area = (r2 - r1) * h
+    r_mean = 0.5 * (r1 + r2)
+    R_axi_dc = 2.0 * math.pi / (SIGMA_CU * h * math.log(r2 / r1))
+    R_axi_naive = 2.0 * math.pi * r_mean / (SIGMA_CU * area)
+    assert abs(R_axi_naive - R_axi_dc) / R_axi_dc > 0.05      # 9.86 % apart
+    R_2d_dc = 1.0 / (SIGMA_CU * area)
+
+    # 1. Axisymmetric massive DC
+    m_dc, geo_dc, _cd, _ad = _make_axi_coil_model("stationary", with_circuit=True, coil_type="massive",
+                                                  r1=r1, r2=r2, h=h, V=1.0, R_ext=1e-3, R_air=0.2, H_air=0.3,
+                                                  size="6", coil_n=12)
+    f_dc, _ = _run_case(m_dc, elmer, "es_m5_mdc_")
+    sol_dc = Solution(f_dc)
+    bind_results(m_dc, sol_dc, geo_dc)
+    rc_dc = float(sol_dc.scalar("mf.RCoil_1", 0))
+    assert rc_dc == pytest.approx(R_axi_dc, rel=1e-3)
+    assert abs(rc_dc - R_axi_naive) / R_axi_dc > 0.08
+
+    # 2 & 3. Frequency Domain massive coils (2D Cartesian & 2D axisymmetric) at 0.1 Hz (DC limit) and 500 Hz (skin)
+    delta_500 = math.sqrt(2.0 / (2.0 * math.pi * 500.0 * MU0 * SIGMA_CU))
+    assert delta_500 < 0.2 * (r2 - r1)                        # delta = 2.91 mm << 20 mm coil width
+
+    for dim, r_dc_ref in (("2D", R_2d_dc), ("2Daxi", R_axi_dc)):
+        for freq, coil_n in ((0.1, 12), (500.0, 40)):
+            if dim == "2D":
+                m = B.new_model("2D", ["mf", "cir"], "study.freq")
+                comp = m.component
+                g = comp.child("geometry")
+                ag = m.create("geom.rectangle", g, index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+                cg = m.create("geom.rectangle", g, index=1, w="0.02", h="0.02", x="-0.01", y="-0.01")
+                m.create("geom.union", g, index=2, input=[ag.tag, cg.tag])
+                geo = build_geometry(m, display=False)
+                cd = geo.select("domain", xmin=-0.011, xmax=0.011, ymin=-0.011, ymax=0.011)
+                ad = [d for d in geo.select("domain") if d not in cd]
+                B.add_material(m, "Copper", domains=cd)
+                B.add_material(m, "Air", domains=ad)
+                B.add_feature(m, comp.child("physics.mf"), "mf.coil", cd, type="massive", cross_section="4e-4[m^2]")
+                cir = comp.child("physics.cir")
+                B.add_feature(m, cir, "cir.vsource", cd, V0="1[V]")
+                m.create("cir.resistor", cir, R="1e-3[ohm]")
+                B.study_steps(m.studies()[0])[0].props["freqs"] = str(freq)
+                mesh = comp.child("mesh")
+                mesh.props["sequence"] = "user"
+                mesh.props["size"] = "6"
+                B.add_feature(m, mesh, "mesh.distribution", list(geo.adj_down["domain"][cd[0]]), n=coil_n)
+            else:
+                m, geo, cd, _ad = _make_axi_coil_model("study.freq", with_circuit=True, coil_type="massive",
+                                                       r1=r1, r2=r2, h=h, V=1.0, R_ext=1e-3, freq=freq,
+                                                       R_air=0.2, H_air=0.3, size="6", coil_n=coil_n)
+            folder, _ = _run_case(m, elmer, f"es_m5_m_{dim}_{int(freq)}_")
+            sol = Solution(folder)
+            bind_results(m, sol, geo)
+            ic = complex(sol.scalar("mf.ICoil_1", 0))
+            vc = complex(sol.scalar("mf.VCoil_1", 0))
+            zc = complex(sol.scalar("mf.ZCoil_1", 0))
+            if freq < 1.0:
+                assert zc.real == pytest.approx(r_dc_ref, rel=1e-3), (dim, zc.real, r_dc_ref)
+            else:
+                assert zc.real > 2.0 * r_dc_ref, (dim, zc.real, r_dc_ref)
+                p_cir = 0.5 * (vc * ic.conjugate()).real
+                rev = (dim == "2Daxi")
+                p_elmer = float(sol.scalars()["res: eddy current power"][-1]) * (2.0 * math.pi if rev else 1.0)
+                p_qloss = float(sol.integrate("mf.Q_loss", 0, level="domain", entities=cd, revolved=rev))
+                assert p_elmer == pytest.approx(p_cir, rel=1e-4), (dim, p_elmer, p_cir)
+                # Nodal mf.Q_loss averages with zero in air along the boundary strip (~4.5 % in 2D, ~7 % in 2Daxi)
+                assert p_qloss == pytest.approx(p_cir, rel=0.09), (dim, p_qloss, p_cir)
+
+
+def _check_m5_axi_inductance_published_and_convergence(elmer):
+    """2D axisymmetric coil inductance vs Weinstein (1884) / Rosa & Grover (1912) Eq. (88), domain-size truncation
+    convergence (R_air = 3a, 6a, 12a), agreement between 2*W_mag/|I|^2 and Im(Z)/omega, and harmonic network."""
+    r1, r2, h, N = 0.04, 0.06, 0.02, 100
+    a = 0.5 * (r1 + r2)
+    L_ref = _weinstein_square_coil_inductance(a, h, N)
+    errs = []
+    for R_air in (0.15, 0.30, 0.60):
+        m, geo, _cd, _ad = _make_axi_coil_model("study.freq", with_circuit=True, coil_type="stranded",
+                                                r1=r1, r2=r2, h=h, N=N, V=1.0, R_ext=1.0, freq=100.0,
+                                                R_air=R_air, H_air=2.0 * R_air, size="6", coil_n=8)
+        folder, _ = _run_case(m, elmer, f"es_m5_L_{int(R_air * 100)}_")
+        sol = Solution(folder)
+        bind_results(m, sol, geo)
+        L_z = float(sol.scalar("mf.LCoil_1", 0))
+        I_f = complex(sol.scalar("mf.ICoil_1", 0))
+        L_w = 2.0 * float(sol.scalar("mf.W_mag", 0)) / (abs(I_f) ** 2)
+        assert L_w == pytest.approx(L_z, rel=1e-3), (R_air, L_w, L_z)
+        errs.append(abs(L_z - L_ref) / L_ref)
+    assert errs[2] < errs[1] < errs[0], f"truncation errors did not decrease monotonically: {errs}"
+    assert errs[2] < 0.015, f"largest-domain inductance error {errs[2]:.4%} exceeds 1.5 %"
+
+    # Axisymmetric harmonic network: 2 parallel coils (N1=100, N2=200)
+    mn = B.new_model("2Daxi", ["mf", "cir"], "study.freq")
+    comp = mn.component
+    g = comp.child("geometry")
+    ag = mn.create("geom.rectangle", g, index=0, w="0.2", h="0.4", x="0", y="-0.2")
+    g1 = mn.create("geom.rectangle", g, index=1, w="0.02", h="0.02", x="0.02", y="0.02")
+    g2 = mn.create("geom.rectangle", g, index=2, w="0.02", h="0.02", x="0.02", y="-0.04")
+    mn.create("geom.union", g, index=3, input=[ag.tag, g1.tag, g2.tag])
+    geon = build_geometry(mn, display=False)
+    c1 = geon.select("domain", xmin=0.019, xmax=0.041, ymin=0.019, ymax=0.041)
+    c2 = geon.select("domain", xmin=0.019, xmax=0.041, ymin=-0.041, ymax=-0.019)
+    ad = [d for d in geon.select("domain") if d not in c1 + c2]
+    B.add_material(mn, "Copper", domains=c1 + c2)
+    B.add_material(mn, "Air", domains=ad)
+    mf = comp.child("physics.mf")
+    B.add_feature(mn, mf, "mf.coil", c1, type="stranded", N="100", cross_section="4e-4[m^2]", p="2", n="0")
+    B.add_feature(mn, mf, "mf.coil", c2, type="stranded", N="200", cross_section="4e-4[m^2]", p="2", n="0")
+    cir = comp.child("physics.cir")
+    B.add_feature(mn, cir, "cir.vsource", c1, V0="2[V]", p="1", n="0")
+    mn.create("cir.resistor", cir, R="1[ohm]", p="1", n="2")
+    B.study_steps(mn.studies()[0])[0].props["freqs"] = "100"
+    comp.child("mesh").props["size"] = "7"
+    fn, _ = _run_case(mn, elmer, "es_m5_fnet_")
+    soln = Solution(fn)
+    bind_results(mn, soln, geon)
+    isrc = complex(soln.scalar("cir.vsource1_i", 0))
+    i1 = complex(soln.scalar("mf.ICoil_1", 0))
+    i2 = complex(soln.scalar("mf.ICoil_2", 0))
+    v2 = complex(soln.scalar("cir.v_2", 0))
+    assert abs(isrc - (i1 + i2)) < 1e-9
+    assert abs(v2 - complex(soln.scalar("mf.VCoil_1", 0))) < 1e-9
+    assert abs(v2 - complex(soln.scalar("mf.VCoil_2", 0))) < 1e-9
+
+
+def _check_m5_axi_rl_step_and_network(elmer):
+    """2D axisymmetric Time Dependent R-L step: follows (V/R)*(1 - exp(-t*(R_ext+R)/L)) with first-order convergence
+    in the time step, plus axisymmetric transient network (2 parallel coils, KCL)."""
+    r1, r2, h, N, R_ext, V = 0.02, 0.04, 0.02, 100, 1.0, 1.0
+    area = (r2 - r1) * h
+    R_coil = 2.0 * math.pi * 0.5 * (r1 + r2) * (N ** 2) / (SIGMA_CU * area)
+    R_tot = R_ext + R_coil
+
+    m_dc, geo_dc, _cd, _ad = _make_axi_coil_model("stationary", with_circuit=True, coil_type="stranded",
+                                                  r1=r1, r2=r2, h=h, N=N, V=V, R_ext=R_ext,
+                                                  R_air=0.2, H_air=0.4, size="6")
+    f_dc, _ = _run_case(m_dc, elmer, "es_m5_rldc_")
+    sol_dc = Solution(f_dc)
+    bind_results(m_dc, sol_dc, geo_dc)
+    i_dc = float(sol_dc.scalar("mf.ICoil_1", 0))
+    L_axi = 2.0 * float(sol_dc.scalar("mf.W_mag", 0)) / (i_dc ** 2)
+    tau = L_axi / R_tot
+
+    errs = []
+    for sub in (1, 2, 4):
+        mt, geot, _cd, _ad = _make_axi_coil_model("time", with_circuit=True, coil_type="stranded",
+                                                  r1=r1, r2=r2, h=h, N=N, V=V, R_ext=R_ext,
+                                                  R_air=0.2, H_air=0.4, size="6")
+        step = B.study_steps(mt.studies()[0])[0]
+        step.props["times"] = "range(0,2e-4,2e-3)"
+        step.props["substeps"] = sub
+        ft, _ = _run_case(mt, elmer, f"es_m5_rlt{sub}_")
+        sol_t = Solution(ft)
+        bind_results(mt, sol_t, geot)
+        ts = np.array([fr.value for fr in sol_t.frames])
+        is_ = np.array([float(sol_t.scalar("mf.ICoil_1", k)) for k in range(len(sol_t.frames))])
+        want = (V / R_tot) * (1.0 - np.exp(-ts / tau))
+        errs.append(float(np.max(np.abs(is_ - want)) / (V / R_tot)))
+    assert errs[2] < 0.015, f"fine axi R-L error {errs[2]:.4%} exceeds 1.5 %"
+    assert errs[0] > 1.7 * errs[1] and errs[1] > 1.7 * errs[2], f"not first order in dt: {errs}"
+
+    # Axisymmetric transient network: 2 parallel coils
+    mn = B.new_model("2Daxi", ["mf", "cir"], "time")
+    comp = mn.component
+    g = comp.child("geometry")
+    ag = mn.create("geom.rectangle", g, index=0, w="0.2", h="0.4", x="0", y="-0.2")
+    g1 = mn.create("geom.rectangle", g, index=1, w="0.02", h="0.02", x="0.02", y="0.02")
+    g2 = mn.create("geom.rectangle", g, index=2, w="0.02", h="0.02", x="0.02", y="-0.04")
+    mn.create("geom.union", g, index=3, input=[ag.tag, g1.tag, g2.tag])
+    geon = build_geometry(mn, display=False)
+    c1 = geon.select("domain", xmin=0.019, xmax=0.041, ymin=0.019, ymax=0.041)
+    c2 = geon.select("domain", xmin=0.019, xmax=0.041, ymin=-0.041, ymax=-0.019)
+    ad = [d for d in geon.select("domain") if d not in c1 + c2]
+    B.add_material(mn, "Copper", domains=c1 + c2)
+    B.add_material(mn, "Air", domains=ad)
+    mf = comp.child("physics.mf")
+    B.add_feature(mn, mf, "mf.coil", c1, type="stranded", N="100", cross_section="4e-4[m^2]", p="2", n="0")
+    B.add_feature(mn, mf, "mf.coil", c2, type="stranded", N="200", cross_section="4e-4[m^2]", p="2", n="0")
+    cir = comp.child("physics.cir")
+    B.add_feature(mn, cir, "cir.vsource", c1, V0="2[V]", p="1", n="0")
+    mn.create("cir.resistor", cir, R="1[ohm]", p="1", n="2")
+    step = B.study_steps(mn.studies()[0])[0]
+    step.props["times"] = "range(0,2e-4,1e-3)"
+    step.props["substeps"] = 2
+    comp.child("mesh").props["size"] = "7"
+    fn, _ = _run_case(mn, elmer, "es_m5_tnet_")
+    soln = Solution(fn)
+    bind_results(mn, soln, geon)
+    k = len(soln.frames) - 1
+    isrc = float(soln.scalar("cir.vsource1_i", k))
+    i1 = float(soln.scalar("mf.ICoil_1", k))
+    i2 = float(soln.scalar("mf.ICoil_2", k))
+    assert isrc > 0.0 and i1 > 0.0 and i2 > 0.0
+    assert abs(isrc - (i1 + i2)) < 1e-9
+    assert float(soln.scalar("cir.v_2", k)) == pytest.approx(float(soln.scalar("mf.VCoil_1", k)), rel=1e-9)

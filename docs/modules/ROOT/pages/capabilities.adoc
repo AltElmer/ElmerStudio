@@ -347,7 +347,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 ==== Backends
 
 * **Elmer MagnetoDynamics2D / MagnetoDynamics2DHarmonic** (9.0+) — [Partly qualified]
-  * the transient and frequency-domain eddy-current checks are 2D Cartesian (2D axisymmetric is checked in magnetostatics only)
+  * transient eddy-current diffusion is checked in 2D Cartesian; frequency-domain eddy currents are checked in 2D Cartesian (slab skin depth and loss) and 2D axisymmetric (Bessel cylinder and massive coils)
   * Evidence: `test_circuits_magnetodynamics.py::test_mf_stationary_solve_matches_the_field_of_a_round_wire`
   * Evidence: `test_circuits_magnetodynamics.py::test_skin_depth_harmonic_eddy_currents`
   * Evidence: `test_circuits_magnetodynamics.py::test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2`
@@ -374,7 +374,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 === Electrical Circuit (`physics.cir`)
 
 * Category: AC/DC / Electromagnetic Fields
-* Dimensions: 2D
+* Dimensions: 2D, 2Daxi
 * Studies: stationary, time, freq
 * Material laws: constant
 * Mesh: gmsh (tetra/prism), ElmerGrid (blocks)
@@ -390,7 +390,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 ==== Backends
 
 * **Elmer CircuitsAndDynamics / CircuitsAndDynamicsHarmonic** (9.0+) — [Qualified]
-  * at least one enabled Magnetic Fields coil is required by Elmer; 2D Cartesian only
+  * at least one enabled Magnetic Fields coil is required by Elmer; 2D Cartesian and 2D axisymmetric only (no 3D); source values are constants
   * Evidence: `test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area`
   * Evidence: `test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a`
   * Evidence: `test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau`
@@ -407,7 +407,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 
 ==== Notes
 
-Circuit quantities and node voltages (cir.v_<node>) are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values). Inductors support initial current I0 and capacitors support initial voltage V0 in Time Dependent studies.
+Circuit quantities and node voltages (cir.v_<node>) are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values) in 2D Cartesian (per 1 m of depth) and 2D axisymmetric (full 2 pi turn) models, for stranded and massive coils. Inductors support initial current I0 and capacitors support initial voltage V0 in Time Dependent studies.
 
 ---
 

@@ -35,7 +35,7 @@ The example drives the coil with a current density, so I is its total current: J
 
 The relation holds for linear materials (a constant relative permeability).
 
-A coil fed from a circuit (*Coil excitation* in Magnetic Fields, with a number of turns, in series with an *Electrical Circuit* source) gives the impedance directly: in a Frequency Domain study Z = V/I = R + jωL. The circuit's currents and voltages are written to `circuit.dat` in the study folder; they are not Studio result variables yet (see xref:ROOT:known-limitations.adoc[Known limitations]).
+A coil fed from a circuit (*Coil excitation* in Magnetic Fields, with a number of turns, in series with an *Electrical Circuit* source) gives the impedance directly: in a Frequency Domain study Z = V/I = R + jωL. Coil current, voltage, resistance, impedance and inductance (`mf.ICoil_1`, `mf.VCoil_1`, `mf.RCoil_1`, `mf.ZCoil_1`, `mf.LCoil_1`), element currents and voltages (`cir.<element>_i`, `cir.<element>_v`) and node voltages (`cir.v_<node>`) are Studio global results in 2D Cartesian and 2D axisymmetric models (see xref:ROOT:known-limitations.adoc[Known limitations]).
 
 == Force
 
