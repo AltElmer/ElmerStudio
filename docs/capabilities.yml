@@ -245,7 +245,7 @@ capabilities:
     subcategory: "Electromagnetic Fields"
     dimensions: ["2D"]
     formulations:
-      - "series_loop": {equation: "one source, resistors and Magnetic Fields coils in one series loop", backend: "CircuitsAndDynamics / CircuitsAndDynamicsHarmonic"}
+      - "series_loop": {equation: "one source, resistors, inductors, capacitors and Magnetic Fields coils in one series loop", backend: "CircuitsAndDynamics / CircuitsAndDynamicsHarmonic"}
     studies: ["stationary", "time", "freq"]
     material_laws: ["constant"]
     mesh: ["gmsh (tetra/prism)", "ElmerGrid (blocks)"]
@@ -256,12 +256,12 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area", "test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a", "test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau", "test_circuits_magnetodynamics.py::test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy"]
-        limitations: ["one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only"]
+        limitations: ["one loop with one source and at least one enabled Magnetic Fields coil (Elmer requires a coil); no parallel branches or several sources; 2D Cartesian only"]
     features:
-      domain: ["cir.resistor", "cir.vsource", "cir.isource"]
+      domain: ["cir.resistor", "cir.inductor", "cir.capacitor", "cir.vsource", "cir.isource"]
       boundary: []
-    result_variables: ["mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1", "cir.vsource1_i", "cir.vsource1_v", "cir.resistor1_i", "cir.resistor1_v"]
-    notes: "Circuit quantities are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values)."
+    result_variables: ["mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1", "cir.vsource1_i", "cir.vsource1_v", "cir.resistor1_i", "cir.resistor1_v", "cir.inductor1_i", "cir.inductor1_v", "cir.capacitor1_i", "cir.capacitor1_v"]
+    notes: "Circuit quantities are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values). Inductors support initial current I0 and capacitors support initial voltage V0 in Time Dependent studies."
 
   - id: spf
     name: "Laminar Flow"

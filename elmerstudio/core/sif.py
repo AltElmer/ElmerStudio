@@ -356,6 +356,8 @@ class SifContext:
         self.extra_matc_funcs: set[str] = set()
         self.components: list[dict] = []          # Elmer Circuit components (cir)
         self._seen_components: set[tuple] = set()
+        self.circuit_bf_extra: dict[str, float] = {}
+        self.circuit_offsets: dict[str, float] = {}
         self._current_physics: Node | None = None
         self.active = self._active_physics()
         # Seed initial guess for current-controlled electrodes when build_sif is called outside CurrentControl
@@ -1271,6 +1273,11 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             assign[d] = idx[key]
         return secs, assign
 
+    if ctx.circuit_bf_extra:
+        target_doms = [d for d in domains if bf[d]] or domains[:1]
+        for d in target_doms:
+            bf[d].update(ctx.circuit_bf_extra)
+
     mat_secs, body_mat = dedupe(mat)
     bf_secs, body_bf = dedupe(bf)
     ic_secs, body_ic = dedupe(ic)
@@ -1565,6 +1572,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                    if comp.get("Component Type") == "Coil" and comp.get("__label__")}
     if coil_labels:
         meta["coil_labels"] = coil_labels
+    if ctx.circuit_offsets:
+        meta["circuit_offsets"] = dict(ctx.circuit_offsets)
     meta["nonlinear"] = sorted(ctx.nonlinear)
     text = "\n".join(L) + "\n"
     prelude = [line for call, line in units.MATC_PRELUDE.items() if call in text]

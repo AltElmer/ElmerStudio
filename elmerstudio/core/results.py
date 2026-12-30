@@ -150,7 +150,7 @@ UNIT_FAMILIES = [
     ["A", "mA", "uA", "kA"], ["S/m", "S/cm", "mS/cm"], ["ohm*m^2", "ohm*cm^2"], ["T", "mT", "uT", "G"],
     ["W/m^3", "kW/m^3", "MW/m^3", "W/cm^3", "W/mm^3"], ["mol/m^3", "mmol/m^3", "mol/L", "mmol/L"],
     ["J/m^3", "kJ/m^3", "mJ/m^3"], ["C/m^2", "uC/m^2", "nC/m^2"], ["A/m", "kA/m"], ["Wb/m", "mWb/m"],
-    ["ohm", "mohm", "kohm", "Mohm"], ["H", "mH", "uH", "nH"],
+    ["ohm", "mohm", "kohm", "Mohm"], ["H", "mH", "uH", "nH"], ["F", "mF", "uF", "nF", "pF"],
 ]
 
 
@@ -610,14 +610,19 @@ class Solution:
                 if rc is not None:
                     out.append((f"mf.RCoil_{cid}", f"{cname} resistance{depth}", "ohm", rc))
 
+        offsets = self.meta.get("circuit_offsets") or {}
         elems = sorted({
             (m.group(2), m.group(1)) for key in data
             for m in (re.fullmatch(r"res:\s*([iv])_([a-z0-9_]+)(?:\s+re)?", key),)
             if m and not m.group(2).startswith("component")
         })
         for elem, qty in elems:
-            val, _ = read(f"{qty}_{elem}")
+            val, is_cplx = read(f"{qty}_{elem}")
             if val is not None:
+                if self.kind == "study.time" and not is_cplx:
+                    off = offsets.get(f"{qty}_{elem}")
+                    if off:
+                        val = np.float64(float(val) + float(off))
                 unit = "A" if qty == "i" else "V"
                 what = "current" if qty == "i" else "voltage"
                 out.append((f"cir.{elem}_{qty}", f"{elem} {what}", unit, val))

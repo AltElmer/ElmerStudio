@@ -381,7 +381,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 
 ==== Formulations
 
-* `series_loop`: `one source, resistors and Magnetic Fields coils in one series loop` (backend CircuitsAndDynamics / CircuitsAndDynamicsHarmonic)
+* `series_loop`: `one source, resistors, inductors, capacitors and Magnetic Fields coils in one series loop` (backend CircuitsAndDynamics / CircuitsAndDynamicsHarmonic)
 
 ==== Couplings
 
@@ -390,7 +390,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 ==== Backends
 
 * **Elmer CircuitsAndDynamics / CircuitsAndDynamicsHarmonic** (9.0+) — [Qualified]
-  * one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only
+  * one loop with one source and at least one enabled Magnetic Fields coil (Elmer requires a coil); no parallel branches or several sources; 2D Cartesian only
   * Evidence: `test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area`
   * Evidence: `test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a`
   * Evidence: `test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau`
@@ -398,16 +398,16 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 
 ==== Features
 
-* Domain features: cir.resistor, cir.vsource, cir.isource
+* Domain features: cir.resistor, cir.inductor, cir.capacitor, cir.vsource, cir.isource
 * Boundary features: 
 
 ==== Result variables
 
-* mf.ICoil_1, mf.VCoil_1, mf.RCoil_1, mf.ZCoil_1, mf.LCoil_1, cir.vsource1_i, cir.vsource1_v, cir.resistor1_i, cir.resistor1_v
+* mf.ICoil_1, mf.VCoil_1, mf.RCoil_1, mf.ZCoil_1, mf.LCoil_1, cir.vsource1_i, cir.vsource1_v, cir.resistor1_i, cir.resistor1_v, cir.inductor1_i, cir.inductor1_v, cir.capacitor1_i, cir.capacitor1_v
 
 ==== Notes
 
-Circuit quantities are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values).
+Circuit quantities are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values). Inductors support initial current I0 and capacitors support initial voltage V0 in Time Dependent studies.
 
 ---
 

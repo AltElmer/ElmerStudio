@@ -1578,32 +1578,73 @@ def _cir_isource(n, ctx, d=None):
 
 def _generate_circuit_matc_definitions(ctx, ph):
     """MATC circuit definition for Elmer's CircuitsAndDynamics, one series loop: the source, then every coil
-    (``mf.coil``, an Elmer Component) and every resistor (``cir.resistor``) of the model.
+    (``mf.coil``, an Elmer Component) and every passive element (``cir.resistor``, ``cir.inductor``, ``cir.capacitor``).
 
-    Layout:
+    Layout (Elmer solves A * dx/dt + B * x = f in Time Dependent and (j*w*A + B) * x = f in Frequency Domain):
       variables  i_src, v_src, then a current and a voltage per element (name.N, N from 1; row/column index N-1):
-                 i_component(c), v_component(c) for coil Component c; i_<resistor>, v_<resistor> for a resistor
+                 i_component(c), v_component(c) for coil Component c; i_<tag>, v_<tag> for R, L and C
       row 0      the source equation:  B(0,1) = 1 with ``source.1``  ->  v_src = source   (voltage source)
                                        B(0,0) = 1                     ->  i_src = source   (current source)
-      row 1      Kirchhoff voltage law:  -v_src + sum(v_element) = 0
-      row 2j     Kirchhoff current law:  i_src - i_element(j) = 0      (j = 1..k)
-      row 2j+1   the element's own law. For a coil it is left empty: Elmer writes the coil's induction law into
-                 the row of the component's voltage variable itself (putting KCL rows there, an earlier layout,
-                 overwrote it and the solution was identically zero). For a resistor it is v - R i = 0, written
-                 here: Elmer 9.0's harmonic circuit solver ignores a Resistor Component (it gave NaN with a direct
-                 solver and the coil's impedance alone with an iterative one), Elmer 26.2 honours both forms."""
+      row 1      Kirchhoff voltage law:  -v_src + sum(v_element) = 0  (with ``source.2 = -sum(V0)`` in transient)
+      row 2j     Kirchhoff current law:  i_src - i_element(j) = 0     (with ``source.(2j+1) = I0`` for shifted L)
+      row 2j+1   the element's own law: empty for coils (Elmer fills it); resistor v - R*i = 0; inductor
+                 L*di/dt - v = 0 (wire v = 0 at DC); capacitor C*dv/dt - i = 0 (open circuit i = 0 at DC).
+
+    Elmer ignores Initial Condition sections on circuit variables, so nonzero transient capacitor initial voltage V0
+    and inductor initial current I0 use the exact constant shift tilde_v = v - V0 and tilde_i = i - I0 (zero at t = 0)
+    with offsets recorded in ``ctx.circuit_offsets`` so ``Solution`` restores the physical voltages and currents."""
     coils = [(i + 1, c) for i, c in enumerate(ctx.components) if c.get("Component Type") == "Coil"]
-    resistors = [r for r in ph.children if r.kind == "cir.resistor" and r.enabled]
+    passives = [c for c in ph.children if c.kind in ("cir.resistor", "cir.inductor", "cir.capacitor") and c.enabled]
     sources = [c for c in ph.children if c.kind in ("cir.vsource", "cir.isource") and c.enabled]
-    if not coils and not resistors and not sources:
+    if not coils and not passives and not sources:
         return
     if len(sources) != 1:
         raise ValueError("Electrical Circuit: a series circuit needs exactly one Voltage Source or Current Source "
                          f"(found {len(sources)})")
-    if not coils and not resistors:
-        raise ValueError("Electrical Circuit: add at least one Resistor or a Coil (Magnetic Fields) to the source")
+    if not coils:
+        raise ValueError("Electrical Circuit: Elmer's circuit solver requires at least one enabled Coil excitation "
+                         "(Magnetic Fields) in the model; a circuit without a coil cannot run in Elmer")
     src = sources[0]
-    nv = 2 * (1 + len(coils) + len(resistors))
+    parsed = []
+    for el in passives:
+        ename = _cir_source_name(el)
+        if el.kind == "cir.resistor":
+            R = _real_const(ctx, el.get("R", "10"), "Resistance")
+            if not math.isfinite(R) or R < 0.0:
+                raise ValueError(f"{el.label}: resistance must be non-negative (got {R:g} ohm)")
+            parsed.append((el.kind, el, ename, R, 0.0))
+        elif el.kind == "cir.inductor":
+            Lval = _real_const(ctx, el.get("L", "1e-3"), "Inductance")
+            if not math.isfinite(Lval) or Lval <= 0.0:
+                raise ValueError(f"{el.label}: inductance must be positive (got {Lval:g} H)")
+            I0 = _real_const(ctx, el.get("I0", "0"), "Initial current")
+            if not math.isfinite(I0):
+                raise ValueError(f"{el.label}: initial current must be finite (got {I0:g} A)")
+            parsed.append((el.kind, el, ename, Lval, I0))
+        else:
+            Cval = _real_const(ctx, el.get("C", "1e-6"), "Capacitance")
+            if not math.isfinite(Cval) or Cval <= 0.0:
+                raise ValueError(f"{el.label}: capacitance must be positive (got {Cval:g} F)")
+            V0 = _real_const(ctx, el.get("V0", "0"), "Initial voltage")
+            if not math.isfinite(V0):
+                raise ValueError(f"{el.label}: initial voltage must be finite (got {V0:g} V)")
+            parsed.append((el.kind, el, ename, Cval, V0))
+    caps = [p for p in parsed if p[0] == "cir.capacitor"]
+    inds = [p for p in parsed if p[0] == "cir.inductor"]
+    if ctx.step.kind == "study.stationary" and caps:
+        if src.kind == "cir.isource":
+            raise ValueError("Electrical Circuit: a Current Source in series with a Capacitor has no stationary (DC) "
+                             "solution because a capacitor is an open circuit at DC")
+        if len(caps) > 1:
+            raise ValueError("Electrical Circuit: two or more Capacitors in series have an undetermined voltage split "
+                             "in a Stationary (DC) study because each capacitor is an open circuit at DC")
+    transient = ctx.step.kind == "study.time"
+    if transient and len(inds) > 1:
+        ref_i0 = inds[0][4]
+        if any(abs(p[4] - ref_i0) > 1e-12 * max(1.0, abs(p[4]), abs(ref_i0)) for p in inds[1:]):
+            raise ValueError("Electrical Circuit: Inductors in series must have the same initial current I0 "
+                             "(Kirchhoff's current law requires equal current in a single series loop)")
+    nv = 2 * (1 + len(coils) + len(parsed))
     L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
          f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
          f"$ C.1.Mre = zeros({nv},{nv})", f"$ C.1.Mim = zeros({nv},{nv})"]
@@ -1611,29 +1652,61 @@ def _generate_circuit_matc_definitions(ctx, ph):
     names = [f"i_{sname}", f"v_{sname}"]
     for cid, _c in coils:
         names += [f"i_component({cid})", f"v_component({cid})"]
-    for r in resistors:
-        rname = _cir_source_name(r)
-        names += [f"i_{rname}", f"v_{rname}"]
+    for _kind, _el, ename, _val, _init in parsed:
+        names += [f"i_{ename}", f"v_{ename}"]
     L += [f'$ C.1.name.{k} = "{nm}"' for k, nm in enumerate(names, 1)]
     L.append(f"$ C.1.B(0,{1 if src.kind == 'cir.vsource' else 0}) = 1")
     L.append(f'$ C.1.source.1 = "{sname}"')
     L.append("$ C.1.B(1,1) = -1")
-    k = len(coils) + len(resistors)
+    k = len(coils) + len(parsed)
     for j in range(1, k + 1):
         L.append(f"$ C.1.B(1,{2 * j + 1}) = 1")
+    if transient and caps:
+        sum_v0 = sum(p[4] for p in caps)
+        for _kind, _el, ename, _val, v0 in caps:
+            if v0 != 0.0:
+                ctx.circuit_offsets[f"v_{ename.lower()}"] = v0
+        if sum_v0 != 0.0:
+            L.append('$ C.1.source.2 = "cir_kvl_shift"')
+            ctx.circuit_bf_extra["cir_kvl_shift"] = -sum_v0
     for j in range(1, k + 1):
         L.append(f"$ C.1.B({2 * j},0) = 1")
         L.append(f"$ C.1.B({2 * j},{2 * j}) = -1")
-    for j, r in enumerate(resistors, len(coils) + 1):
-        R = _real_const(ctx, r.get("R", "10"), "Resistance")
-        L.append(f"$ C.1.B({2 * j + 1},{2 * j + 1}) = 1")
-        L.append(f"$ C.1.B({2 * j + 1},{2 * j}) = {-R!r}")
+        if transient and j > len(coils):
+            kind, _el, ename, _val, init_v = parsed[j - len(coils) - 1]
+            if kind == "cir.inductor" and init_v != 0.0:
+                kw = f"cir_i0_{ename}"
+                L.append(f'$ C.1.source.{2 * j + 1} = "{kw}"')
+                ctx.circuit_bf_extra[kw] = init_v
+                ctx.circuit_offsets[f"i_{ename.lower()}"] = init_v
+    for j, (kind, _el, _ename, val, _init) in enumerate(parsed, len(coils) + 1):
+        if kind == "cir.resistor":
+            L.append(f"$ C.1.B({2 * j + 1},{2 * j + 1}) = 1")
+            L.append(f"$ C.1.B({2 * j + 1},{2 * j}) = {-val!r}")
+        elif kind == "cir.inductor":
+            L.append(f"$ C.1.A({2 * j + 1},{2 * j}) = {val!r}")
+            L.append(f"$ C.1.B({2 * j + 1},{2 * j + 1}) = -1")
+        else:
+            L.append(f"$ C.1.A({2 * j + 1},{2 * j + 1}) = {val!r}")
+            L.append(f"$ C.1.B({2 * j + 1},{2 * j}) = -1")
     ctx.circuit_matc_defs = L
 
 feature("cir.resistor", "Resistor", "resistor", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: {},
         props=[Prop("R", "Resistance:", default="10", unit="ohm", section="Resistor")],
         equation=r"$V = R\,I$")
+feature("cir.inductor", "Inductor", "inductor", "feature_domain", "domain", "bodyforce",
+        lambda n, ctx, d: {},
+        props=[Prop("L", "Inductance:", default="1e-3", unit="H", section="Inductor"),
+               Prop("I0", "Initial current:", default="0", unit="A", section="Inductor",
+                    tip="Initial inductor current at t = 0 (Time Dependent studies only)")],
+        equation=r"$V = L\,\frac{dI}{dt}$")
+feature("cir.capacitor", "Capacitor", "capacitor", "feature_domain", "domain", "bodyforce",
+        lambda n, ctx, d: {},
+        props=[Prop("C", "Capacitance:", default="1e-6", unit="F", section="Capacitor"),
+               Prop("V0", "Initial voltage:", default="0", unit="V", section="Capacitor",
+                    tip="Initial capacitor voltage at t = 0 (Time Dependent studies only)")],
+        equation=r"$I = C\,\frac{dV}{dt}$")
 feature("cir.vsource", "Voltage Source", "vsource", "feature_domain", "domain", "bodyforce",
         lambda n, ctx, d: _cir_vsource(n, ctx, d),
         props=[Prop("V0", "Voltage amplitude:", default="1", unit="V", section="Voltage Source"),
@@ -1669,19 +1742,22 @@ define_physics(PhysicsDef(
     "cir", "Electrical Circuit", "physics_cir", "AC/DC", "Electric Circuits",
     dims=("2D",),
     depvars={},
-    defaults=[], domain=["cir.resistor", "cir.vsource", "cir.isource"], boundary=[], mat_props=[], solvers=_cir_solvers,
+    defaults=[], domain=["cir.resistor", "cir.inductor", "cir.capacitor", "cir.vsource", "cir.isource"],
+    boundary=[], mat_props=[], solvers=_cir_solvers,
     derived=_cir_derived,
     studies=("stationary", "time", "freq"),
     description="A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any "
-                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Coil current, voltage, "
-                "resistance, impedance and inductance are Studio results (mf.ICoil_1, mf.VCoil_1, mf.RCoil_1, "
-                "mf.ZCoil_1, mf.LCoil_1; complex in Frequency Domain, with real(), imag() and abs()). Offered in 2D "
-                "Cartesian models only, the one checked, against closed forms: the DC current of source + resistor + "
-                "stranded coil (I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), "
-                "the frequency-domain impedance R + j w L with L from the stored magnetic energy of a circuit-free "
-                "field solve, and the R-L step response in the time domain. Not checked: massive coils in the "
-                "frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models, parallel "
-                "branches and several sources are not available.",
+                "number of Resistors, Inductors (with optional initial current I0), Capacitors (with optional initial "
+                "voltage V0) and coils (Magnetic Fields interface; at least one enabled coil is required by Elmer) in "
+                "a single loop. Coil current, voltage, resistance, impedance and inductance (mf.ICoil_1, mf.VCoil_1, "
+                "mf.RCoil_1, mf.ZCoil_1, mf.LCoil_1) and element currents and voltages (cir.<element>_i, "
+                "cir.<element>_v; complex in Frequency Domain, with real(), imag() and abs()) are Studio results. "
+                "Offered in 2D Cartesian models only, checked against closed forms: DC Ohm's law for stranded and "
+                "massive coils, stationary inductor (wire) and capacitor (open circuit), frequency-domain coil "
+                "impedance and series R-L-C resonance with a real coil in the loop, and transient R-L and underdamped "
+                "and overdamped R-L-C step responses with initial voltage and current. Not checked: massive coils in "
+                "the frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models, "
+                "parallel branches and several sources are not available.",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 

@@ -149,6 +149,7 @@ A plot or evaluation can show a quantity in any unit of its family (the *Unit* l
 * `+Wb/m+`, `+mWb/m+`
 * `+ohm+`, `+mohm+`, `+kohm+`, `+Mohm+`
 * `+H+`, `+mH+`, `+uH+`, `+nH+`
+* `+F+`, `+mF+`, `+uF+`, `+nF+`, `+pF+`
 
 == Color tables
 

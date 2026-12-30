@@ -744,6 +744,7 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     assert rows[0][3] == pytest.approx(R_coil, rel=1e-4)
     if V == 1.0:
         _check_dc_negative_two_coils_and_zero_source(elmer)
+        _check_rlc_stationary_inductor_wire_and_capacitor_open(elmer)
 
 
 def test_massive_coil_dc_current_is_v_sigma_a(elmer):
@@ -822,6 +823,7 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
     assert rows[0][3] == pytest.approx(w * L, rel=1e-2)
     assert rows[0][4] == pytest.approx(L * 1e3, rel=1e-2)
     _check_harmonic_sweep_and_zero_source(elmer, L)
+    _check_rlc_harmonic_resonance_with_coil(elmer, L)
 
 
 def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
@@ -881,6 +883,7 @@ def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
     line = fig.axes[0].lines[0]
     np.testing.assert_allclose(line.get_xdata(), ts, rtol=1e-6)
     np.testing.assert_allclose(line.get_ydata(), is_, rtol=1e-6)
+    _check_rlc_transient_underdamped_overdamped_and_convergence(elmer)
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -1345,3 +1348,430 @@ def test_disabled_first_coil_puts_second_coil_label_in_meta_and_available(tmp_pa
     avail_old = {name: label for name, label, _u, _k in sol_old.available(0)}
     assert avail_old["mf.ICoil_1"] == "Coil 1 current"
     assert avail_old["mf.VCoil_1"] == "Coil 1 voltage (for 1 m of depth)"
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Inductor and Capacitor in Electrical Circuit (series loop): closed forms, validation, SIF and Elmer checks.
+
+
+def _rlc_closed_form(t, R, L, C, Vsrc, V0, I0):
+    """Exact solution (vC(t), i(t)) of a series RLC loop driven by step voltage Vsrc with vC(0) = V0 and i(0) = I0.
+
+    ODE: L C vC'' + R C vC' + vC = Vsrc, i = C vC'. Supports underdamped (alpha < w0) and overdamped (alpha > w0).
+    """
+    t_arr = np.asarray(t, dtype=float)
+    alpha = R / (2.0 * L)
+    w0_sq = 1.0 / (L * C)
+    disc = alpha * alpha - w0_sq
+    if disc < 0.0:
+        wd = math.sqrt(-disc)
+        A = V0 - Vsrc
+        B = (I0 / C + alpha * A) / wd
+        e = np.exp(-alpha * t_arr)
+        vc = Vsrc + e * (A * np.cos(wd * t_arr) + B * np.sin(wd * t_arr))
+        ic = C * e * ((-alpha * A + wd * B) * np.cos(wd * t_arr) - (alpha * B + wd * A) * np.sin(wd * t_arr))
+        return vc, ic
+    root = math.sqrt(disc)
+    s1, s2 = -alpha + root, -alpha - root
+    A = V0 - Vsrc
+    c1 = (I0 / C - s2 * A) / (s1 - s2)
+    c2 = A - c1
+    e1, e2 = np.exp(s1 * t_arr), np.exp(s2 * t_arr)
+    vc = Vsrc + c1 * e1 + c2 * e2
+    ic = C * (c1 * s1 * e1 + c2 * s2 * e2)
+    return vc, ic
+
+
+def test_rlc_closed_form_satisfies_ode_and_ics():
+    """Self-check of the underdamped and overdamped series RLC closed forms against the ODE and initial conditions."""
+    cases = [
+        (4.0, 0.01, 1e-4, 1.0, 2.0, 0.5),
+        (30.0, 0.01, 1e-4, 5.0, -1.0, 0.2),
+    ]
+    dt = 1e-7
+    for R, L, C, Vsrc, V0, I0 in cases:
+        vc0, i0 = _rlc_closed_form(0.0, R, L, C, Vsrc, V0, I0)
+        assert float(vc0) == pytest.approx(V0, abs=1e-12)
+        assert float(i0) == pytest.approx(I0, abs=1e-12)
+        for t0 in (3e-4, 1.5e-3, 4e-3):
+            vc_m, _ = _rlc_closed_form(t0 - dt, R, L, C, Vsrc, V0, I0)
+            vc_0, i_0 = _rlc_closed_form(t0, R, L, C, Vsrc, V0, I0)
+            vc_p, _ = _rlc_closed_form(t0 + dt, R, L, C, Vsrc, V0, I0)
+            dvc = float(vc_p - vc_m) / (2.0 * dt)
+            d2vc = float(vc_p - 2.0 * vc_0 + vc_m) / (dt * dt)
+            assert float(i_0) == pytest.approx(C * dvc, rel=1e-5)
+            lhs = L * C * d2vc + R * C * dvc + float(vc_0)
+            assert lhs == pytest.approx(Vsrc, abs=1e-3 * max(1.0, abs(Vsrc), abs(V0)))
+
+
+def _layout_A(text):
+    """Nonzero entries of the circuit matrix A written in a SIF: {(row, col): value}."""
+    return {(int(r), int(c)): float(v) for r, c, v in re.findall(r"\$ C\.1\.A\((\d+),(\d+)\) = (\S+)", text)}
+
+
+def test_circuit_inductor_and_capacitor_features_menu_icons_and_sif():
+    """cir.inductor and cir.capacitor are offered in the add menu, use existing icons, emit C.1.A / C.1.B with
+    Elmer's sign convention (A*dx/dt + B*x = f), shift V0 and I0 in Time Dependent only, and skip disabled elements."""
+    from elmerstudio.core.model import REGISTRY, node_type
+    from elmerstudio.ui.icons import SVG
+
+    m0 = B.new_model("2D", ["mf", "cir"], "time")
+    kids = node_type("physics.cir").children(m0.component.child("physics.cir"))
+    assert "cir.inductor" in kids and "cir.capacitor" in kids
+    for kind in ("cir.inductor", "cir.capacitor"):
+        assert REGISTRY[kind].icon in SVG
+
+    def build_rlc_sif(study_kind, v0_1="2[V]", v0_2="0[V]", i0="0.5[A]", second_cap=False, disable_extra=False):
+        m = B.new_model("2D", ["mf", "cir"], study_kind)
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+        geo = build_geometry(m, display=False)
+        dom = list(geo.select("domain"))
+        B.add_material(m, "Copper", all_domains=True)
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="10", cross_section="1e-4")
+        cir = comp.child("physics.cir")
+        m.create("cir.resistor", cir, R="4[ohm]")
+        m.create("cir.inductor", cir, L="10[mH]", I0=i0)
+        m.create("cir.capacitor", cir, C="100[uF]", V0=v0_1)
+        if second_cap:
+            m.create("cir.capacitor", cir, C="200[uF]", V0=v0_2)
+        if disable_extra:
+            d_ind = m.create("cir.inductor", cir, L="50[mH]", I0="9[A]")
+            d_ind.enabled = False
+            d_cap = m.create("cir.capacitor", cir, C="50[uF]", V0="9[V]")
+            d_cap.enabled = False
+        B.add_feature(m, cir, "cir.vsource", dom, V0="1[V]")
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        if study_kind == "time":
+            step.props["times"] = "range(0,1e-4,1e-3)"
+        elif study_kind == "study.freq":
+            step.props["freqs"] = "100"
+        return build_sif(m, st, step, geo, 10)
+
+    # Time Dependent: A(7,6)=L, B(7,7)=-1; A(9,9)=C, B(9,8)=-1; KVL shift + inductor I0 shift + meta offsets
+    sif_t = build_rlc_sif("time", disable_extra=True)
+    lay_a = _layout_A(sif_t.text)
+    lay_b = _layout(sif_t.text)
+    assert lay_a == {(7, 6): pytest.approx(0.01), (9, 9): pytest.approx(1e-4)}
+    assert lay_b[(7, 7)] == -1.0 and lay_b[(9, 8)] == -1.0
+    assert "$ C.1.variables = 10" in sif_t.text
+    assert '$ C.1.source.2 = "cir_kvl_shift"' in sif_t.text
+    assert "cir_kvl_shift = Real -2.0" in sif_t.text
+    assert '$ C.1.source.7 = "cir_i0_inductor1"' in sif_t.text
+    assert "cir_i0_inductor1 = Real 0.5" in sif_t.text
+    assert sif_t.meta.get("circuit_offsets") == {"i_inductor1": 0.5, "v_capacitor1": 2.0}
+
+    # Two capacitors with opposite V0 (+2 V and -2 V): sum is 0 so no KVL shift, but both individual offsets kept
+    sif_opp = build_rlc_sif("time", v0_1="2[V]", v0_2="-2[V]", i0="0[A]", second_cap=True)
+    assert "cir_kvl_shift" not in sif_opp.text
+    assert sif_opp.meta.get("circuit_offsets") == {"v_capacitor1": 2.0, "v_capacitor2": -2.0}
+
+    # Stationary and Frequency Domain ignore V0/I0 shifts and emit no circuit_offsets
+    for kind in ("stationary", "study.freq"):
+        sif = build_rlc_sif(kind)
+        assert "cir_kvl_shift" not in sif.text and "cir_i0_" not in sif.text
+        assert "circuit_offsets" not in sif.meta
+
+
+def test_circuit_validation_refuses_invalid_elements_and_configurations():
+    """Refuse circuits Elmer cannot run or that have no physical meaning: no coil, L<=0, C<=0, R<0, current source
+    with capacitor in Stationary, two capacitors in series in Stationary, and unequal I0 on series inductors."""
+    def make(study_kind, with_coil=True, with_mf=True, source="cir.vsource", elems=()):
+        m = B.new_model("2D", ["mf", "cir"] if with_mf else ["cir"], study_kind)
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.1", h="0.05")
+        geo = build_geometry(m, display=False)
+        dom = list(geo.select("domain"))
+        if with_mf:
+            B.add_material(m, "Copper", all_domains=True)
+            if with_coil:
+                B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="10",
+                              cross_section="1e-4")
+        cir = comp.child("physics.cir")
+        for kind, kw in elems:
+            m.create(kind, cir, **kw)
+        if source == "cir.vsource":
+            B.add_feature(m, cir, "cir.vsource", dom, V0="1[V]")
+        elif source == "cir.isource":
+            B.add_feature(m, cir, "cir.isource", dom, I0="1[A]")
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        if study_kind == "time":
+            step.props["times"] = "range(0,1e-4,1e-3)"
+        return build_sif(m, st, step, geo, 10)
+
+    # No coil (with mf and without mf)
+    with pytest.raises(ValueError, match="(?i)coil"):
+        make("time", with_coil=False, with_mf=True, elems=[("cir.resistor", {"R": "10"})])
+    with pytest.raises(ValueError, match="(?i)coil"):
+        make("time", with_coil=False, with_mf=False, elems=[("cir.resistor", {"R": "10"})])
+
+    # Zero or negative L, C; negative R (R == 0 is allowed as an ideal short)
+    for bad in ("0", "-1[mH]"):
+        with pytest.raises(ValueError, match="(?i)inductance"):
+            make("time", elems=[("cir.inductor", {"L": bad})])
+    for bad in ("0", "-1[uF]"):
+        with pytest.raises(ValueError, match="(?i)capacitance"):
+            make("time", elems=[("cir.capacitor", {"C": bad})])
+    with pytest.raises(ValueError, match="(?i)resistance"):
+        make("stationary", elems=[("cir.resistor", {"R": "-5[ohm]"})])
+    assert "$ C.1.B(5,4) = -0.0" in make("stationary", elems=[("cir.resistor", {"R": "0[ohm]"})]).text
+
+    # Stationary: current source + capacitor refused; two capacitors in series refused
+    with pytest.raises(ValueError, match="(?i)stationary|open circuit|current source"):
+        make("stationary", source="cir.isource", elems=[("cir.capacitor", {"C": "1[uF]"})])
+    with pytest.raises(ValueError, match="(?i)capacitor|stationary|voltage split"):
+        make("stationary", elems=[("cir.capacitor", {"C": "1[uF]"}), ("cir.capacitor", {"C": "2[uF]"})])
+
+    # Time Dependent: two inductors in series with different I0 refused; same I0 accepted
+    with pytest.raises(ValueError, match="(?i)initial current"):
+        make("time", elems=[("cir.inductor", {"L": "1[mH]", "I0": "0.5[A]"}),
+                            ("cir.inductor", {"L": "2[mH]", "I0": "0.2[A]"})])
+    sif_same = make("time", elems=[("cir.inductor", {"L": "1[mH]", "I0": "0.5[A]"}),
+                                   ("cir.inductor", {"L": "2[mH]", "I0": "0.5[A]"})])
+    assert sif_same.meta.get("circuit_offsets") == {"i_inductor1": 0.5, "i_inductor2": 0.5}
+
+
+def test_circuit_offsets_applied_in_solution_and_kirchhoff_sum(tmp_path):
+    """Solution._circuit_scalars applies meta['circuit_offsets'] in Time Dependent so shifted capacitor voltages
+    and inductor currents report physical values and satisfy Kirchhoff's sum at every frame."""
+    sol = _synthetic_solution(
+        tmp_path / "t_off", "study.time",
+        meta_extra={"times": [1e-4, 2e-4], "circuit_offsets": {"v_capacitor1": 2.0, "i_inductor1": 0.5}},
+        n_frames=2,
+        scalars_cols=["res: v_vsource1", "res: i_vsource1", "res: v_resistor1", "res: i_resistor1",
+                      "res: v_inductor1", "res: i_inductor1", "res: v_capacitor1", "res: i_capacitor1"],
+        scalars_rows=[[1.0, 0.45, 1.8, 0.45, -3.2, -0.05, 0.4, 0.45],
+                      [1.0, 0.35, 1.4, 0.35, -3.1, -0.15, 0.7, 0.35]],
+    )
+    assert float(sol.evaluate("cir.capacitor1_v", 0)[0]) == pytest.approx(2.4)
+    assert float(sol.evaluate("cir.capacitor1_v", 1)[0]) == pytest.approx(2.7)
+    assert float(sol.evaluate("cir.inductor1_i", 0)[0]) == pytest.approx(0.45)
+    assert float(sol.evaluate("cir.inductor1_i", 1)[0]) == pytest.approx(0.35)
+    for fi in (0, 1):
+        kvl = float(sol.evaluate(
+            "-cir.vsource1_v + cir.resistor1_v + cir.inductor1_v + cir.capacitor1_v", fi
+        )[0])
+        assert kvl == pytest.approx(0.0, abs=1e-12)
+
+
+def _check_rlc_stationary_inductor_wire_and_capacitor_open(elmer):
+    """Stationary: two inductors in series act as wires (V_L = 0, I = V/(R_ext + R_coil)); a capacitor acts as an
+    open circuit (I = 0, V_C = V_src, V_R = 0, V_coil = 0)."""
+    N, R_ext, V = 100, 10.0, 2.0
+    R_coil = N**2 / (SIGMA_CU * COIL_W**2)
+
+    # 1. Two inductors in series: wire behavior
+    m_l, geo_l, _c, _a = _series_circuit_model("stationary", N=N, R_ext=R_ext, V=V, size="5")
+    cir_l = m_l.component.child("physics.cir")
+    m_l.create("cir.inductor", cir_l, L="5[mH]", I0="1[A]")
+    m_l.create("cir.inductor", cir_l, L="15[mH]", I0="0[A]")
+    f_l, _t = _run_case(m_l, elmer, "es_stat_l_")
+    sol_l = Solution(f_l)
+    bind_results(m_l, sol_l, geo_l)
+    I_want = V / (R_ext + R_coil)
+    assert float(sol_l.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(I_want, rel=1e-4)
+    assert float(sol_l.evaluate("cir.inductor1_i", 0)[0]) == pytest.approx(I_want, rel=1e-4)
+    assert float(sol_l.evaluate("cir.inductor2_i", 0)[0]) == pytest.approx(I_want, rel=1e-4)
+    assert float(sol_l.evaluate("cir.inductor1_v", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+    assert float(sol_l.evaluate("cir.inductor2_v", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+    kvl_l = float(sol_l.evaluate(
+        "-cir.vsource1_v + mf.VCoil_1 + cir.resistor1_v + cir.inductor1_v + cir.inductor2_v", 0
+    )[0])
+    assert kvl_l == pytest.approx(0.0, abs=1e-10)
+
+    # 2. Capacitor in series: open circuit (I = 0, V_C = V_src)
+    m_c, geo_c, _c, _a = _series_circuit_model("stationary", N=N, R_ext=R_ext, V=V, size="5")
+    m_c.create("cir.capacitor", m_c.component.child("physics.cir"), C="10[uF]", V0="0.5[V]")
+    f_c, _t = _run_case(m_c, elmer, "es_stat_c_")
+    sol_c = Solution(f_c)
+    bind_results(m_c, sol_c, geo_c)
+    assert float(sol_c.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+    assert float(sol_c.evaluate("cir.capacitor1_i", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+    assert float(sol_c.evaluate("cir.capacitor1_v", 0)[0]) == pytest.approx(V, rel=1e-9)
+    assert float(sol_c.evaluate("cir.resistor1_v", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+    assert float(sol_c.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(0.0, abs=1e-12)
+    kvl_c = float(sol_c.evaluate(
+        "-cir.vsource1_v + mf.VCoil_1 + cir.resistor1_v + cir.capacitor1_v", 0
+    )[0])
+    assert kvl_c == pytest.approx(0.0, abs=1e-10)
+
+
+def _check_rlc_harmonic_resonance_with_coil(elmer, L_coil):
+    """Frequency Domain series RLC resonance with a real 100-turn coil in the loop so L_coil (~4.6 mH) contributes
+    almost half of L_tot = L_ext + L_coil (~9.6 mH). Checks impedance below, at and above resonance f0 =
+    1/(2*pi*sqrt(L_tot*C)), KVL at every frequency, disabled elements ignored, and two-L/two-C in scrambled order."""
+    N, R_ext, V = 100, 5.0, 1.0
+    L_ext, C = 5e-3, 10e-6
+    R_coil = N**2 / (SIGMA_CU * COIL_W**2)
+    R_tot = R_ext + R_coil
+    L_tot = L_ext + L_coil
+    f0 = 1.0 / (2.0 * math.pi * math.sqrt(L_tot * C))
+    freqs = [0.7 * f0, f0, 1.4 * f0]
+
+    m, geo, _c, _a = _series_circuit_model("study.freq", N=N, R_ext=R_ext, V=V, freq=f0)
+    cir = m.component.child("physics.cir")
+    m.create("cir.inductor", cir, L=f"{L_ext}[H]")
+    m.create("cir.capacitor", cir, C=f"{C}[F]")
+    d_l = m.create("cir.inductor", cir, L="50[mH]")
+    d_l.enabled = False
+    d_c = m.create("cir.capacitor", cir, C="1[uF]")
+    d_c.enabled = False
+    B.study_steps(m.studies()[0])[0].props["freqs"] = ", ".join(f"{f:.6f}" for f in freqs)
+    folder, _tmp = _run_case(m, elmer, "es_rlc_res_")
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    assert len(sol.frames) == 3
+
+    mags = []
+    for fi, f in enumerate(freqs):
+        w = 2.0 * math.pi * f
+        Z_want = complex(R_tot, w * L_tot - 1.0 / (w * C))
+        I_want = V / Z_want
+        i_re = float(sol.evaluate("real(cir.vsource1_i)", fi)[0])
+        i_im = float(sol.evaluate("imag(cir.vsource1_i)", fi)[0])
+        I_got = complex(i_re, i_im)
+        Z_got = V / I_got
+        mags.append(abs(I_got))
+        assert Z_got.real == pytest.approx(Z_want.real, rel=1e-3)
+        assert abs(Z_got.imag - Z_want.imag) < 0.015 * w * L_tot
+        assert abs(I_got) == pytest.approx(abs(I_want), rel=1.5e-2)
+        # KVL complex sum
+        kvl_expr = "-cir.vsource1_v + mf.VCoil_1 + cir.resistor1_v + cir.inductor1_v + cir.capacitor1_v"
+        assert float(sol.evaluate(f"real({kvl_expr})", fi)[0]) == pytest.approx(0.0, abs=1e-9)
+        assert float(sol.evaluate(f"imag({kvl_expr})", fi)[0]) == pytest.approx(0.0, abs=1e-9)
+
+    # Current peaks at resonance and total reactance flips sign from capacitive (<0) to inductive (>0)
+    assert mags[1] > mags[0] and mags[1] > mags[2]
+    z_lo = V / complex(float(sol.evaluate("real(cir.vsource1_i)", 0)[0]),
+                       float(sol.evaluate("imag(cir.vsource1_i)", 0)[0]))
+    z_hi = V / complex(float(sol.evaluate("real(cir.vsource1_i)", 2)[0]),
+                       float(sol.evaluate("imag(cir.vsource1_i)", 2)[0]))
+    assert z_lo.imag < 0.0 and z_hi.imag > 0.0
+
+    # Two inductors (2 mH + 3 mH = 5 mH) and two capacitors (20 uF + 20 uF in series = 10 uF) in scrambled order
+    m2, geo2, coil2, _a2 = _series_circuit_model("study.freq", N=N, R_ext=R_ext, V=V, freq=f0, with_resistor=False)
+    cir2 = m2.component.child("physics.cir")
+    cir2.children.clear()
+    m2.create("cir.capacitor", cir2, C="20[uF]")
+    m2.create("cir.inductor", cir2, L="3[mH]")
+    m2.create("cir.resistor", cir2, R=f"{R_ext}[ohm]")
+    m2.create("cir.capacitor", cir2, C="20[uF]")
+    B.add_feature(m2, cir2, "cir.vsource", coil2, V0=f"{V}[V]", phase="0")
+    m2.create("cir.inductor", cir2, L="2[mH]")
+    f2, _t2 = _run_case(m2, elmer, "es_rlc_res2_")
+    sol2 = Solution(f2)
+    bind_results(m2, sol2, geo2)
+    assert float(sol2.evaluate("abs(cir.vsource1_i)", 0)[0]) == pytest.approx(mags[1], rel=1e-4)
+
+
+def _check_rlc_transient_underdamped_overdamped_and_convergence(elmer):
+    """Time Dependent series RLC with nonzero initial capacitor voltage V0 and inductor current I0:
+    1. Underdamped step response at two step sizes chosen from period T_d (first-order Backward Euler error drops ~2x
+       on step halving, first saved time already matches closed form, and KVL holds at every saved time).
+    2. Overdamped step response with negative V0 and nonzero I0.
+    3. Two inductors and two capacitors in series in scrambled order plus a disabled element."""
+    def run_rlc(R, L_list, C_list, Vsrc, times_str, substeps, prefix, scramble=False):
+        # 1-turn coil on coarse mesh: R_coil = 4.17e-5 ohm, L_coil ~ 5e-7 H (< 5e-5 of R and L)
+        m, geo, coil, _air = _series_circuit_model("time", N=1, R_ext=R, V=Vsrc, with_resistor=not scramble, size="9")
+        cir = m.component.child("physics.cir")
+        if scramble:
+            cir.children.clear()
+            m.create("cir.capacitor", cir, C=f"{C_list[1][0]}[F]", V0=f"{C_list[1][1]}[V]")
+            m.create("cir.inductor", cir, L=f"{L_list[1][0]}[H]", I0=f"{L_list[1][1]}[A]")
+            m.create("cir.resistor", cir, R=f"{R}[ohm]")
+            d_c = m.create("cir.capacitor", cir, C="1[uF]", V0="99[V]")
+            d_c.enabled = False
+            m.create("cir.capacitor", cir, C=f"{C_list[0][0]}[F]", V0=f"{C_list[0][1]}[V]")
+            B.add_feature(m, cir, "cir.vsource", coil, V0=f"{Vsrc}[V]", phase="0")
+            m.create("cir.inductor", cir, L=f"{L_list[0][0]}[H]", I0=f"{L_list[0][1]}[A]")
+        else:
+            for lval, i0 in L_list:
+                m.create("cir.inductor", cir, L=f"{lval}[H]", I0=f"{i0}[A]")
+            for cval, v0 in C_list:
+                m.create("cir.capacitor", cir, C=f"{cval}[F]", V0=f"{v0}[V]")
+        step = B.study_steps(m.studies()[0])[0]
+        step.props["times"] = times_str
+        step.props["substeps"] = substeps
+        step.props["bdf"] = "2"
+        folder, _tmp = _run_case(m, elmer, prefix)
+        sol = Solution(folder)
+        bind_results(m, sol, geo)
+        return sol
+
+    # 1. Underdamped: R=4, L=10 mH, C=100 uF, Vsrc=1 V, V0=2 V, I0=0.5 A.
+    #    Elmer's CircuitsAndDynamics integrates C.1.A * dx/dt at first order (Backward Euler) even when Simulation
+    #    sets BDF Order = 2, so the step size is chosen from the damped period Td (Td/192 and Td/384) and halving dt
+    #    cuts the error by ~2x (first-order convergence).
+    R, L, C, Vsrc, V0, I0 = 4.0, 0.01, 1e-4, 1.0, 2.0, 0.5
+    alpha = R / (2.0 * L)
+    wd = math.sqrt(1.0 / (L * C) - alpha * alpha)
+    Td = 2.0 * math.pi / wd
+    t_str = f"range(0,{Td / 16:.12g},{Td:.12g})"
+
+    sol_c = run_rlc(R, [(L, I0)], [(C, V0)], Vsrc, t_str, substeps=12, prefix="es_rlc_uc_")
+    sol_f = run_rlc(R, [(L, I0)], [(C, V0)], Vsrc, t_str, substeps=24, prefix="es_rlc_uf_")
+    assert len(sol_c.frames) == 16 and len(sol_f.frames) == 16
+
+    def measure_series(sol):
+        ts = np.array([fr.value for fr in sol.frames])
+        vc_ex, i_ex = _rlc_closed_form(ts, R, L, C, Vsrc, V0, I0)
+        vc_got = np.array([float(sol.evaluate("cir.capacitor1_v", k)[0]) for k in range(len(ts))])
+        i_got = np.array([float(sol.evaluate("cir.inductor1_i", k)[0]) for k in range(len(ts))])
+        kvl_expr = "-cir.vsource1_v + mf.VCoil_1 + cir.resistor1_v + cir.inductor1_v + cir.capacitor1_v"
+        kvl = np.array([float(sol.evaluate(kvl_expr, k)[0]) for k in range(len(ts))])
+        isrc = np.array([float(sol.evaluate("cir.vsource1_i", k)[0]) for k in range(len(ts))])
+        return ts, vc_got, i_got, vc_ex, i_ex, kvl, isrc
+
+    _tc, vcc, ic, vce, ie, kvlc, isrcc = measure_series(sol_c)
+    _tf, vcf, if_, vfe, ife, kvlf, isrcf = measure_series(sol_f)
+    v_scale = float(np.max(np.abs(vfe)))
+    i_scale = float(np.max(np.abs(ife)))
+    ev_c, ev_f = float(np.max(np.abs(vcc - vce))) / v_scale, float(np.max(np.abs(vcf - vfe))) / v_scale
+    ei_c, ei_f = float(np.max(np.abs(ic - ie))) / i_scale, float(np.max(np.abs(if_ - ife))) / i_scale
+
+    # First saved time already matches closed form; fine error < 2.5 %; halving dt drops error by ~2x (1st order)
+    assert abs(vcf[0] - vfe[0]) / v_scale < 0.005
+    assert abs(if_[0] - ife[0]) / i_scale < 0.005
+    assert ev_f < 0.02 and ei_f < 0.025
+    assert 1.85 < ev_c / ev_f < 2.15 and 1.85 < ei_c / ei_f < 2.15
+    # KVL and KCL hold at every saved time (including frame 0)
+    assert float(np.max(np.abs(kvlc))) < 1e-9 and float(np.max(np.abs(kvlf))) < 1e-9
+    assert float(np.max(np.abs(isrcc - ic))) < 1e-9 and float(np.max(np.abs(isrcf - if_))) < 1e-9
+
+    # 2. Overdamped: R=30, L=10 mH, C=100 uF, Vsrc=5 V, V0=-1 V, I0=0.2 A
+    Ro, Lo, Co, Vo_s, Vo_0, Io_0 = 30.0, 0.01, 1e-4, 5.0, -1.0, 0.2
+    sol_o = run_rlc(Ro, [(Lo, Io_0)], [(Co, Vo_0)], Vo_s, "range(0,2.5e-4,2.5e-3)", substeps=8, prefix="es_rlc_od_")
+    to = np.array([fr.value for fr in sol_o.frames])
+    vco_ex, io_ex = _rlc_closed_form(to, Ro, Lo, Co, Vo_s, Vo_0, Io_0)
+    vco_got = np.array([float(sol_o.evaluate("cir.capacitor1_v", k)[0]) for k in range(len(to))])
+    io_got = np.array([float(sol_o.evaluate("cir.inductor1_i", k)[0]) for k in range(len(to))])
+    kvl_o = np.array([
+        float(sol_o.evaluate(
+            "-cir.vsource1_v + mf.VCoil_1 + cir.resistor1_v + cir.inductor1_v + cir.capacitor1_v", k
+        )[0])
+        for k in range(len(to))
+    ])
+    assert abs(vco_got[0] - vco_ex[0]) / np.max(np.abs(vco_ex)) < 0.01
+    assert abs(io_got[0] - io_ex[0]) / np.max(np.abs(io_ex)) < 0.01
+    assert float(np.max(np.abs(vco_got - vco_ex))) / np.max(np.abs(vco_ex)) < 0.01
+    assert float(np.max(np.abs(io_got - io_ex))) / np.max(np.abs(io_ex)) < 0.01
+    assert float(np.max(np.abs(kvl_o))) < 1e-9
+
+    # 3. Two inductors (4 mH + 6 mH = 10 mH, both I0=0.5 A) and two capacitors (200 uF + 200 uF -> 100 uF,
+    #    V0_1=1.5 V, V0_2=0.5 V) in scrambled order plus a disabled capacitor (capacitor2) -> identical total current
+    #    and sum vC (enabled capacitors are capacitor1 and capacitor3)
+    sol_2 = run_rlc(R, [(0.004, I0), (0.006, I0)], [(2e-4, 1.5), (2e-4, 0.5)],
+                    Vsrc, t_str, substeps=12, prefix="es_rlc_u2_", scramble=True)
+    avail2 = {a[0] for a in sol_2.available(0)}
+    assert "cir.capacitor2_v" not in avail2 and {"cir.capacitor1_v", "cir.capacitor3_v"} <= avail2
+    for k in range(len(sol_2.frames)):
+        assert float(sol_2.evaluate("cir.vsource1_i", k)[0]) == pytest.approx(ic[k], rel=1e-5, abs=1e-6)
+        vc_sum = float(sol_2.evaluate("cir.capacitor1_v + cir.capacitor3_v", k)[0])
+        assert vc_sum == pytest.approx(vcc[k], rel=1e-5, abs=1e-6)
+        kvl2 = float(sol_2.evaluate(
+            "-cir.vsource1_v + mf.VCoil_1 + cir.resistor1_v + cir.inductor1_v + cir.inductor2_v"
+            " + cir.capacitor1_v + cir.capacitor3_v", k
+        )[0])
+        assert kvl2 == pytest.approx(0.0, abs=1e-9)
