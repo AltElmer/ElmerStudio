@@ -70,7 +70,10 @@ a = Analysis(
     pathex=[ROOT],
     binaries=binaries,
     datas=datas,
-    hiddenimports=["vtkmodules.all", "vtkmodules.util.numpy_support", "vtkmodules.qt.QVTKRenderWindowInteractor",
+    # VTK imports the two override modules by name (MODULE_MAPPER in vtkmodules/__init__.py) and says nothing when they
+    # are missing: without them its implicit arrays do not convert to numpy, and every line integral was nan (issue #33)
+    hiddenimports=["vtkmodules.all", "vtkmodules.numpy_interface.array_overrides", "vtkmodules.util.data_array_selection",
+                   "vtkmodules.util.numpy_support", "vtkmodules.qt.QVTKRenderWindowInteractor",
                    "pyvistaqt", "matplotlib.backends.backend_qtagg", "matplotlib.backends.backend_agg", "psutil"],
     excludes=["tkinter", "PyQt5", "PyQt6", "IPython", "pytest", "jupyter", "notebook"],
     noarchive=False,

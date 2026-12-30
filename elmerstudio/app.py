@@ -186,6 +186,16 @@ def main(argv=None):
                 if ui_stage != "ok":
                     required_ok = False
 
+            # the packaged program can lack a module that VTK loads by name, which no test of the sources sees
+            try:
+                from .core.results import unit_edge_integral
+                integral_stage = "ok" if abs(unit_edge_integral() - 1) < 1e-9 else "failed"
+            except Exception as exc:
+                print(f"INTEGRAL: {type(exc).__name__}: {exc}", flush=True)
+                integral_stage = "failed"
+            if integral_stage != "ok":
+                required_ok = False
+
             report = {
                 "schema": 1,
                 "commit": commit,
@@ -199,7 +209,8 @@ def main(argv=None):
                     "mesh": "built" if w.geo is not None else "not-run",
                     "compute": compute_stage,
                     "plot": "rendered" if plots > 0 else "not-run",
-                    "ui": ui_stage
+                    "ui": ui_stage,
+                    "integral": integral_stage
                 },
                 "counts": {
                     "nodes": sum(1 for _ in w.model.root.walk()),

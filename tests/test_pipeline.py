@@ -133,8 +133,27 @@ def test_eigen_beam():
     assert freqs and abs(freqs[0] - f1) / f1 < 0.03
 
 
+def _field_errors(sdim, order, V, field, h):
+    """RMS and largest nodal error of es.E, square 1 < x < 2, 0 < y < 1 with the exact potential on its boundary."""
+    from elmerstudio.core.results import Solution
+    from elmerstudio.core.study_runner import StudyRunner
+    m = B.new_model(sdim, ["es"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="1", h="1", x="1", y="0")
+    B.add_material(m, "Air", all_domains=True)
+    geo = build_geometry(m, display=False)
+    B.add_feature(m, m.component.child("physics.es"), "es.pot", geo.numbers["boundary"], V0=V)
+    mn = m.component.child("mesh")
+    mn.props.update(sequence="user", order=str(order))
+    m.create("mesh.size", mn, mode="custom", hmax=str(h), hmin=str(h))
+    s = Solution(StudyRunner(m, m.studies()[0], tempfile.mkdtemp(prefix="es_field_"), INST).run()[-1])
+    x, y = np.asarray(s.topo.nodes)[:, :2].T
+    d = np.hypot(s.evaluate("es.Ex", 0) - field(x, y)[0], s.evaluate("es.Ey", 0) - field(x, y)[1])
+    return float(np.sqrt(np.mean(d ** 2))), float(d.max())
+
+
 def test_capacitor_2d():
-    """Parallel plates in 2D: uniform field V/d."""
+    """Parallel plates in 2D: uniform field V/d.  Then es.E against exact fields that vary (issue #49), here and not in
+    a test of its own because every test that needs Elmer counts in the skip limits of ci.yml."""
     m = B.new_model("2D", ["es"], "stationary")
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.1", h="0.01")
     B.add_material(m, "Air", all_domains=True)
@@ -148,6 +167,15 @@ def test_capacitor_2d():
     err = np.max(np.abs(V - 100 * g.points[:, 1] / 0.01))
     print(f"capacitor 2D: max |V - Vexact| = {err:.2e} V; fields {list(g.point_data.keys())}  {case}")
     assert err < 1e-6
+    for sdim, V, field in (("2D", "exp(x)*sin(y)", lambda x, y: (-np.exp(x) * np.sin(y), -np.exp(x) * np.cos(y))),
+                           ("2Daxi", "log(r)+z", lambda r, z: (-1 / r, -1 + 0 * z))):
+        for order in (1, 2):
+            (rms1, max1), (rms2, max2) = (_field_errors(sdim, order, V, field, h) for h in (0.1, 0.025))
+            rate, worst = math.log(rms1 / rms2, 4), math.log(max1 / max2, 4)
+            print(f"es.E {sdim} order {order}: rms error {rms1:.2e} -> {rms2:.2e}, rate {rate:.2f}; largest {max1:.2e} -> "
+                  f"{max2:.2e}, rate {worst:.2f}")
+            # the field of elements of order p converges with h^p; the largest error is on the boundary
+            assert rate > order - 0.2 and worst > order - 0.4, (sdim, order, rate, worst)
 
 
 def test_poiseuille_2d():

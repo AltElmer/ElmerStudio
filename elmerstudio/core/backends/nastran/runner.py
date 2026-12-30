@@ -134,6 +134,7 @@ class NastranStudy:
 
         t0 = time.time()
         timed_out = False
+        crash = ""
 
         if self.inst.kind == "wsl":
             # WSL launch
@@ -178,6 +179,12 @@ class NastranStudy:
                         logs.append(line)
                         if "PAGE" not in line and "NASTRAN" not in line:
                             r.emit("log", line)
+            with open(err_file, "r", errors="replace") as f:      # why the program stopped, when it did not say so itself
+                for line in (ln.rstrip("\r\n") for ln in f):
+                    logs.append(line)
+                    r.emit("log", line)
+                    if "runtime error" in line.lower() and not crash:
+                        crash = f" ({line.strip()})"
 
         self.proc = None
         r._killer = None
@@ -213,7 +220,7 @@ class NastranStudy:
             diagnostics.extend([f"{step.label}: {msg}" for msg in parsed.fatal_messages])
         elif returncode != 0:
             status = "failed"
-            diagnostics.append(f"{step.label}: NASTRAN exited with code {returncode}")
+            diagnostics.append(f"{step.label}: NASTRAN exited with code {returncode}{crash}")
         elif not parsed.displacements and not parsed.temperatures and not parsed.eigenvectors:
             status = "failed"
             diagnostics.append(f"{step.label}: NASTRAN produced no displacements, temperatures or eigenvectors")
