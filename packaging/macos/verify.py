@@ -251,7 +251,8 @@ LEFT_OUT = ("tkinter", "_tkinter", "turtle", "turtledemo", "idlelib", "test", "e
 # modules that packaging/elmerstudio.spec names for PyInstaller
 REQUIRED = ("PySide6", "vtk", "pyvista", "pyvistaqt", "gmsh", "numpy", "matplotlib", "psutil", "yaml", "vtkmodules.all",
             "vtkmodules.qt.QVTKRenderWindowInteractor", "vtkmodules.util.numpy_support", "matplotlib.backends.backend_qtagg",
-            "matplotlib.backends.backend_agg")
+            "matplotlib.backends.backend_agg", "vtkmodules.numpy_interface.array_overrides",
+            "vtkmodules.util.data_array_selection")
 # a file of Elmer Studio that another Python runs, one with pdae-asymp in it (core/backends/pdae/runner.py)
 RUN_ELSEWHERE = ("elmerstudio.core.backends.pdae.worker",)
 

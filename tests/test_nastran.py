@@ -68,6 +68,87 @@ def test_nastran_install_discovery(nastran):
     assert "NASTRAN" in desc and inst.kind in ("windows", "linux", "macos", "wsl")
 
 
+def _release_folder(path, exe, *folders):
+    os.makedirs(path)
+    for f in folders:
+        os.makedirs(os.path.join(path, f))
+    exe = os.path.join(path, exe + (".exe" if os.name == "nt" else ""))
+    with open(exe, "w") as f:
+        f.write("not a program\n")
+    os.chmod(exe, 0o755)
+    return exe
+
+
+# What the main program of the NASTRAN-95 sources (mds/nastrn.f, line 34) does before it reads a card, and its message
+PLAIN_MAIN = """
+import os, sys
+for name in ("DBMEM", "OCMEM"):
+    if not os.environ.get(name, "").strip():
+        sys.exit("At line 34 of file src_mds/nastrn.f\\nFortran runtime error: End of file")
+    int(os.environ[name])
+missing = [k for k in ("DIRCTY", "LOGNM", "PLTNM", "DICTNM", "PUNCHNM", "OPTPNM", "NPTPNM", "SOF1", "FTN11", "FTN21")
+           if not os.environ.get(k, "").strip()]
+print("missing", missing, "rf", os.path.basename(os.environ["RFDIR"]), "cards", len(sys.stdin.readlines()))
+"""
+
+
+def test_a_plain_nastrn_build_gets_its_environment_and_its_deck(tmp_path, monkeypatch):
+    """Issue #60: "nastrn", built from the plain sources, takes its memory sizes and file names from the environment."""
+    import subprocess
+    import sys
+
+    from elmerstudio.core.backends.nastran import runner
+    from elmerstudio.core.study_runner import StudyRunError
+    root = str(tmp_path / "NASTRAN-95")
+    _release_folder(root, "nastrn", "rf", "rf_clean")
+    for k in ("DBMEM", "OCMEM", "DIRCTY", "LOGNM", "FTN11"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("FTN21", "mine")
+    inst = find_nastran(root)
+    assert inst.root == root and os.path.basename(inst.rf_dir) == "rf_clean"     # its README: not the original "rf"
+    assert inst.env()["FTN21"] == "mine"
+    real = subprocess.Popen
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda argv, **kw: real([sys.executable, "-c", PLAIN_MAIN], **kw))
+
+    m = B.new_model("2D", ["solid"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w="1", h="0.1")
+    B.add_material(m, "Structural steel", all_domains=True)
+    geo = build_geometry(m, display=False)
+    B.add_feature(m, m.component.child("physics.solid"), "solid.fixed", geo.select("boundary", xmax=0))
+    m.studies()[0].props["backend"] = "nastran"
+
+    def run(work):
+        monkeypatch.setattr(runner, "find_nastran", lambda: inst)
+        with pytest.raises(StudyRunError) as e:                 # the stand-in solves nothing
+            StudyRunner(m, m.studies()[0], str(tmp_path / work), None).run()
+        folder = e.value.folder
+        with open(os.path.join(folder, "nastran", "case.inp")) as f:
+            return str(e.value), open(os.path.join(folder, "solver.log")).read(), len(f.readlines())
+
+    msg, log, cards = run("a")
+    assert f"missing [] rf rf_clean cards {cards}" in log and cards > 20 and "exited with code" not in msg
+    # without them it stops as the reporter's did, and the message says why
+    monkeypatch.setattr("elmerstudio.core.backends.nastran.install.PLAIN_ENV", {})
+    msg, log, _ = run("b")
+    assert "exited with code 1 (Fortran runtime error: End of file)" in msg and "At line 34" in log
+
+
+def test_the_newest_unpacked_release_is_found(tmp_path, monkeypatch):
+    for k in ("NASTRAN_ROOT", "NASTRAN_EXE", "NASTRAN95_ROOT", "NASTRAN_HOME", "NASTRAN_WSL_HOME"):
+        monkeypatch.delenv(k, raising=False)
+    from elmerstudio.core.backends.nastran.install import _check_dir, _release
+    names = [f"nastran95-v{v}-windows-x86_64" for v in ("1.0.0", "2.0.0", "10.1.0")]
+    for n in names:
+        _release_folder(str(tmp_path / "Downloads" / n), "nastran", *(["rf"] if n == names[0] else []))
+    assert sorted(names, key=_release)[-1] == names[-1]
+    assert [_check_dir(str(tmp_path / "Downloads" / n)).version for n in names] == ["95 (v1.0.0)", "95 (v2.0.0)", "95 (v10.1.0)"]
+    if os.name == "nt":
+        monkeypatch.setattr(os.path, "expanduser", lambda p: str(tmp_path) if p == "~" else p)
+        assert find_nastran().root.endswith(names[-1])
+    # the releases of the program "nastran" set the variables of nastrn.f themselves: nothing is put in their way
+    assert set(_check_dir(str(tmp_path / "Downloads" / names[1])).env()) == set(os.environ)
+
+
 # =========================================================================== 2. Refusals
 def test_refusals_without_geometry():
     # CFD (spf) is refused

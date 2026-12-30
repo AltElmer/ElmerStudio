@@ -1182,10 +1182,11 @@ def draw_polar(fig, pg: Node, model, get_solution):
 
 # --------------------------------------------------------------------------- derived values
 def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities, sweep=None, sweep_label=None,
-                     sweep_unit="", points=None) -> tuple[list[str], list[list]]:
+                     sweep_unit="", points=None, problems: list | None = None) -> tuple[list[str], list[list]]:
     """Table for a Derived Values node. *sweep*: [(value_SI, Solution)] to evaluate over a parametric sweep.
 
     *points*: point coordinates (SI) for a Point Evaluation (one column per point and expression).
+    *problems*: gets one line for each expression that could not be evaluated; its value in the table is nan.
     """
     kind = node.kind
     exprs = [r for r in (node.get("exprs") or []) if str(r.get("expr", "")).strip()]
@@ -1272,8 +1273,11 @@ def evaluate_derived(node: Node, model, sol: Solution, sel_frames, ctx_entities,
                 # a typed unit converts from SI also when the expression's own unit is not known (operators, sums)
                 if u and u != si and kind not in ("eval.volint", "eval.surfint"):
                     vals = [float(units.from_si(x, u)) for x in vals]
-            except Exception:
+            except Exception as exc:
                 vals = [float("nan")] * npt
+                line = f"{e}: {exc}" if isinstance(exc, units.ExprError) else f"{e}: {type(exc).__name__}: {exc}"
+                if problems is not None and line not in problems:
+                    problems.append(line)
             row.extend(vals + [float("nan")] * (npt - len(vals)))
             if kind in ("eval.max", "eval.min"):
                 row.append("(" + ", ".join(f"{c:.4g}" for c in (loc or [])[:s.sdim]) + ")" if loc else "")

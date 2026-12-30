@@ -60,7 +60,7 @@ def _healthy_json_report(commit="abc123"):
             "mesh": "built",
             "compute": "converged",
             "plot": "rendered",
-            "ui": "ok"
+            "ui": "ok", "integral": "ok"
         },
         "counts": {
             "nodes": 20,
@@ -75,6 +75,15 @@ def test_healthy_json_report_accepted():
     report = _healthy_json_report()
     accepted, output = _run_smoke_with_report(report, 0)
     assert accepted is True, f"Expected accept, got: {output}"
+
+
+def test_failed_or_missing_line_integral_is_rejected():
+    """A package without the modules that VTK loads by name gave nan for every line integral (issue #33)."""
+    good = _healthy_json_report()
+    for bad in (good.replace('"integral": "ok"', '"integral": "failed"'), good.replace(', "integral": "ok"', "")):
+        assert bad != good
+        accepted, output = _run_smoke_with_report(bad, 0)
+        assert accepted is False and "integral" in output
 
 
 def test_json_ui_problems_rejected():
@@ -112,7 +121,7 @@ def test_json_zero_frames_rejected():
             "mesh": "built",
             "compute": "converged",
             "plot": "rendered",
-            "ui": "ok"
+            "ui": "ok", "integral": "ok"
         },
         "counts": {
             "nodes": 20,
@@ -144,7 +153,7 @@ def test_json_ten_frames_rejected_exact_match():
             "mesh": "built",
             "compute": "converged",
             "plot": "rendered",
-            "ui": "ok"
+            "ui": "ok", "integral": "ok"
         },
         "counts": {
             "nodes": 20,
@@ -167,7 +176,7 @@ def test_json_missing_schema_rejected():
             "mesh": "built",
             "compute": "converged",
             "plot": "rendered",
-            "ui": "ok"
+            "ui": "ok", "integral": "ok"
         },
         "counts": {
             "nodes": 20,
@@ -207,7 +216,7 @@ def test_json_wrong_schema_version_rejected():
             "mesh": "built",
             "compute": "converged",
             "plot": "rendered",
-            "ui": "ok"
+            "ui": "ok", "integral": "ok"
         },
         "counts": {
             "nodes": 20,
@@ -221,7 +230,7 @@ def test_json_wrong_schema_version_rejected():
 
 def _no_elmer_report(**over):
     rep = {"schema": 1, "commit": "abc123", "elmer": False,
-           "stages": {"geometry": "built", "mesh": "built", "compute": "not-run", "plot": "not-run", "ui": "ok"},
+           "stages": {"geometry": "built", "mesh": "built", "compute": "not-run", "plot": "not-run", "ui": "ok", "integral": "ok"},
            "counts": {"nodes": 20, "frames": 0, "plots": 0}}
     rep.update(over)
     return json.dumps(rep) + "\n"
