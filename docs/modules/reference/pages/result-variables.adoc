@@ -57,6 +57,11 @@ Variables available in result expressions (plots, datasets, derived values). A v
 |`+mf.Hy+` |Magnetic field, y component |`+A/m+` |scalar
 |`+mf.Wm+` |Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side); the energy per volume in a linear material only: Elmer's own energy is the integral of H.dB |`+J/m^3+` |scalar
 |`+mf.W_mag+` |Magnetic field energy (global scalar from Elmer, J/m in a planar 2D model): the integral of H.dB, which is the integral of 0.5 B.H in a linear material |`+J+` |scalar
+|`+mf.ICoil_1+` |Coil 1 current (global scalar from circuit solve; mf.ICoil_2, ... for further coils) |`+A+` |scalar
+|`+mf.VCoil_1+` |Coil 1 voltage (global scalar from circuit solve, for 1 m of depth in 2D planar) |`+V+` |scalar
+|`+mf.RCoil_1+` |Coil 1 resistance (global scalar from circuit solve, for 1 m of depth in 2D planar) |`+ohm+` |scalar
+|`+mf.ZCoil_1+` |Coil 1 impedance (Stationary and Frequency Domain, for 1 m of depth in 2D planar) |`+ohm+` |scalar
+|`+mf.LCoil_1+` |Coil 1 inductance (Frequency Domain, Im(Z)/(2*pi*f), for 1 m of depth in 2D planar) |`+H+` |scalar
 |`+mf.Az+` |Magnetic vector potential, z component |`+Wb/m+` |scalar
 |`+mf.J+` |Current density |`+A/m^2+` |vector
 |`+mf.normJ+` |Current density norm |`+A/m^2+` |scalar
@@ -142,6 +147,8 @@ A plot or evaluation can show a quantity in any unit of its family (the *Unit* l
 * `+C/m^2+`, `+uC/m^2+`, `+nC/m^2+`
 * `+A/m+`, `+kA/m+`
 * `+Wb/m+`, `+mWb/m+`
+* `+ohm+`, `+mohm+`, `+kohm+`, `+Mohm+`
+* `+H+`, `+mH+`, `+uH+`, `+nH+`
 
 == Color tables
 

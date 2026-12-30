@@ -1511,7 +1511,8 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     for i, comp in enumerate(ctx.components, 1):
         w(f"Component {i}")
         for k, v in comp.items():
-            w(kw_line(k, v))
+            if not k.startswith("__"):
+                w(kw_line(k, v))
         w("End\n")
     for i, kw in enumerate(eq_sections, 1):
         w(f"Equation {i}")
@@ -1560,6 +1561,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             w("  Pressure = Real 0.0\nEnd\n")
     meta["solvers"] = [{"sid": s.sid, "physics": s.physics.tag if s.physics else None,
                         "equation": s.keywords.get("Equation"), "post": s.post} for s in solvers]
+    coil_labels = {str(i): str(comp["__label__"]) for i, comp in enumerate(ctx.components, 1)
+                   if comp.get("Component Type") == "Coil" and comp.get("__label__")}
+    if coil_labels:
+        meta["coil_labels"] = coil_labels
     meta["nonlinear"] = sorted(ctx.nonlinear)
     text = "\n".join(L) + "\n"
     prelude = [line for call, line in units.MATC_PRELUDE.items() if call in text]

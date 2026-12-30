@@ -336,6 +336,12 @@ def test_mf_result_variables_resolve(elmer):
     assert "mf.Q_loss" in avail
     # the same Elmer array is Electric Currents' ec.Qrh; a Magnetic Fields solution does not offer that name
     assert "ec.Qrh" not in avail
+    # Without a circuit, no coil/circuit global results are offered and asking for one fails clearly
+    for cname in ("mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1"):
+        assert cname not in avail
+    from elmerstudio.core.units import ExprError
+    with pytest.raises(ExprError, match="Unknown symbol"):
+        sol.evaluate("mf.ICoil_1", 0)
 
 
 def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
@@ -687,12 +693,13 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     """Voltage source + resistor + stranded coil, steady state.  Independent reference, worked out by hand:
     the coil is N = 100 turns filling A = 0.02 x 0.02 = 4e-4 m^2 of copper (sigma = 5.998e7 S/m), one metre deep,
     so R_coil = N^2 / (sigma A) = 1e4 / 23992 = 0.41681 ohm and I = V / (R_ext + R_coil).  The two (V, R_ext) pairs
-    differ in sign-sensitive ways, so a mutated matrix (source row, KCL sign, KVL) cannot hit both."""
+    differ in sign-sensitive ways, so a mutated matrix (source row, KCL sign, KVL) cannot hit both. Also checks
+    Studio global results (Solution, Derived Values with units, negative source + second coil, and zero source)."""
     N = 100
     R_coil = N**2 / (SIGMA_CU * COIL_W**2)
     I = V / (R_ext + R_coil)
-    m, _geo, _coil, _air = _series_circuit_model("stationary", N=N, R_ext=R_ext, V=V)
-    _folder, tmp = _run_case(m, elmer, "es_dc_")
+    m, geo, _coil, _air = _series_circuit_model("stationary", N=N, R_ext=R_ext, V=V)
+    folder, tmp = _run_case(m, elmer, "es_dc_")
     tab = _circuit_table(tmp)
     assert I == pytest.approx(V / (R_ext + 0.416805601), rel=1e-6)
     assert _cir_last(tab, "i_component(1)") == pytest.approx(I, rel=1e-4)
@@ -706,6 +713,37 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
     assert _cir_last(tab, "p_dc_component(1)") == pytest.approx(I**2 * R_coil, rel=1e-4)
     assert _stored_magnetic_energy(tab) == pytest.approx(0.5 * _inductance_from_energy(elmer) * I**2,
                                                                           rel=1e-2)
+    # Studio results (Solution, Derived Values, units)
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    avail = {a[0]: (a[1], a[2]) for a in sol.available(0)}
+    for name, unit in (("mf.ICoil_1", "A"), ("mf.VCoil_1", "V"), ("mf.RCoil_1", "ohm"), ("mf.ZCoil_1", "ohm")):
+        assert name in avail and avail[name][1] == unit
+        assert sol.describe(name)[1] == unit
+    assert "1 m of depth" in sol.describe("mf.VCoil_1")[0]
+    assert "1 m of depth" in sol.describe("mf.RCoil_1")[0]
+    assert "1 m of depth" in sol.describe("mf.ZCoil_1")[0]
+    assert float(sol.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(I, rel=1e-4)
+    assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R_coil, rel=1e-4)
+    assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    assert float(sol.evaluate("cir.resistor1_v", 0)[0]) == pytest.approx(I * R_ext, rel=1e-4)
+    assert float(sol.evaluate("cir.vsource1_v", 0)[0]) == pytest.approx(V, rel=1e-9)
+    from elmerstudio.core.model import Node
+    from elmerstudio.ui.plots import evaluate_derived
+    ev = Node("eval.global")
+    ev.props["exprs"] = [{"expr": "mf.ICoil_1", "unit": "mA", "descr": ""},
+                         {"expr": "mf.VCoil_1", "unit": "mV", "descr": ""},
+                         {"expr": "mf.RCoil_1", "unit": "mohm", "descr": ""},
+                         {"expr": "mf.ZCoil_1", "unit": "ohm", "descr": ""}]
+    cols, rows = evaluate_derived(ev, m, sol, [0], None)
+    assert len(rows) == 1 and "(mA)" in cols[0] and "(mV)" in cols[1]
+    assert rows[0][0] == pytest.approx(I * 1e3, rel=1e-4)
+    assert rows[0][1] == pytest.approx(I * R_coil * 1e3, rel=1e-4)
+    assert rows[0][2] == pytest.approx(R_coil * 1e3, rel=1e-4)
+    assert rows[0][3] == pytest.approx(R_coil, rel=1e-4)
+    if V == 1.0:
+        _check_dc_negative_two_coils_and_zero_source(elmer)
 
 
 def test_massive_coil_dc_current_is_v_sigma_a(elmer):
@@ -713,25 +751,33 @@ def test_massive_coil_dc_current_is_v_sigma_a(elmer):
     R_coil = 1 / (sigma A) = 4.168e-5 ohm, so I = V / (R_ext + R_coil) = 1 / 1.04168e-3 = 960 A (by hand)."""
     R_ext = 1e-3
     R_coil = 1.0 / (SIGMA_CU * COIL_W**2)
-    m, _geo, _coil, _air = _series_circuit_model("stationary", R_ext=R_ext, V=1.0, coil_type="massive")
-    _folder, tmp = _run_case(m, elmer, "es_massive_")
+    m, geo, _coil, _air = _series_circuit_model("stationary", R_ext=R_ext, V=1.0, coil_type="massive")
+    folder, tmp = _run_case(m, elmer, "es_massive_")
     tab = _circuit_table(tmp)
     I = 1.0 / (R_ext + R_coil)
     assert _cir_last(tab, "i_component(1)") == pytest.approx(I, rel=1e-4)
     assert _cir_last(tab, "v_resistor1") == pytest.approx(I * R_ext, rel=1e-4)
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    assert float(sol.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(I, rel=1e-4)
+    assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R_coil, rel=1e-4)
+    assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
+    assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-4)
 
 
 def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy(elmer):
     """Frequency domain at 50 Hz.  The impedance the circuit solve gives, Z = V / I, must be R_ext + R_coil + j w L
     with L from the stored magnetic energy of a separate current-driven field solve (L = 2 W / I^2, no circuit).
-    Also the Joule loss and the field energy that the circuit solve itself writes."""
+    Also checks Studio global results (real/imag/abs on complex coil values, Derived Values, multi-frequency sweep,
+    Global plot, and zero-source NaN handling)."""
     f, V, R_ext, N = 50.0, 1.0, 10.0, 100
     w = 2 * math.pi * f
     L = _inductance_from_energy(elmer)
-    R = R_ext + N**2 / (SIGMA_CU * COIL_W**2)
+    R_coil = N**2 / (SIGMA_CU * COIL_W**2)
+    R = R_ext + R_coil
     Z = complex(R, w * L)
     m, geo, _coil, _air = _series_circuit_model("study.freq", N=N, R_ext=R_ext, V=V, freq=f)
-    _folder, tmp = _run_case(m, elmer, "es_harm_")
+    folder, tmp = _run_case(m, elmer, "es_harm_")
     tab = _circuit_table(tmp)
     I = complex(_cir_last(tab, "i_component(1) re"), _cir_last(tab, "i_component(1) im"))
     Zc = V / I
@@ -744,24 +790,97 @@ def test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energ
     assert vsum == pytest.approx(complex(V, 0), rel=1e-6)
     # the field energy the solve reports for the current amplitude |I| is 1/2 L |I|^2
     assert _stored_magnetic_energy(tab) == pytest.approx(0.5 * L * abs(I)**2, rel=1e-2)
+    # Studio results: complex coil current, voltage, impedance and real resistance/inductance
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    avail = {a[0]: a[2] for a in sol.available(0)}
+    assert avail["mf.ICoil_1"] == "A" and avail["mf.VCoil_1"] == "V"
+    assert avail["mf.RCoil_1"] == "ohm" and avail["mf.ZCoil_1"] == "ohm" and avail["mf.LCoil_1"] == "H"
+    assert "1 m of depth" in sol.describe("mf.LCoil_1")[0]
+    Z_coil = complex(R_coil, w * L)
+    assert float(sol.evaluate("real(mf.ICoil_1)", 0)[0]) == pytest.approx((V / Z).real, rel=1e-3)
+    assert float(sol.evaluate("imag(mf.ICoil_1)", 0)[0]) == pytest.approx((V / Z).imag, rel=1e-2)
+    assert float(sol.evaluate("abs(mf.ICoil_1)", 0)[0]) == pytest.approx(V / abs(Z), rel=1e-3)
+    assert float(sol.evaluate("real(mf.ZCoil_1)", 0)[0]) == pytest.approx(Z_coil.real, rel=1e-3)
+    assert float(sol.evaluate("imag(mf.ZCoil_1)", 0)[0]) == pytest.approx(Z_coil.imag, rel=1e-2)
+    assert float(sol.evaluate("abs(mf.ZCoil_1)", 0)[0]) == pytest.approx(abs(Z_coil), rel=1e-2)
+    assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R_coil, rel=1e-3)
+    assert float(sol.evaluate("mf.LCoil_1", 0)[0]) == pytest.approx(L, rel=1e-2)
+    assert float(sol.evaluate("real(mf.VCoil_1 + cir.resistor1_v)", 0)[0]) == pytest.approx(V, rel=1e-6)
+    assert float(sol.evaluate("imag(mf.VCoil_1 + cir.resistor1_v)", 0)[0]) == pytest.approx(0.0, abs=1e-6)
+    from elmerstudio.core.model import Node
+    from elmerstudio.ui.plots import evaluate_derived
+    ev = Node("eval.global")
+    ev.props["exprs"] = [{"expr": "abs(mf.ICoil_1)", "unit": "mA", "descr": ""},
+                         {"expr": "mf.RCoil_1", "unit": "ohm", "descr": ""},
+                         {"expr": "imag(mf.ZCoil_1)", "unit": "ohm", "descr": ""},
+                         {"expr": "mf.LCoil_1", "unit": "mH", "descr": ""}]
+    cols, rows = evaluate_derived(ev, m, sol, [0], None)
+    assert rows[0][0] == pytest.approx(f) and "(mH)" in cols[4]
+    assert rows[0][1] == pytest.approx(V / abs(Z) * 1e3, rel=1e-3)
+    assert rows[0][2] == pytest.approx(R_coil, rel=1e-3)
+    assert rows[0][3] == pytest.approx(w * L, rel=1e-2)
+    assert rows[0][4] == pytest.approx(L * 1e3, rel=1e-2)
+    _check_harmonic_sweep_and_zero_source(elmer, L)
 
 
 def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
     """Time domain: a 1 V step onto R_ext + coil.  i(t) = V/R (1 - exp(-t R / L)), R = R_ext + R_coil, L from the
-    stored magnetic energy of a circuit-free field solve; compared at every saved time (tau = L / R = 0.48 ms)."""
+    stored magnetic energy of a circuit-free field solve; compared at every saved time (tau = L / R = 0.48 ms) with
+    Solver steps per output step = 3, read through Studio's Derived Values and Global plot."""
     V, R_ext, N = 1.0, 10.0, 100
     L = _inductance_from_energy(elmer)
-    R = R_ext + N**2 / (SIGMA_CU * COIL_W**2)
+    R_coil = N**2 / (SIGMA_CU * COIL_W**2)
+    R = R_ext + R_coil
     tau = L / R
-    m, _geo, _coil, _air = _series_circuit_model("time", N=N, R_ext=R_ext, V=V)
-    B.study_steps(m.studies()[0])[0].props["times"] = "range(0,5e-5,1.5e-3)"
-    _folder, tmp = _run_case(m, elmer, "es_rl_")
+    m, geo, _coil, _air = _series_circuit_model("time", N=N, R_ext=R_ext, V=V)
+    step = B.study_steps(m.studies()[0])[0]
+    step.props["times"] = "range(0,1.5e-4,1.5e-3)"
+    step.props["substeps"] = 3
+    folder, tmp = _run_case(m, elmer, "es_rl_")
     tab = _circuit_table(tmp)
     t_, i_ = tab["time"], tab["i_component(1)"]
     assert t_[-1] == pytest.approx(1.5e-3, rel=1e-6) and len(t_) > 20
     want = V / R * (1 - np.exp(-t_ / tau))
     assert np.max(np.abs(i_ - want)) < 0.01 * V / R
     assert i_[-1] == pytest.approx(want[-1], rel=0.01)
+    # Studio results: each of the 10 output frames has its own distinct current and voltage
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    assert len(sol.frames) == 10
+    avail = {a[0] for a in sol.available(0)}
+    assert {"mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1"} <= avail
+    assert "mf.ZCoil_1" not in avail and "mf.LCoil_1" not in avail
+    from elmerstudio.core.model import Node
+    from elmerstudio.ui.plots import draw_1d, evaluate_derived
+    ev = Node("eval.global")
+    ev.props["solnum"] = "all"
+    ev.props["exprs"] = [{"expr": "mf.ICoil_1", "unit": "", "descr": ""},
+                         {"expr": "mf.VCoil_1", "unit": "", "descr": ""},
+                         {"expr": "mf.RCoil_1", "unit": "", "descr": ""}]
+    cols, rows = evaluate_derived(ev, m, sol, range(len(sol.frames)), None)
+    assert len(rows) == 10 and "(A)" in cols[1] and "(V)" in cols[2]
+    ts = np.array([r[0] for r in rows])
+    is_ = np.array([r[1] for r in rows])
+    vs_ = np.array([r[2] for r in rows])
+    rs_ = np.array([r[3] for r in rows])
+    assert np.all(np.diff(is_) > 0) and np.all(np.diff(vs_) < 0)     # strictly distinct across frames
+    want_out = V / R * (1 - np.exp(-ts / tau))
+    assert np.max(np.abs(is_ - want_out)) < 0.01 * V / R
+    assert np.max(np.abs(vs_ - (V - is_ * R_ext))) < 1e-6 * V
+    assert np.allclose(rs_, R_coil, rtol=1e-4)
+    # Global plot (plot.globalgraph) draws the same transient current curve
+    from matplotlib.figure import Figure
+    ds = B.solution_dataset(m, m.studies()[0])
+    pg = m.create("pg1d", m.results)
+    pg.props["data"] = ds.tag
+    gg = m.create("plot.globalgraph", pg)
+    gg.props.update({"data": "fromparent", "expr": "mf.ICoil_1", "reduce": "global"})
+    fig = Figure()
+    draw_1d(fig, pg, m, lambda _d, _s: (sol, 0, sol.scale), "all")
+    line = fig.axes[0].lines[0]
+    np.testing.assert_allclose(line.get_xdata(), ts, rtol=1e-6)
+    np.testing.assert_allclose(line.get_ydata(), is_, rtol=1e-6)
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -911,3 +1030,318 @@ def _check_transient_eddy_current_diffusion_in_slab(elmer):
     # Negative control: wrong conductivity (1.2x) in the closed form must exceed the 2 % Az bound
     az_wrong, _, _ = measure(sol_fine, sigma_ref=1.2 * sigma)
     assert max(az_wrong) > 0.02, f"1.2x conductivity control error {max(az_wrong):.4%} should exceed 2 %"
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Helpers for M2 Studio global circuit results (called inside existing Elmer tests; pure-Python unit tests below).
+
+
+def _check_dc_negative_two_coils_and_zero_source(elmer):
+    """Negative voltage source with two series coils (N1 = 100, N2 = 200 -> Component 1 and Component 2), plus
+    zero voltage source (division by I = 0 must give NaN, never crash or invent a value)."""
+    # 1. Negative source + two coils
+    m = B.new_model("2D", ["mf", "cir"], "stationary")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+    m.create("geom.rectangle", comp.child("geometry"), index=1, w=str(COIL_W), h=str(COIL_W), x="-0.03", y="-0.01")
+    m.create("geom.rectangle", comp.child("geometry"), index=2, w=str(COIL_W), h=str(COIL_W), x="0.01", y="-0.01")
+    geo = build_geometry(m, display=False)
+    c1 = geo.select("domain", xmin=-0.031, xmax=-0.009, ymin=-0.011, ymax=0.011)
+    c2 = geo.select("domain", xmin=0.009, xmax=0.031, ymin=-0.011, ymax=0.011)
+    air = [d for d in geo.select("domain") if d not in c1 + c2]
+    assert len(c1) == 1 and len(c2) == 1 and len(air) == 1
+    B.add_material(m, "Copper", domains=c1 + c2)
+    B.add_material(m, "Air", domains=air)
+    area = COIL_W * COIL_W
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", c1, type="stranded", N="100", cross_section=f"{area}[m^2]")
+    B.add_feature(m, comp.child("physics.mf"), "mf.coil", c2, type="stranded", N="200", cross_section=f"{area}[m^2]")
+    cir = comp.child("physics.cir")
+    m.create("cir.resistor", cir, R="10[ohm]")
+    B.add_feature(m, cir, "cir.vsource", c1, V0="-2[V]", phase="0")
+    folder, _tmp = _run_case(m, elmer, "es_dc2_")
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    R1 = 100**2 / (SIGMA_CU * area)
+    R2 = 200**2 / (SIGMA_CU * area)
+    I = -2.0 / (10.0 + R1 + R2)
+    assert I < 0.0
+    assert float(sol.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(I, rel=1e-4)
+    assert float(sol.evaluate("mf.ICoil_2", 0)[0]) == pytest.approx(I, rel=1e-4)
+    assert float(sol.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(I * R1, rel=1e-4)
+    assert float(sol.evaluate("mf.VCoil_2", 0)[0]) == pytest.approx(I * R2, rel=1e-4)
+    assert float(sol.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R1, rel=1e-4)
+    assert float(sol.evaluate("mf.RCoil_2", 0)[0]) == pytest.approx(R2, rel=1e-4)
+    assert float(sol.evaluate("mf.ZCoil_1", 0)[0]) == pytest.approx(R1, rel=1e-4)
+    assert float(sol.evaluate("mf.ZCoil_2", 0)[0]) == pytest.approx(R2, rel=1e-4)
+
+    # 2. Zero voltage source: I = 0, V = 0, RCoil finite from Elmer, ZCoil = NaN (no crash, no invented value)
+    mz, geoz, _c, _a = _series_circuit_model("stationary", N=100, R_ext=10.0, V=0.0, size="5")
+    fz, _tmpz = _run_case(mz, elmer, "es_dc0_")
+    solz = Solution(fz)
+    bind_results(mz, solz, geoz)
+    assert float(solz.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(0.0, abs=1e-15)
+    assert float(solz.evaluate("mf.VCoil_1", 0)[0]) == pytest.approx(0.0, abs=1e-15)
+    assert float(solz.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(R1, rel=1e-4)
+    assert math.isnan(float(solz.evaluate("mf.ZCoil_1", 0)[0]))
+    from elmerstudio.core.model import Node
+    from elmerstudio.ui.plots import evaluate_derived
+    ev = Node("eval.global")
+    ev.props["exprs"] = [{"expr": "mf.ZCoil_1", "unit": "", "descr": ""}]
+    _cols, rows = evaluate_derived(ev, mz, solz, [0], None)
+    assert math.isnan(rows[0][0])
+
+
+def _check_harmonic_sweep_and_zero_source(elmer, L):
+    """Multi-frequency sweep (50 and 200 Hz) has distinct per-frame values in Derived Values and Global plot,
+    and a zero-voltage Frequency Domain solve gives NaN for Z, R and L without crashing."""
+    R_coil = 100**2 / (SIGMA_CU * COIL_W**2)
+    m, geo, _c, _a = _series_circuit_model("study.freq", N=100, R_ext=10.0, V=1.0, freq=50.0)
+    B.study_steps(m.studies()[0])[0].props["freqs"] = "50, 200"
+    folder, _tmp = _run_case(m, elmer, "es_f2_")
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    assert len(sol.frames) == 2
+    from elmerstudio.core.model import Node
+    from elmerstudio.ui.plots import draw_1d, evaluate_derived
+    ev = Node("eval.global")
+    ev.props["solnum"] = "all"
+    ev.props["exprs"] = [{"expr": "abs(mf.ICoil_1)", "unit": "", "descr": ""},
+                         {"expr": "imag(mf.ZCoil_1)", "unit": "", "descr": ""},
+                         {"expr": "mf.LCoil_1", "unit": "", "descr": ""}]
+    _cols, rows = evaluate_derived(ev, m, sol, [0, 1], None)
+    assert len(rows) == 2 and rows[0][0] == pytest.approx(50.0) and rows[1][0] == pytest.approx(200.0)
+    # 200 Hz has 4x the inductive reactance of 50 Hz and a smaller current amplitude
+    assert rows[1][1] < rows[0][1]
+    assert rows[0][2] == pytest.approx(2 * math.pi * 50.0 * L, rel=1e-2)
+    assert rows[1][2] == pytest.approx(2 * math.pi * 200.0 * L, rel=1e-2)
+    assert rows[1][2] / rows[0][2] == pytest.approx(4.0, rel=1e-2)
+    assert rows[0][3] == pytest.approx(L, rel=1e-2) and rows[1][3] == pytest.approx(L, rel=1e-2)
+    from matplotlib.figure import Figure
+    ds = B.solution_dataset(m, m.studies()[0])
+    pg = m.create("pg1d", m.results)
+    pg.props["data"] = ds.tag
+    gg = m.create("plot.globalgraph", pg)
+    gg.props.update({"data": "fromparent", "expr": "imag(mf.ZCoil_1)", "reduce": "global"})
+    fig = Figure()
+    draw_1d(fig, pg, m, lambda _d, _s: (sol, 0, sol.scale), "all")
+    line = fig.axes[0].lines[0]
+    np.testing.assert_allclose(line.get_xdata(), [50.0, 200.0])
+    np.testing.assert_allclose(line.get_ydata(), [rows[0][2], rows[1][2]], rtol=1e-6)
+
+    # Zero-source Frequency Domain: Z, R, L are NaN (no division-by-zero crash, no invented value)
+    mz, geoz, _c, _a = _series_circuit_model("study.freq", N=100, R_ext=10.0, V=0.0, freq=50.0, size="5")
+    fz, _tmpz = _run_case(mz, elmer, "es_f0_")
+    solz = Solution(fz)
+    bind_results(mz, solz, geoz)
+    assert float(solz.evaluate("abs(mf.ICoil_1)", 0)[0]) == pytest.approx(0.0, abs=1e-15)
+    for expr in ("mf.ZCoil_1", "imag(mf.ZCoil_1)", "abs(mf.ZCoil_1)", "mf.RCoil_1", "mf.LCoil_1",
+                 "mf.VCoil_1 / mf.ICoil_1"):
+        assert math.isnan(float(solz.evaluate(expr, 0)[0])), expr
+
+
+def _synthetic_solution(tmp_path, kind="study.stationary", meta_extra=None, scalars_cols=None, scalars_rows=None,
+                        n_frames=1):
+    """Build a minimal saved solution folder on disk without running Elmer (for unit tests)."""
+    import json
+    import os
+    import pyvista as pv
+
+    folder = tmp_path / f"sol_{kind}"
+    res = folder / "results"
+    res.mkdir(parents=True)
+    pts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=float)
+    tri = np.array([[0, 1, 2]], dtype=np.int64)
+    np.savez_compressed(folder / "mesh.npz", nodes=pts, sdim=2, scale=1.0, unit="m", order=1, bulk_1_2_0=tri)
+    grid = pv.UnstructuredGrid(np.array([3, 0, 1, 2]), np.array([5], dtype=np.uint8), pts)
+    grid.point_data["az"] = np.zeros(3, dtype=float)
+    for k in range(1, n_frames + 1):
+        grid.save(str(res / f"case_t{k:04d}.vtu"))
+    meta = {"kind": kind, "physics": ["mf"], "axi": False}
+    if meta_extra:
+        meta.update(meta_extra)
+    if scalars_cols is not None:
+        meta["scalars"] = "scalars.dat"
+        (res / "scalars.dat.names").write_text(
+            "\n".join(f"  {j}: {name}" for j, name in enumerate(scalars_cols, 1)) + "\n", encoding="utf-8"
+        )
+        (res / "scalars.dat").write_text(
+            "\n".join(" ".join(repr(float(x)) for x in row) for row in scalars_rows) + "\n", encoding="utf-8"
+        )
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return Solution(str(folder))
+
+
+def test_old_saved_solution_without_circuit_scalars_behaves_as_before(tmp_path):
+    """An old saved solution (no scalars.dat, or scalars.dat without circuit columns) still loads mf.W_mag where
+    present, exposes no mf.ICoil_* / cir.* variables, and raises ExprError on unknown circuit names."""
+    from elmerstudio.core.units import ExprError
+
+    sol_no_scalars = _synthetic_solution(tmp_path / "a", "study.stationary")
+    avail = {a[0] for a in sol_no_scalars.available(0)}
+    assert "mf.ICoil_1" not in avail and "mf.ZCoil_1" not in avail
+    with pytest.raises(ExprError, match="Unknown symbol"):
+        sol_no_scalars.evaluate("mf.ICoil_1", 0)
+
+    sol_only_wmag = _synthetic_solution(
+        tmp_path / "b", "study.stationary",
+        scalars_cols=["res: magnetic field energy"], scalars_rows=[[0.0123]],
+    )
+    avail2 = {a[0] for a in sol_only_wmag.available(0)}
+    assert "mf.W_mag" in avail2 and "mf.ICoil_1" not in avail2
+    assert float(sol_only_wmag.evaluate("mf.W_mag", 0)[0]) == pytest.approx(0.0123)
+    with pytest.raises(ExprError, match="Unknown symbol"):
+        sol_only_wmag.evaluate("mf.ICoil_1", 0)
+
+
+def test_circuit_zero_current_and_complex_operators_unit(tmp_path):
+    """Pure-Python unit check of complex real/imag/abs/arg on coil results, zero-current NaN handling (first time
+    step and zero frequency-domain current), and strict frame alignment (never repeating the last row)."""
+    # Frequency domain: frame 0 has finite phasor, frame 1 has I = 0
+    sol_f = _synthetic_solution(
+        tmp_path / "freq", "study.freq", meta_extra={"freqs": [50.0, 200.0]}, n_frames=2,
+        scalars_cols=["res: i_component(1) re", "res: i_component(1) im",
+                      "res: v_component(1) re", "res: v_component(1) im", "res: r_component(1)"],
+        scalars_rows=[[0.1, -0.05, 0.5, 0.25, 0.5], [0.0, 0.0, 0.0, 0.0, 0.5]],
+    )
+    Z0 = complex(0.5, 0.25) / complex(0.1, -0.05)
+    assert float(sol_f.evaluate("real(mf.ZCoil_1)", 0)[0]) == pytest.approx(Z0.real)
+    assert float(sol_f.evaluate("imag(mf.ZCoil_1)", 0)[0]) == pytest.approx(Z0.imag)
+    assert float(sol_f.evaluate("abs(mf.ZCoil_1)", 0)[0]) == pytest.approx(abs(Z0))
+    assert float(sol_f.evaluate("arg(mf.ZCoil_1)", 0)[0]) == pytest.approx(math.atan2(Z0.imag, Z0.real))
+    assert float(sol_f.evaluate("mf.LCoil_1", 0)[0]) == pytest.approx(Z0.imag / (2 * math.pi * 50.0))
+    # Frame 1 has zero current: Z, R, L and explicit V/I all give NaN, never crash
+    for expr in ("mf.ZCoil_1", "real(mf.ZCoil_1)", "imag(mf.ZCoil_1)", "abs(mf.ZCoil_1)",
+                 "mf.RCoil_1", "mf.LCoil_1", "mf.VCoil_1 / mf.ICoil_1"):
+        assert math.isnan(float(sol_f.evaluate(expr, 1)[0])), expr
+
+    # Time domain: frame 0 has I = 0 (first step), frame 1 has I = 0.2 A
+    sol_t = _synthetic_solution(
+        tmp_path / "time", "study.time", meta_extra={"times": [0.0, 1e-3]}, n_frames=2,
+        scalars_cols=["res: i_component(1)", "res: v_component(1)", "res: r_component(1)"],
+        scalars_rows=[[0.0, 1.0, 0.5], [0.2, 0.6, 0.5]],
+    )
+    assert float(sol_t.evaluate("mf.ICoil_1", 0)[0]) == pytest.approx(0.0)
+    assert float(sol_t.evaluate("mf.ICoil_1", 1)[0]) == pytest.approx(0.2)
+    assert float(sol_t.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(0.5)
+    assert not math.isfinite(float(sol_t.evaluate("mf.VCoil_1 / mf.ICoil_1", 0)[0]))
+
+    # Stationary with V != 0 and I = 0: ZCoil_1 is NaN (no crash, no invented value)
+    sol_s0 = _synthetic_solution(
+        tmp_path / "stat0", "study.stationary",
+        scalars_cols=["res: i_component(1)", "res: v_component(1)", "res: r_component(1)"],
+        scalars_rows=[[0.0, 1.0, 0.5]],
+    )
+    assert math.isnan(float(sol_s0.evaluate("mf.ZCoil_1", 0)[0]))
+    assert float(sol_s0.evaluate("mf.RCoil_1", 0)[0]) == pytest.approx(0.5)
+
+    # Mismatched scalars row count (1 row for 2 frames): frame 0 must NOT silently repeat the last row
+    sol_bad = _synthetic_solution(
+        tmp_path / "mismatch", "study.time", meta_extra={"times": [1e-3, 2e-3]}, n_frames=2,
+        scalars_cols=["res: i_component(1)", "res: v_component(1)"],
+        scalars_rows=[[0.5, 1.0]],
+    )
+    assert sol_bad.scalar("mf.ICoil_1", 0) is None
+    assert sol_bad.scalar("mf.ICoil_1", 1) == pytest.approx(0.5)
+
+    # Default Derived Values created by cir for stationary, time and freq studies
+    for skind, want_expr in (("stationary", "mf.ZCoil_1"), ("time", "mf.ICoil_1"), ("freq", "mf.LCoil_1")):
+        m = B.new_model("2D", ["mf", "cir"], "study.freq" if skind == "freq" else skind)
+        B.add_feature(m, m.component.child("physics.mf"), "mf.coil", [1], type="stranded", N="10")
+        B.default_plots(m, m.studies()[0], skind)
+        dvals = m.results.child("results.derived").children
+        coil_dv = next((n for n in dvals if n.label == "Coil Results (cir)"), None)
+        assert coil_dv is not None, skind
+        assert want_expr in [r["expr"] for r in coil_dv.props["exprs"]]
+
+
+def test_reduce_and_eval_global_preserve_infinity_and_handle_all_nan():
+    """_reduce (Global plot) and evaluate_derived (eval.global) must keep inf visible (not filter it out via
+    isfinite), ignore single NaNs as nanmax/nanmin/nanmean do, and return NaN cleanly when all entries are NaN."""
+    from types import SimpleNamespace
+    from elmerstudio.core.model import Node
+    from elmerstudio.ui.plots import _reduce, evaluate_derived
+
+    cases = {
+        "with_inf": (np.array([1.0, 2.0, np.inf]), {"max": np.inf, "min": 1.0, "avg": np.inf, "global": np.inf}),
+        "with_nan": (np.array([1.0, 2.0, np.nan]), {"max": 2.0, "min": 1.0, "avg": 1.5, "global": 1.5}),
+        "all_nan": (np.array([np.nan, np.nan]), {"max": np.nan, "min": np.nan, "avg": np.nan, "global": np.nan}),
+    }
+
+    def fake_sol(arr):
+        return SimpleNamespace(
+            kind="study.stationary", sdim=2, scale=1.0, meta={}, frames=[SimpleNamespace(value=0.0, label="")],
+            evaluate=lambda _e, _fi: arr, describe=lambda e: (e, ""),
+        )
+
+    for tag, (arr, expected) in cases.items():
+        sol = fake_sol(arr)
+        for how, want in expected.items():
+            f = Node("plot.globalgraph")
+            f.props["reduce"] = how
+            got = _reduce(f, sol, "x", 0, None)
+            if math.isnan(want):
+                assert math.isnan(got), f"{tag} reduce={how}: got {got}"
+            elif math.isinf(want):
+                assert math.isinf(got) and got > 0, f"{tag} reduce={how}: got {got}"
+            else:
+                assert got == pytest.approx(want), f"{tag} reduce={how}: got {got}"
+        ev = Node("eval.global")
+        ev.props["exprs"] = [{"expr": "x", "unit": "", "descr": ""}]
+        _cols, rows = evaluate_derived(ev, None, sol, [0], None)
+        got_ev = rows[0][0]
+        want_ev = expected["global"]
+        if math.isnan(want_ev):
+            assert math.isnan(got_ev), f"{tag} eval.global: got {got_ev}"
+        elif math.isinf(want_ev):
+            assert math.isinf(got_ev) and got_ev > 0, f"{tag} eval.global: got {got_ev}"
+        else:
+            assert got_ev == pytest.approx(want_ev), f"{tag} eval.global: got {got_ev}"
+
+
+def test_disabled_first_coil_puts_second_coil_label_in_meta_and_available(tmp_path):
+    """When the first of two coils is disabled, Elmer numbers the remaining enabled coil as Component 1 (mf.ICoil_1);
+    its node label ('Coil excitation 2') must appear in SIF metadata and in Solution.available() descriptions, while
+    older solutions without coil_labels keep the fallback text."""
+    m = B.new_model("2D", ["mf", "cir"], "stationary")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+    m.create("geom.rectangle", comp.child("geometry"), index=1, w="0.02", h="0.02", x="-0.03", y="-0.01")
+    m.create("geom.rectangle", comp.child("geometry"), index=2, w="0.02", h="0.02", x="0.01", y="-0.01")
+    geo = build_geometry(m, display=False)
+    c1 = geo.select("domain", xmin=-0.031, xmax=-0.009, ymin=-0.011, ymax=0.011)
+    c2 = geo.select("domain", xmin=0.009, xmax=0.031, ymin=-0.011, ymax=0.011)
+    B.add_material(m, "Copper", all_domains=True)
+    mf = comp.child("physics.mf")
+    coil1 = B.add_feature(m, mf, "mf.coil", c1, type="stranded", N="100", cross_section="4e-4[m^2]")
+    coil2 = B.add_feature(m, mf, "mf.coil", c2, type="stranded", N="200", cross_section="4e-4[m^2]")
+    coil1.enabled = False
+    cir = comp.child("physics.cir")
+    m.create("cir.resistor", cir, R="10[ohm]")
+    B.add_feature(m, cir, "cir.vsource", c2, V0="1[V]")
+    st = m.studies()[0]
+    sif = build_sif(m, st, B.study_steps(st)[0], geo, 1)
+    assert "__label__" not in sif.text
+    assert sif.meta.get("coil_labels") == {"1": coil2.label}
+    assert coil2.label == "Coil excitation 2"
+
+    sol = _synthetic_solution(
+        tmp_path / "labeled", "study.stationary", meta_extra={"coil_labels": sif.meta["coil_labels"]},
+        scalars_cols=["res: i_component(1)", "res: v_component(1)", "res: r_component(1)"],
+        scalars_rows=[[0.1, 0.2, 2.0]],
+    )
+    avail = {name: label for name, label, _u, _k in sol.available(0)}
+    assert avail["mf.ICoil_1"] == "Coil 1 (Coil excitation 2) current"
+    assert avail["mf.VCoil_1"] == "Coil 1 (Coil excitation 2) voltage (for 1 m of depth)"
+    assert avail["mf.RCoil_1"] == "Coil 1 (Coil excitation 2) resistance (for 1 m of depth)"
+    assert avail["mf.ZCoil_1"] == "Coil 1 (Coil excitation 2) impedance (for 1 m of depth)"
+    assert sol.describe("mf.ICoil_1") == ("Coil 1 (Coil excitation 2) current", "A")
+
+    # Older solution without coil_labels falls back to "Coil 1 ..."
+    sol_old = _synthetic_solution(
+        tmp_path / "legacy", "study.stationary",
+        scalars_cols=["res: i_component(1)", "res: v_component(1)", "res: r_component(1)"],
+        scalars_rows=[[0.1, 0.2, 2.0]],
+    )
+    avail_old = {name: label for name, label, _u, _k in sol_old.available(0)}
+    assert avail_old["mf.ICoil_1"] == "Coil 1 current"
+    assert avail_old["mf.VCoil_1"] == "Coil 1 voltage (for 1 m of depth)"

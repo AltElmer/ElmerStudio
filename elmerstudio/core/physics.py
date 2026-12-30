@@ -1468,6 +1468,7 @@ def _mf_coil(n, ctx, d=None):
     if d is not None:
         comp["Master Bodies"] = d
     comp["Name"] = f"{ctype.capitalize()} Coil {d if d is not None else ''}".strip()
+    comp["__label__"] = n.label
     ctx.components.append(comp)
     return jd
 
@@ -1550,6 +1551,7 @@ def _cir_solvers(ph, ctx):
                     "__post__": True, "__circuit__": "output"}
     # Coils are Component sections written by mf.coil; resistors are equations of the circuit matrix and sources
     # body-force keywords (see _generate_circuit_matc_definitions and _cir_source_value).
+    ctx.save_scalars = True
     _generate_circuit_matc_definitions(ctx, ph)
     return [cad, out, save_scalars]
 
@@ -1634,20 +1636,42 @@ feature("cir.isource", "Current Source", "isource", "feature_domain", "domain", 
         equation=r"$I = I_0 e^{j\phi}$ (harmonic) or $I = I_0$ (stationary/transient)")
 
 
+def _cir_derived(ph, sd, st):
+    """Default Global Evaluation for coil current, voltage, resistance, impedance and inductance."""
+    comp = ph.ancestor("component")
+    mf = comp.child("physics.mf") if comp is not None else None
+    coils = [c for c in (mf.children if mf is not None else []) if c.kind == "mf.coil" and c.enabled]
+    if not coils:
+        return []
+    exprs = []
+    for k in range(1, len(coils) + 1):
+        if st == "freq":
+            exprs += [f"abs(mf.ICoil_{k})", f"abs(mf.VCoil_{k})", f"mf.RCoil_{k}",
+                      f"mf.LCoil_{k}", f"abs(mf.ZCoil_{k})"]
+        elif st == "stationary":
+            exprs += [f"mf.ICoil_{k}", f"mf.VCoil_{k}", f"mf.RCoil_{k}", f"mf.ZCoil_{k}"]
+        else:
+            exprs += [f"mf.ICoil_{k}", f"mf.VCoil_{k}", f"mf.RCoil_{k}"]
+    return [{"label": "Coil Results (cir)", "kind": "eval.global", "exprs": exprs}]
+
+
 define_physics(PhysicsDef(
     "cir", "Electrical Circuit", "physics_cir", "AC/DC", "Electric Circuits",
     dims=("2D",),
     depvars={},
     defaults=[], domain=["cir.resistor", "cir.vsource", "cir.isource"], boundary=[], mat_props=[], solvers=_cir_solvers,
+    derived=_cir_derived,
     studies=("stationary", "time", "freq"),
     description="A series circuit for Elmer's CircuitsAndDynamics solvers: one Voltage Source or Current Source and any "
-                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Offered in 2D Cartesian "
-                "models only, the one checked, against closed forms: the DC current of source + resistor + stranded coil "
-                "(I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), the frequency-domain "
-                "impedance R + j w L with L from the stored magnetic energy of a circuit-free field solve, and the "
-                "R-L step response in the time domain. Not checked: massive coils in the frequency domain, "
-                "time-varying sources (values are constants). Axisymmetric and 3D models, parallel branches and "
-                "several sources are not available.",
+                "number of Resistors and coils (Magnetic Fields interface) in a single loop. Coil current, voltage, "
+                "resistance, impedance and inductance are Studio results (mf.ICoil_1, mf.VCoil_1, mf.RCoil_1, "
+                "mf.ZCoil_1, mf.LCoil_1; complex in Frequency Domain, with real(), imag() and abs()). Offered in 2D "
+                "Cartesian models only, the one checked, against closed forms: the DC current of source + resistor + "
+                "stranded coil (I = V / (R + N^2 / (sigma A))), a massive coil at DC (I = V / (R + 1 / (sigma A))), "
+                "the frequency-domain impedance R + j w L with L from the stored magnetic energy of a circuit-free "
+                "field solve, and the R-L step response in the time domain. Not checked: massive coils in the "
+                "frequency domain, time-varying sources (values are constants). Axisymmetric and 3D models, parallel "
+                "branches and several sources are not available.",
     equation=r"$\sum I = 0,\quad \sum V = 0$"))
 
 

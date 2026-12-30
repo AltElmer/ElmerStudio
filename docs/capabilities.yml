@@ -236,7 +236,7 @@ capabilities:
     features:
       domain: ["mf.al", "mf.ecd", "mf.coil", "mf.init"]
       boundary: ["mf.mi", "mf.pot", "mf.pmc"]
-    result_variables: ["Az", "mf.normB", "mf.normH", "mf.Wm", "mf.W_mag", "mf.Q_loss"]
+    result_variables: ["Az", "mf.normB", "mf.normH", "mf.Wm", "mf.W_mag", "mf.Q_loss", "mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1"]
     notes: "2D and 2D axisymmetric only (no 3D A-V formulation). Out-of-plane current density and coils (stranded, massive)."
 
   - id: cir
@@ -256,12 +256,12 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area", "test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a", "test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau", "test_circuits_magnetodynamics.py::test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy"]
-        limitations: ["one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only; coil current, voltage and impedance are written to circuit.dat but are not Studio result variables"]
+        limitations: ["one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only"]
     features:
       domain: ["cir.resistor", "cir.vsource", "cir.isource"]
       boundary: []
-    result_variables: []
-    notes: "Circuit quantities are in circuit.dat (SaveScalars) in the study folder."
+    result_variables: ["mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1", "cir.vsource1_i", "cir.vsource1_v", "cir.resistor1_i", "cir.resistor1_v"]
+    notes: "Circuit quantities are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values)."
 
   - id: spf
     name: "Laminar Flow"
