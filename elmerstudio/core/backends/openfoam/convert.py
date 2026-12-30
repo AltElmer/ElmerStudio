@@ -76,6 +76,7 @@ class Converter:
         self.cells_of, self.faces_of = cells_of, faces_of
         self.ncells = nc
         self._ops: dict = {}
+        self.warnings: list[str] = []
 
     def _operator(self, field: str):
         """(rows, cols, weights): node value = sum of weights * samples (cell values, then boundary face values)."""
@@ -286,44 +287,58 @@ class Converter:
             return np.where(den > 0.0, num / np.where(den > 0.0, den, 1.0), np.nan)
 
     def _turbulence_fields(self, tdir: str) -> dict:
-        """Turbulence node arrays read directly from the fields OpenFOAM wrote (no second formula)."""
+        """Turbulence node arrays read directly from the fields OpenFOAM wrote (no second formula).
+
+        A missing or unreadable turbulence or post-processing file records a warning and omits only that field.
+        """
         P = self.P
         out: dict = {}
-        k_path = os.path.join(tdir, "k")
-        if os.path.isfile(k_path):
-            out["kinetic energy"] = self.nodal_scalar_file(k_path)
+
+        def _read_scalar(fname: str, key: str) -> np.ndarray | None:
+            path = os.path.join(tdir, fname)
+            if not os.path.isfile(path):
+                return None
+            try:
+                val = self.nodal_scalar_file(path)
+                out[key] = val
+                return val
+            except (OSError, ValueError, IndexError) as exc:
+                self.warnings.append(f"OpenFOAM {fname} field could not be read: {exc}")
+                return None
+
+        _read_scalar("k", "kinetic energy")
         if P.turbulence == "k_epsilon":
-            ep_path = os.path.join(tdir, "epsilon")
-            if os.path.isfile(ep_path):
-                out["kinetic dissipation"] = self.nodal_scalar_file(ep_path)
+            _read_scalar("epsilon", "kinetic dissipation")
         elif P.turbulence == "k_omega_sst":
-            om_path = os.path.join(tdir, "omega")
-            if os.path.isfile(om_path):
-                out["specific dissipation"] = self.nodal_scalar_file(om_path)
-        nut_path = os.path.join(tdir, "nut")
-        if os.path.isfile(nut_path):
-            nut = self.nodal_scalar_file(nut_path)
-            out["turbulent viscosity"] = nut
+            _read_scalar("omega", "specific dissipation")
+        nut = _read_scalar("nut", "turbulent viscosity")
+        if nut is not None:
             out["turbulent dynamic viscosity"] = P.rho * nut
         wall_bnds = [b for b, s in sorted(self.specs.items()) if s["kind"] == "wall"]
         yp_path = os.path.join(tdir, "yPlus")
         if wall_bnds and os.path.isfile(yp_path):
-            yp_faces = {}
-            for b in wall_bnds:
-                v = dicts.read_boundary_field(yp_path, f"bnd{b}", 1, len(self.specs[b]["faces"]))
-                if v is not None:
-                    yp_faces[b] = v
-            if yp_faces:
-                out["wall yplus"] = self.wall_nodal(yp_faces)
+            try:
+                yp_faces = {}
+                for b in wall_bnds:
+                    v = dicts.read_boundary_field(yp_path, f"bnd{b}", 1, len(self.specs[b]["faces"]))
+                    if v is not None:
+                        yp_faces[b] = v
+                if yp_faces:
+                    out["wall yplus"] = self.wall_nodal(yp_faces)
+            except (OSError, ValueError, IndexError) as exc:
+                self.warnings.append(f"OpenFOAM yPlus field could not be read: {exc}")
         wss_path = os.path.join(tdir, "wallShearStress")
         if wall_bnds and os.path.isfile(wss_path):
-            ut_faces = {}
-            for b in wall_bnds:
-                tau = dicts.read_boundary_field(wss_path, f"bnd{b}", 3, len(self.specs[b]["faces"]))
-                if tau is not None:
-                    ut_faces[b] = np.sqrt(np.linalg.norm(tau, axis=1))
-            if ut_faces:
-                out["friction velocity"] = self.wall_nodal(ut_faces)
+            try:
+                ut_faces = {}
+                for b in wall_bnds:
+                    tau = dicts.read_boundary_field(wss_path, f"bnd{b}", 3, len(self.specs[b]["faces"]))
+                    if tau is not None:
+                        ut_faces[b] = np.sqrt(np.linalg.norm(tau, axis=1))
+                if ut_faces:
+                    out["friction velocity"] = self.wall_nodal(ut_faces)
+            except (OSError, ValueError, IndexError) as exc:
+                self.warnings.append(f"OpenFOAM wallShearStress field could not be read: {exc}")
         return out
 
     def write_vtu(self, arrays: dict, path: str):
@@ -346,6 +361,7 @@ class MeshConverter(Converter):
     def __init__(self, P: FoamPlan, pm, specs: dict, topo, point_map: np.ndarray):
         self.P, self.pm, self.specs, self.topo, self.point_map = P, pm, specs, topo, point_map
         self.sd, self.ncells, self._ops = P.sdim, pm.n_cells, {}
+        self.warnings: list[str] = []
         order = [s for _b, s in sorted(specs.items())]
         self.bfaces = np.concatenate([s["faces"] for s in order]) if order else np.zeros(0, np.int64)
         self.bkind = np.array([s["kind"] for s in order for _ in s["faces"]])

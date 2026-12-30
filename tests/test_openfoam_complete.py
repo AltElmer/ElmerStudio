@@ -544,3 +544,61 @@ def test_openfoam_postprocess_commands_by_dialect():
             == "foamPostProcess -solver incompressibleFluid -func wallShearStress -noZero")
     assert ext.postprocess_command(P_steady, "yPlus", True) == "yPlusRAS -latestTime"
     assert ext.postprocess_command(P_steady, "wallShearStress", True) == "wallShearStress -latestTime"
+
+
+def test_openfoam_log_filenames_do_not_overwrite_solver_log():
+    """Three sequential commands (solver, yPlus, wallShearStress) get three distinct log filenames
+    across OpenCFD, Foundation modular, and foam-extend so post-processing never overwrites the solver log."""
+    from elmerstudio.core.backends.openfoam.dialect import FOUNDATION, OPENCFD, FoamDialect
+    from elmerstudio.core.backends.openfoam.runner import log_filename
+
+    P = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence="k_epsilon")
+    ext = FoamDialect("foam-extend", 5.0)
+    for dialect in (OPENCFD, FOUNDATION, ext):
+        cmd_solve = dialect.command(P)
+        cmd_yp = dialect.postprocess_command(P, "yPlus", True)
+        cmd_wss = dialect.postprocess_command(P, "wallShearStress", True)
+        names = [log_filename(cmd_solve), log_filename(cmd_yp), log_filename(cmd_wss)]
+        assert names[0] == f"log.{os.path.basename(cmd_solve.split()[0])}", (dialect.name, names)
+        assert len(set(names)) == 3, (dialect.name, names)
+        assert names[1] in ("log.yPlus", "log.yPlusRAS")
+        assert names[2] == "log.wallShearStress"
+
+
+def test_openfoam_unreadable_yplus_keeps_solution_and_warns(tmp_path):
+    """A corrupt yPlus or missing wallShearStress file never aborts OpenFOAM conversion: U, p, k, nut are kept
+    and one warning names the unreadable file."""
+    from elmerstudio.core.backends.openfoam import gmshmesh
+    from elmerstudio.core.backends.openfoam.case import write_fields
+    from elmerstudio.core.backends.openfoam.convert import MeshConverter
+
+    m, _geo, st = _channel_model(turbulence="k_epsilon")
+    st.props["foam_mesh"] = "component"
+    layout = gmshmesh.lay_out(m, st)
+    P = plan_case(m, st, study_steps(st)[0], layout)
+    case = str(tmp_path / "foam")
+    pm = gmshmesh.write_mesh(layout, case, P.patch_types)
+    specs = write_fields(P, pm, case, "0")
+    topo, pmap = gmshmesh.topology(layout)
+    tdir = os.path.join(case, "100")
+    os.makedirs(tdir, exist_ok=True)
+    p_all = {f"bnd{b}": "type zeroGradient;" for b in sorted(specs)}
+    p_all["frontAndBack"] = "type empty;"
+    _write_foam_vol_field(os.path.join(tdir, "U"), "volVectorField", "U", "[0 1 -1 0 0 0 0]",
+                          "uniform (1 0 0)", p_all)
+    _write_foam_vol_field(os.path.join(tdir, "p"), "volScalarField", "p", "[0 2 -2 0 0 0 0]",
+                          "uniform 0", p_all)
+    _write_foam_vol_field(os.path.join(tdir, "k"), "volScalarField", "k", "[0 2 -2 0 0 0 0]",
+                          "uniform 0.5", p_all)
+    _write_foam_vol_field(os.path.join(tdir, "nut"), "volScalarField", "nut", "[0 2 -1 0 0 0 0]",
+                          "uniform 0.01", p_all)
+    # Write a truncated/corrupt yPlus file and omit wallShearStress
+    wall_b = next(b for b, s in sorted(specs.items()) if s["kind"] == "wall")
+    bad_yp = {**p_all, f"bnd{wall_b}": "type calculated; value nonuniform List<scalar> 999 ( 1 2 );"}
+    _write_foam_vol_field(os.path.join(tdir, "yPlus"), "volScalarField", "yPlus", "[0 0 0 0 0 0 0]",
+                          "uniform 0", bad_yp)
+    conv = MeshConverter(P, pm, specs, topo, pmap)
+    arr = conv.convert_time(tdir)
+    assert "velocity" in arr and "pressure" in arr and "turbulent viscosity" in arr
+    assert "wall yplus" not in arr and "friction velocity" not in arr
+    assert any("yPlus" in w for w in conv.warnings), conv.warnings

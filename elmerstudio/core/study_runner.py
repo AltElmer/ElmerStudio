@@ -757,16 +757,11 @@ class StudyRunner:
                                 status_a, diags_a = judge_run(rs_a, sif.meta, afolder, step.label)
                                 meta_a.update({"status": status_a, "diagnostics": diags_a,
                                                "params": dict(self.model.parameters({aux_pname: aval}))})
-                                if status_a != "failed" and meta_a.get("turbulence"):
-                                    sol_a = Solution(afolder, meta_a)
-                                    sol_a.params = meta_a["params"]
-                                    ywarn_a = turbulence_yplus_warning(sol_a)
-                                    if ywarn_a:
-                                        meta_a["warnings"].append(ywarn_a)
-                                        self.emit("warning", ywarn_a)
-                                write_solution_meta(afolder, meta_a)
                                 with open(os.path.join(afolder, "model.json"), "w") as f:
                                     f.write(self.model.to_json())
+                                if status_a != "failed" and meta_a.get("turbulence"):
+                                    self._emit_turbulence_warnings(afolder, meta_a)
+                                write_solution_meta(afolder, meta_a)
                                 with open(os.path.join(afolder, "solver.log"), "w", errors="replace") as f:
                                     f.write("\n".join(rs_a.lines))
                                 if status_a == "failed":
@@ -868,16 +863,11 @@ class StudyRunner:
                                          "params": dict(self.model.parameters(overrides))})
                             if ctrl.node is not None:            # the potential this solution was computed with
                                 meta["params"][ctrl.param] = ctrl.phi
-                            if status != "failed" and meta.get("turbulence"):
-                                sol_t = Solution(folder, meta)
-                                sol_t.params = meta["params"]
-                                ywarn = turbulence_yplus_warning(sol_t)
-                                if ywarn:
-                                    meta["warnings"].append(ywarn)
-                                    self.emit("warning", ywarn)
-                            write_solution_meta(folder, meta)
                             with open(os.path.join(folder, "model.json"), "w") as f:
                                 f.write(self.model.to_json())
+                            if status != "failed" and meta.get("turbulence"):
+                                self._emit_turbulence_warnings(folder, meta)
+                            write_solution_meta(folder, meta)
                             with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                                 f.write("\n".join(rs.lines))
                             if status == "failed":
@@ -913,6 +903,26 @@ class StudyRunner:
                         solved[comp.tag] = folder
         self.emit("message", f"Solution time: {time.time() - t_start:.1f} s")
         return self.folders
+
+    def _emit_turbulence_warnings(self, folder: str, meta: dict) -> None:
+        """Check wall y+ and property evaluation for a finished turbulent run without ever aborting the study."""
+        try:
+            sol = Solution(folder, meta)
+            sol.params = dict(meta.get("params") or {})
+            fi = sol.frame_index("last")
+            if fi >= 0:
+                sol.arrays(fi)
+            for w in sol.turbulence_warnings:
+                meta["warnings"].append(w)
+                self.emit("warning", w)
+            ywarn = turbulence_yplus_warning(sol, fi)
+            if ywarn:
+                meta["warnings"].append(ywarn)
+                self.emit("warning", ywarn)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, units.ExprError) as exc:
+            msg = f"Turbulence post-processing check skipped: {exc}"
+            meta["warnings"].append(msg)
+            self.emit("warning", msg)
 
     @property
     def nproc(self) -> int:

@@ -48,6 +48,18 @@ WRITTEN_FIELDS = {"laplacianFoam": ("T",), "simpleFoam": ("U", "p"), "pimpleFoam
 RE_NONFINITE = re.compile(r"(?<![A-Za-z0-9_])[-+]?(?:nan|inf|infinity)(?![A-Za-z0-9_])", re.IGNORECASE)
 
 
+def log_filename(command: str, log_name: str | None = None) -> str:
+    """Log filename inside the OpenFOAM case folder for *command*, avoiding collisions with the solver log."""
+    if log_name:
+        return f"log.{log_name}"
+    tokens = command.split()
+    if "-func" in tokens:
+        idx = tokens.index("-func")
+        if idx + 1 < len(tokens):
+            return f"log.{tokens[idx + 1]}"
+    return f"log.{os.path.basename(tokens[0])}"
+
+
 def _number(token: str) -> float:
     """The number of a solver log token.  nan, inf and everything unreadable are read as nan, so the judge sees
     them and rejects the solve instead of skipping the line."""
@@ -500,14 +512,24 @@ class FoamStudy:
             for i, (_t, tdir) in enumerate(outputs, 1):
                 arrays = {k: v for c in convs for k, v in c.convert_time(tdir).items()}
                 convs[0].write_vtu(arrays, os.path.join(folder, "results", f"case_t{i:04d}.vtu"))
+            for c in convs:
+                for w in c.warnings:
+                    if w not in post_warnings:
+                        post_warnings.append(w)
+                        r.emit("warning", w)
         meta = self._meta(P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start)
         meta.update({"mesh_stats": topo.stats, "comp": comp.tag, "xrefs": {}})
         meta["warnings"] = list(meta.get("warnings") or []) + post_warnings
         if status != "failed" and P.physics == "spf" and P.turbulence:
-            ywarn = turbulence_yplus_warning(Solution(folder, meta))
-            if ywarn:
-                meta["warnings"].append(ywarn)
-                r.emit("warning", ywarn)
+            try:
+                ywarn = turbulence_yplus_warning(Solution(folder, meta))
+                if ywarn:
+                    meta["warnings"].append(ywarn)
+                    r.emit("warning", ywarn)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                msg = f"{step.label}: wall y+ check skipped: {exc}"
+                meta["warnings"].append(msg)
+                r.emit("warning", msg)
         write_solution_meta(folder, meta)
         with open(os.path.join(folder, "model.json"), "w") as f:
             f.write(r.model.to_json())
@@ -526,7 +548,8 @@ class FoamStudy:
         self.job += 1
         r.emit("progress", (self.job / total, "Done"))
 
-    def _run(self, command, case, logs, job, total, step, P: FoamPlan | None = None) -> FoamRunState:
+    def _run(self, command, case, logs, job, total, step, P: FoamPlan | None = None,
+             log_name: str | None = None) -> FoamRunState:
         from ...study_runner import StudyCancelled
         r = self.r
         rs = FoamRunState()
@@ -538,7 +561,7 @@ class FoamStudy:
                                      bufsize=1, **self.inst.popen_kwargs())
         r._killer = self.kill
         t0 = time.time()
-        with open(os.path.join(case, f"log.{os.path.basename(command.split()[0])}"), "w", errors="replace") as logf:
+        with open(os.path.join(case, log_filename(command, log_name)), "w", errors="replace") as logf:
             for line in self.proc.stdout:
                 line = line.rstrip("\n")
                 logf.write(line + "\n")

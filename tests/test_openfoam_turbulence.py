@@ -208,6 +208,15 @@ def _check_openfoam_turbulence_results(r: dict, model: str):
     ut_mid = float(sol.point_eval("spf.u_tau", 0, [[68.0 * H, 0.0]])[0])
     assert abs(ut_mid - ut_expected) / ut_expected < 0.05, (model, ut_mid, ut_expected)
     assert not any("y+" in w for w in (sol.meta.get("warnings") or []))
+    # Solver log in foam/ must still hold the solver's iterations (not overwritten by post-processing)
+    case = os.path.join(r["folder"], "foam")
+    solver_logs = [fn for fn in ("log.simpleFoam", "log.foamRun") if os.path.isfile(os.path.join(case, fn))]
+    assert solver_logs, os.listdir(case)
+    slog = open(os.path.join(case, solver_logs[0]), errors="replace").read()
+    assert "-postProcess" not in slog.splitlines()[0], slog.splitlines()[:5]
+    assert "Solving for U" in slog and "Time =" in slog
+    assert any(os.path.isfile(os.path.join(case, fn)) for fn in ("log.yPlus", "log.yPlusRAS"))
+    assert os.path.isfile(os.path.join(case, "log.wallShearStress"))
 
 
 @pytest.mark.parametrize("model", ["k_epsilon", "k_omega_sst"])

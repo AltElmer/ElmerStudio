@@ -398,6 +398,8 @@ def _check_turbulent_results_force_balance_and_warnings(elmer):
     nodes = sol.topo.nodes * sol.scale
     x = nodes[:, 0]
     p = sol.evaluate("p", 0)
+    u = sol.evaluate("spf.u", 0)
+    v = sol.evaluate("spf.v", 0)
     mid = (x > 0.65 * Lc) & (x < 0.90 * Lc)
     dpdx = float(np.polyfit(x[mid], p[mid], 1)[0])
     tau_fb = -dpdx * H / 2.0
@@ -408,6 +410,10 @@ def _check_turbulent_results_force_balance_and_warnings(elmer):
     assert np.all(np.isnan(utau[~wmask])) and np.all(np.isnan(yp[~wmask]))
     utau_dev = float(np.mean(utau[dev_wall]))
     assert abs(utau_dev - utau_fb) / utau_fb < 0.02, (utau_dev, utau_fb)
+    # Also check against Reichardt's law (WALL_LAW in Elmer Walls.F90) solved from wall velocity
+    nu = mu / rho
+    utau_reich = float(np.mean([_reichardt_utau(math.hypot(u[j], v[j]), dw, nu) for j in np.where(dev_wall)[0]]))
+    assert abs(utau_dev - utau_reich) / utau_reich < 0.01, (utau_dev, utau_reich)
     assert np.allclose(yp[wmask], rho * utau[wmask] * dw / mu, rtol=1e-12, atol=0.0)
 
     # Plotting: 2D surface (spf.muT), 2D boundary line (spf.yPlus), and 1D wall line graph (spf.yPlus)
@@ -503,6 +509,9 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     assert np.all(np.isfinite(k)) and float(np.nanmax(np.abs(k))) > 0.0
     assert np.all(np.isfinite(ep)) and float(np.nanmax(np.abs(ep))) > 0.0
     _check_turbulent_results_force_balance_and_warnings(elmer)
+    _check_wall_law_below_yplus_10(elmer)
+    _check_field_dependent_density_and_reopen(elmer)
+    _check_export_vtu_other_physics(elmer)
 
 
 def _coupling_tols(sif):
@@ -794,3 +803,320 @@ def test_yplus_warning_reports_weighted_wall_share_and_backend_advice(tmp_path):
     sol_ok = _synthetic_solution(tmp_path / "ok", {"wall yplus": yp_ok},
                                  {"turbulence": {"model": "k_epsilon", "backend": "elmer"}})
     assert turbulence_yplus_warning(sol_ok, 0) is None
+
+    # Tiny corner share (1.5% of wall, matching ordinary channel inlet corners) does not spam a warning
+    from elmerstudio.core.meshing import MeshResult
+    from elmerstudio.core.results import Topology, topology_to_npz, write_solution_meta
+    import os
+    nodes_c = np.array([[0.0, 0.0, 0.0], [0.015, 0.0, 0.0], [1.0, 0.0, 0.0],
+                        [0.0, 0.1, 0.0], [0.015, 0.1, 0.0], [1.0, 0.1, 0.0]])
+    mesh_c = MeshResult(sdim=2, unit="m", scale=1.0, nodes=nodes_c,
+                        bulk={1: [(3, np.array([[0, 1, 4, 3], [1, 2, 5, 4]], np.int64))]},
+                        bnd={1: [(1, np.array([[0, 1], [1, 2]], np.int64))],
+                             2: [(1, np.array([[3, 4], [4, 5]], np.int64))]}, order=1)
+    fc = str(tmp_path / "corner")
+    os.makedirs(os.path.join(fc, "results"), exist_ok=True)
+    topology_to_npz(mesh_c, os.path.join(fc, "mesh.npz"))
+    gc = Topology(mesh_result=mesh_c).bulk_grid()
+    gc.point_data["wall yplus"] = np.array([20.0, 24.0, 80.0, np.nan, np.nan, np.nan])
+    gc.save(os.path.join(fc, "results", "case_t0001.vtu"), binary=True)
+    write_solution_meta(fc, {"kind": "study.stationary", "physics": ["spf"], "axi": False, "status": "converged",
+                             "turbulence": {"model": "k_epsilon", "backend": "elmer"}})
+    sol_c = Solution(fc)
+    st_c = turbulence_yplus_stats(sol_c, 0)
+    assert st_c is not None and abs(st_c["low_share"] - 0.015) < 1e-12
+    assert turbulence_yplus_warning(sol_c, 0) is None
+
+
+def _reichardt_utau(u_tan: float, delta_w: float, nu: float) -> float:
+    """Solve Elmer's WALL_LAW (Reichardt, Walls.F90) for u_tau from tangential wall velocity."""
+    u = abs(float(u_tan))
+    if u <= 0.0 or delta_w <= 0.0 or nu <= 0.0:
+        return 0.0
+
+    def f(ut: float) -> float:
+        yp = ut * delta_w / nu
+        up = (1.0 / 0.41) * math.log(1.0 + 0.4 * yp) + 7.8 * (
+            1.0 - math.exp(-yp / 11.0) - (yp / 11.0) * math.exp(-0.33 * yp)
+        )
+        return ut * up - u
+
+    lo, hi = 0.0, max(math.sqrt(nu * u / delta_w), 0.1 * u, 1e-6)
+    while f(hi) < 0.0:
+        hi *= 2.0
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if f(mid) < 0.0:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def _check_wall_law_below_yplus_10(elmer):
+    """Converged Elmer channel with y+ < 10: Studio u_tau and y+ must match Reichardt's law (WALL_LAW)
+    within 1%, accounting for KEWALL's alpha = min(1, y+/10) damping factor."""
+    m = B.new_model("2D", ["spf"], "stationary")
+    geo, ph, walls, _H, Lc = _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=16, nx=40, Lc=0.3)
+    mat = _material(m)
+    mat.props["values"]["mu"] = "2e-2"
+    rho = float(mat.props["values"]["rho"])
+    mu = 2e-2
+    nu = mu / rho
+    dw = 2e-4
+    ph.props["turb_iters"] = "500"
+    ph.props["turb_relax"] = "0.75"
+    st = m.studies()[0]
+    st.props["nonconv"] = "stop"
+    folders = StudyRunner(m, st, tempfile.mkdtemp(prefix="es_turb_yp10_"), elmer).run()
+    sol = bind_results(m, Solution(folders[-1]), geo)
+    assert sol.meta.get("status") == "converged"
+    nodes = sol.topo.nodes * sol.scale
+    x = nodes[:, 0]
+    mid = (x > 0.6 * Lc) & (x < 0.9 * Lc)
+    wmask = sol._node_mask("boundary", walls)
+    dev = np.where(wmask & mid)[0]
+    u, v = sol.evaluate("spf.u", 0), sol.evaluate("spf.v", 0)
+    ut_studio = float(np.mean(sol.evaluate("spf.u_tau", 0)[dev]))
+    yp_studio = float(np.mean(sol.evaluate("spf.yPlus", 0)[dev]))
+    ut_reich = float(np.mean([_reichardt_utau(math.hypot(u[j], v[j]), dw, nu) for j in dev]))
+    yp_reich = ut_reich * dw / nu
+    assert yp_reich < 10.0, yp_reich
+    assert abs(ut_studio - ut_reich) / ut_reich < 0.01, (ut_studio, ut_reich)
+    assert abs(yp_studio - yp_reich) / yp_reich < 0.01, (yp_studio, yp_reich)
+
+
+def _check_field_dependent_density_and_reopen(elmer):
+    """Density expression 1000*(1+1e-9*p) accepted by sif.py must solve without crashing in post-processing,
+    yield exact rho(p)*nuT at every node, and still open cleanly after saving/reopening."""
+    m = B.new_model("2D", ["spf"], "stationary")
+    geo, ph, walls, _H, _Lc = _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=10, nx=20, Lc=0.1)
+    mat = _material(m)
+    mat.props["values"]["rho"] = "1000*(1+1e-9*p)"
+    ph.props["turb_iters"] = "120"
+    ph.props["turb_relax"] = "0.75"
+    st = m.studies()[0]
+    st.props["nonconv"] = "keep"
+    tmp = tempfile.mkdtemp(prefix="es_turb_rhop_")
+    folders = StudyRunner(m, st, tmp, elmer).run()
+    folder = folders[-1]
+    sol = bind_results(m, Solution(folder), geo)
+    avail = {a for a, *_ in sol.available()}
+    for name in ("p", "spf.U", "spf.k", "spf.ep", "spf.nuT", "spf.muT", "spf.yPlus", "spf.u_tau"):
+        assert name in avail, (name, avail)
+    p = sol.evaluate("p", 0)
+    nuT = sol.evaluate("spf.nuT", 0)
+    muT = sol.evaluate("spf.muT", 0)
+    assert np.all(np.isfinite(muT)) and np.allclose(muT, 1000.0 * (1.0 + 1e-9 * p) * nuT, rtol=1e-10)
+    # Close and reopen from disk without bind_results
+    del sol
+    sol2 = Solution(folder)
+    assert np.allclose(sol2.evaluate("spf.muT", 0), muT, rtol=1e-12)
+    wmask = sol2._node_mask("boundary", walls)
+    assert np.all(np.isfinite(sol2.evaluate("spf.yPlus", 0)[wmask]))
+
+
+def _check_export_vtu_other_physics(elmer):
+    """Non-turbulent physics (electrostatics and eigenfrequency) keep a byte-exact VTU copy when converged
+    and gain zero extra point_data arrays."""
+    import os
+    import pyvista as pv
+
+    # 1. Electrostatics (quadratic elements, where arrays() computes _field_of_potential)
+    m_es = B.new_model("2D", ["es"], "stationary")
+    m_es.create("geom.rectangle", m_es.component.child("geometry"), index=0, w="1", h="1")
+    B.add_material(m_es, "Air", all_domains=True)
+    geo_es = build_geometry(m_es, display=False)
+    ph_es = m_es.component.child("physics.es")
+    B.add_feature(m_es, ph_es, "es.pot", geo_es.select("boundary", xmax=0), V0="10")
+    B.add_feature(m_es, ph_es, "es.ground", geo_es.select("boundary", xmin=1))
+    tmp_es = tempfile.mkdtemp(prefix="es_vtu_es_")
+    f_es = StudyRunner(m_es, m_es.studies()[0], tmp_es, elmer).run()
+    sol_es = Solution(f_es[-1])
+    out_es = os.path.join(tmp_es, "exported_es.vtu")
+    sol_es.export_vtu(out_es, 0)
+    src_es = sol_es.frames[0].file
+    assert open(out_es, "rb").read() == open(src_es, "rb").read()
+    g_orig, g_exp = pv.read(src_es), pv.read(out_es)
+    assert list(g_exp.point_data.keys()) == list(g_orig.point_data.keys())
+    for k in g_orig.point_data.keys():
+        assert np.allclose(g_exp.point_data[k], g_orig.point_data[k], equal_nan=True)
+    # Non-converged non-turbulent run adds SolutionStatus field_data only (zero extra point_data arrays)
+    sol_es.meta["status"] = "not converged"
+    out_es_nc = os.path.join(tmp_es, "exported_es_nc.vtu")
+    sol_es.export_vtu(out_es_nc, 0)
+    g_nc = pv.read(out_es_nc)
+    assert list(g_nc.point_data.keys()) == list(g_orig.point_data.keys())
+    assert "SolutionStatus" in g_nc.field_data
+
+    # 2. Eigenfrequency (where arrays() strips eigenmode suffix)
+    m_eig = B.new_model("2D", ["solid"], "eigen")
+    m_eig.create("geom.rectangle", m_eig.component.child("geometry"), index=0, w="0.2", h="0.02")
+    B.add_material(m_eig, "Structural steel", all_domains=True)
+    geo_eig = build_geometry(m_eig, display=False)
+    ph_s = m_eig.component.child("physics.solid")
+    B.add_feature(m_eig, ph_s, "solid.fixed", geo_eig.select("boundary", xmax=0))
+    st_eig = m_eig.studies()[0]
+    B.study_steps(st_eig)[0].props["neig"] = "2"
+    tmp_eig = tempfile.mkdtemp(prefix="es_vtu_eig_")
+    f_eig = StudyRunner(m_eig, st_eig, tmp_eig, elmer).run()
+    sol_eig = Solution(f_eig[-1])
+    out_eig = os.path.join(tmp_eig, "exported_eig.vtu")
+    sol_eig.export_vtu(out_eig, 0)
+    src_eig = sol_eig.frames[0].file
+    assert open(out_eig, "rb").read() == open(src_eig, "rb").read()
+    g_eo, g_ee = pv.read(src_eig), pv.read(out_eig)
+    assert list(g_ee.point_data.keys()) == list(g_eo.point_data.keys())
+
+
+def test_elmer_wall_law_k_inversion_branches_and_fixed_cmu(tmp_path):
+    """KEWALL uses fixed CMYY = 0.09 (ignoring KE Cmu) and alpha = min(1, y+/10).
+    Only spf.nuT uses the run's KE Cmu; spf.u_tau and spf.yPlus invert KEWALL across y+ < 10 and y+ >= 10."""
+    rho, mu, dw = 1000.0, 1e-3, 1e-4
+    c_wall = 0.09
+    cmu_run = 0.15
+    # Wall nodes 0, 1, 2 at y+ = 2.5 (below 10), y+ = 10.0 (branch join), y+ = 60.0 (above 10)
+    yp_true = np.array([2.5, 10.0, 60.0])
+    ut_true = yp_true * mu / (rho * dw)
+    alpha = np.minimum(1.0, yp_true / 10.0)
+    k_wall = (ut_true ** 2 / math.sqrt(c_wall)) * alpha
+    k_all = np.concatenate([k_wall, np.full(3, 0.25)])
+    ep_all = np.full(6, 5.0)
+    sol = _synthetic_solution(
+        tmp_path,
+        {"velocity": np.zeros((6, 3)), "pressure": np.zeros(6),
+         "kinetic energy": k_all, "kinetic dissipation": ep_all},
+        {"turbulence": {"model": "k_epsilon", "backend": "elmer", "cmu": cmu_run,
+                        "domains": {"1": {"rho": rho, "mu": mu, "cmu": cmu_run}}, "walls": {"1": dw}}},
+    )
+    nuT = sol.evaluate("spf.nuT", 0)
+    assert np.allclose(nuT, cmu_run * k_all ** 2 / ep_all, rtol=1e-12)
+    ut = sol.evaluate("spf.u_tau", 0)[:3]
+    yp = sol.evaluate("spf.yPlus", 0)[:3]
+    assert np.allclose(ut, ut_true, rtol=1e-12), (ut, ut_true)
+    assert np.allclose(yp, yp_true, rtol=1e-12), (yp, yp_true)
+
+
+def test_turbulence_property_expressions_and_fault_tolerance(tmp_path):
+    """Field/time-dependent rho, mu, delta_w expressions evaluate cleanly; an un-evaluable property never breaks
+    the solution or hides other fields, omits only dependent quantities, and records one warning with reason."""
+    from elmerstudio.core import units
+    from elmerstudio.core.results import turbulence_yplus_warning
+
+    n = 6
+    p_arr = np.linspace(0.0, 1e6, n)
+    T_arr = np.linspace(300.0, 350.0, n)
+    k_arr = np.full(n, 0.25)
+    ep_arr = np.full(n, 5.0)
+    # 1. Field- and time-dependent expressions (p, T, t)
+    sol_ok = _synthetic_solution(
+        tmp_path / "expr",
+        {"velocity": np.zeros((n, 3)), "pressure": p_arr, "temperature": T_arr,
+         "kinetic energy": k_arr, "kinetic dissipation": ep_arr},
+        {"kind": "study.time", "times": [2.5],
+         "turbulence": {"model": "k_epsilon", "backend": "elmer", "cmu": 0.09,
+                        "domains": {"1": {"rho": "1000*(1+1e-9*p) + 0*T + 0*t",
+                                          "mu": "1e-3*(1 + 0.001*(T-300))", "cmu": 0.09}},
+                        "walls": {"1": "2e-4*(1 + 0.1*t)"}}},
+    )
+    rho_exp = 1000.0 * (1.0 + 1e-9 * p_arr)
+    assert np.allclose(sol_ok.evaluate("spf.muT", 0), rho_exp * sol_ok.evaluate("spf.nuT", 0), rtol=1e-12)
+    assert np.all(np.isfinite(sol_ok.evaluate("spf.yPlus", 0)[:3]))
+
+    # 2. Un-evaluable density expression: solution stays open, p and spf.nuT work, spf.muT/yPlus omitted, 1 warning
+    sol_bad = _synthetic_solution(
+        tmp_path / "bad_rho",
+        {"velocity": np.zeros((n, 3)), "pressure": p_arr,
+         "kinetic energy": k_arr, "kinetic dissipation": ep_arr},
+        {"turbulence": {"model": "k_epsilon", "backend": "elmer", "cmu": 0.09,
+                        "domains": {"1": {"rho": "1000 + mystery_var", "mu": 1e-3, "cmu": 0.09}},
+                        "walls": {"1": 2e-4}}},
+    )
+    assert np.allclose(sol_bad.evaluate("p", 0), p_arr)
+    assert np.all(np.isfinite(sol_bad.evaluate("spf.nuT", 0)))
+    avail = {a for a, *_ in sol_bad.available()}
+    assert "spf.nuT" in avail
+    assert "spf.muT" not in avail and "spf.yPlus" not in avail and "spf.u_tau" not in avail
+    with pytest.raises(units.ExprError):
+        sol_bad.evaluate("spf.muT", 0)
+    assert len(sol_bad.turbulence_warnings) == 1
+    assert "rho" in sol_bad.turbulence_warnings[0] and "mystery_var" in sol_bad.turbulence_warnings[0]
+    assert turbulence_yplus_warning(sol_bad, 0) is None
+    # Reopen from disk and verify StudyRunner._emit_turbulence_warnings keeps the solution and emits the warning
+    sol_re = Solution(str(tmp_path / "bad_rho"))
+    assert np.allclose(sol_re.evaluate("p", 0), p_arr)
+    assert len(sol_re.turbulence_warnings) == 1
+    ev: list = []
+    meta_w = dict(sol_re.meta, warnings=[])
+    runner_stub = StudyRunner.__new__(StudyRunner)
+    runner_stub.emit = lambda k, p: ev.append((k, p))
+    runner_stub._emit_turbulence_warnings(str(tmp_path / "bad_rho"), meta_w)
+    assert len(meta_w["warnings"]) == 1 and "mystery_var" in meta_w["warnings"][0]
+    assert any(k == "warning" and "mystery_var" in str(p) for k, p in ev)
+
+
+def test_3d_wall_yplus_utau_face_point_eval_and_warning_share(tmp_path):
+    """3D mesh with given k on two wall faces of different areas (0.25 and 0.75 m^2): verifies 3D u_tau and y+
+    (both branches of KEWALL), point_eval in the middle of a 3D wall face, interior NaN, wall average and warning."""
+    import os
+    from elmerstudio.core.meshing import MeshResult
+    from elmerstudio.core.results import (Topology, topology_to_npz, turbulence_yplus_stats,
+                                          turbulence_yplus_warning, write_solution_meta)
+
+    # Two hexahedra side by side along x: [0, 0.25] x [0, 0.5] x [0, 1] and [0.25, 1.0] x [0, 0.5] x [0, 1]
+    # Bottom wall (y=0) split into two separate wall boundaries:
+    #   bnd 1: x in [0, 0.25], z in [0, 1] -> area = 0.25 m^2 (25%), y+ = 4.0 (< 10 branch)
+    #   bnd 2: x in [0.25, 1.0], z in [0, 1] -> area = 0.75 m^2 (75%), y+ = 80.0 (>= 10 branch)
+    # Separate node sets per hex (or shared seam? Separate boundary faces with uniform k per face by giving
+    # two disconnected hexes in one domain so each wall face has exact constant y+)
+    pts = np.array([
+        # Hex 1: x in [0, 0.25], y in [0, 0.5], z in [0, 1]
+        [0.0, 0.0, 0.0], [0.25, 0.0, 0.0], [0.25, 0.0, 1.0], [0.0, 0.0, 1.0],
+        [0.0, 0.5, 0.0], [0.25, 0.5, 0.0], [0.25, 0.5, 1.0], [0.0, 0.5, 1.0],
+        # Hex 2: x in [0.3, 1.05] (length 0.75), y in [0, 0.5], z in [0, 1]
+        [0.3, 0.0, 0.0], [1.05, 0.0, 0.0], [1.05, 0.0, 1.0], [0.3, 0.0, 1.0],
+        [0.3, 0.5, 0.0], [1.05, 0.5, 0.0], [1.05, 0.5, 1.0], [0.3, 0.5, 1.0],
+    ], dtype=float)
+    hexes = np.array([[0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13, 14, 15]], dtype=np.int64)
+    w1_face = np.array([[0, 1, 2, 3]], dtype=np.int64)
+    w2_face = np.array([[8, 9, 10, 11]], dtype=np.int64)
+    mesh = MeshResult(sdim=3, unit="m", scale=1.0, nodes=pts,
+                      bulk={1: [(5, hexes)]}, bnd={1: [(3, w1_face)], 2: [(3, w2_face)]}, order=1)
+    rho, mu, dw = 1000.0, 1e-3, 1e-4
+    ut1, ut2 = 4.0 * mu / (rho * dw), 80.0 * mu / (rho * dw)
+    k1 = (ut1 ** 2 / math.sqrt(0.09)) * (4.0 / 10.0)
+    k2 = ut2 ** 2 / math.sqrt(0.09)
+    k_arr = np.full(len(pts), 0.1)
+    k_arr[0:4] = k1
+    k_arr[8:12] = k2
+    folder = str(tmp_path / "case3d")
+    os.makedirs(os.path.join(folder, "results"), exist_ok=True)
+    topology_to_npz(mesh, os.path.join(folder, "mesh.npz"))
+    g = Topology(mesh_result=mesh).bulk_grid()
+    g.point_data["velocity"] = np.zeros((len(pts), 3))
+    g.point_data["pressure"] = np.zeros(len(pts))
+    g.point_data["kinetic energy"] = k_arr
+    g.point_data["kinetic dissipation"] = np.full(len(pts), 1.0)
+    g.save(os.path.join(folder, "results", "case_t0001.vtu"), binary=True)
+    write_solution_meta(folder, {
+        "kind": "study.stationary", "physics": ["spf"], "axi": False, "status": "converged",
+        "turbulence": {"model": "k_epsilon", "backend": "elmer", "cmu": 0.09,
+                       "domains": {"1": {"rho": rho, "mu": mu, "cmu": 0.09}},
+                       "walls": {"1": dw, "2": dw}},
+    })
+    sol = Solution(folder)
+    # Middle of 3D wall face 1 (y+ = 4) and face 2 (y+ = 80), and interior point (NaN)
+    yp_mid1 = sol.point_eval("spf.yPlus", 0, [[0.125, 0.0, 0.5]])[0]
+    ut_mid1 = sol.point_eval("spf.u_tau", 0, [[0.125, 0.0, 0.5]])[0]
+    yp_mid2 = sol.point_eval("spf.yPlus", 0, [[0.675, 0.0, 0.5]])[0]
+    ut_mid2 = sol.point_eval("spf.u_tau", 0, [[0.675, 0.0, 0.5]])[0]
+    assert abs(yp_mid1 - 4.0) < 1e-10 and abs(ut_mid1 - ut1) < 1e-10
+    assert abs(yp_mid2 - 80.0) < 1e-10 and abs(ut_mid2 - ut2) < 1e-10
+    assert np.isnan(sol.point_eval("spf.yPlus", 0, [[0.125, 0.25, 0.5]])[0])
+    # Area-weighted wall average: 0.25*4 + 0.75*80 = 61.0
+    yp_avg = sol.integrate("spf.yPlus", 0, "boundary", [1, 2], average=True)
+    assert abs(yp_avg - 61.0) < 1e-10, yp_avg
+    st = turbulence_yplus_stats(sol, 0)
+    assert st is not None and abs(st["low_share"] - 0.25) < 1e-12 and st["high_share"] == 0.0
+    warn = turbulence_yplus_warning(sol, 0)
+    assert warn is not None and "25.0%" in warn and "below 30" in warn and "Wall distance" in warn
