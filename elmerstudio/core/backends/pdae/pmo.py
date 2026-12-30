@@ -4,6 +4,10 @@ Every domain becomes a part with its own unknowns, ``field Real T1(D1)``; the pa
 boundaries between them.  The coordinates are those of the geometry (its length unit), so an equation in SI units is
 multiplied by L^2 and a boundary condition by L, the length unit in metres.
 
+Known values and slopes on a boundary or at the start are assigned with ``:=``, under ``boundary algorithm`` and ``initial
+algorithm``.  ``=`` is left for the differential equations and for conditions that relate unknowns to each other, such as
+convection, tractions, and value and flux on a boundary between two domains.
+
 The physics features are the ones of Elmer's translation: ``physics.py`` gives, for each feature, Elmer keywords with
 their values, and this module writes the equations those keywords stand for.  A keyword it does not know is an error
 that names the feature, so nothing the user set is dropped without a word.
@@ -329,8 +333,10 @@ class Translator:
         self.box = self._box()
         self.parameters: list[str] = []
         self.eqs: list[str] = []
-        self.bcs: list[str] = []
+        self.bcs: list[str] = []                # relations between unknowns on a boundary, with =
         self.ics: list[str] = []
+        self.given_bcs: list[str] = []          # known values and slopes, with :=
+        self.given_ics: list[str] = []
         self.unknowns: list[Unknown] = []
         self.quantities: list[Quantity] = []
         self.laws: dict = {}
@@ -394,6 +400,25 @@ class Translator:
         """Length factors, written only when the unit is not the metre: say('L', 2) -> 'L^2*'."""
         p = words[0] if words else 1
         return "" if self.L == 1.0 or p == 0 else ("L*" if p == 1 else f"L^{p}*")
+
+    def is_known(self, *texts: str) -> bool:
+        """Whether expressions of the .pmo model are known before the solution: no unknown is in them."""
+        return {u.name for u in self.unknowns}.isdisjoint(re.findall(r"[A-Za-z_]\w*", " ".join(texts)))
+
+    def _give(self, on: str, target: str, value: str):
+        """A condition for one unknown or one slope: := when its value is known, = when other unknowns are in it."""
+        if self.is_known(value):
+            self.given_bcs.append(f"  {on}: {target} := {value};")
+        else:
+            self.bcs.append(f"  {on}: {target} = {value};")
+
+    def _give_slope(self, on: str, name: str, b: int, value: str):
+        """The derivative along the outward normal is *value*, a product or 0.  Where the normal of a box points against
+        the axis, the sign goes to the value: the left side of := is a derivative and nothing else."""
+        slope = self.dn(name, b)
+        if slope.startswith("-"):
+            slope, value = slope[1:], value if value == "0" else f"-{value}"
+        self._give(on, slope, value)
 
     def param(self, name: str, value: str, comment: str = "") -> str:
         line = f"  parameter Real {name} = {value}" + (f' "{comment}"' if comment else "") + ";"
@@ -463,10 +488,11 @@ class Translator:
             a = args if self.box else f"D{u.domain}, t" if self.kind == "time" else f"D{u.domain}"
             head.append(f"  field Real {u.name}({a});")
         out = [*head, "equation", *self.eqs]
-        if self.ics:
-            out += ["initial equation", *self.ics]
-        name = _identifier(self.study.label)
-        return "\n".join([*out, "boundary equation", *self.bcs, f"end {name};", ""])
+        for section, lines in (("initial algorithm", self.given_ics), ("initial equation", self.ics),
+                               ("boundary algorithm", self.given_bcs), ("boundary equation", self.bcs)):
+            if lines:
+                out += [section, *lines]
+        return "\n".join([*out, f"end {_identifier(self.study.label)};", ""])
 
     # -- unknowns
     def _name_unknowns(self):
@@ -670,7 +696,9 @@ class Translator:
                 right.append(f"{rr}{self.say(2)}{fac}pder({T},t)")
                 start = self._start(i.get(var, 0.0), ph, d)
                 t0 = num(self._t0())
-                self.ics.append(f"  {T}({', '.join(self.coords)}, {t0}) = {start};")
+                known = self.is_known(start)
+                (self.given_ics if known else self.ics).append(
+                    f"  {T}({', '.join(self.coords)}, {t0}) {':=' if known else '='} {start};")
             self.eqs.append("  " + " + ".join(terms) + " = " + (" + ".join(right) or "0") + ";")
             if self.kind == "stationary":
                 u = next(u for u in self.unknowns if u.name == T)
@@ -708,7 +736,7 @@ class Translator:
         Ts = {k: self.names(ph, k)[0] for k in ups}
         if var in kws:
             for k in ups:
-                self.bcs.append(f"  {on}: {Ts[k]} = {self._start(kws[var], ph, k)};")
+                self._give(on, Ts[k], self._start(kws[var], ph, k))
             self._flux_quantities(ph, pid, b, ups, coef)
             return
         T = ctx.symbol(self.sym(ph), d, "")
@@ -735,10 +763,10 @@ class Translator:
             self.bcs.append(f"  {on}: {Ts[d]} = {Ts[e]};")
             other = f"{_f(self.t(coef[e], e, w))}*pder({Ts[e]},n)"
             self.bcs.append(f"  {on}: {flux} = {other}" + (f" + {total}" if gain else "") + ";")
-        elif gain:
-            self.bcs.append(f"  {on}: {flux} = {total};")
+        elif not gain or self.is_known(k, total):
+            self._give_slope(on, Ts[d], b, total if not gain or k == "1" else f"{total}/{k}")
         else:
-            self.bcs.append(f"  {on}: {self.dn(Ts[d], b).lstrip('-')} = 0;")
+            self.bcs.append(f"  {on}: {flux} = {total};")
         self._flux_quantities(ph, pid, b, ups, coef)
 
     def _flux_quantities(self, ph, pid, b, ups, coef):
@@ -880,7 +908,7 @@ class Translator:
             if i in fixed:
                 g = self.t(fixed[i], d, w)
                 for e in ups:
-                    self.bcs.append(f"  {on}: {self.names(ph, e)[i]} = {g};")
+                    self._give(on, self.names(ph, e)[i], g)
             elif len(ups) == 2:
                 self.bcs.append(f"  {on}: {U[i]} = {self.names(ph, ups[1])[i]};")
                 p = load(i)
@@ -920,7 +948,7 @@ class Translator:
             if "Pressure Wave 1" in kws:
                 for e in ups:
                     for u, key in zip(self.names(ph, e), ("Pressure Wave 1", "Pressure Wave 2")):
-                        self.bcs.append(f"  {on}: {u} = {self.t(kws.get(key, 0.0), e, w)};")
+                        self._give(on, u, self.t(kws.get(key, 0.0), e, w))
                 continue
             gain = [[], []]
             for i in (0, 1):
@@ -945,7 +973,7 @@ class Translator:
                     self.bcs.append(f"  {on}: pder({u},n)/{rho[d]} = pder({v},n)/{rho[e]}"
                                     + (f" + {total}/{rho[d]}" if gain[i] else "") + ";")
                 else:
-                    self.bcs.append(f"  {on}: {self.dn(u, b) if gain[i] else self.dn(u, b).lstrip('-')} = {total};")
+                    self._give_slope(on, u, b, total)
 
 
 def _f(s: str) -> str:

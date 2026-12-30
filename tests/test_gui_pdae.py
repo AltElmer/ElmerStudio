@@ -216,14 +216,19 @@ def test_choose_compute_plot(win, pdae):
     assert title() == ""
 
 
-@pytest.mark.parametrize("change,verdict,code", [(("", ""), "Solved", 0), (("at(x=0): T = 0;", ""), "Ill-posed", 2),
-                                                 (("pder(T, x, 2)", "pder(T, x, 2"), "Invalid input", 1)])
-def test_pmo_editor_verdicts(win, pdae, change, verdict, code):
+@pytest.mark.parametrize("changes,verdict,code", [((), "Solved", 0), ((("at(x=0): T := 0;", ""),), "Ill-posed", 2),
+                                                  ((("pder(T, x, 2)", "pder(T, x, 2"),), "Invalid input", 1),
+                                                  # files from before 2026-12-30 give their conditions with =
+                                                  ((("boundary algorithm", "boundary equation"), (":=", "=")), "Solved", 0)])
+def test_pmo_editor_verdicts(win, pdae, changes, verdict, code):
     from elmerstudio.ui.pdae import NEW_MODEL
-    d = tempfile.mkdtemp(prefix="es_pmo_")
+    d, text = tempfile.mkdtemp(prefix="es_pmo_"), NEW_MODEL
+    for old, new in changes:
+        assert old in text
+        text = text.replace(old, new)
     path = os.path.join(d, "plate.pmo")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(NEW_MODEL.replace(*change) if change[0] else NEW_MODEL)
+        f.write(text)
     win.open_file(path)                              # as File > Open does; the model of the window stays
     dlg = win._pmo_windows[-1]
     assert dlg.path == os.path.abspath(path)
@@ -246,7 +251,9 @@ def test_pmo_editor_edits_saves_and_stops(win, pdae):
     assert dlg.windowTitle().startswith("*Untitled")
     dlg.path = path
     dlg.tol.setText("1e-12")
-    dlg.edit.setPlainText(NEW_MODEL.replace("pder(T, y) = 0;\nend", "pder(T, y) = -T^2;\nend"))
+    changed = NEW_MODEL.replace("  at(y=1): pder(T, y) := 0;\nend", "boundary equation\n  at(y=1): pder(T, y) = -T^2;\nend")
+    assert changed != NEW_MODEL
+    dlg.edit.setPlainText(changed)
     dlg.run()
     assert os.path.isfile(path) and "T^2" in open(path, encoding="utf-8").read()
     _wait(lambda: dlg.thread_ is None or dlg.thread_.proc.proc is not None, 30)

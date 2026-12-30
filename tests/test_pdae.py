@@ -22,6 +22,7 @@ from elmerstudio.core.backends.pdae import install, picture, runner
 from elmerstudio.core.backends.pdae.pmo import check_model, translate
 from elmerstudio.core.backends.pdae.refusal import PdaeRefusal
 from elmerstudio.core.geometry import build_geometry
+from elmerstudio.core.languages import parse
 from elmerstudio.core.nodes import bind_results
 from elmerstudio.core.results import Solution
 from elmerstudio.core.study_runner import StudyCancelled, StudyNotConverged, StudyRunError, StudyRunner
@@ -69,7 +70,42 @@ def _solve(m, events=None, **study):
 def _pmo(m, step=None):
     with_geo = build_geometry(m, display=False)
     st = m.studies()[0]
-    return translate(m, st, step or st.children[0], with_geo)
+    out = translate(m, st, step or st.children[0], with_geo)
+    assert not [c for p in out for c in given_with_equals(p.text)], out[0].text
+    return out
+
+
+def given_with_equals(text: str) -> list[str]:
+    """The boundary and initial conditions that give a value to one unknown or one slope and are written with = instead
+    of :=.  Conditions that relate unknowns (convection, contact, tractions) are rightly written with =."""
+    res = parse(text, language="pmo")
+    assert res.ok, res.format_diagnostics(text)
+    fields = {d.name for d in res.ast.decls if d.kind == "field"}
+
+    def parts(e):
+        if e.kind == "unary":
+            return [e.value[1]]
+        if e.kind == "binary":
+            return list(e.value[1:])
+        if e.kind == "call":
+            return [a[1] if isinstance(a, tuple) else a for a in e.value[1]]
+        return list(e.value) if e.kind in ("tuple", "if") else []
+
+    def unknown(e) -> bool:
+        name = e.value if e.kind == "ident" else e.value[0] if e.kind == "call" else None
+        return name in fields or any(unknown(p) for p in parts(e))
+
+    def alone(sides) -> bool:                        # the only unknown of a sum or product is one value or one slope
+        having = [e for e in sides if unknown(e)]
+        if len(having) != 1:
+            return False
+        (e,) = having
+        if e.kind == "ident" or (e.kind == "call" and (e.value[0] in fields or e.value[0] == "pder")):
+            return True
+        return e.kind == "unary" or (e.kind == "binary" and e.value[0] != "^") if alone(parts(e)) else False
+
+    return [text[eq.span.start:eq.span.end] for eq in res.ast.equations
+            if eq.op == "=" and eq.section.startswith(("initial", "boundary")) and alone((eq.lhs, eq.rhs))]
 
 
 def _hot_ring(tol="1e-6"):
@@ -160,7 +196,9 @@ def test_no_setting_is_dropped(pid):
         why = check_model(m, m.studies()[0])
         if why:
             raise PdaeRefusal(why)
-        return translate(m, m.studies()[0], m.studies()[0].children[0], geo)[0].text
+        out = translate(m, m.studies()[0], m.studies()[0].children[0], geo)[0].text
+        assert not given_with_equals(out), out
+        return out
 
     for kind in [*d.domain, *d.boundary]:
         props = node_type(kind).props
@@ -186,9 +224,10 @@ def test_model_text_and_step_names():
     assert 'D1 = transclude("domain1.step", coords=(x, y))' in p.text
     assert "field Real T1(D1);" in p.text
     for b in inner:
-        assert re.search(rf"on\(D1\.b{b}\): T1 = 373\.15 - ht_ref;", p.text), p.text
+        assert re.search(rf"on\(D1\.b{b}\): T1 := 373\.15 - ht_ref;", p.text), p.text
     for b in outer:
-        assert f"on(D1.b{b}): T1 = 0;" in p.text
+        assert f"on(D1.b{b}): T1 := 0;" in p.text
+    assert "boundary algorithm" in p.text and "boundary equation" not in p.text          # nothing here relates unknowns
     assert "mesh" not in p.text.lower()
     d = tempfile.mkdtemp(prefix="es_pdae_")
     (path,) = runner.export_model(m, m.studies()[0], d)
@@ -197,6 +236,77 @@ def test_model_text_and_step_names():
     assert {f"b{b}" for b in inner + outer} == set(re.findall(r"EDGE_CURVE\s*\(\s*'(b\d+)'", step))
     assert "CIRCLE(" in step and "ELLIPSE(" not in step            # the exact outline, not a polygon
     assert ".MILLI.,.METRE." in step
+
+
+def test_given_conditions_are_told_from_relations():
+    text = ("model M\n  parameter Real k = 2;\n  domain Real x(start=0, end=1);\n  field Real u(x);\n  field Real v(x);\n"
+            "equation\n  pder(u, x, 2) = 0;\n%s\nend M;\n")
+    for given in ("u(0) = 1;", "k*u(0) = 1;", "at(x=1): -3*pder(u, x) = 5;", "at(x=0): 0 = u;", "at(x=0): k*(u - 3) = 0;"):
+        assert given_with_equals(text % f"boundary equation\n  {given}") == [given]
+        assert given_with_equals(text % f"initial equation\n  {given}") == [given]
+    for other in ("equation\n  u(0) = u(1);", "equation\n  at(x=1): k*pder(u, x) = -2*u;", "equation\n  u(0)^2 = 1;",
+                  "equation\n  at(x=1): k*(pder(u, x) + pder(v, x)) = 0;", "algorithm\n  u(0) := 1;"):
+        assert not given_with_equals(text % f"boundary {other}"), other
+
+
+def test_shipped_models_give_conditions_with_assignments():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    files = [os.path.join(d, f) for top in ("examples", "docs", "elmerstudio") for d, _s, fs in os.walk(os.path.join(root, top))
+             for f in fs if f.endswith((".pmo", ".adoc", ".md"))]
+    found = 0
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        whole = [text] if path.endswith(".pmo") else [t[0] for t in re.finditer(r"^model (\w+)\b.*?^end \1;", text, re.M | re.S)]
+        for t in whole:
+            found += 1
+            assert not given_with_equals(t), path
+    assert found
+
+
+def test_editor_template_gives_conditions_with_assignments():
+    pytest.importorskip("PySide6")
+    from elmerstudio.ui.pdae import NEW_MODEL
+    assert not given_with_equals(NEW_MODEL) and ":=" in NEW_MODEL
+
+
+def test_example_models_are_written_with_assignments(monkeypatch):
+    """The models of the examples and the tutorial, as the backend writes them."""
+    monkeypatch.syspath_prepend(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "pdae"))
+    from models import MODELS
+    for name, make in MODELS.items():
+        (p,) = _pmo(make()[0])
+        assert "boundary algorithm" in p.text, name
+        assert ("initial algorithm" in p.text) == ("field Real T1(x, y, t)" in p.text), name
+
+
+def test_known_slopes_and_relations_are_told_apart():
+    """A known flux is a slope divided by the conductivity.  Where the conductivity or the flux depends on the solution, the
+    condition relates unknowns and stays an equation; so do convection and the contact of two domains."""
+    def text(k, dim="2D", kind="ht.heatflux", **props):
+        m, g = _model(dim, ["ht"])
+        shape = {"kind": "geom.block", "w": "20", "d": "10", "h": "10"} if dim == "3D" else \
+            {"kind": "geom.rectangle", "w": "20", "h": "10"}
+        _add(m, g, **shape)
+        _material(m, k=k, rho=1, Cp=1)
+        geo = build_geometry(m, display=False)
+        B.add_feature(m, _physics(m, "ht"), "ht.temperature", _at(geo, 0, 20), T0="300[K]")
+        b = _at(geo, 0, 0)
+        B.add_feature(m, _physics(m, "ht"), kind, b, **props)
+        return _pmo(m)[0].text, b[0]
+    flux = {"type": "general", "q0": "1000"}
+    t, b = text(5, **flux)
+    assert f"on(D1.b{b}): pder(T1,n) := L*(1000)/5;" in t and "boundary equation" not in t
+    t, b = text(5, "3D", **flux)                      # the normal points against x: the sign goes to the value
+    assert "at(x=0): pder(T1,x) := -L*(1000)/5;" in t
+    t, b = text("5*(1+x/0.05[m])", **flux)            # a conductivity that depends on the place is known
+    assert f"on(D1.b{b}): pder(T1,n) := L*(1000)/(5*" in t
+    t, b = text("5+T/100[K]", **flux)
+    assert "= L*(1000);" in t.split("boundary equation")[1] and ":= L*(1000)" not in t
+    t, b = text(5, type="general", q0="10*(400-T)")
+    assert f"on(D1.b{b}): 5*pder(T1,n) = L*(" in t.split("boundary equation")[1]
+    t, b = text(5, type="convective", h="100", Text="300[K]")
+    assert f"on(D1.b{b}): 5*pder(T1,n) = L*(100*" in t.split("boundary equation")[1]
 
 
 @pytest.mark.parametrize("unit,prefix", [("m", "$"), ("cm", ".CENTI."), ("mm", ".MILLI."), ("um", ".MICRO.")])

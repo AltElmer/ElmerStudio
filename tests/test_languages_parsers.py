@@ -382,14 +382,24 @@ def test_pmo_valid_and_errors():
   field Real T(x);
 equation
   k*pder(T, x, 2) = 0;
+boundary algorithm
+  at(x=0): T := 80;
 boundary equation
-  at(x=0): T = 80;
   at(x=0.05): k*pder(T, x) = -50*T;
 end Fin;
 '''
     res = parse(good, language="pmo")
     assert res.ok, res.format_diagnostics(good)
-    assert parse(render(res.ast, "pmo"), language="pmo").ok
+    assert [(e.section, e.op) for e in res.ast.equations] == \
+        [("equation", "="), ("boundary algorithm", ":="), ("boundary equation", "=")]
+    again = parse(render(res.ast, "pmo"), language="pmo")
+    assert again.ok and "boundary algorithm\n  at(x=0): T := 80;" in render(res.ast, "pmo")
+
+    # the form of older files, and := among equations, which the solver accepts as well
+    for old in (good.replace("algorithm", "equation").replace(":=", "="), good.replace("algorithm", "equation")):
+        assert parse(old, language="pmo").ok
+    mixed = parse(good.replace("T := 80", "T = 80"), language="pmo")            # an algorithm section takes := only
+    assert not mixed.ok and "expected ':='" in mixed.format_diagnostics(good)
 
     bad = '''model Foo
   parameter BadType k = 1;

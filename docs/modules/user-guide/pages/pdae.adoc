@@ -146,6 +146,18 @@ A model without a unique solution, for example heat flowing in and nowhere out, 
 
 menu:File[Open] also takes a `.pmo` file, the model language of pdae-asymp. It opens in a window of its own; the model in the Model Builder stays as it is. The window has an editor on the left. On the right are the method, the tolerance, the time limit, other values for parameters, points to evaluate, integrals, extreme values and the number of eigenvalues. *Run* saves the file and starts the solver, *Stop* ends it.
 
+What is known on a boundary or at the start is assigned with `:=`, under `boundary algorithm` or `initial algorithm`. A condition that relates unknowns to each other, such as convection or the contact of two parts, is an equation with `=`, under `boundary equation`. The models that Elmer Studio writes follow the same rule, so a given heat flux appears as a slope, the flux divided by the conductivity. In the cooling fin:
+
+[source,modelica]
+----
+boundary algorithm
+  at(x=0): T := Twall;
+boundary equation
+  at(x=0.05): k*pder(T, x) = -h*T;
+----
+
+Files that give known values with `=` can still be opened, edited and run.
+
 The line above the report gives the verdict:
 
 [cols="1,3",options="header"]

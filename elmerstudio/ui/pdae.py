@@ -22,11 +22,11 @@ NEW_MODEL = '''model Plate "A plate, cold on the left, heated inside"
   field Real T(x, y);
 equation
   pder(T, x, 2) + pder(T, y, 2) + q = 0;
-boundary equation
-  at(x=0): T = 0;
-  at(x=2): pder(T, x) = 0;
-  at(y=0): pder(T, y) = 0;
-  at(y=1): pder(T, y) = 0;
+boundary algorithm
+  at(x=0): T := 0;
+  at(x=2): pder(T, x) := 0;
+  at(y=0): pder(T, y) := 0;
+  at(y=1): pder(T, y) := 0;
 end Plate;
 '''
 # exit code of the solver -> (what it means, colour)

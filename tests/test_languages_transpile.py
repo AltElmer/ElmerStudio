@@ -106,8 +106,8 @@ def test_transpile_pmo_to_sif_and_explicit_loss_report():
   field Real T(x, y);
 equation
   k*pder(T, x, 2) = 0;
-boundary equation
-  at(x=0): T = 300;
+boundary algorithm
+  at(x=0): T := 300;
 end BarHeat;
 '''
     r_sif = transpile(pmo, "sif", source_language="pmo")
@@ -116,6 +116,36 @@ end BarHeat;
     # Structured grid + non-integer at(x=0) selector must be reported explicitly, never dropped silently
     assert any("Structured grid" in u for u in r_sif.unsupported)
     assert any("non-integer target selectors" in u for u in r_sif.unsupported)
+
+
+def test_pmo_through_the_ir_gives_known_values_with_assignments():
+    from elmerstudio.core.languages.pmo import from_ir, render, to_ir
+    pmo = '''model M
+  parameter Real q = 5;
+  domain Real x(start=0, end=1);
+  domain Real y(start=0, end=1);
+  field Real u(x, y);
+equation
+  pder(u, x, 2) + pder(u, y, 2) = 0;
+initial equation
+  u(x, y, 0) = 0;
+boundary equation
+  at(x=0): u = 1;
+  at(x=1): pder(u, x) = -q*sin(x);
+  at(y=0): pder(u, y) = 3*u;
+  at(y=1): -2*pder(u, y) = 1e-5;
+  at(y=1): integral(u) = 2;
+end M;
+'''
+    doc = parse(pmo, language="pmo").ast
+    assert ":=" not in render(doc)                                      # reading and writing a file keeps its form
+    text = render(from_ir(to_ir(doc)[0])[0])
+    assert parse(text, language="pmo").ok, text
+    given, relations = text.split("boundary algorithm")[1].split("boundary equation")
+    assert "initial algorithm\n  u(x, y, 0) := 0;" in text
+    assert "at(x=0): u := 1;" in given and "at(x=1): pder(u, x) := (-q * sin(x));" in given and " = " not in given
+    assert "at(y=1): pder(u, y) := (1e-05)/(-2);" in given                # a known factor of the slope is divided out
+    assert "at(y=0): pder(u, y) = (3 * u);" in relations and "at(y=1): integral(u) = 2;" in relations
 
 
 def test_transpile_refuses_syntactically_invalid_source():

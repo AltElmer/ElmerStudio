@@ -85,8 +85,10 @@ POSITIVE_SAMPLES = {
         '  field Real T(x);\n'
         'equation\n'
         '  k*pder(T, x, 2) = 0;\n'
+        'boundary algorithm\n'
+        '  at(x=0): T := 300;\n'
         'boundary equation\n'
-        '  at(x=0): T = 300;\n'
+        '  at(x=1): k*pder(T, x) = -5*T;\n'
         'end Heat1D;\n'
     ),
 }
