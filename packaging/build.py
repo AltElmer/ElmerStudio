@@ -5,7 +5,7 @@
 Output, the only file in dist/release/ (download and run, nothing to unpack or install):
   Windows  ElmerStudio-<v>-windows-<arch>.exe   (PyInstaller onefile)
   macOS    ElmerStudio-<v>-macos-<arch>         (PyInstaller onefile, a command-line executable)
-  Linux    ElmerStudio-<v>-linux-<arch>.AppImage (needs appimagetool)
+  Linux    ElmerStudio-<v>-linux-<arch>.AppImage (needs appimagetool; x86_64 and aarch64)
 The self-test runs on that file itself, so what is released is what was tested.
 
 The released macOS package is not made here: PyInstaller would need a Mac for it.  packaging/macos/package.py makes it
@@ -315,6 +315,7 @@ def main():
     ap.add_argument("--clean-only", metavar="FILE", help="only run the clean-machine self-test on a release file")
     ap.add_argument("--smoke-only", metavar="FILE", help="only run the example, plot and window self-test on a release file")
     args = ap.parse_args()
+    os.makedirs(DIST, exist_ok=True)          # the self-tests write their reports there
     if args.clean_only:
         optical_selftest(os.path.abspath(args.clean_only))
         clean_selftest(os.path.abspath(args.clean_only))

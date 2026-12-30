@@ -17,6 +17,7 @@ ONEFILE = not sys.platform.startswith("linux")
 # gmsh.py looks for its shared library next to itself; in the bundle that is the bundle root
 binaries = [(gmsh.libpath, ".")]
 datas = collect_data_files("pyvista")
+datas.append((os.path.join(SPECPATH, "licenses"), "licenses"))        # the libraries' licences that no wheel brings along
 # Build on the target runner. Include the exact source for kernel_sha256 in saved results.
 # PyInstaller examines the shared library for dependencies, including the OpenMP runtime.
 core = os.path.join("elmerstudio", "core")

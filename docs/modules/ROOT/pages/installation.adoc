@@ -9,7 +9,7 @@ Elmer Studio is the desktop. The *Elmer* solver that does the computation is a s
 .Requirements
 [cols="1,3"]
 |===
-|Operating system |Windows 10/11 (x64), macOS 15 or newer on Apple silicon (arm64), Linux x86-64 (glibc-based distributions such as Ubuntu 22.04+)
+|Operating system |Windows 10/11 (x64), macOS 15 or newer on Apple silicon (arm64) or Intel (x86_64), Linux x86-64 or aarch64 (glibc-based distributions such as Ubuntu 22.04+)
 |Graphics |Any OpenGL 3.2 driver. Without a GPU there is a <<no-gpu,software fallback>>.
 |Memory |4 GB is enough for the tutorials; large 3D models need more.
 |Elmer |Included (Elmer FEM 26.2.1). On Linux it needs glibc 2.35 or newer (for example Ubuntu 22.04 or Debian 12). Any Elmer 9.0 or newer can be chosen instead.
@@ -25,12 +25,16 @@ Every release on the {url-releases}[GitHub Releases page] carries one self-conta
 |System |File |How to use it
 |Windows (x64; Windows on ARM through x64 emulation) |`ElmerStudio-{app-version}-windows-x64.exe` |Run it.
 |macOS 15 or newer, Apple silicon (best effort) |`ElmerStudio-{app-version}-macos-arm64.dmg` |Open it and drag *Elmer Studio* to *Applications*. (Version 1.3.0 and older: a file without `.dmg`; `chmod +x` it and run it in Terminal.)
+|macOS 15 or newer, Intel Mac (best effort) |`ElmerStudio-{app-version}-macos-x86_64.dmg` |As above.
 |Linux x86-64 |`ElmerStudio-{app-version}-linux-x86_64.AppImage` |`chmod +x` the file, then run it.
+|Linux aarch64 (64-bit ARM) |`ElmerStudio-{app-version}-linux-aarch64.AppImage` |`chmod +x` the file, then run it.
 |===
+
+NOTE: The Intel Mac and Linux aarch64 files come with 1.5.0 and later releases.
 
 IMPORTANT: The macOS package has no Apple Developer ID, so macOS blocks its first start. Close the message, open menu:System Settings[Privacy & Security] and click *Open Anyway*. Afterwards it opens normally.
 
-The Windows and Linux files are tested before release on a runner with no Elmer installed: the released file itself opens the busbar example, installs its own Elmer into an empty data folder and solves it to a converged solution. The macOS package is built on Linux, where its files are checked (each is for arm64, signed, and finds its libraries) but the program cannot run; the release notes say so. Please https://github.com/AltElmer/ElmerStudio/issues[report] what does not work on your Mac.
+The Windows and Linux files are tested before release on a runner with no Elmer installed: the released file itself opens the busbar example, installs its own Elmer into an empty data folder and solves it to a converged solution. The macOS packages are built on Linux, where their files are checked (each is for the package's processor, signed, and finds its libraries) but the program cannot run; the release notes say so. Please https://github.com/AltElmer/ElmerStudio/issues[report] what does not work on your Mac.
 
 === From source
 
@@ -56,7 +60,7 @@ python -m venv .venv
 [#install-elmer]
 == 2. Elmer
 
-The release executable carries Elmer FEM 26.2.1: the unmodified upstream release (tag `release-26.2.1` of ElmerCSC/elmerfem), built into self-contained archives by https://github.com/AltElmer/elmer-portable[AltElmer/elmer-portable]. Each build is pinned in `elmerstudio/core/solvers.py` by version, download address, size and SHA-256. On the first start Elmer Studio checks the copy it carries against that SHA-256 and unpacks it into its own data folder:
+The release executable carries Elmer FEM 26.2.1: the upstream release (tag `release-26.2.1` of ElmerCSC/elmerfem) with two fixes, built into self-contained archives by https://github.com/AltElmer/elmer-portable[AltElmer/elmer-portable]. Each build is pinned in `elmerstudio/core/solvers.py` by version, download address, size and SHA-256. On the first start Elmer Studio checks the copy it carries against that SHA-256 and unpacks it into its own data folder:
 
 * Windows: `%LOCALAPPDATA%\ElmerStudio\solvers`
 * macOS: `~/Library/Application Support/ElmerStudio/solvers`
@@ -64,9 +68,9 @@ The release executable carries Elmer FEM 26.2.1: the unmodified upstream release
 
 `ELMERSTUDIO_DATA` moves that folder. Run from source, Elmer Studio has no copy to unpack: if no installation is found, the first desktop *Compute* for an Elmer study downloads and checks the pinned archive (or run `python -m elmerstudio.core.solvers install elmer` beforehand). The Linux and Windows builds of Elmer Studio's own Elmer run serially; for parallel runs choose an MPI build of Elmer (below).
 
-*Ray Tracing* runs independently of ElmerSolver. Extended Linux and Windows release jobs build and ship the native optical library. Both must solve a small optical transport and Dose Analysis case with the packaged executable. Native macOS optics remains outside that release qualification.
+*Ray Tracing* runs independently of ElmerSolver. Extended Linux and Windows release jobs build and ship the native optical library. Both must solve a small optical transport and Dose Analysis case with the packaged executable. The Mac packages carry the library too, built without OpenMP (one thread); it is checked there as a file and has not been run on a Mac, so native macOS optics remains outside that release qualification.
 For a source checkout, follow the xref:user-guide:optical-transport.adoc[Ray Optics build instructions].
-On Windows, run the x86-64 extended executable with its bundled optical DLL and runtime libraries. For source development install x86-64 https://www.msys2.org/[MSYS2] MINGW64 GCC (`mingw-w64-x86_64-gcc`) and use 64-bit Python. In PowerShell, set `$env:CXX = 'C:/msys64/mingw64/bin/g++.exe'` (adjust the installation path), then request a Ray Tracing calculation. On Linux, install GCC with OpenMP support. A source installation prepares its local backend on the first calculation when its cache is missing or unusable. Preparation appears in study progress and the cache is shared across subsequent runs. Developers can also prepare it explicitly with `python -m elmerstudio.optical build`. Windows stores matching GCC/OpenMP DLLs next to the cache library. If a packaged application reports a missing optical DLL or shared library, reinstall the full release. Run `python -m elmerstudio --selftest-optical optical-check.json` to compile nothing and verify the already installed library with a deterministic transport and dose calculation.
+On Windows, run the x86-64 extended executable with its bundled optical DLL and runtime libraries. For source development install x86-64 https://www.msys2.org/[MSYS2] MINGW64 GCC with OpenMP (`mingw-w64-x86_64-gcc` and `mingw-w64-x86_64-libgomp`) and use 64-bit Python. In PowerShell, set `$env:CXX = 'C:/msys64/mingw64/bin/g++.exe'` (adjust the installation path), then request a Ray Tracing calculation. On Linux, install GCC with OpenMP support. A source installation prepares its local backend on the first calculation when its cache is missing or unusable. Preparation appears in study progress and the cache is shared across subsequent runs. Developers can also prepare it explicitly with `python -m elmerstudio.optical build`. Windows stores matching GCC/OpenMP DLLs next to the cache library. If a packaged application reports a missing optical DLL or shared library, reinstall the full release. Run `python -m elmerstudio --selftest-optical optical-check.json` to compile nothing and verify the already installed library with a deterministic transport and dose calculation.
 
 Windows OpenFOAM use can require a compatible external installation, such as the existing WSL integration. It is independent of the bundled Elmer and optical backends.
 

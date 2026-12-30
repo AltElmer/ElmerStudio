@@ -3,10 +3,10 @@ name: Packages
 # One self-contained executable per platform and architecture: download it and run it, nothing to unpack or install.
 # Each carries Elmer Studio's own pinned Elmer (elmerstudio/core/solvers.py; packaging/build.py fetches and checks it),
 # and the Windows and Linux files are checked by solving an example in a clean environment with that Elmer.
-# The macOS package is built and checked on Linux (packaging/macos): GitHub often has no Mac to give, so nothing here
-# waits for one.  Running it on a Mac is macos-package.yml, started by hand.
-# No ARM builds for Windows or Linux: PyPI has no VTK wheel for Windows ARM64 and no gmsh wheel for Linux aarch64
-# (checked again 14-12-2026: vtk 9.7.2, gmsh 4.15.2).  Windows on ARM runs the windows-x64 file under emulation.
+# The macOS packages (Apple silicon and Intel) are built and checked on Linux (packaging/macos): GitHub often has no Mac
+# to give, so nothing here waits for one.  Running one on a Mac is macos-package.yml, started by hand.
+# Linux aarch64 builds its own gmsh (packaging/gmsh_linux_aarch64.sh): PyPI has no wheel.  No Windows ARM build: PyPI
+# has no VTK wheel for it (checked 29-12-2026: vtk 9.7.3); Windows on ARM runs the windows-x64 file under emulation.
 # Push a tag  v1.2.3  to publish a GitHub Release; run manually to get workflow artifacts only.
 on:
   push:
@@ -26,9 +26,14 @@ jobs:
         include:
           - name: windows-x64
             os: windows-latest
+            python: "3.13"            # python.org makes no Windows build of 3.12 after 3.12.10 (April 2025), so the
+                                      # package would miss the later security fixes of Python and OpenSSL
           - name: linux-x86_64
             os: ubuntu-22.04          # older glibc -> the AppImage runs on more distributions
             appimagetool: appimagetool-x86_64.AppImage
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm      # the same glibc floor, 2.35
+            appimagetool: appimagetool-aarch64.AppImage
     env:
       PYTHONUNBUFFERED: "1"
     steps:
@@ -36,7 +41,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python || '3.12' }}
           cache: pip
 
       - name: Linux build dependencies
@@ -52,9 +57,40 @@ jobs:
           chmod +x /usr/local/bin/appimagetool
 
       - name: Install Python dependencies
+        if: matrix.name != 'linux-aarch64'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+
+      # PySide6: pip takes the newest wheel that runs on this glibc (6.8.0.2 for 2.35 on aarch64)
+      - name: Install Python dependencies, without gmsh (Linux aarch64)
+        if: matrix.name == 'linux-aarch64'
+        run: |
+          python -m pip install --upgrade pip
+          grep -v '^gmsh' requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          pip install -r "$RUNNER_TEMP/requirements.txt" pyinstaller pytest
+
+      - uses: actions/cache@v4
+        if: matrix.name == 'linux-aarch64'
+        with:
+          path: build/gmsh/out
+          key: gmsh-aarch64-${{ hashFiles('packaging/gmsh_linux_aarch64.sh') }}
+
+      - name: Build gmsh (Linux aarch64)
+        if: matrix.name == 'linux-aarch64'
+        run: |
+          # the GL headers and stubs are for OpenCASCADE's linker only; the library check below allows neither
+          sudo apt-get install -y --no-install-recommends patchelf libgl-dev libegl-dev
+          bash packaging/gmsh_linux_aarch64.sh build/gmsh
+
+      - name: The geometry and meshing tests pass with that gmsh (Linux aarch64)
+        if: matrix.name == 'linux-aarch64'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ELMERSTUDIO_OFFLINE: "1"
+        run: >-
+          pytest tests/test_step_import.py tests/test_step_selection.py tests/test_mesh_curvature_and_stability.py
+          tests/test_boundary_layers.py tests/test_revolve.py tests/test_selection_provenance.py -v -rs
 
       - name: Provision native Windows C++17 and OpenMP
         if: runner.os == 'Windows'
@@ -63,7 +99,8 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: mingw-w64-x86_64-gcc
+          # MSYS2 makes OpenMP (libgomp-1.dll) a package of its own, which gcc no longer pulls in
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-libgomp
 
       - name: Select the Windows optical compiler
         if: runner.os == 'Windows'
@@ -108,8 +145,12 @@ jobs:
   # Best effort (nobody we build for uses a Mac): when this job fails, the release goes out without a macOS package.
   # The package is not run here, only its files are checked (packaging/macos/verify.py); the release notes say so.
   macos:
-    name: macOS package (built on Linux)
+    name: macOS package ${{ matrix.arch }} (built on Linux)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
     env:
       PYTHONUNBUFFERED: "1"
     steps:
@@ -125,14 +166,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake zlib1g-dev libbz2-dev liblzma-dev libssl-dev 7zip
 
       - name: Build and sign the package
-        run: python packaging/macos/package.py
+        run: python packaging/macos/package.py --arch ${{ matrix.arch }}
 
       - name: Check the package without running it
         run: python packaging/macos/verify.py dist/release/*.dmg
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ElmerStudio-macos-arm64
+          name: ElmerStudio-macos-${{ matrix.arch }}
           path: dist/release/*
           if-no-files-found: error
           compression-level: 0
@@ -152,6 +193,8 @@ jobs:
           # initialize GLX" under Xvfb (the source checkout's GUI tests run there), an open AppImage issue.
           - name: linux-x86_64
             os: ubuntu-22.04
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -183,7 +226,7 @@ jobs:
   release:
     name: GitHub Release
     # Windows and Linux are required (their files must be there and Linux must have solved on a clean machine);
-    # macOS ships only if its job, which runs on Linux too, produced its file
+    # a macOS package ships only if its job, which runs on Linux too, produced its file
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.verify-linux.result == 'success' }}
     needs: [bundle, verify-linux, macos]
     runs-on: ubuntu-latest

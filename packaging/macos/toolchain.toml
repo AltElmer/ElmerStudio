@@ -4,9 +4,15 @@
 
 # ---- goes into the package
 
-[python]              # relocatable CPython for Apple silicon (PSF-2.0); its minor version must be the build host's
+# relocatable CPython for Apple silicon and for Intel Macs (PSF-2.0); its minor version must be the build host's
+[python-arm64]
 url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
 sha256 = "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255"
+bin    = "python/lib/libpython3.12.dylib"
+
+[python-x86_64]
+url    = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz"
+sha256 = "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995"
 bin    = "python/lib/libpython3.12.dylib"
 
 # ---- runs on the build host (Linux x86-64)
