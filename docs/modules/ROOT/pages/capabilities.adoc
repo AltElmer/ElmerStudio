@@ -337,6 +337,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 ==== Formulations
 
 * `magnetostatics`: `curl(H) = J, B = curl(A), B = mu0*mur*H` (material mur, sigma)
+* `eddy_currents_transient`: `curl(H) + sigma*dA/dt = J` (material mur, sigma)
 * `eddy_currents_harmonic`: `curl(H) + j*omega*sigma*A = J` (material mur, sigma)
 
 ==== Couplings
@@ -346,7 +347,7 @@ Supports solid-phase Electrode domains (phi_s) coupled to the electrolyte across
 ==== Backends
 
 * **Elmer MagnetoDynamics2D / MagnetoDynamics2DHarmonic** (9.0+) — [Partly qualified]
-  * Time Dependent eddy currents (field diffusion) are not compared with a closed form; the frequency-domain checks are 2D Cartesian
+  * the transient and frequency-domain eddy-current checks are 2D Cartesian (2D axisymmetric is checked in magnetostatics only)
   * Evidence: `test_circuits_magnetodynamics.py::test_mf_stationary_solve_matches_the_field_of_a_round_wire`
   * Evidence: `test_circuits_magnetodynamics.py::test_skin_depth_harmonic_eddy_currents`
   * Evidence: `test_circuits_magnetodynamics.py::test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2`

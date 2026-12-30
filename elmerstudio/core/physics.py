@@ -1506,9 +1506,10 @@ define_physics(PhysicsDef(
         {"label": "Magnetic Flux Density Norm (mf)", "type": "surface", "expr": "normB", "cmap": "RainbowLight", "dims": sd,
          "contour": "Az"}],
     derived=lambda ph, sd, st: [{"label": "Magnetic Energy (mf)", "kind": "eval.global", "exprs": ["mf.W_mag"]}],
-    description="Magnetic fields of out-of-plane currents and coils (2D, 2D axisymmetric): magnetostatics, and eddy "
-                "currents in the Frequency Domain. Elmer MagnetoDynamics2D and MagnetoDynamics2DHarmonic. A Time "
-                "Dependent study runs, but its eddy currents are not yet checked against a closed form.",
+    description="Magnetic fields of out-of-plane currents and coils (2D, 2D axisymmetric): magnetostatics, Time "
+                "Dependent eddy currents (field diffusion in a conducting slab, 2D Cartesian) and Frequency Domain "
+                "eddy currents (skin depth and Joule loss, 2D Cartesian). Elmer MagnetoDynamics2D and "
+                "MagnetoDynamics2DHarmonic.",
     equation=r"$\nabla\times(\mu_0^{-1}\mu_r^{-1}\nabla\times\mathbf{A}) = \mathbf{J}_e$"))
 
 

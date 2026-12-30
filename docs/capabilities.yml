@@ -220,6 +220,7 @@ capabilities:
     dimensions: ["2D", "2Daxi"]
     formulations:
       - "magnetostatics": {equation: "curl(H) = J, B = curl(A), B = mu0*mur*H", material: ["mur", "sigma"]}
+      - "eddy_currents_transient": {equation: "curl(H) + sigma*dA/dt = J", material: ["mur", "sigma"]}
       - "eddy_currents_harmonic": {equation: "curl(H) + j*omega*sigma*A = J", material: ["mur", "sigma"]}
     studies: ["stationary", "time", "freq"]
     material_laws: ["constant", "user-defined", "library (20 C)"]
@@ -231,7 +232,7 @@ capabilities:
         version: "9.0+"
         status: "partly qualified"
         evidence: ["test_circuits_magnetodynamics.py::test_mf_stationary_solve_matches_the_field_of_a_round_wire", "test_circuits_magnetodynamics.py::test_skin_depth_harmonic_eddy_currents", "test_circuits_magnetodynamics.py::test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2", "test_magnetic_energy.py::test_side_resolved_integral_matches_elmer", "test_magnetic_energy.py::test_energy_of_each_body_is_b_squared_over_two_mu", "test_magnetic_energy.py::test_energy_scalar_is_the_work_of_the_coil", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
-        limitations: ["Time Dependent eddy currents (field diffusion) are not compared with a closed form; the frequency-domain checks are 2D Cartesian"]
+        limitations: ["the transient and frequency-domain eddy-current checks are 2D Cartesian (2D axisymmetric is checked in magnetostatics only)"]
     features:
       domain: ["mf.al", "mf.ecd", "mf.coil", "mf.init"]
       boundary: ["mf.mi", "mf.pot", "mf.pmc"]

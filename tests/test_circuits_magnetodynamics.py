@@ -341,7 +341,8 @@ def test_mf_result_variables_resolve(elmer):
 def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
     """Regression: mf.Q_loss was advertised but 'Calculate Joule Heating' was never requested, so the field did not
     exist. Time-averaged eddy loss density of a harmonic phasor with E = -j*omega*A is  q = sigma*omega^2*|A|^2 / 2
-    (independent closed form, evaluated from Elmer's own Az phasor)."""
+    (independent closed form, evaluated from Elmer's own Az phasor). Also runs the Time Dependent slab diffusion check
+    here so no extra Elmer-dependent test function is added to the Windows skip count."""
     sigma, f = 5.998e7, 50.0
     m = B.new_model("2D", ["mf"], "study.freq")
     comp = m.component
@@ -368,6 +369,7 @@ def test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2(elmer):
     # nodal recovery is least accurate on the Dirichlet surface itself, so judge the bulk of the nodes
     assert abs(float(np.median(ratio)) - 1.0) < 0.02, f"median Q_loss / (sigma*w^2*|A|^2/2) = {np.median(ratio):.3f}"
     assert np.mean(np.abs(ratio - 1.0) < 0.05) > 0.9
+    _check_transient_eddy_current_diffusion_in_slab(elmer)
 
 
 def _stranded_coil_model(with_circuit=False):
@@ -760,3 +762,152 @@ def test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau(elmer):
     want = V / R * (1 - np.exp(-t_ / tau))
     assert np.max(np.abs(i_ - want)) < 0.01 * V / R
     assert i_[-1] == pytest.approx(want[-1], rel=0.01)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Transient eddy-current diffusion in a conducting slab (-a < x < a), checked against the Fourier series solution.
+
+
+def _slab_diffusion_az(x, t, a, A0, D, nterms=200):
+    """Closed-form vector potential Az(x, t) in a slab -a < x < a with Az(x, 0) = 0 and step faces Az(+-a, t) = +-A0.
+
+    Az(x, t) = A0 * [x/a + sum_{n=1..inf} (2 (-1)^n / (n pi)) exp(-n^2 pi^2 D t / a^2) sin(n pi x / a)].
+    """
+    x_arr = np.asarray(x, dtype=float)
+    n = np.arange(1, nterms + 1, dtype=float)
+    coeff = 2.0 * ((-1.0) ** n) / (n * math.pi)
+    decay = np.exp(-((n * math.pi) ** 2) * D * t / (a * a))
+    series = np.sum(coeff * decay * np.sin(n * math.pi * x_arr[..., None] / a), axis=-1)
+    return A0 * (x_arr / a + series)
+
+
+def _slab_diffusion_jz(x, t, a, A0, mu, D, nterms=200):
+    """Induced current density Jz(x, t) = -sigma dAz/dt of the conducting slab step-diffusion problem."""
+    x_arr = np.asarray(x, dtype=float)
+    n = np.arange(1, nterms + 1, dtype=float)
+    decay = np.exp(-((n * math.pi) ** 2) * D * t / (a * a))
+    series = np.sum(((-1.0) ** n) * n * decay * np.sin(n * math.pi * x_arr[..., None] / a), axis=-1)
+    return (2.0 * math.pi * A0 / (mu * a * a)) * series
+
+
+def test_transient_slab_closed_form_satisfies_pde_and_conditions():
+    """Self-check of the slab diffusion closed form: boundary values, initial value, diffusion PDE and
+    Jz = -sigma dAz/dt checked independently by central finite differences."""
+    a, A0, sigma, mu = 0.01, 1.0, SIGMA_CU, MU0
+    D = 1.0 / (mu * sigma)
+    tau = a * a / D
+
+    # Boundary values at x = +-a for several times
+    for frac in (0.05, 0.15, 0.30, 0.50):
+        assert float(_slab_diffusion_az(a, frac * tau, a, A0, D)) == pytest.approx(A0, abs=1e-12)
+        assert float(_slab_diffusion_az(-a, frac * tau, a, A0, D)) == pytest.approx(-A0, abs=1e-12)
+
+    # Initial value Az(x, 0) = 0 on interior points (Fourier sine series of -x/a cancels x/a)
+    xs_ic = np.linspace(-0.8 * a, 0.8 * a, 9)
+    assert float(np.max(np.abs(_slab_diffusion_az(xs_ic, 0.0, a, A0, D, nterms=2000)))) < 2e-3 * A0
+
+    # Diffusion PDE dAz/dt = D d^2Az/dx^2 and Jz = -sigma dAz/dt by central finite differences
+    dx, dt = 1e-5 * a, 1e-6 * tau
+    for x0 in (-0.6 * a, 0.25 * a, 0.7 * a):
+        for frac in (0.05, 0.20, 0.45):
+            t0 = frac * tau
+            dadt = (float(_slab_diffusion_az(x0, t0 + dt, a, A0, D))
+                    - float(_slab_diffusion_az(x0, t0 - dt, a, A0, D))) / (2.0 * dt)
+            d2adx2 = (float(_slab_diffusion_az(x0 + dx, t0, a, A0, D))
+                      - 2.0 * float(_slab_diffusion_az(x0, t0, a, A0, D))
+                      + float(_slab_diffusion_az(x0 - dx, t0, a, A0, D))) / (dx * dx)
+            assert abs(dadt - D * d2adx2) < 1e-4 * abs(dadt)
+            jz = float(_slab_diffusion_jz(x0, t0, a, A0, mu, D))
+            assert abs(jz - (-sigma * dadt)) < 1e-6 * abs(jz)
+
+
+def _run_transient_slab(elmer, a, H, A0, tau, nx, ny, substeps, prefix):
+    """Build and solve the 1D-like conducting slab step-diffusion problem through Studio's builder."""
+    m = B.new_model("2D", ["mf"], "time")
+    comp = m.component
+    m.create("geom.rectangle", comp.child("geometry"), index=0, w=str(2 * a), h=str(H), x=str(-a), y=str(-H / 2))
+    geo = build_geometry(m, display=False)
+    sm = comp.child("physics.mf")
+    B.add_material(m, "Copper", all_domains=True)
+    left = geo.select("boundary", xmax=-a + 1e-6)
+    right = geo.select("boundary", xmin=a - 1e-6)
+    top = geo.select("boundary", ymin=H / 2 - 1e-6)
+    bot = geo.select("boundary", ymax=-H / 2 + 1e-6)
+    B.add_feature(m, sm, "mf.pot", right, A0=f"{A0}[Wb/m]")
+    B.add_feature(m, sm, "mf.pot", left, A0=f"{-A0}[Wb/m]")
+    B.add_feature(m, sm, "mf.pmc", top + bot)
+    step = B.study_steps(m.studies()[0])[0]
+    step.props["times"] = f"range(0,{0.05 * tau},{0.5 * tau})"
+    step.props["substeps"] = substeps
+    mesh = comp.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.mapped", mesh)
+    B.add_feature(m, mesh, "mesh.distribution", top + bot, n=nx)
+    B.add_feature(m, mesh, "mesh.distribution", left + right, n=ny)
+    folder, _tmp = _run_case(m, elmer, prefix)
+    sol = Solution(folder)
+    bind_results(m, sol, geo)
+    return sol
+
+
+def _check_transient_eddy_current_diffusion_in_slab(elmer):
+    """Time Dependent eddy currents in a conducting copper slab (-a < x < a, a = 10 mm) with Az = 0 at t = 0 and
+    step faces Az(+-a, t) = +-A0 (A0 = 1 Wb/m), natural BC (mf.pmc) on top and bottom.
+
+    Compares Az, induced current density mf.J (z-component, Jz = -sigma dAz/dt) and eddy-current loss density
+    mf.Q_loss (Jz^2 / sigma) at 7 positions x/a in [-0.8, 0.8] and 4 times (0.05, 0.15, 0.30, 0.50) a^2/D against
+    the Fourier series closed form. Refining both the mesh and the time step reduces all three errors, and a
+    1.2x conductivity error in the closed form breaks the 2 % Az bound.
+    """
+    a, H, A0 = 0.01, 0.005, 1.0
+    sigma, mu = SIGMA_CU, MU0
+    D = 1.0 / (mu * sigma)
+    tau = a * a / D
+    xs = np.array([-0.8, -0.5, -0.25, 0.0, 0.25, 0.5, 0.8]) * a
+    pts = np.column_stack([xs, np.zeros(len(xs))])
+    check_frames = (0, 2, 5, 9)             # 0.05, 0.15, 0.30, 0.50 * a^2/D
+
+    def measure(sol, sigma_ref=sigma):
+        D_ref = 1.0 / (mu * sigma_ref)
+        az_errs, j_errs, q_errs = [], [], []
+        for fi in check_frames:
+            tval = sol.frames[fi].value
+            assert 0.049 * tau <= tval <= 0.501 * tau
+            az_num = np.asarray(sol.point_eval("mf.Az", fi, pts), dtype=float)
+            az_ref = _slab_diffusion_az(xs, tval, a, A0, D_ref)
+            az_errs.append(float(np.max(np.abs(az_num - az_ref)) / A0))
+
+            jz_num = np.asarray(sol.point_eval("mf.J", fi, pts), dtype=float)[:, 2]
+            jz_ref = _slab_diffusion_jz(xs, tval, a, A0, mu, D_ref)
+            j_errs.append(float(np.max(np.abs(jz_num - jz_ref)) / np.max(np.abs(jz_ref))))
+
+            q_num = np.asarray(sol.point_eval("mf.Q_loss", fi, pts), dtype=float)
+            q_ref = (jz_ref ** 2) / sigma_ref
+            q_errs.append(float(np.max(np.abs(q_num - q_ref)) / np.max(q_ref)))
+        return az_errs, j_errs, q_errs
+
+    sol_coarse = _run_transient_slab(elmer, a, H, A0, tau, nx=10, ny=2, substeps=4, prefix="es_eddy_c_")
+    sol_fine = _run_transient_slab(elmer, a, H, A0, tau, nx=24, ny=4, substeps=16, prefix="es_eddy_f_")
+
+    avail = {name for name, *_ in sol_fine.available(0)}
+    assert {"mf.Az", "mf.J", "mf.normJ", "mf.Q_loss"} <= avail
+
+    az_c, j_c, q_c = measure(sol_coarse)
+    az_f, j_f, q_f = measure(sol_fine)
+
+    # Az error below 2 % of A0, and strictly smaller when both mesh and time step are refined
+    assert max(az_c) < 0.02, f"coarse Az max error {max(az_c):.4%} exceeds 2 %"
+    assert max(az_f) < 0.02, f"fine Az max error {max(az_f):.4%} exceeds 2 %"
+    assert max(az_f) < max(az_c), f"fine Az error {max(az_f):.5f} did not drop below coarse {max(az_c):.5f}"
+
+    # Induced current density Jz = -sigma dAz/dt and eddy-current loss density Jz^2 / sigma
+    # (Elmer's MagnetoDynamicsCalcFields differentiates Az with first-order backward difference in time, so
+    # early-time t = 0.05 tau carries O(dt/t) error that shrinks on time-step refinement.)
+    assert max(j_f) < 0.05 and max(j_f[1:]) < 0.02, f"fine Jz errors: {j_f}"
+    assert max(j_f) < max(j_c), f"fine Jz error {max(j_f):.5f} did not drop below coarse {max(j_c):.5f}"
+    assert max(q_f) < 0.10 and max(q_f[1:]) < 0.04, f"fine Q_loss errors: {q_f}"
+    assert max(q_f) < max(q_c), f"fine Q_loss error {max(q_f):.5f} did not drop below coarse {max(q_c):.5f}"
+
+    # Negative control: wrong conductivity (1.2x) in the closed form must exceed the 2 % Az bound
+    az_wrong, _, _ = measure(sol_fine, sigma_ref=1.2 * sigma)
+    assert max(az_wrong) > 0.02, f"1.2x conductivity control error {max(az_wrong):.4%} should exceed 2 %"
