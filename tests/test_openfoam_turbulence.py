@@ -210,7 +210,8 @@ def _check_openfoam_turbulence_results(r: dict, model: str):
     assert not any("y+" in w for w in (sol.meta.get("warnings") or []))
     # Solver log in foam/ must still hold the solver's iterations (not overwritten by post-processing)
     case = os.path.join(r["folder"], "foam")
-    solver_logs = [fn for fn in ("log.simpleFoam", "log.foamRun") if os.path.isfile(os.path.join(case, fn))]
+    # (on foam-extend Studio runs its own copy, simpleFoamWithConservativeStress)
+    solver_logs = [fn for fn in os.listdir(case) if fn.startswith(("log.simpleFoam", "log.foamRun"))]
     assert solver_logs, os.listdir(case)
     slog = open(os.path.join(case, solver_logs[0]), errors="replace").read()
     assert "-postProcess" not in slog.splitlines()[0], slog.splitlines()[:5]
