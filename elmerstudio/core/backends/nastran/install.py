@@ -11,12 +11,22 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import shutil
 import signal
 import subprocess
 from dataclasses import dataclass
 
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# NASTRAN's own main program (mds/nastrn.f) takes the memory sizes and every file name from environment variables that
+# NASA's C-shell script "nastran" set.  A build of the plain sources, the program "nastrn", stops without them before it
+# reads the deck: 'At line 34 of file nastrn.f, Fortran runtime error: End of file' is the read of an empty DBMEM, not of
+# standard input (issue #60).  The releases of Foadsf/NASTRAN-95, the program "nastran", set these same values themselves.
+# The names are relative to the case folder, where the program runs: DIRCTY ends at the first blank of a path.
+PLAIN_ENV = {"DBMEM": "12000000", "OCMEM": "2000000", "DIRCTY": ".", "LOGNM": "nastran.log",
+             **{k: "none" for k in ("OPTPNM", "NPTPNM", "PLTNM", "DICTNM", "PUNCHNM",
+                                    *(f"FTN{i}" for i in range(11, 24)), *(f"SOF{i}" for i in range(1, 11)))}}
 
 
 @dataclass
@@ -25,13 +35,17 @@ class NastranInstall:
     exe: str                    # path to nastran executable
     rf_dir: str                 # directory containing rigid format files (AERO*, DISP*, HEAT*)
     kind: str                   # windows | linux | macos | wsl
-    version: str = "95 (v1.0.0)"
+    version: str = "95"
     wsl_distro: str | None = None
 
     def env(self) -> dict:
         env = dict(os.environ)
         if self.rf_dir:
             env["RFDIR"] = self.rf_dir
+        if os.path.splitext(os.path.basename(self.exe))[0].lower() == "nastrn":
+            for k, v in PLAIN_ENV.items():
+                if not env.get(k, "").strip():          # the user's own setting stays
+                    env[k] = v
         return env
 
     def prepare_case(self, case_dir: str):
@@ -176,14 +190,9 @@ def _check_dir(d: str) -> NastranInstall | None:
     if not found_exe:
         return None
 
-    # Check for rf directory
-    rf_dir = os.path.join(d, "rf")
-    if not os.path.isdir(rf_dir):
-        rf_parent = os.path.join(os.path.dirname(d), "rf")
-        if os.path.isdir(rf_parent):
-            rf_dir = rf_parent
-        else:
-            rf_dir = ""
+    # The rigid formats; "rf_clean" is the copy that a gfortran build of spookylukey/NASTRAN-95 needs (its README)
+    rf_dir = next((p for base in (d, os.path.dirname(d)) for p in (os.path.join(base, "rf_clean"), os.path.join(base, "rf"))
+                   if os.path.isdir(p)), "")
 
     # Determine OS kind safely (os.uname() doesn't exist on Windows)
     if os.name == "nt" and found_exe.lower().endswith(".exe"):
@@ -193,7 +202,15 @@ def _check_dir(d: str) -> NastranInstall | None:
         kind = "macos" if platform.system() == "Darwin" else "linux"
     else:
         kind = "linux"  # WSL or Linux-style path on Windows
-    return NastranInstall(root=d, exe=found_exe, rf_dir=rf_dir, kind=kind)
+    release = _release(d)
+    return NastranInstall(root=d, exe=found_exe, rf_dir=rf_dir, kind=kind,
+                          version="95 (v" + ".".join(map(str, release)) + ")" if release else "95")
+
+
+def _release(d: str) -> tuple:
+    """The version in the name of an unpacked release folder, nastran95-v1.0.0-windows-x86_64: (1, 0, 0); () without."""
+    m = re.search(r"nastran.*?-v(\d+(?:\.\d+)*)", os.path.basename(os.path.normpath(d)), re.I)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
 
 
 def find_nastran(preferred: str | None = None) -> NastranInstall | None:
@@ -249,7 +266,8 @@ def find_nastran(preferred: str | None = None) -> NastranInstall | None:
     home = os.path.expanduser("~")
     if os.name == "nt":
         candidates.extend([
-            os.path.join(home, "Downloads", "nastran95-v1.0.0-windows-x86_64"),
+            # unpacked releases, the newest first
+            *sorted(glob.glob(os.path.join(home, "Downloads", "nastran95-v*")), key=_release, reverse=True),
             os.path.join(home, "Downloads", "NASTRAN-95"),
             r"C:\nastran95",
             r"C:\Program Files\NASTRAN-95",
