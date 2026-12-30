@@ -1407,14 +1407,16 @@ feature("mf.ecd", "External Current Density", "ecd", "feature_domain", "domain",
         props=[Prop("Jz", "External current density, out-of-plane component:", default="1e6", unit="A/m^2",
                     section="External Current Density", symbol="J_e,z")],
         equation=r"$\mathbf{J} = \mathbf{J}_e$")
-def _cir_node_props(passive=True):
+def _cir_node_props(passive=True, multi_domain_coil=False):
     """Node p / Node n settings shared by mf.coil and every cir.* element (blank = single series loop)."""
     flow = ("Voltage is V(p) - V(n); positive current flows from p through the element to n."
             if passive else
             "Voltage is V(p) - V(n); positive current leaves the source at p and enters at n.")
+    extra = (" Multiple domains of one coil feature are connected in series; use separate Coil excitation features "
+             "for parallel domains." if multi_domain_coil else "")
     return [
         Prop("p", "Node p:", "string", "", section="Electrical Circuit",
-             tip=f"Positive terminal node (blank for single series loop; '0' is ground). {flow}"),
+             tip=f"Positive terminal node (blank for single series loop; '0' is ground). {flow}{extra}"),
         Prop("n", "Node n:", "string", "", section="Electrical Circuit",
              tip="Negative terminal node (blank for single series loop; '0' is ground)"),
     ]
@@ -1431,9 +1433,13 @@ feature("mf.coil", "Coil excitation", "coil", "feature_domain", "domain", "bodyf
                  visible=lambda p: p.get("type") == "stranded"),
             Prop("N", "Number of turns:", default="1", unit="1", section="Coil", symbol="N"),
             Prop("cross_section", "Coil cross section:", default="1e-4", unit="m^2", section="Coil", symbol="A_c"),
-            *_cir_node_props(passive=True),
+            *_cir_node_props(passive=True, multi_domain_coil=True),
         ],
-        equation=r"$\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)$"),
+        equation=(r"$\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),"
+                  r"\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)$"),
+        description="Stranded or massive coil coupled to the Electrical Circuit. Multiple domains selected on one "
+                    "coil feature are connected in series between Node p and Node n; create separate Coil excitation "
+                    "features to connect domains in parallel.")
 feature("mf.mi", "Magnetic Insulation", "mi", "default_feature", "boundary", "bc",
         lambda n, ctx, d=None: _az_bc(ctx, 0.0), default=True, equation=r"$\mathbf{n}\times\mathbf{A} = \mathbf{0}$")
 feature("mf.pot", "Magnetic Potential", "mpot", "feature_boundary", "boundary", "bc",
@@ -1493,6 +1499,7 @@ def _mf_coil(n, ctx, d=None):
         comp["Master Bodies"] = d
     comp["Name"] = f"{ctype.capitalize()} Coil {d if d is not None else ''}".strip()
     comp["__label__"] = n.label
+    comp["__tag__"] = n.tag
     comp["__p__"] = str(n.get("p", "") or "").strip()
     comp["__n__"] = str(n.get("n", "") or "").strip()
     ctx.components.append(comp)
@@ -1621,28 +1628,71 @@ def _cir_parse_passives(ctx, passives):
     return parsed
 
 
-def _cir_warn_inductor_i0_with_coil(ctx, el, i0):
+def _cir_has_zero_freq(ctx) -> bool:
+    """True when a Frequency Domain study includes 0 Hz (where j*w*A = 0 and DC rules apply)."""
+    if ctx.step.kind != "study.freq":
+        return False
+    from .sif import parse_list
+    try:
+        freqs = parse_list(ctx.step.get("freqs", "500"), ctx.params)
+    except Exception:
+        return False
+    return any(f == 0.0 for f in freqs)
+
+
+def _cir_warn_inductor_i0_with_coil(ctx, el, i0, network=False):
+    how = ("can differ from I0 because of the coil's inductance" if network
+           else "is lower than I0 by the share of the coil's inductance")
     ctx.warnings.append(
         f"{el.label}: nonzero initial current I0 = {i0:g} A with a Magnetic Fields coil starts with zero "
-        "magnetic field in the coil (Az = 0), so the current at the start is lower than I0 by the share of "
-        "the coil's inductance"
+        f"magnetic field in the coil (Az = 0), so the current at the start {how}"
     )
 
 
 def _generate_circuit_network_matc(ctx, coils, sources, passives):
     """Sparse-tableau MATC circuit definition for an arbitrary connected network with parallel branches and
-    multiple sources. Coils come first so every v_component(c) sits at row index 2c-1 (left empty for Elmer)."""
+    multiple sources. Coils come first so every v_component(c) sits at row index 2c-1 (left empty for Elmer).
+    Multiple domains of a single mf.coil feature are chained in series between its Node p and Node n using
+    private internal nodes that never collide with user node names or appear in results."""
     if not sources:
         raise ValueError("Electrical Circuit: add at least one Voltage Source or Current Source")
     if not coils:
         raise ValueError("Electrical Circuit: Elmer's circuit solver requires at least one enabled Coil excitation "
                          "(Magnetic Fields) in the model; a circuit without a coil cannot run in Elmer")
     parsed_passives = _cir_parse_passives(ctx, passives)
+
+    # Group coil Components by their mf.coil node tag so multi-domain coils chain in series between p and n
+    coil_groups: dict[str, list[tuple[int, dict]]] = {}
+    for cid, c in coils:
+        gkey = str(c.get("__tag__") or f"__cid_{cid}")
+        coil_groups.setdefault(gkey, []).append((cid, c))
+
+    # Map each coil Component cid to its (p, n) endpoints, creating private internal nodes '.coil.<k>' for chains
+    coil_endpoints: dict[int, tuple[str, str]] = {}
+    internal_nodes: set[str] = set()
+    int_seq = 0
+    for grp in coil_groups.values():
+        p_usr, n_usr = grp[0][1].get("__p__", ""), grp[0][1].get("__n__", "")
+        if len(grp) == 1:
+            coil_endpoints[grp[0][0]] = (p_usr, n_usr)
+        else:
+            prev = p_usr
+            for idx, (cid, _c) in enumerate(grp):
+                if idx < len(grp) - 1:
+                    int_seq += 1
+                    nxt = f".coil.{int_seq}"
+                    internal_nodes.add(nxt)
+                else:
+                    nxt = n_usr
+                coil_endpoints[cid] = (prev, nxt)
+                prev = nxt
+
     # Build uniform branch records: (kind, label, ename, p, n, val, init_val, cid)
     branches = []
     for cid, c in coils:
         lbl = str(c.get("__label__") or c.get("Name") or f"Coil {cid}")
-        branches.append(("mf.coil", lbl, f"component({cid})", c.get("__p__", ""), c.get("__n__", ""), 0.0, 0.0, cid))
+        cp, cn = coil_endpoints[cid]
+        branches.append(("mf.coil", lbl, f"component({cid})", cp, cn, 0.0, 0.0, cid))
     for s in sources:
         sname = _cir_source_name(s)
         key, what = ("V0", "Voltage amplitude") if s.kind == "cir.vsource" else ("I0", "Current amplitude")
@@ -1659,11 +1709,12 @@ def _generate_circuit_network_matc(ctx, coils, sources, passives):
         en = str(el.get("n", "") or "").strip()
         branches.append((kind, el.label, ename, ep, en, val, init_v, None))
 
-    # Validate node names, distinct endpoints, ground, degree >= 2, and connectivity to ground
+    # Validate user node names, distinct endpoints, ground, degree >= 2, and connectivity to ground
     nodes_by_lower: dict[str, str] = {}
-    deg: dict[str, list[str]] = {}
-    for _k, lbl, _en, p, n, _v, _iv, _cid in branches:
-        for nm in (p, n):
+    for grp in coil_groups.values():
+        lbl = str(grp[0][1].get("__label__") or grp[0][1].get("Name") or f"Coil {grp[0][0]}")
+        p_usr, n_usr = grp[0][1].get("__p__", ""), grp[0][1].get("__n__", "")
+        for nm in (p_usr, n_usr):
             if not re.fullmatch(r"[A-Za-z0-9_]+", nm):
                 raise ValueError(f"Electrical Circuit: {lbl} has invalid node name '{nm}' "
                                  "(use letters, digits and underscores only)")
@@ -1671,16 +1722,32 @@ def _generate_circuit_network_matc(ctx, coils, sources, passives):
             if prev is not None and prev != nm:
                 raise ValueError(f"Electrical Circuit: node names '{prev}' and '{nm}' differ only in case")
             nodes_by_lower[nm.lower()] = nm
-        if p == n:
-            raise ValueError(f"Electrical Circuit: {lbl} has the same Node p and Node n ('{p}'); "
+        if p_usr == n_usr:
+            raise ValueError(f"Electrical Circuit: {lbl} has the same Node p and Node n ('{p_usr}'); "
                              "connect it between two distinct nodes")
+
+    deg: dict[str, list[str]] = {}
+    for kind, lbl, _en, p, n, _v, _iv, _cid in branches:
+        if kind != "mf.coil":
+            for nm in (p, n):
+                if not re.fullmatch(r"[A-Za-z0-9_]+", nm):
+                    raise ValueError(f"Electrical Circuit: {lbl} has invalid node name '{nm}' "
+                                     "(use letters, digits and underscores only)")
+                prev = nodes_by_lower.get(nm.lower())
+                if prev is not None and prev != nm:
+                    raise ValueError(f"Electrical Circuit: node names '{prev}' and '{nm}' differ only in case")
+                nodes_by_lower[nm.lower()] = nm
+            if p == n:
+                raise ValueError(f"Electrical Circuit: {lbl} has the same Node p and Node n ('{p}'); "
+                                 "connect it between two distinct nodes")
         deg.setdefault(p, []).append(lbl)
         deg.setdefault(n, []).append(lbl)
 
     nodes = set(deg)
-    if "0" not in nodes:
+    user_nodes = nodes - internal_nodes
+    if "0" not in user_nodes:
         raise ValueError("Electrical Circuit: no ground node '0' found; connect at least one element to node '0'")
-    for u in sorted(nodes):
+    for u in sorted(user_nodes):
         if len(deg[u]) < 2:
             raise ValueError(f"Electrical Circuit: node '{u}' has only one connection ({deg[u][0]}); "
                              "every node must have at least two connections")
@@ -1702,14 +1769,15 @@ def _generate_circuit_network_matc(ctx, coils, sources, passives):
 
     reached = _reachable(branches)
     if reached != nodes:
-        missing = ", ".join(sorted(nodes - reached))
+        missing = ", ".join(sorted(user_nodes - reached))
         raise ValueError(f"Electrical Circuit: node(s) {missing} are not connected to ground node '0'")
 
-    stationary = ctx.step.kind == "study.stationary"
+    dc_like = ctx.step.kind == "study.stationary" or _cir_has_zero_freq(ctx)
     transient = ctx.step.kind == "study.time"
+    is_wire = lambda b: b[0] == "cir.resistor" and b[5] == 0.0
 
-    # Refuse loops of voltage sources (and inductors at DC / stationary) via Union-Find
-    loop_kinds = ("cir.vsource", "cir.inductor") if stationary else ("cir.vsource",)
+    # Refuse loops of voltage sources, zero-ohm resistors (wires), and (at DC / 0 Hz) inductors
+    loop_tree_adj: dict[str, list[tuple[str, object]]] = {u: [] for u in nodes}
     parent = {u: u for u in nodes}
 
     def _find(u):
@@ -1718,23 +1786,48 @@ def _generate_circuit_network_matc(ctx, coils, sources, passives):
             u = parent[u]
         return u
 
+    def _tree_path(src_u, dst_u):
+        stack = [(src_u, [])]
+        seen = {src_u}
+        while stack:
+            cur, path = stack.pop()
+            if cur == dst_u:
+                return path
+            for nb, edge in loop_tree_adj[cur]:
+                if nb not in seen:
+                    seen.add(nb)
+                    stack.append((nb, path + [edge]))
+        return []
+
     for b in branches:
-        if b[0] not in loop_kinds:
+        if not (b[0] == "cir.vsource" or is_wire(b) or (dc_like and b[0] == "cir.inductor")):
             continue
         rp, rn = _find(b[3]), _find(b[4])
         if rp == rn:
-            if stationary and any(x[0] == "cir.inductor" for x in branches):
-                raise ValueError(f"Electrical Circuit: {b[1]} closes a loop of Voltage Sources and/or Inductors "
-                                 "in a Stationary (DC) study (inductors act as wires at DC)")
-            raise ValueError(f"Electrical Circuit: {b[1]} closes a loop of ideal Voltage Sources")
+            cyc = [b] + _tree_path(b[3], b[4])
+            names_cyc = ", ".join(x[1] for x in cyc)
+            has_wire = any(is_wire(x) for x in cyc)
+            has_ind = any(x[0] == "cir.inductor" for x in cyc)
+            if has_wire and has_ind:
+                raise ValueError(f"Electrical Circuit: {names_cyc} form a zero-impedance loop at DC / 0 Hz "
+                                 "(0 ohm resistors and inductors act as wires)")
+            if has_wire:
+                raise ValueError(f"Electrical Circuit: {names_cyc} form a zero-impedance loop "
+                                 "(a 0 ohm resistor acts as a wire)")
+            if has_ind:
+                raise ValueError(f"Electrical Circuit: {names_cyc} form a loop of Voltage Sources and/or Inductors "
+                                 "at DC / 0 Hz (inductors act as wires at DC)")
+            raise ValueError(f"Electrical Circuit: {names_cyc} form a loop of ideal Voltage Sources")
         parent[rp] = rn
+        loop_tree_adj[b[3]].append((b[4], b))
+        loop_tree_adj[b[4]].append((b[3], b))
 
-    # Refuse cuts of current sources (and capacitors at DC / stationary)
-    cut_kinds = ("cir.isource", "cir.capacitor") if stationary else ("cir.isource",)
+    # Refuse cuts of current sources (and capacitors at DC / 0 Hz)
+    cut_kinds = ("cir.isource", "cir.capacitor") if dc_like else ("cir.isource",)
     if _reachable([b for b in branches if b[0] not in cut_kinds]) != nodes:
-        if stationary and any(x[0] == "cir.capacitor" for x in branches):
+        if dc_like and any(x[0] == "cir.capacitor" for x in branches):
             raise ValueError("Electrical Circuit: Current Sources and/or Capacitors form a cut with no DC path "
-                             "to ground in a Stationary (DC) study (capacitors are open circuits at DC)")
+                             "to ground at DC / 0 Hz (capacitors are open circuits at DC)")
         raise ValueError("Electrical Circuit: Current Sources form a cutset (e.g. current sources in series) "
                          "that overconstrains Kirchhoff's current law")
 
@@ -1757,63 +1850,92 @@ def _generate_circuit_network_matc(ctx, coils, sources, passives):
                 net = 0.0
                 scale = 1.0
                 parts = []
+                inds_cross = []
                 for b in crossing:
                     val = b[6] if b[0] == "cir.inductor" else b[5]
                     scale = max(scale, abs(val))
                     # Leaving cset: passive inductor leaves at p (+val); source leaves p into node (-val)
                     if b[0] == "cir.inductor":
                         net += val if b[3] in cset else -val
+                        inds_cross.append(b)
                     else:
                         net += -val if b[3] in cset else val
                     parts.append(f"{b[1]} ({val:g} A)")
                 if abs(net) > 1e-12 * scale:
+                    if len(inds_cross) == 1:
+                        bi = inds_cross[0]
+                        i0_need = bi[6] - net if bi[3] in cset else bi[6] + net
+                        hint = f"; set its initial current to {i0_need:g} A"
+                    else:
+                        hint = "; set the inductor initial currents so their signed sum at the cutset is zero"
                     raise ValueError("Electrical Circuit: contradicting initial current / Current Source values "
-                                     f"violate Kirchhoff's current law at t = 0 ({', '.join(parts)})")
-        # (b) Loops containing only capacitors and voltage sources: sum of initial/source voltages must be 0
-        cv_edges = [b for b in branches if b[0] in ("cir.vsource", "cir.capacitor")]
-        cv_adj: dict[str, list[tuple[str, float, object]]] = {u: [] for u in nodes}
+                                     f"violate Kirchhoff's current law at t = 0 ({', '.join(parts)}){hint}")
+        # (b) Loops containing only voltage sources, zero-ohm wires, and capacitors: sum of voltages at t = 0 must be 0.
+        #     Build spanning forest with voltage sources and wires first so any conflicting capacitor is the chord.
+        cv_edges = ([b for b in branches if b[0] == "cir.vsource" or is_wire(b)]
+                    + [b for b in branches if b[0] == "cir.capacitor"])
+        cv_parent = {u: u for u in nodes}
+
+        def _cv_find(u):
+            while cv_parent[u] != u:
+                cv_parent[u] = cv_parent[cv_parent[u]]
+                u = cv_parent[u]
+            return u
+
+        cv_tree_adj: dict[str, list[tuple[str, float]]] = {u: [] for u in nodes}
+        cv_chords = []
         for b in cv_edges:
-            v0 = b[5] if b[0] == "cir.vsource" else b[6]
-            cv_adj[b[3]].append((b[4], -v0, b))     # phi[n] = phi[p] - v0
-            cv_adj[b[4]].append((b[3], v0, b))      # phi[p] = phi[n] + v0
+            v0 = b[5] if b[0] == "cir.vsource" else (0.0 if is_wire(b) else b[6])
+            rp, rn = _cv_find(b[3]), _cv_find(b[4])
+            if rp != rn:
+                cv_parent[rp] = rn
+                cv_tree_adj[b[3]].append((b[4], -v0))   # phi[n] = phi[p] - v0
+                cv_tree_adj[b[4]].append((b[3], v0))    # phi[p] = phi[n] + v0
+            else:
+                cv_chords.append((b, v0))
         phi: dict[str, float] = {}
         for start in sorted(nodes):
-            if start in phi or not cv_adj[start]:
+            if start in phi or not cv_tree_adj[start]:
                 continue
             phi[start] = 0.0
             stack = [start]
             while stack:
                 u = stack.pop()
-                for nb, dv, _b in cv_adj[u]:
+                for nb, dv in cv_tree_adj[u]:
                     if nb not in phi:
                         phi[nb] = phi[u] + dv
                         stack.append(nb)
-        for b in cv_edges:
-            v0 = b[5] if b[0] == "cir.vsource" else b[6]
-            diff = (phi[b[3]] - phi[b[4]]) - v0
-            scale = max(1.0, abs(v0), abs(phi[b[3]]), abs(phi[b[4]]))
+        for b, v0 in cv_chords:
+            v0_need = phi[b[3]] - phi[b[4]]
+            diff = v0_need - v0
+            scale = max(1.0, abs(v0), abs(v0_need))
             if abs(diff) > 1e-12 * scale:
-                raise ValueError(f"Electrical Circuit: {b[1]} ({v0:g} V) contradicts Kirchhoff's voltage law at t = 0 "
-                                 f"in a loop of Capacitors and/or Voltage Sources (loop voltage mismatch {diff:g} V)")
+                raise ValueError(f"Electrical Circuit: {b[1]} (V0 = {v0:g} V) contradicts Kirchhoff's voltage law "
+                                 f"at t = 0 in a loop with Voltage Sources, Capacitors and/or 0 ohm Resistors; "
+                                 f"set its initial voltage to {v0_need:g} V or add series resistance")
         # (c) Warn when nonzero inductor I0 is paired with a coil whose field starts at Az = 0
         for kind, el, _ename, _val, init_v in parsed_passives:
             if kind == "cir.inductor" and init_v != 0.0:
-                _cir_warn_inductor_i0_with_coil(ctx, el, init_v)
+                _cir_warn_inductor_i0_with_coil(ctx, el, init_v, network=True)
 
-    # Assemble Sparse Tableau MATC system
-    non_gnd = sorted(u for u in nodes if u != "0")
-    node_col = {u: 2 * len(branches) + idx for idx, u in enumerate(non_gnd)}
-    nv = 2 * len(branches) + len(non_gnd)
+    # Assemble Sparse Tableau MATC system (user non-ground nodes first, then private internal coil nodes)
+    user_non_gnd = sorted(u for u in user_nodes if u != "0")
+    int_non_gnd = sorted(internal_nodes)
+    all_non_gnd = user_non_gnd + int_non_gnd
+    node_col = {u: 2 * len(branches) + idx for idx, u in enumerate(all_non_gnd)}
+    nv = 2 * len(branches) + len(all_non_gnd)
     L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
          f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",
          f"$ C.1.Mre = zeros({nv},{nv})", f"$ C.1.Mim = zeros({nv},{nv})"]
     names = []
     for b in branches:
         names += [f"i_{b[2]}", f"v_{b[2]}"]
-    for u in non_gnd:
+    for u in user_non_gnd:
         vname = f"vn_{u}"
         names.append(vname)
         ctx.circuit_nodes[vname.lower()] = u
+    for idx, _u in enumerate(int_non_gnd, 1):
+        names.append(f"cint_{idx}")
     L += [f'$ C.1.name.{k} = "{nm}"' for k, nm in enumerate(names, 1)]
 
     for j, (kind, _lbl, ename, p, n, val, init_v, _cid) in enumerate(branches):
@@ -1848,7 +1970,7 @@ def _generate_circuit_network_matc(ctx, coils, sources, passives):
             L.append(f"$ C.1.A({r_el},{2 * j + 1}) = {val!r}")
             L.append(f"$ C.1.B({r_el},{2 * j}) = -1")
 
-    for u in non_gnd:
+    for u in all_non_gnd:
         r_kcl = node_col[u]
         i0_net = 0.0
         for j, (kind, _lbl, _en, p, n, _val, init_v, _cid) in enumerate(branches):
@@ -1887,7 +2009,7 @@ def _generate_circuit_matc_definitions(ctx, ph):
            for el in sources + passives]
     )
     if any(p or n for _lbl, p, n in node_entries):
-        missing = [lbl for lbl, p, n in node_entries if not p or not n]
+        missing = list(dict.fromkeys(lbl for lbl, p, n in node_entries if not p or not n))
         if missing:
             raise ValueError("Electrical Circuit: either leave Node p and Node n blank on all elements "
                              "(single series loop) or set both on every element; missing node(s) on: "
@@ -1904,13 +2026,14 @@ def _generate_circuit_matc_definitions(ctx, ph):
     parsed = _cir_parse_passives(ctx, passives)
     caps = [p for p in parsed if p[0] == "cir.capacitor"]
     inds = [p for p in parsed if p[0] == "cir.inductor"]
-    if ctx.step.kind == "study.stationary" and caps:
+    dc_like = ctx.step.kind == "study.stationary" or _cir_has_zero_freq(ctx)
+    if dc_like and caps:
         if src.kind == "cir.isource":
-            raise ValueError("Electrical Circuit: a Current Source in series with a Capacitor has no stationary (DC) "
+            raise ValueError("Electrical Circuit: a Current Source in series with a Capacitor has no DC / 0 Hz "
                              "solution because a capacitor is an open circuit at DC")
         if len(caps) > 1:
             raise ValueError("Electrical Circuit: two or more Capacitors in series have an undetermined voltage split "
-                             "in a Stationary (DC) study because each capacitor is an open circuit at DC")
+                             "at DC / 0 Hz because each capacitor is an open circuit at DC")
     transient = ctx.step.kind == "study.time"
     if transient and len(inds) > 1:
         ref_i0 = inds[0][4]
@@ -1923,11 +2046,12 @@ def _generate_circuit_matc_definitions(ctx, ph):
             for _k, el, _en, _lv, i0 in inds:
                 if abs(i0 - i_src) > 1e-12 * max(1.0, abs(i0), abs(i_src)):
                     raise ValueError(f"Electrical Circuit: {el.label} initial current I0 = {i0:g} A contradicts "
-                                     f"{src.label} ({i_src:g} A) in a series loop")
+                                     f"{src.label} ({i_src:g} A) in a series loop; "
+                                     f"set its initial current to {i_src:g} A")
         else:
             for _k, el, _en, _lv, i0 in inds:
                 if i0 != 0.0:
-                    _cir_warn_inductor_i0_with_coil(ctx, el, i0)
+                    _cir_warn_inductor_i0_with_coil(ctx, el, i0, network=False)
     nv = 2 * (1 + len(coils) + len(parsed))
     L = ["$ Circuits = 1", f"$ C.1.perm = zeros({nv})", f"$ C.1.variables = {nv}",
          f"$ C.1.A = zeros({nv},{nv})", f"$ C.1.B = zeros({nv},{nv})",

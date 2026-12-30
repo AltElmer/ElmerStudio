@@ -68,6 +68,8 @@ latexmath:[\mathbf{J} = \mathbf{J}_e]
 [#mf-coil]
 === Coil excitation
 
+Stranded or massive coil coupled to the Electrical Circuit. Multiple domains selected on one coil feature are connected in series between Node p and Node n; create separate Coil excitation features to connect domains in parallel.
+
 Selection: Domains · Physics ribbon › Domains, or right-click the interface in the Model Builder
 
 latexmath:[\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (stranded),\quad \nabla\times\mathbf H=\sigma\mathbf E\ (massive)]
@@ -82,7 +84,7 @@ latexmath:[\nabla\times\mathbf H=\mathbf J_z,\quad \mathbf J_z=N\,I/A_c\ (strand
 |Coil cross section |A_c |`+m^2+` |`+1e-4+` |Expression
 5+h|Electrical Circuit
 |Node p +
-_Positive terminal node (blank for single series loop; '0' is ground). Voltage is V(p) - V(n); positive current flows from p through the element to n._ | | | |Text
+_Positive terminal node (blank for single series loop; '0' is ground). Voltage is V(p) - V(n); positive current flows from p through the element to n. Multiple domains of one coil feature are connected in series; use separate Coil excitation features for parallel domains._ | | | |Text
 |Node n +
 _Negative terminal node (blank for single series loop; '0' is ground)_ | | | |Text
 |===

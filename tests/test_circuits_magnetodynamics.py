@@ -746,6 +746,7 @@ def test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_ar
         _check_dc_negative_two_coils_and_zero_source(elmer)
         _check_rlc_stationary_inductor_wire_and_capacitor_open(elmer)
         _check_m4_series_equivalence_and_two_source_dc(elmer)
+        _check_m4b_multi_domain_coil_blank_vs_nodes(elmer)
 
 
 def test_massive_coil_dc_current_is_v_sigma_a(elmer):
@@ -2269,3 +2270,232 @@ def _check_m4_time_equivalence_and_power(elmer):
             " + cir.inductor1_v*cir.inductor1_i + cir.capacitor1_v*cir.capacitor1_i", k
         )[0])
         assert p_src == pytest.approx(p_abs, abs=1e-8)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# M4b corrections: multi-domain coil series chain, R=0 wire checks, freq=0 checks, actionable messages.
+
+
+def test_m4b_multi_domain_coil_series_chain_in_sif():
+    """One mf.coil feature spanning two domains must chain its Component sections in series between Node p and
+    Node n via an internal node that cannot collide with user node names and never appears in circuit_nodes."""
+    from elmerstudio.core.model import REGISTRY
+
+    coil_nt = REGISTRY["mf.coil"]
+    p_prop = next(p for p in coil_nt.props if p.key == "p")
+    assert "parallel" in (p_prop.tip or "").lower()
+    assert "parallel" in (coil_nt.description or "").lower()
+
+    for kind in ("stationary", "time", "study.freq"):
+        m = B.new_model("2D", ["mf", "cir"], kind)
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+        m.create("geom.rectangle", comp.child("geometry"), index=1, w="0.02", h="0.02", x="-0.04", y="-0.01")
+        m.create("geom.rectangle", comp.child("geometry"), index=2, w="0.02", h="0.02", x="0.02", y="-0.01")
+        geo = build_geometry(m, display=False)
+        c1 = geo.select("domain", xmin=-0.041, xmax=-0.019, ymin=-0.011, ymax=0.011)
+        c2 = geo.select("domain", xmin=0.019, xmax=0.041, ymin=-0.011, ymax=0.011)
+        B.add_material(m, "Copper", all_domains=True)
+        # Name the user node "intn_1" as well to prove internal nodes cannot collide with user node names
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", c1 + c2, type="stranded", N="100",
+                      cross_section="4e-4[m^2]", p="intn_1", n="0")
+        cir = comp.child("physics.cir")
+        B.add_feature(m, cir, "cir.vsource", c1, V0="1[V]", p="1", n="0")
+        m.create("cir.resistor", cir, R="1[ohm]", p="1", n="intn_1")
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        if kind == "time":
+            step.props["times"] = "range(0,1e-4,5e-4)"
+        elif kind == "study.freq":
+            step.props["freqs"] = "100"
+        sif = build_sif(m, st, step, geo, 10)
+        # User nodes only in circuit_nodes (no internal node leaked as a result)
+        assert set((sif.meta.get("circuit_nodes") or {}).values()) == {"1", "intn_1"}, kind
+        names = {int(k) - 1: v for k, v in re.findall(r'\$ C\.1\.name\.(\d+) = "([^"]+)"', sif.text)}
+        col = {v: k for k, v in names.items()}
+        assert "vn_intn_1" in col and "vn_1" in col
+        int_cols = [c for nm, c in col.items() if nm not in ("vn_1", "vn_intn_1")
+                    and not nm.startswith(("i_", "v_"))]
+        assert len(int_cols) == 1, (kind, names)
+        ic = int_cols[0]
+        lay = _layout(sif.text)
+        # Component 1: v_component(1) - V(intn_1) + V(internal) = 0 (row 0)
+        assert lay[(0, col["v_component(1)"])] == 1.0
+        assert lay[(0, col["vn_intn_1"])] == -1.0 and lay[(0, ic)] == 1.0
+        # Component 2: v_component(2) - V(internal) = 0 (row 2; ground 0 omitted)
+        assert lay[(2, col["v_component(2)"])] == 1.0 and lay[(2, ic)] == -1.0
+        # KCL at internal node (row ic): -i_component(1) + i_component(2) = 0
+        assert lay[(ic, col["i_component(1)"])] == -1.0 and lay[(ic, col["i_component(2)"])] == 1.0
+
+
+def test_m4b_zero_ohm_resistor_and_zero_freq_and_messages():
+    """R = 0 resistor is treated as a wire in loop and initial-value checks; freq = 0 Hz obeys DC rules;
+    initial-value refusal messages state the value to set; network I0 warning says 'can differ from I0'."""
+    def build_net(study_kind, elems, coil_pn=("1", "0"), freq="100"):
+        m = B.new_model("2D", ["mf", "cir"], study_kind)
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+        m.create("geom.rectangle", comp.child("geometry"), index=1, w="0.02", h="0.02", x="-0.01", y="-0.01")
+        geo = build_geometry(m, display=False)
+        dom = list(geo.select("domain"))[:1]
+        B.add_material(m, "Copper", all_domains=True)
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", dom, type="stranded", N="10",
+                      cross_section="4e-4", p=coil_pn[0], n=coil_pn[1])
+        cir = comp.child("physics.cir")
+        for kind, kw in elems:
+            if kind in ("cir.vsource", "cir.isource"):
+                B.add_feature(m, cir, kind, dom, **kw)
+            else:
+                m.create(kind, cir, **kw)
+        st = m.studies()[0]
+        step = B.study_steps(st)[0]
+        if study_kind == "time":
+            step.props["times"] = "range(0,1e-4,5e-4)"
+        elif study_kind == "study.freq":
+            step.props["freqs"] = str(freq)
+        return build_sif(m, st, step, geo, 10)
+
+    # 1. R = 0 across voltage source: refused in all 3 study types, naming the resistor
+    for kind in ("stationary", "time", "study.freq"):
+        with pytest.raises(ValueError) as exc:
+            build_net(kind, [
+                ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+                ("cir.resistor", {"R": "0", "p": "1", "n": "0"}),
+            ])
+        assert "Resistor 1" in str(exc.value), (kind, str(exc.value))
+
+    # 2. Two R = 0 wires in parallel: refused in all 3 study types, naming a resistor
+    for kind in ("stationary", "time", "study.freq"):
+        with pytest.raises(ValueError) as exc:
+            build_net(kind, [
+                ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+                ("cir.resistor", {"R": "10", "p": "1", "n": "2"}),
+                ("cir.resistor", {"R": "0", "p": "2", "n": "0"}),
+                ("cir.resistor", {"R": "0", "p": "2", "n": "0"}),
+            ], coil_pn=("1", "0"))
+        assert "Resistor" in str(exc.value), (kind, str(exc.value))
+
+    # 3. R = 0 in parallel with an inductor: refused in Stationary and at freq=0 Hz, allowed in Time & 100 Hz
+    with pytest.raises(ValueError, match="Resistor"):
+        build_net("stationary", [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.resistor", {"R": "10", "p": "1", "n": "2"}),
+            ("cir.resistor", {"R": "0", "p": "2", "n": "0"}),
+            ("cir.inductor", {"L": "1[mH]", "p": "2", "n": "0"}),
+        ], coil_pn=("1", "0"))
+    with pytest.raises(ValueError, match="(?i)inductor|resistor|loop"):
+        build_net("study.freq", [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.inductor", {"L": "1[mH]", "p": "1", "n": "0"}),
+        ], freq="0")
+    with pytest.raises(ValueError, match="(?i)capacitor|current source|cut"):
+        build_net("study.freq", [
+            ("cir.isource", {"I0": "1", "p": "1", "n": "0"}),
+            ("cir.capacitor", {"C": "1[uF]", "p": "1", "n": "2"}),
+        ], coil_pn=("2", "0"), freq="0")
+    # Wire closing no loop stays allowed in all 3 study types
+    for kind in ("stationary", "time", "study.freq"):
+        assert build_net(kind, [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.resistor", {"R": "0", "p": "1", "n": "2"}),
+        ], coil_pn=("2", "0")).text
+
+    # 4. Initial-value check with R = 0 wire: C(V0=2) || R(0) refused with hint to set 0 V; C(V0=0) || R(0) allowed
+    with pytest.raises(ValueError) as exc:
+        build_net("time", [
+            ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+            ("cir.resistor", {"R": "10", "p": "1", "n": "2"}),
+            ("cir.resistor", {"R": "0", "p": "2", "n": "0"}),
+            ("cir.capacitor", {"C": "10[uF]", "V0": "2", "p": "2", "n": "0"}),
+        ], coil_pn=("1", "0"))
+    assert "0 V" in str(exc.value) and "set" in str(exc.value).lower(), str(exc.value)
+    assert build_net("time", [
+        ("cir.vsource", {"V0": "1", "p": "1", "n": "0"}),
+        ("cir.resistor", {"R": "10", "p": "1", "n": "2"}),
+        ("cir.resistor", {"R": "0", "p": "2", "n": "0"}),
+        ("cir.capacitor", {"C": "10[uF]", "V0": "0", "p": "2", "n": "0"}),
+    ], coil_pn=("1", "0")).text
+
+    # 5. Actionable messages: I0 against Current Source (series + network) and V0 against Voltage Source
+    with pytest.raises(ValueError) as exc_s:
+        build_net("time", [
+            ("cir.isource", {"I0": "2[A]"}),
+            ("cir.inductor", {"L": "1[mH]", "I0": "0[A]"}),
+        ], coil_pn=("", ""))
+    assert "set" in str(exc_s.value).lower() and "2 A" in str(exc_s.value), str(exc_s.value)
+
+    with pytest.raises(ValueError) as exc_ni:
+        build_net("time", [
+            ("cir.isource", {"I0": "2[A]", "p": "1", "n": "0"}),
+            ("cir.inductor", {"L": "1[mH]", "I0": "0[A]", "p": "1", "n": "2"}),
+        ], coil_pn=("2", "0"))
+    assert "set" in str(exc_ni.value).lower() and "2 A" in str(exc_ni.value), str(exc_ni.value)
+
+    with pytest.raises(ValueError) as exc_nv:
+        build_net("time", [
+            ("cir.vsource", {"V0": "5[V]", "p": "1", "n": "0"}),
+            ("cir.capacitor", {"C": "1[uF]", "V0": "0[V]", "p": "1", "n": "0"}),
+        ])
+    assert "set" in str(exc_nv.value).lower() and "5 V" in str(exc_nv.value), str(exc_nv.value)
+
+    # 6. Warning wording: series loop says "is lower than I0", network says "can differ from I0"
+    sif_ser = build_net("time", [
+        ("cir.vsource", {"V0": "1[V]"}),
+        ("cir.inductor", {"L": "1[mH]", "I0": "0.5[A]"}),
+    ], coil_pn=("", ""))
+    assert any("is lower than i0" in w.lower() for w in sif_ser.meta.get("warnings") or [])
+    sif_net = build_net("time", [
+        ("cir.vsource", {"V0": "1[V]", "p": "1", "n": "0"}),
+        ("cir.inductor", {"L": "1[mH]", "I0": "0.5[A]", "p": "1", "n": "0"}),
+    ])
+    assert any("can differ from i0" in w.lower() for w in sif_net.meta.get("warnings") or [])
+
+
+def _check_m4b_multi_domain_coil_blank_vs_nodes(elmer):
+    """One mf.coil on two domains, 1 V source, 1 ohm resistor, Stationary: blank nodes and explicit nodes (2, 0)
+    must agree (both put the two domains in series, I = 1 / (1 + 2 * R_coil) = 0.545372 A), and no internal node
+    appears in Solution.available()."""
+    area = COIL_W * COIL_W
+    R_coil = 100**2 / (SIGMA_CU * area)
+    I_want = 1.0 / (1.0 + 2.0 * R_coil)
+
+    def run_one(with_nodes):
+        m = B.new_model("2D", ["mf", "cir"], "stationary")
+        comp = m.component
+        m.create("geom.rectangle", comp.child("geometry"), index=0, w="0.2", h="0.2", x="-0.1", y="-0.1")
+        m.create("geom.rectangle", comp.child("geometry"), index=1, w=str(COIL_W), h=str(COIL_W), x="-0.04", y="-0.01")
+        m.create("geom.rectangle", comp.child("geometry"), index=2, w=str(COIL_W), h=str(COIL_W), x="0.02", y="-0.01")
+        geo = build_geometry(m, display=False)
+        c1 = geo.select("domain", xmin=-0.041, xmax=-0.019, ymin=-0.011, ymax=0.011)
+        c2 = geo.select("domain", xmin=0.019, xmax=0.041, ymin=-0.011, ymax=0.011)
+        air = [d for d in geo.select("domain") if d not in c1 + c2]
+        B.add_material(m, "Copper", domains=c1 + c2)
+        B.add_material(m, "Air", domains=air)
+        coil_kw = {"p": "2", "n": "0"} if with_nodes else {}
+        B.add_feature(m, comp.child("physics.mf"), "mf.coil", c1 + c2, type="stranded", N="100",
+                      cross_section=f"{area}[m^2]", **coil_kw)
+        cir = comp.child("physics.cir")
+        if with_nodes:
+            B.add_feature(m, cir, "cir.vsource", c1, V0="1[V]", p="1", n="0")
+            m.create("cir.resistor", cir, R="1[ohm]", p="1", n="2")
+        else:
+            B.add_feature(m, cir, "cir.vsource", c1, V0="1[V]")
+            m.create("cir.resistor", cir, R="1[ohm]")
+        comp.child("mesh").props["size"] = "5"
+        folder, _ = _run_case(m, elmer, "es_m4b_n_" if with_nodes else "es_m4b_b_")
+        sol = Solution(folder)
+        bind_results(m, sol, geo)
+        return sol
+
+    sol_b = run_one(False)
+    sol_n = run_one(True)
+    for var in ("cir.vsource1_i", "mf.ICoil_1", "mf.ICoil_2", "mf.VCoil_1", "mf.VCoil_2"):
+        vb = float(sol_b.evaluate(var, 0)[0])
+        vn = float(sol_n.evaluate(var, 0)[0])
+        assert vn == pytest.approx(vb, rel=1e-6), (var, vb, vn)
+    assert float(sol_n.evaluate("cir.vsource1_i", 0)[0]) == pytest.approx(I_want, rel=1e-4)
+    assert float(sol_n.evaluate("cir.v_1", 0)[0]) == pytest.approx(1.0, rel=1e-9)
+    assert float(sol_n.evaluate("cir.v_2", 0)[0]) == pytest.approx(2.0 * I_want * R_coil, rel=1e-4)
+    # Only user nodes (0, 1, 2) appear as cir.v_* results; no internal coil node leaks out
+    v_nodes = {a[0] for a in sol_n.available(0) if a[0].startswith("cir.v_")}
+    assert v_nodes == {"cir.v_0", "cir.v_1", "cir.v_2"}, v_nodes
