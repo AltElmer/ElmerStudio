@@ -942,13 +942,14 @@ class Solution:
                     return None
             return arr if (had_any or default is not None) else None
 
-        need_nut = "turbulent viscosity" not in out and model == "k_epsilon"
+        need_nut_ke = "turbulent viscosity" not in out and model == "k_epsilon"
+        need_nut_sst = "turbulent viscosity" not in out and model == "k_omega_sst"
         need_mut = "turbulent dynamic viscosity" not in out
         walls = turb.get("walls") or {}
         need_wall = "wall yplus" not in out and bool(walls) and "kinetic energy" in out
 
-        cmu = _domain_field("cmu", "KE Cmu", turb.get("cmu", 0.09)) if need_nut else None
-        if need_nut and cmu is not None:
+        cmu = _domain_field("cmu", "KE Cmu", turb.get("cmu", 0.09)) if need_nut_ke else None
+        if need_nut_ke and cmu is not None:
             k_arr, ep_arr = out.get("kinetic energy"), out.get("kinetic dissipation")
             if k_arr is not None and ep_arr is not None:
                 k = np.asarray(k_arr, float)
@@ -959,60 +960,113 @@ class Solution:
                 out["turbulent viscosity"] = nut
 
         rho = (_domain_field("rho", "density (rho)", (self.meta.get("foam") or {}).get("rho"))
-               if (need_mut or need_wall) else None)
+               if (need_mut or need_wall or need_nut_sst) else None)
+        mu = _domain_field("mu", "dynamic viscosity (mu)") if (need_wall or need_nut_sst) else None
+
+        if need_nut_sst and rho is not None and mu is not None:
+            nut = self._sst_kinematic_viscosity(out, rho, mu)
+            if nut is not None:
+                out["turbulent viscosity"] = nut
+
         if need_mut and rho is not None and "turbulent viscosity" in out:
             nut = np.asarray(out["turbulent viscosity"], float)
             out["turbulent dynamic viscosity"] = rho * nut
 
-        if need_wall and rho is not None:
-            mu = _domain_field("mu", "dynamic viscosity (mu)")
-            if mu is not None:
-                k = np.asarray(out["kinetic energy"], float)
-                c_wall = 0.09                       # KEWALL (Walls.F90) uses fixed CMYY = 0.09, not KE Cmu
-                sqrt_c = math.sqrt(c_wall)
-                c_quarter = c_wall ** 0.25
-                ut_sum = np.zeros(n, dtype=float)
-                yp_sum = np.zeros(n, dtype=float)
-                cnt = np.zeros(n, dtype=int)
-                for b_str, dw_spec in sorted(walls.items()):
-                    mask = self._node_mask("boundary", [int(b_str)])
-                    if mask is None or not np.any(mask):
-                        continue
-                    try:
-                        dw = self._eval_node_prop(dw_spec, mask, out, frame_i)
-                    except (units.ExprError, ValueError, TypeError, ZeroDivisionError,
-                            KeyError, ArithmeticError, NameError) as exc:
-                        self._record_turb_warning(
-                            ("delta_w", str(dw_spec)),
-                            f"Turbulence wall y+ skipped on boundary {b_str}: "
-                            f"could not evaluate Wall distance delta_w ({dw_spec!r}): {exc}",
-                        )
-                        continue
-                    rho_m, mu_m = rho[mask], mu[mask]
-                    k_m = np.maximum(k[mask], 0.0)
-                    # Invert KEWALL: k = (u_tau^2 / sqrt(0.09)) * min(1, y+/10).
-                    # Branches meet at y+ = 10: u_tau_10 = 10*mu/(rho*dw), k_10 = u_tau_10^2 / sqrt(0.09).
-                    with np.errstate(divide="ignore", invalid="ignore"):
-                        ut10 = 10.0 * mu_m / (rho_m * dw)
-                        k10 = (ut10 ** 2) / sqrt_c
-                        ut_hi = c_quarter * np.sqrt(k_m)
-                        ut_lo = np.cbrt(10.0 * mu_m * sqrt_c * k_m / (rho_m * dw))
-                        ut = np.where(k_m >= k10, ut_hi, ut_lo)
-                        yp = rho_m * ut * dw / mu_m
-                    ok = (np.isfinite(ut) & np.isfinite(yp) & np.isfinite(k[mask])
-                          & (rho_m > 0.0) & (mu_m > 0.0) & (dw > 0.0))
-                    idx = np.where(mask)[0][ok]
-                    ut_sum[idx] += ut[ok]
-                    yp_sum[idx] += yp[ok]
-                    cnt[idx] += 1
-                if np.any(cnt > 0):
-                    u_tau = np.full(n, np.nan, dtype=float)
-                    y_plus = np.full(n, np.nan, dtype=float)
-                    on = cnt > 0
-                    u_tau[on] = ut_sum[on] / cnt[on]
-                    y_plus[on] = yp_sum[on] / cnt[on]
-                    out["friction velocity"] = u_tau
-                    out["wall yplus"] = y_plus
+        if need_wall and rho is not None and mu is not None:
+            k = np.asarray(out["kinetic energy"], float)
+            c_wall = 0.09                       # KEWALL (Walls.F90) uses fixed CMYY = 0.09, not KE Cmu
+            sqrt_c = math.sqrt(c_wall)
+            c_quarter = c_wall ** 0.25
+            ut_sum = np.zeros(n, dtype=float)
+            yp_sum = np.zeros(n, dtype=float)
+            cnt = np.zeros(n, dtype=int)
+            for b_str, dw_spec in sorted(walls.items()):
+                mask = self._node_mask("boundary", [int(b_str)])
+                if mask is None or not np.any(mask):
+                    continue
+                try:
+                    dw = self._eval_node_prop(dw_spec, mask, out, frame_i)
+                except (units.ExprError, ValueError, TypeError, ZeroDivisionError,
+                        KeyError, ArithmeticError, NameError) as exc:
+                    self._record_turb_warning(
+                        ("delta_w", str(dw_spec)),
+                        f"Turbulence wall y+ skipped on boundary {b_str}: "
+                        f"could not evaluate Wall distance delta_w ({dw_spec!r}): {exc}",
+                    )
+                    continue
+                rho_m, mu_m = rho[mask], mu[mask]
+                k_m = np.maximum(k[mask], 0.0)
+                # Invert KEWALL: k = (u_tau^2 / sqrt(0.09)) * min(1, y+/10).
+                # Branches meet at y+ = 10: u_tau_10 = 10*mu/(rho*dw), k_10 = u_tau_10^2 / sqrt(0.09).
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    ut10 = 10.0 * mu_m / (rho_m * dw)
+                    k10 = (ut10 ** 2) / sqrt_c
+                    ut_hi = c_quarter * np.sqrt(k_m)
+                    ut_lo = np.cbrt(10.0 * mu_m * sqrt_c * k_m / (rho_m * dw))
+                    ut = np.where(k_m >= k10, ut_hi, ut_lo)
+                    yp = rho_m * ut * dw / mu_m
+                ok = (np.isfinite(ut) & np.isfinite(yp) & np.isfinite(k[mask])
+                      & (rho_m > 0.0) & (mu_m > 0.0) & (dw > 0.0))
+                idx = np.where(mask)[0][ok]
+                ut_sum[idx] += ut[ok]
+                yp_sum[idx] += yp[ok]
+                cnt[idx] += 1
+            if np.any(cnt > 0):
+                u_tau = np.full(n, np.nan, dtype=float)
+                y_plus = np.full(n, np.nan, dtype=float)
+                on = cnt > 0
+                u_tau[on] = ut_sum[on] / cnt[on]
+                y_plus[on] = yp_sum[on] / cnt[on]
+                out["friction velocity"] = u_tau
+                out["wall yplus"] = y_plus
+
+    def _sst_kinematic_viscosity(self, out: dict, rho: np.ndarray, mu: np.ndarray) -> np.ndarray | None:
+        """Menter k-omega SST eddy viscosity acting in Elmer's momentum equation
+        (MaterialModels.F90, case 'sst k-omega'): nu_T = a1 * k / max(a1 * omega, S * F2), with a1 = 0.31,
+        beta* = 0.09, S = sqrt(2 S_ij S_ij) (strain rate magnitude), and
+        F2 = tanh(max(2*sqrt(k)/(beta* * omega * d), 500*nu/(d^2 * omega))^2).
+        """
+        k_arr = out.get("kinetic energy")
+        om_arr = out.get("specific dissipation")
+        d_arr = out.get("wall distance")
+        vel_arr = out.get("velocity")
+        if k_arr is None or om_arr is None or d_arr is None or vel_arr is None:
+            return None
+        k = np.asarray(k_arr, float)
+        om = np.asarray(om_arr, float)
+        d = np.asarray(d_arr, float)
+        vel = np.asarray(vel_arr, float)
+        n = len(self.topo.nodes)
+        if vel.ndim != 2 or len(vel) != n:
+            return None
+        if vel.shape[1] < 3:
+            vel = np.column_stack([vel] + [np.zeros(n, dtype=float)] * (3 - vel.shape[1]))
+        grid = self.topo.bulk_grid()
+        grid.points = np.asarray(self.topo.nodes, float) * self.scale
+        grid.point_data["vel"] = vel[:, :3]
+        grad = np.asarray(grid.compute_derivative(scalars="vel", gradient="grad").point_data["grad"], float)
+        # VTK gradient of a 3-vector is ordered [du/dx, du/dy, du/dz, dv/dx, dv/dy, dv/dz, dw/dx, dw/dy, dw/dz]
+        ux, uy, uz = grad[:, 0], grad[:, 1], grad[:, 2]
+        vx, vy, vz = grad[:, 3], grad[:, 4], grad[:, 5]
+        wx, wy, wz = grad[:, 6], grad[:, 7], grad[:, 8]
+        if self.sdim == 2:
+            ss = 2.0 * (ux ** 2 + vy ** 2) + (uy + vx) ** 2
+        else:
+            ss = 2.0 * (ux ** 2 + vy ** 2 + wz ** 2) + (uy + vx) ** 2 + (uz + wx) ** 2 + (vz + wy) ** 2
+        strain = np.sqrt(np.maximum(ss, 0.0))
+        a1 = 0.31
+        beta_star = 0.09
+        with np.errstate(divide="ignore", invalid="ignore"):
+            nu = mu / rho
+            k_pos = np.maximum(k, 0.0)
+            term1 = np.where((om > 0.0) & (d > 0.0), 2.0 * np.sqrt(k_pos) / (beta_star * om * d), np.inf)
+            term2 = np.where((om > 0.0) & (d > 0.0), 500.0 * nu / (d ** 2 * om), np.inf)
+            arg2 = np.maximum(term1, term2)
+            # clip arg2 before squaring to avoid overflow in tanh(arg2^2)
+            f2 = np.tanh(np.minimum(arg2, 20.0) ** 2)
+            denom = np.maximum(a1 * om, strain * f2)
+            valid = np.isfinite(k) & np.isfinite(om) & np.isfinite(d) & np.isfinite(rho) & np.isfinite(mu) & (rho > 0.0)
+            return np.where(valid, np.where((om > 0.0) & (denom > 0.0), a1 * k_pos / denom, 0.0), np.nan)
 
     def export_vtu(self, path: str, i: int | None = None) -> None:
         """Write frame *i* to a VTU file.

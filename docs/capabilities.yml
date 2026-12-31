@@ -284,7 +284,12 @@ capabilities:
         version: "9.0, 26.2; not Elmer devel built 2026-09-09 to 2026-12-04"
         status: "partly qualified"
         evidence: ["test_turbulent_flow.py::test_turbulent_channel_log_law", "test_turbulent_flow.py::test_turbulent_channel_solve"]
-        limitations: ["stationary, 2D and 2D axisymmetric; checked against the log law within 15 %; k-omega SST is refused on Elmer; the end-to-end tests skip on the Elmer devel builds with the KESolver regression"]
+        limitations: ["stationary, 2D planar and 2D axisymmetric; checked against Dean's channel friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law; the end-to-end tests skip on the Elmer devel builds with the KESolver regression"]
+      - name: "Elmer SSTKomega (k-omega SST)"
+        version: "9.0, 26.2"
+        status: "partly qualified"
+        evidence: ["test_turbulent_flow.py::test_turbulent_channel_solve"]
+        limitations: ["stationary, 2D planar only; 2D axisymmetric is refused because Elmer 26.2 SSTKomega leaves strain and vorticity unset outside Cartesian coordinates (use k-epsilon or OpenFOAM); 3D and time-dependent turbulent flows use OpenFOAM; checked in a developed channel against Dean's friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law"]
       - name: "OpenFOAM (simpleFoam/pimpleFoam, foamRun)"
         version: "OpenCFD v1912 to v2606, Foundation 9 to 14, foam-extend 5.0"
         status: "partly qualified"
@@ -299,7 +304,7 @@ capabilities:
       domain: ["spf.fp", "spf.vf", "spf.gravity", "spf.init"]
       boundary: ["spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry", "spf.open"]
     result_variables: ["spf.U", "spf.p", "spf.normU", "spf.k", "spf.ep", "spf.om", "spf.muT", "spf.nuT", "spf.yPlus", "spf.u_tau"]
-    notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon on Elmer and OpenFOAM, k-omega SST on OpenFOAM."
+    notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon (2D planar and 2D axisymmetric, stationary) and k-omega SST (2D planar, stationary) on Elmer; k-epsilon and k-omega SST on OpenFOAM."
 
   - id: acpr
     name: "Pressure Acoustics, Frequency Domain"

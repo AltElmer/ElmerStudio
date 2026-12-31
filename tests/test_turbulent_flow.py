@@ -1,16 +1,16 @@
-"""Turbulent Flow (k-epsilon) for the spf interface.
+"""Turbulent Flow (k-epsilon and k-omega SST) for the spf interface.
 
 Gate:  python -m pytest tests/test_turbulent_flow.py -q   exits 0
 
-Only the k-epsilon model is implemented (k-omega SST is not). Every keyword
-asserted here is verified against Elmer's SOLVER.KEYWORDS and KESolver.F90.
+Both k-epsilon (2D planar and 2D axisymmetric, stationary) and k-omega SST
+(2D planar, stationary) are supported on Elmer. Every keyword asserted here
+is verified against Elmer's SOLVER.KEYWORDS, KESolver.F90 and SSTKomega.F90.
 
-The end-to-end runs drive ElmerSolver (a segregated k-epsilon channel at
-U = 10 m/s, Re = 1e5). Segregated k-epsilon converges only tenths of a
-percent per coupling iteration once wall functions are valid, so these tests
-use Elmer-matching converging defaults (under-relaxation 0.75 on both
-solvers, 2500 segregated iterations, coupling tolerance 1e-5) and each run
-takes a couple of minutes.
+The end-to-end runs drive ElmerSolver (segregated turbulent channel flows).
+Segregated k-epsilon converges only tenths of a percent per coupling
+iteration once wall functions are valid, so these tests use Elmer-matching
+converging defaults (under-relaxation 0.75 on both solvers, 2500 segregated
+iterations, coupling tolerance 1e-5) and each run takes a couple of minutes.
 """
 from __future__ import annotations
 
@@ -512,6 +512,8 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     _check_wall_law_below_yplus_10(elmer)
     _check_field_dependent_density_and_reopen(elmer)
     _check_export_vtu_other_physics(elmer)
+    _check_channel_friction_and_shear(elmer, "k_epsilon", re_b=200000.0)
+    _check_channel_friction_and_shear(elmer, "k_omega_sst", re_b=200000.0)
 
 
 def _coupling_tols(sif):
@@ -1120,3 +1122,263 @@ def test_3d_wall_yplus_utau_face_point_eval_and_warning_share(tmp_path):
     assert st is not None and abs(st["low_share"] - 0.25) < 1e-12 and st["high_share"] == 0.0
     warn = turbulence_yplus_warning(sol, 0)
     assert warn is not None and "25.0%" in warn and "below 30" in warn and "Wall distance" in warn
+
+
+def _build_developed_turbulent_channel(m, model_kind: str, re_b: float = 40000.0,
+                                       L_over_H: float = 60.0, ny: int = 32, nx: int = 160,
+                                       delta_w: float = 2e-4, turb_iters: int = 500, turb_relax: float = 0.75):
+    """Build a 2D planar developed channel (60 H by default) for Dean friction, log-law, u_tau and nuT checks."""
+    H = 0.01
+    Lc = L_over_H * H
+    rho, mu = 998.2, 1.002e-3
+    nu = mu / rho
+    Ub_in = re_b * nu / H
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(Lc), h=str(H))
+    B.add_material(m, "Water, liquid", all_domains=True)
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.size", mesh, mode="custom", hmax=str(H), hmin=str(H / 50))
+    geo = build_geometry(m, display=False)
+    inlet = geo.select("boundary", xmax=0)
+    outlet = geo.select("boundary", xmin=Lc)
+    walls = [b for b in geo.select("boundary") if b not in inlet and b not in outlet]
+    m.create("mesh.distribution", mesh, n=ny).selection.entities = inlet + outlet
+    m.create("mesh.distribution", mesh, n=nx).selection.entities = walls
+    m.create("mesh.mapped", mesh)
+    ph = m.component.child("physics.spf")
+    ph.props["turbulence_model"] = model_kind
+    ph.props["turb_iters"] = str(turb_iters)
+    ph.props["turb_relax"] = str(turb_relax)
+    I_in, L_t = 0.05, 0.07 * (2.0 * H)
+    k0 = 1.5 * (Ub_in * I_in) ** 2
+    ep0 = (0.09 ** 0.75) * (k0 ** 1.5) / L_t
+    om0 = math.sqrt(k0) / ((0.09 ** 0.25) * L_t)
+    init = next(f for f in ph.children if f.kind == "spf.init")
+    init.props["k0"] = str(k0)
+    if model_kind == "k_omega_sst":
+        init.props["om0"] = str(om0)
+    else:
+        init.props["ep0"] = str(ep0)
+    B.add_feature(m, ph, "spf.inlet", inlet, U0=str(Ub_in), turb_I=str(I_in), turb_L=str(L_t))
+    B.add_feature(m, ph, "spf.outlet", outlet)
+    B.add_feature(m, ph, "spf.wall", walls, delta_w=str(delta_w))
+    return geo, ph, walls, H, Lc, rho, mu
+
+
+def _check_channel_friction_and_shear(elmer, model_kind: str, re_b: float = 40000.0,
+                                      L_over_H: float = 60.0, ny: int = 32, nx: int = 160,
+                                      delta_w: float = 2e-4):
+    """Verify converged 2D planar channel physics for k-epsilon or k-omega SST on Elmer:
+    - developed flow (dp/dx over two stretches within 2 %);
+    - friction Cf within 12 % of Dean (1978, J. Fluids Eng. 100(2), 215-223: Cf = 0.073 Re_b^-0.25);
+    - wall u_tau from k agrees with sqrt(tau_w/rho) from dp/dx within 2 %;
+    - spf.nuT agrees with total shear (nu + nuT) du/dy = u_tau^2 (1 - y/h) within 5 % away from wall & centreline;
+    - log law (kappa=0.41, B=5.2) in 30 < y+ < 0.2 h+;
+    - for k-omega SST: spf.om (1/s) present, spf.ep absent, and identical after close & reopen.
+    """
+    from elmerstudio.core import units
+
+    m = B.new_model("2D", ["spf"], "stationary")
+    geo, _ph, walls, H, Lc, rho, mu = _build_developed_turbulent_channel(
+        m, model_kind, re_b=re_b, L_over_H=L_over_H, ny=ny, nx=nx, delta_w=delta_w,
+    )
+    nu = mu / rho
+    st = m.studies()[0]
+    st.props["nonconv"] = "stop"
+    wd = tempfile.mkdtemp(prefix=f"es_t2_{model_kind}_")
+    folders = StudyRunner(m, st, wd, elmer).run()
+    folder = folders[-1]
+    sol = bind_results(m, Solution(folder), geo)
+    assert sol.meta.get("status") == "converged", sol.meta.get("diagnostics")
+
+    nodes = sol.topo.nodes * sol.scale
+    x, y = nodes[:, 0], nodes[:, 1]
+    u = sol.evaluate("spf.u", 0)
+    p = sol.evaluate("p", 0)
+    nuT = sol.evaluate("spf.nuT", 0)
+    utau_arr = sol.evaluate("spf.u_tau", 0)
+    yp_arr = sol.evaluate("spf.yPlus", 0)
+
+    # Developed-flow check: two separate stretches [L - 20H, L - 12H] and [L - 12H, L - 4H]
+    s1 = (x > Lc - 20.0 * H) & (x < Lc - 12.0 * H)
+    s2 = (x > Lc - 12.0 * H) & (x < Lc - 4.0 * H)
+    dpdx1 = float(np.polyfit(x[s1], p[s1], 1)[0])
+    dpdx2 = float(np.polyfit(x[s2], p[s2], 1)[0])
+    assert abs(dpdx1 - dpdx2) / abs(dpdx2) < 0.02, (model_kind, dpdx1, dpdx2)
+
+    # Cross-section profile near x = L - 8H
+    xs = np.unique(np.round(x, 10))
+    x_prof = xs[np.argmin(np.abs(xs - (Lc - 8.0 * H)))]
+    col = np.where(np.isclose(x, x_prof, atol=1e-9))[0]
+    col = col[np.argsort(y[col])]
+    yc, uc, nut_c = y[col], u[col], nuT[col]
+    ub = float(np.trapezoid(uc, yc) / H)
+    re_meas = ub * H / nu
+
+    tau_w = -dpdx2 * (H / 2.0)
+    ut_dp = math.sqrt(tau_w / rho)
+    cf = tau_w / (0.5 * rho * ub ** 2)
+    cf_dean = 0.073 * (re_meas ** -0.25)
+    assert abs(cf - cf_dean) / cf_dean < 0.12, (model_kind, re_meas, cf, cf_dean)
+
+    # u_tau two ways: from k at wall vs sqrt(tau_w / rho) from pressure drop
+    wmask = sol._node_mask("boundary", walls)
+    ut_k = float(np.mean(utau_arr[wmask & s2]))
+    assert abs(ut_k - ut_dp) / ut_dp < 0.02, (model_kind, ut_k, ut_dp)
+
+    # nuT total-shear check: (nu + nuT) du/dy = u_tau^2 (1 - y/h) within 5 % away from wall & centreline
+    h = H / 2.0
+    ym = 0.5 * (yc[:-1] + yc[1:])
+    dudy = np.diff(uc) / np.diff(yc)
+    nut_m = 0.5 * (nut_c[:-1] + nut_c[1:])
+    tau_visc = (nu + nut_m) * dudy
+    tau_lin = (ut_dp ** 2) * (1.0 - ym / h)
+    band = (ym >= 0.15 * h) & (ym <= 0.80 * h)
+    assert np.any(band)
+    shear_err = np.abs(tau_visc[band] - tau_lin[band]) / np.abs(tau_lin[band])
+    assert float(np.max(shear_err)) < 0.05, (model_kind, float(np.max(shear_err)), tau_visc[band], tau_lin[band])
+
+    # Log law: u+ = (1/0.41) ln(y+) + 5.2 in 30 < y+ < 0.2 h+
+    y_phys = yc + delta_w
+    yp_prof = y_phys * ut_dp / nu
+    u_plus = uc / ut_dp
+    hp = (h + delta_w) * ut_dp / nu
+    log_mask = (yc <= h) & (yp_prof > 30.0) & (yp_prof < 0.2 * hp)
+    assert np.any(log_mask)
+    u_law = (1.0 / 0.41) * np.log(yp_prof[log_mask]) + 5.2
+    assert float(np.max(np.abs(u_plus[log_mask] - u_law) / u_law)) < 0.08
+
+    if model_kind == "k_omega_sst":
+        avail = {a: u_str for a, _l, u_str, _k in sol.available()}
+        assert avail["spf.om"] == "1/s" and "spf.ep" not in avail
+        with pytest.raises(units.ExprError):
+            sol.evaluate("spf.ep", 0)
+        om_orig = sol.evaluate("spf.om", 0)
+        yp_orig = yp_arr.copy()
+        # Close and reopen from disk without bind_results
+        del sol
+        sol2 = Solution(folder)
+        avail2 = {a: u_str for a, _l, u_str, _k in sol2.available()}
+        assert avail2["spf.om"] == "1/s" and "spf.ep" not in avail2
+        with pytest.raises(units.ExprError):
+            sol2.evaluate("spf.ep", 0)
+        assert np.allclose(sol2.evaluate("spf.om", 0), om_orig, rtol=1e-12)
+        assert np.allclose(sol2.evaluate("spf.nuT", 0), nuT, rtol=1e-12)
+        assert np.allclose(sol2.evaluate("spf.yPlus", 0), yp_orig, rtol=1e-12, equal_nan=True)
+
+
+def test_sst_sif_emits_distance_and_sst_komega():
+    """2D planar stationary k-omega SST on Elmer emits DistanceSolve (Wall Distance = delta_w on walls),
+    SSTKomega, FlowSolve, Viscosity Model = 'sst k-omega', no KE constants, and omega inlet/IC values."""
+    m = B.new_model("2D", ["spf"], "stationary")
+    geo, ph = _channel(m, "k_omega_sst", U0="4")
+    init = next(f for f in ph.children if f.kind == "spf.init")
+    init.props["om0"] = "500"
+    st = m.studies()[0]
+    step = B.study_steps(st)[0]
+    sif = build_sif(m, st, step, geo, 1)
+    text = sif.text
+    assert 'Viscosity Model = String "sst k-omega"' in text
+    assert "KE Cmu" not in text and "KE SigmaK" not in text and "KE C1" not in text
+    assert 'Procedure = "DistanceSolve" "DistanceSolver1"' in text
+    assert 'Variable = "Wall Distance"' in text
+    assert 'Exec Solver = String "Before Simulation"' in text
+    assert 'Procedure = "SSTKomega" "SSTKomega"' in text
+    assert "Wall Law = Logical True" in text
+    assert "Boundary Layer Thickness = Real 0.0002" in text
+    assert "Wall Distance = Real 0.0002" in text
+    assert "Kinetic Dissipation = Real 500" in text
+    assert sif.meta.get("turbulence", {}).get("model") == "k_omega_sst"
+
+
+def test_sst_elmer_refusals():
+    """On Elmer, k-omega SST refuses 2D axisymmetric (citing the missing axisymmetric strain/vorticity terms and
+    pointing to k-epsilon or OpenFOAM without claiming Elmer can never do it), 3D, Time Dependent, and Stokes."""
+    from elmerstudio.core.sif import SifError
+
+    # 1. 2D axisymmetric
+    m_axi = B.new_model("2Daxi", ["spf"], "stationary")
+    geo_axi, _ph = _channel(m_axi, "k_omega_sst", U0="4")
+    st_axi = m_axi.studies()[0]
+    with pytest.raises(SifError) as exc_axi:
+        build_sif(m_axi, st_axi, B.study_steps(st_axi)[0], geo_axi, 1)
+    msg_axi = str(exc_axi.value).lower()
+    assert "axisymmetric" in msg_axi and ("k-epsilon" in msg_axi or "openfoam" in msg_axi)
+    assert "never" not in msg_axi
+
+    # 2. 3D
+    m_3d = B.new_model("3D", ["spf"], "stationary")
+    m_3d.create("geom.block", m_3d.component.child("geometry"), index=0, w="0.1", d="0.01", h="0.01")
+    B.add_material(m_3d, "Water, liquid", all_domains=True)
+    geo_3d = build_geometry(m_3d, display=False)
+    ph_3d = m_3d.component.child("physics.spf")
+    ph_3d.props["turbulence_model"] = "k_omega_sst"
+    B.add_feature(m_3d, ph_3d, "spf.inlet", geo_3d.select("boundary", xmax=0), U0="4", turb_I="0.05", turb_L="1e-3")
+    B.add_feature(m_3d, ph_3d, "spf.outlet", geo_3d.select("boundary", xmin=0.1))
+    walls_3d = [b for b in geo_3d.select("boundary")
+                if b not in geo_3d.select("boundary", xmax=0) and b not in geo_3d.select("boundary", xmin=0.1)]
+    B.add_feature(m_3d, ph_3d, "spf.wall", walls_3d, delta_w="2e-4")
+    st_3d = m_3d.studies()[0]
+    with pytest.raises(SifError) as exc_3d:
+        build_sif(m_3d, st_3d, B.study_steps(st_3d)[0], geo_3d, 1)
+    assert "2d" in str(exc_3d.value).lower() or "3d" in str(exc_3d.value).lower()
+
+    # 3. Time Dependent
+    m_td = B.new_model("2D", ["spf"], "time")
+    geo_td, _ph = _channel(m_td, "k_omega_sst", U0="4")
+    st_td = m_td.studies()[0]
+    with pytest.raises(SifError) as exc_td:
+        build_sif(m_td, st_td, B.study_steps(st_td)[0], geo_td, 1)
+    assert "stationary" in str(exc_td.value).lower()
+
+    # 4. Stokes flow
+    m_st = B.new_model("2D", ["spf"], "stationary")
+    geo_st, ph_st = _channel(m_st, "k_omega_sst", U0="4")
+    ph_st.props["stokes"] = True
+    st_st = m_st.studies()[0]
+    with pytest.raises(SifError) as exc_st:
+        build_sif(m_st, st_st, B.study_steps(st_st)[0], geo_st, 1)
+    assert "stokes" in str(exc_st.value).lower()
+
+
+def test_sst_kinematic_viscosity_strain_factor_and_limiter(tmp_path):
+    """_sst_kinematic_viscosity uses S = sqrt(2 S_ij S_ij) = |du/dy| in 2D simple shear (MaterialModels.F90)
+    and switches between k/omega and a1*k/(S*F2) at the Bradshaw limiter threshold."""
+    n = 6
+    rho, mu = 1000.0, 1e-3
+    nu = mu / rho
+    d = np.full(n, 0.05)
+    k = np.full(n, 1.0)
+    # Linear shear u = gamma * y on the synthetic unit-height quad mesh (y in {0, 0.1})
+    gamma = 200.0
+    vel = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+                    [gamma * 0.1, 0.0, 0.0], [gamma * 0.1, 0.0, 0.0], [gamma * 0.1, 0.0, 0.0]])
+    meta = {"turbulence": {"model": "k_omega_sst", "backend": "elmer", "cmu": 0.09,
+                           "domains": {"1": {"rho": rho, "mu": mu, "cmu": 0.09}}, "walls": {"1": 2e-4}}}
+
+    # 1. High omega (a1 * om > S * F2): un-limited branch nuT = k / omega
+    om_hi = np.full(n, 2000.0)
+    sol_hi = _synthetic_solution(
+        tmp_path / "hi",
+        {"velocity": vel, "pressure": np.zeros(n), "kinetic energy": k,
+         "kinetic dissipation": om_hi, "wall distance": d},
+        meta,
+    )
+    assert np.allclose(sol_hi.evaluate("spf.nuT", 0), k / om_hi, rtol=1e-12)
+
+    # 2. Moderate omega (S * F2 > a1 * om): Bradshaw-limited branch nuT = a1 * k / (|gamma| * F2)
+    om_lo = np.full(n, 100.0)
+    sol_lo = _synthetic_solution(
+        tmp_path / "lo",
+        {"velocity": vel, "pressure": np.zeros(n), "kinetic energy": k,
+         "kinetic dissipation": om_lo, "wall distance": d},
+        meta,
+    )
+    arg2 = max(2.0 * math.sqrt(1.0) / (0.09 * 100.0 * 0.05), 500.0 * nu / (0.05 ** 2 * 100.0))
+    f2 = math.tanh(min(arg2, 20.0) ** 2)
+    expected_limited = 0.31 * 1.0 / (gamma * f2)
+    nut_lo = sol_lo.evaluate("spf.nuT", 0)
+    assert np.allclose(nut_lo, expected_limited, rtol=1e-10)
+    # Catch a missing factor of 2 in S = sqrt(2 S_ij S_ij)
+    wrong_no_factor2 = 0.31 * 1.0 / ((gamma / math.sqrt(2.0)) * f2)
+    assert not np.allclose(nut_lo, wrong_no_factor2, rtol=0.1)
