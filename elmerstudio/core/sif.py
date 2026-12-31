@@ -833,6 +833,97 @@ def _cartesian_roller(ctx: SifContext, b: int, kws: dict) -> dict:
     return out
 
 
+def _bnd_points(geo: GeometryResult, b: int) -> set[int]:
+    """Geometry vertices belonging to boundary *b* (for corner/edge adjacency checks in 2D and 3D)."""
+    down = geo.adj_down.get("boundary", {}).get(b, ())
+    if geo.sdim == 2:
+        return set(down)
+    edge_pts = geo.adj_down.get("edge", {})
+    return {p for e in down for p in edge_pts.get(e, ())}
+
+
+def _cartesian_flow_bc(ctx: SifContext, pdom: set[int], noslip_bnds: set[int], b: int, kws: dict) -> dict:
+    """Replace Normal-Tangential Velocity with plain Cartesian components wherever the geometry allows it, so
+    shared corner nodes do not get an averaged 45-degree normal in Elmer's SolverUtils.F90:
+      - Flat inlet (normal inflow or flow rate) at any angle: Velocity i = -U * n_i, except when the inlet
+        touches a laminar no-slip wall (Elmer loops over plain-component BCs in boundary-ID order, which would
+        let the inlet overwrite a lower-ID no-slip wall at their shared corner; keeping Normal-Tangential on
+        the inlet lets Elmer apply the plain no-slip wall on top, keeping every no-slip corner at zero while
+        still giving full speed at any adjacent plain-component Symmetry corner).
+      - Flat Wall (wall functions or slip) and Symmetry parallel to a coordinate axis: only the zero normal
+        component Velocity (axis+1) = 0.0 (as in Elmer's own case Step_ke).
+      - Flat Normal-flow Outlet parallel to a coordinate axis: only the zero tangential components.
+    Curved and oblique walls/symmetry/outlets keep Normal-Tangential Velocity."""
+    normal_speed = kws.pop("__normal_speed__", None)
+    if not kws.get("Normal-Tangential Velocity"):
+        return kws
+    adj = sorted(set(ctx.geo.adj_up.get("boundary", {}).get(b, ())) & pdom)
+    n = getattr(ctx.geo, "boundary_normal", {}).get(b, {}).get(adj[0]) if len(adj) == 1 else None
+    if n is None:
+        return kws
+    axes = [i for i, c in enumerate(n) if abs(c) > 1.0 - 1e-9]
+    axis = axes[0] if len(axes) == 1 else None
+
+    if normal_speed is not None:
+        if noslip_bnds:
+            pts_b = _bnd_points(ctx.geo, b)
+            if any(pts_b & _bnd_points(ctx.geo, w) for w in noslip_bnds if w != b):
+                return kws
+        out = {k: v for k, v in kws.items() if k != "Normal-Tangential Velocity" and not k.startswith("Velocity ")}
+        for i in range(ctx.sdim):
+            ni = n[i]
+            if abs(ni) < 1e-12:
+                out[f"Velocity {i + 1}"] = 0.0
+            elif abs(ni + 1.0) < 1e-12:
+                out[f"Velocity {i + 1}"] = ctx.value(normal_speed)
+            elif abs(ni - 1.0) < 1e-12:
+                out[f"Velocity {i + 1}"] = ctx.value(f"-({normal_speed})")
+            else:
+                out[f"Velocity {i + 1}"] = ctx.value(f"({-ni:.15g})*({normal_speed})")
+        return out
+
+    if axis is None:
+        return kws
+    # Wall (wall functions / slip) or Symmetry: sets only Velocity 1 = 0.0 in rotated frame
+    if "Velocity 1" in kws and "Velocity 2" not in kws and "Velocity 3" not in kws:
+        out = {k: v for k, v in kws.items() if k != "Normal-Tangential Velocity" and k != "Velocity 1"}
+        out[f"Velocity {axis + 1}"] = kws["Velocity 1"]
+        return out
+    # Normal-flow Outlet: sets only tangential components (Velocity 2..sdim = 0.0) in rotated frame
+    if "Velocity 1" not in kws and any(f"Velocity {i + 1}" in kws for i in range(1, ctx.sdim)):
+        out = {k: v for k, v in kws.items() if k != "Normal-Tangential Velocity" and not k.startswith("Velocity ")}
+        for i in range(ctx.sdim):
+            if i != axis:
+                out[f"Velocity {i + 1}"] = 0.0
+        return out
+    return kws
+
+
+def _on_axis(ctx: SifContext, b: int) -> bool:
+    """Boundary *b* of an axisymmetric model lies on the axis r = 0."""
+    bb = ctx.geo.bbox_of["boundary"][b]
+    return ctx.axi and max(abs(bb[0]), abs(bb[3])) <= 1e-9 * ctx.geo.diag
+
+
+def _flow_axis_and_walls(ctx: SifContext, ph: Node, pb, exterior: set[int], per: dict[int, dict]) -> None:
+    """The axis of an axisymmetric flow is no wall, whatever is selected there: the fluid moves along it and only
+    the radial velocity is zero (the default Wall would hold the middle of a pipe still).  And a wall function
+    without a wall distance divides by zero in Elmer, so the default Wall must have one where it acts."""
+    axis = {b for b in pb if _on_axis(ctx, b)}
+    for f in _features(ph, "boundary"):
+        hit = axis.intersection(_entities(ctx, f, "boundary", pb))
+        if hit and not f.meta.get("default") and f.kind != "spf.symmetry":
+            ctx.warnings.append(f"{f.label}: ignored on boundary {', '.join(map(str, sorted(hit)))}, the axis of the "
+                                "axisymmetric model, where the radial velocity is zero")
+    for b in axis:
+        per[b] = {"Velocity 1": 0.0}
+    bare = sorted(b for b, kws in per.items() if b in exterior and kws.get("Wall Law")
+                  and "Boundary Layer Thickness" not in kws)
+    if bare:
+        raise SifError(f"{ph.label}: the turbulence model needs a Wall distance (delta_w) on every No slip wall; it is "
+                       f"empty on boundary {', '.join(map(str, bare))}, where the default Wall acts")
+
+
 def _bc_kind(key: str) -> str | None:
     if key.startswith(("Displacement", "Normal-Tangential Displacement")):
         return "constraint"
@@ -1054,6 +1145,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
         pdom = set(phys_domains[ph.tag])
         exterior = {b for b in pb if len(set(geo.adj_up["boundary"].get(b, [])) & pdom) == 1}
         per: dict[int, dict] = {}
+        noslip_bnds: set[int] = set()
         for f in _features(ph, "boundary"):
             if f.kind in FEATURES and FEATURES[f.kind].section == "post":
                 continue                      # results-only features (e.g. Exterior Field Calculation)
@@ -1067,10 +1159,19 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                     per[b] = _stack_solid_bc(per[b], kws)       # a constraint and a load act together
                 else:
                     per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
+                    if f.kind == "spf.wall" and not kws.get("Normal-Tangential Velocity"):
+                        noslip_bnds.add(b)
+                    else:
+                        noslip_bnds.discard(b)
+        if physics_def(ph.kind).id == "spf":
+            _flow_axis_and_walls(ctx, ph, pb, exterior, per)
+            noslip_bnds -= {b for b in pb if _on_axis(ctx, b)}
         for b, kws in per.items():
             if b in bc:
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:
                     kws = _cartesian_roller(ctx, b, kws)
+                if physics_def(ph.kind).id == "spf":
+                    kws = _cartesian_flow_bc(ctx, pdom, noslip_bnds, b, kws)
                 _merge(bc[b], kws, owners.setdefault(("bc", b), {}), ph, f"boundary {b}")
     # Electrochemical Heating: optional boundary overpotential heat flux q_s = i_loc * eta on active electrodes
     if active_ech and any(c.get("bnd_heat", True) for c in active_ech) and "ht" in active_by_id:

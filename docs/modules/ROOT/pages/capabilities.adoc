@@ -433,7 +433,7 @@ Circuit quantities are in circuit.dat (SaveScalars) in the study folder.
   * Evidence: `test_nonisothermal_flow.py::test_heated_cavity_of_de_vahl_davis`
   * Evidence: `test_core.py::test_examples_build_and_generate_sif[flow_cylinder]`
 * **Elmer KESolver (k-epsilon)** (9.0, 26.2; not Elmer devel built 2026-09-09 to 2026-12-04) — [Partly qualified]
-  * stationary, 2D and 2D axisymmetric; checked against the log law within 15 %; k-omega SST is refused on Elmer; the end-to-end tests skip on the Elmer devel builds with the KESolver regression
+  * stationary, 2D planar; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius (use OpenFOAM); checked against the log law within 15 %; k-omega SST is refused on Elmer; the end-to-end tests skip on the Elmer devel builds with the KESolver regression
   * Evidence: `test_turbulent_flow.py::test_turbulent_channel_log_law`
   * Evidence: `test_turbulent_flow.py::test_turbulent_channel_solve`
 * **OpenFOAM (simpleFoam/pimpleFoam, foamRun)** (OpenCFD v1912 to v2606, Foundation 9 to 14, foam-extend 5.0) — [Partly qualified]

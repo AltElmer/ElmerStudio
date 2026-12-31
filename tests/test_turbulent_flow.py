@@ -8,7 +8,7 @@ asserted here is verified against Elmer's SOLVER.KEYWORDS and KESolver.F90.
 The end-to-end runs drive ElmerSolver (a segregated k-epsilon channel at
 U = 10 m/s, Re = 1e5). Segregated k-epsilon converges only tenths of a
 percent per coupling iteration once wall functions are valid, so these tests
-use Elmer-matching converging defaults (under-relaxation 0.75 on both
+use the converging defaults (under-relaxation 0.25 on both
 solvers, 2500 segregated iterations, coupling tolerance 1e-5) and each run
 takes a couple of minutes.
 """
@@ -56,7 +56,7 @@ def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3"):
     ph.props["turbulence_model"] = turbulence_model
     if turbulence_model != "laminar":
         # converging segregated defaults: k-epsilon's fixed point is unstable,
-        # both solvers run under-relaxed at 0.75 (the Turbulence >
+        # both solvers run under-relaxed at 0.25 (the Turbulence >
         # Under-relaxation factor Prop default) and the iteration budget is
         # in the thousands (Elmer's own references converge at 1e-4..1e-5)
         ph.props["turb_iters"] = "2500"
@@ -338,6 +338,51 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     ep = np.asarray(sol.evaluate("spf.ep", 0), dtype=float)
     assert np.all(np.isfinite(k)) and float(np.nanmax(np.abs(k))) > 0.0
     assert np.all(np.isfinite(ep)) and float(np.nanmax(np.abs(ep))) > 0.0
+    _check_the_flow_rate_in_both_directions(elmer)
+
+
+def _check_the_flow_rate_in_both_directions(elmer):
+    """A channel along x and the same one along y carry the inlet speed times the height, let nothing through the
+    walls, and lose the same pressure.  With averaged normals at the corners the first had 3 % too little flow, and
+    the second 11 % too much, through the wall."""
+    H, L, U = 0.01, 0.3, 4.0
+    drop = []
+    for up in (False, True):
+        m = B.new_model("2D", ["spf"], "stationary")
+        m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(H if up else L), h=str(L if up else H))
+        B.add_material(m, "Water, liquid", all_domains=True)
+        mesh = m.component.child("mesh")
+        mesh.props["sequence"] = "user"
+        m.create("mesh.size", mesh, mode="custom", hmax="5e-3", hmin="1e-4")
+        geo = build_geometry(m, display=False)
+        inlet = geo.select("boundary", **{"ymax" if up else "xmax": 0})
+        outlet = geo.select("boundary", **{"ymin" if up else "xmin": L})
+        walls = [b for b in geo.select("boundary") if b not in inlet + outlet]
+        m.create("mesh.distribution", mesh, n=24).selection.entities = inlet + outlet
+        m.create("mesh.distribution", mesh, n=80).selection.entities = walls
+        m.create("mesh.mapped", mesh)
+        ph = m.component.child("physics.spf")
+        ph.props["turbulence_model"] = "k_epsilon"
+        init = next(f for f in ph.children if f.kind == "spf.init")
+        init.props["k0"], init.props["ep0"] = "0.06", "1.7"
+        B.add_feature(m, ph, "spf.inlet", inlet, U0=str(U), turb_I="0.05", turb_L="1.4e-3")
+        B.add_feature(m, ph, "spf.outlet", outlet)
+        B.add_feature(m, ph, "spf.wall", walls, delta_w="2e-4")
+        st = m.studies()[0]
+        st.props["nonconv"] = "stop"
+        sol = Solution(StudyRunner(m, st, tempfile.mkdtemp(prefix="es_rate_"), elmer).run()[-1])
+        P = np.asarray(sol.topo.nodes) * sol.scale
+        vel, p = np.asarray(sol.arrays(0)["velocity"]), np.asarray(sol.arrays(0)["pressure"])
+        s, y = (P[:, 1], P[:, 0]) if up else (P[:, 0], P[:, 1])
+        along, across = (vel[:, 1], vel[:, 0]) if up else (vel[:, 0], vel[:, 1])
+        for at in (0.0, L):
+            on = np.where(np.isclose(s, at, atol=1e-9))[0]
+            on = on[np.argsort(y[on])]
+            assert abs(np.trapezoid(along[on], y[on]) / (U * H) - 1) < 2e-3, (up, at)
+        side = np.isclose(y, 0, atol=1e-9) | np.isclose(y, H, atol=1e-9)
+        assert np.abs(across[side]).max() < 1e-6 * U, up
+        drop.append(p[np.isclose(s, 0.15, atol=1e-9)].mean() - p[np.isclose(s, 0.27, atol=1e-9)].mean())
+    assert drop[0] > 0 and abs(drop[1] / drop[0] - 1) < 5e-3, drop
 
 
 def _coupling_tols(sif):
@@ -391,14 +436,14 @@ def test_ke_stabilization_keyword_selects_plain_galerkin_on_elmer_9():
 
 def test_turb_relax_default_emits_verified_value():
     """With turb_relax unset, the SIF carries the verified-converging default
-    (0.75), not the stale Prop default (0.5)."""
+    (0.25); at 0.75 the iteration swings once the inlet carries its full flow."""
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "k_epsilon", U0="10")
     st = m.studies()[0]
     step = B.study_steps(st)[0]
     sif = build_sif(m, st, step, geo, 1).text
-    assert sif.count("Nonlinear System Relaxation Factor = Real 0.75") >= 2
-    assert "Nonlinear System Relaxation Factor = Real 0.5" not in sif
+    assert sif.count("Nonlinear System Relaxation Factor = Real 0.25") >= 2
+    assert "Nonlinear System Relaxation Factor = Real 0.75" not in sif
 
 
 @pytest.mark.parametrize("turb_relax", ["0.25", "0.5", "0.9"])
@@ -442,27 +487,24 @@ def test_turbulence_model_feeds_momentum_negative_control():
     assert "KE " not in laminar
 
 
-def _log_law_error(sol, H, Lc, rho, mu):
+def _log_law_error(sol, H, Lc, rho, mu, delta_w=2e-4):
     """Max relative deviation of the mean velocity from the log law,
     u+ = (1/kappa) ln y+ + B, evaluated in the log region away from inlet/outlet.
-    Returns None when the mesh cannot host the check."""
+    The friction velocity comes from k at the wall, k = u_tau^2 / 0.3, which is what the wall function sets there: the
+    channel of 10 H is still developing, so its pressure drop holds more than the friction.  The boundary of the
+    mesh lies delta_w off the wall.  Returns None when the mesh cannot host the check."""
     arrays = sol.arrays(0)
-    if "velocity" not in arrays or "pressure" not in arrays:
+    if "velocity" not in arrays or "kinetic energy" not in arrays:
         return None
     nodes = sol.topo.nodes
     x, y = nodes[:, 0], nodes[:, 1]
     u = np.asarray(arrays["velocity"])[:, 0]
-    p = np.asarray(arrays["pressure"])
-    # fully developed: pressure varies linearly in x; slope from the middle half
     mid = (x > 0.35 * Lc) & (x < 0.65 * Lc)
     if mid.sum() < 10:
         return None
-    slope = float(np.polyfit(x[mid], p[mid], 1)[0])          # dp/dx
-    tau_w = -slope * H / 2.0                                  # force balance
-    if not np.isfinite(tau_w) or tau_w <= 0.0:
-        return None
-    u_tau = math.sqrt(tau_w / rho)
-    ydist = np.minimum(y, H - y)
+    wall = mid & (np.isclose(y, 0, atol=1e-9) | np.isclose(y, H, atol=1e-9))
+    u_tau = float(np.mean(0.09 ** 0.25 * np.sqrt(np.asarray(arrays["kinetic energy"])[wall])))
+    ydist = np.minimum(y, H - y) + delta_w
     yp = rho * u_tau * ydist / mu
     up = np.abs(u) / u_tau
     # log region: lower half only (avoid the centerline wake), middle of the
@@ -482,7 +524,7 @@ def _material(m):
 
 def test_turbulent_channel_log_law(elmer, ke_channel_converges):
     """Verification: fully developed turbulent channel vs the log law, with the
-    tolerance taken from a mesh refinement run (coarse 44% -> fine 10% on this
+    tolerance taken from a mesh refinement run (coarse 16% -> fine 10% on this
     mesh, measured; refinement must improve the fit).  The k-epsilon constant
     Cmu=0.09 is wired into the material (KE Cmu = Real 0.09, asserted in
     test_turbulence_sif_emits_k_epsilon); a Cmu=0.18 mutation does NOT worsen
