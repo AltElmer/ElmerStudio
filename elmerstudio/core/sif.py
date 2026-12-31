@@ -927,6 +927,31 @@ def _flow_axis_and_walls(ctx: SifContext, ph: Node, pb, exterior: set[int], per:
         raise SifError(f"{ph.label}: the turbulence model needs a Wall distance (delta_w) on every No slip wall; it is "
                        f"empty on boundary {', '.join(map(str, bare))}, where the default Wall acts")
 
+
+def _limit_inlet_length(ctx: SifContext, per: dict[int, dict], wall_dw: dict[int, str]) -> None:
+    """Next to a wall no eddy is larger than the distance to it allows, so the length scale L at an inlet is at most
+    kappa (d + delta_w) there, with d the distance to the wall's corner (the mixing length of the wall law, which
+    gives epsilon = u_tau^3/(kappa delta_w) on the wall itself).  With the typed L up to the corner, epsilon jumps by
+    a factor of 50 to 250 over one element; k and epsilon undershoot behind it, Elmer resets them, and the reset
+    nodes flip in every iteration: k-epsilon never settles."""
+    for b, kws in per.items():
+        typed = kws.pop("__turb_dissipation__", None)
+        if typed is None or ctx.sdim != 2 or ctx.axi:
+            continue
+        diss, length = typed
+        limits = []
+        for p in sorted(_bnd_points(ctx.geo, b)):
+            dw = next((wall_dw[w] for w in sorted(wall_dw) if p in _bnd_points(ctx.geo, w)), None)
+            if dw is None:
+                continue
+            box = ctx.geo.bbox_of["point"][p]
+            x, y = (0.5 * (box[i] + box[i + 3]) * ctx.geo.scale for i in (0, 1))
+            limits.append(f"0.41*(sqrt((x-({x:.12g}))^2+(y-({y:.12g}))^2)+({dw}))")
+        if limits:
+            nearest = limits[0] if len(limits) == 1 else f"min({limits[0]},{limits[1]})"
+            kws["Kinetic Dissipation"] = ctx.value(f"({diss})*max(1,({length})/({nearest}))")
+
+
 def _bc_kind(key: str) -> str | None:
     if key.startswith(("Displacement", "Normal-Tangential Displacement")):
         return "constraint"
@@ -1177,6 +1202,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             for b in [b for b in pb if _on_axis(ctx, b)]:
                 spf_wall_dw.pop(b, None)
                 noslip_bnds.discard(b)
+            _limit_inlet_length(ctx, per, spf_wall_dw)
         for b, kws in per.items():
             if b in bc:
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:

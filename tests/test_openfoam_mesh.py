@@ -281,6 +281,41 @@ def test_the_flow_in_an_axisymmetric_pipe(openfoam):
     err = np.abs(v["v"][dev] - 0.002 * (1 - (P[dev, 0] / 0.005) ** 2)).max() / 0.002
     print(f"axisymmetric pipe: {sol.meta['foam']['cells']} cells, dp/dz = {slope:.4f} Pa/m (0.32), velocity error {err:.4f}")
     assert slope == pytest.approx(0.32, rel=0.02) and err < 0.02
+    _check_a_turbulent_pipe()
+
+
+def _check_a_turbulent_pipe():
+    """Re 4e4 in a smooth pipe: the friction of Prandtl's law within 10 %, u_tau at the wall as the pressure drop asks,
+    and a settled run: with linearUpwind for k and epsilon it swung for ever next to the inlet's edge."""
+    R, L, U, nu = 0.005, 0.4, 4.0, 1e-6
+    m = B.new_model("2Daxi", ["spf"], "stationary")
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(R), h=str(L))
+    B.add_material(m, "Water, liquid", all_domains=True)
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.size", mesh, mode="custom", hmax="0.01", hmin="1e-4")
+    geo = build_geometry(m, display=False)
+    inlet, outlet, wall = (geo.select("boundary", **k) for k in ({"ymax": 0}, {"ymin": L}, {"xmin": R}))
+    m.create("mesh.distribution", mesh, n=16).selection.entities = inlet + outlet
+    m.create("mesh.distribution", mesh, n=160).selection.entities = wall + geo.select("boundary", xmax=0)
+    m.create("mesh.mapped", mesh)
+    ph = m.component.child("physics.spf")
+    ph.props.update(turbulence_model="k_epsilon", turb_length="0.0007")
+    next(f for f in ph.children if f.kind == "spf.fp").props.update(rho_src="user", rho="1000", mu_src="user", mu="1e-3")
+    B.add_feature(m, ph, "spf.inlet", inlet, U0=str(U))
+    B.add_feature(m, ph, "spf.outlet", outlet)
+    B.ensure_solver_configs(m, m.studies()[0]).children[0].props["nl_maxit"] = 1000
+    sol = run(m, "component")
+    assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
+    P, v = xyz(sol), last(sol)
+    dev = (P[:, 1] > 0.3) & (P[:, 1] < 0.38)
+    tau = -np.polyfit(P[dev, 1], v["p"][dev], 1)[0] * R / 2
+    f = 0.02
+    for _ in range(60):
+        f = (2 * np.log10(2 * R * U / nu * np.sqrt(f)) - 0.8) ** -2
+    ratio = tau / (f / 8 * 1000 * U ** 2)
+    print(f"turbulent pipe: friction over Prandtl's {ratio:.3f}")
+    assert ratio == pytest.approx(1, abs=0.1)
 
 
 # =========================================================================== time, and several processes

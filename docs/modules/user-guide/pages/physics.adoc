@@ -84,7 +84,7 @@ The tests solve a clamped and a simply supported square plate, a cantilever stri
 
 In *Fluid Flow → Single-Phase Flow*, choose *Laminar Flow* to start with the laminar model or *Turbulent Flow* to start with RANS k-epsilon. These are presets for the same physics interface (`physics.spf`). Use *Physical Model → Flow model* to switch models on an existing interface while preserving its boundaries, material assignments and result variable names. Existing projects retain their saved physics and backend.
 
-A new wizard model with only Turbulent Flow in 2D or 3D starts with OpenFOAM when a stationary or time-dependent study is added. Supported block geometries can use either k-epsilon or k-omega SST. With Elmer, both models require a stationary study of a planar 2D model. A transient RANS calculation evolves the modeled mean flow. Particle Tracing along that solution follows the mean velocity and does not automatically add stochastic turbulent dispersion. See xref:openfoam.adoc#Turbulence[OpenFOAM turbulence settings].
+A new wizard model with only Turbulent Flow in 2D or 3D starts with OpenFOAM when a stationary or time-dependent study is added. Supported block geometries can use either k-epsilon or k-omega SST. With Elmer, both models require a stationary study of a planar 2D model, and a mesh with *Boundary Layers* on the walls (or a *Mapped* mesh): on free triangles alone the result is not reliable, and Messages says so. A transient RANS calculation evolves the modeled mean flow. Particle Tracing along that solution follows the mean velocity and does not automatically add stochastic turbulent dispersion. See xref:openfoam.adoc#Turbulence[OpenFOAM turbulence settings].
 
 [#stabilization]
 == Convection-dominated transport

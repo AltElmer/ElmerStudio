@@ -336,6 +336,7 @@ class Solution:
         self._scalars = (None, {})       # (file stamp, {name: one value per saved frame}): see scalars()
         self._side_cache = (None, {})    # (frame, per-domain field values): see sides()
         self.turbulence_warnings: list[str] = []
+        self.turbulence_reset_share = 0.0      # of the nodes: k and epsilon (or omega) reset by Elmer, last frame read
         self._turb_warn_keys: set[tuple] = set()
         self._disk_user_funcs: dict | None = None
 
@@ -960,13 +961,23 @@ class Solution:
                 out["turbulent viscosity"] = nut
 
         rho = (_domain_field("rho", "density (rho)", (self.meta.get("foam") or {}).get("rho"))
-               if (need_mut or need_wall or need_nut_sst) else None)
-        mu = _domain_field("mu", "dynamic viscosity (mu)") if (need_wall or need_nut_sst) else None
+               if (need_mut or need_wall or need_nut_ke or need_nut_sst) else None)
+        mu = _domain_field("mu", "dynamic viscosity (mu)") if (need_wall or need_nut_ke or need_nut_sst) else None
 
         if need_nut_sst and rho is not None and mu is not None:
             nut = self._sst_kinematic_viscosity(out, rho, mu)
             if nut is not None:
                 out["turbulent viscosity"] = nut
+
+        # Nodes where the last solve gave k or epsilon at or below zero: KESolver resets them so that nu_T is exactly
+        # the fluid's own viscosity, SSTKomega sets k to 1e-12.
+        if (need_nut_ke or need_nut_sst) and rho is not None and mu is not None and "turbulent viscosity" in out:
+            if model == "k_epsilon":
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    reset = np.abs(np.asarray(out["turbulent viscosity"], float) * rho / mu - 1.0) < 1e-6
+            else:
+                reset = np.asarray(out["kinetic energy"], float) <= 1.0001e-12
+            self.turbulence_reset_share = float(np.mean(reset)) if n else 0.0
 
         if need_mut and rho is not None and "turbulent viscosity" in out:
             nut = np.asarray(out["turbulent viscosity"], float)
@@ -2112,6 +2123,22 @@ def turbulence_yplus_warning(sol: Solution, i: int | None = None, low: float = 3
             action = "decrease Wall distance (delta_w) on the Wall boundary"
     return (f"Wall y+ leaves the wall-function range ({low:g} to {high:g}) on {100.0 * st['out_share']:.1f}% "
             f"of the wall ({', '.join(parts)}; range {st['ymin']:.3g} to {st['ymax']:.3g}): {action}.")
+
+
+def turbulence_reset_warning(sol: Solution, min_share: float = 0.01) -> str | None:
+    """Warning text when Elmer had to reset k and epsilon (or omega) on at least *min_share* of the nodes.
+
+    A mapped channel and one with Boundary Layers have 0 to 0.15 % and the right friction.  Free triangles up to the
+    wall have 7 to 11 %: k-epsilon may converge on them, but the turbulent viscosity is several times too large and the
+    friction changes with the damping (+5 to +19 % in one channel), so the result has to say that it is not reliable."""
+    share = sol.turbulence_reset_share
+    if share < min_share:
+        return None
+    second = "omega" if (sol.meta.get("turbulence") or {}).get("model") == "k_omega_sst" else "epsilon"
+    return (f"The turbulence result is not reliable on this mesh: the solve gave negative k or {second} on "
+            f"{100.0 * share:.1f}% of the nodes, and Elmer reset them. The turbulent viscosity and the wall friction "
+            "can be wrong by a large factor. Add Boundary Layers on the walls to the mesh (or use a mapped mesh), use the "
+            "k-omega SST model where the flow turns or separates, or use the OpenFOAM backend.")
 
 
 def _split_quadratic_edges(g):

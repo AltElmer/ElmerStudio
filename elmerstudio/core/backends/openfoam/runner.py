@@ -223,6 +223,17 @@ def field_problems(P: FoamPlan, outputs: list) -> list[str]:
     return out
 
 
+def foam_nonconv_message(diagnostics: list[str], P: FoamPlan) -> str:
+    """Two-sentence non-convergence message: what happened, then what to change first."""
+    what = "; ".join(diagnostics)
+    if getattr(P, "physics", None) == "spf" and getattr(P, "turbulence", None):
+        return (f"{what}. First raise the maximum number of iterations in the study's Solver Configurations "
+                "(or check mesh quality, wall y+, and inlet turbulence scales), or choose to keep unconverged "
+                "solutions in the study settings.")
+    return (f"{what}. Raise the maximum number of iterations in the study's Solver Configurations, "
+            "or choose to keep unconverged solutions in the study settings.")
+
+
 def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str, *, executable=None) -> tuple[str, list[str]]:
     """('failed', [message]) when OpenFOAM stopped with an error, wrote no result or left an incomplete log;
     ('not converged', [problems]) when the log does not qualify: an expected equation was not solved, a residual
@@ -538,12 +549,14 @@ class FoamStudy:
         if status == "failed":
             raise StudyRunError(diagnostics[0], "failed", folder, diagnostics)
         if status == "not converged":
+            msg = foam_nonconv_message(diagnostics, P)
             if r.study.get("nonconv", "stop") != "keep":
-                raise StudyNotConverged("; ".join(diagnostics) + ". Raise the maximum number of iterations "
-                                        "in the study's Solver Configurations, or choose to keep unconverged "
-                                        "solutions in the study settings.", "not converged", folder, diagnostics)
-            for d in diagnostics:
-                r.emit("warning", f"NOT CONVERGED: {d}")
+                raise StudyNotConverged(msg, "not converged", folder, diagnostics)
+            if P.physics == "spf" and P.turbulence:
+                r.emit("warning", f"NOT CONVERGED: {msg}")
+            else:
+                for d in diagnostics:
+                    r.emit("warning", f"NOT CONVERGED: {d}")
         r.folders.append(folder)
         self.job += 1
         r.emit("progress", (self.job / total, "Done"))
@@ -651,6 +664,14 @@ class FoamStudy:
         us = float(np.linalg.norm(U0, axis=1).max()) or 1e-300
         ps = max(float(np.abs(p0).max()), us ** 2)
         out = {"U": float(np.linalg.norm(U1 - U0, axis=1).max()) / us, "p": float(np.abs(p1 - p0).max()) / ps}
+        if P.turbulence:
+            tkey = "epsilon" if P.turbulence == "k_epsilon" else "omega"
+            for q in ("k", tkey):
+                p0_q, p1_q = os.path.join(tdir, q), os.path.join(nxt, q)
+                if os.path.isfile(p0_q) and os.path.isfile(p1_q):
+                    q0, q1 = _read_field(p0_q, 1, n), _read_field(p1_q, 1, n)
+                    qs = float(np.abs(q0).max()) or 1e-300
+                    out[q] = float(np.abs(q1 - q0).max()) / qs
         if P.heat is not None:
             out["T"] = temperature()
         return out

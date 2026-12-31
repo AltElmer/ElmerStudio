@@ -11,7 +11,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from elmerstudio.core.backends.openfoam.case import FoamPlan
-from elmerstudio.core.backends.openfoam.runner import FoamRunState, judge_foam
+from elmerstudio.core.backends.openfoam.runner import FoamRunState, foam_nonconv_message, judge_foam
 
 
 def heat_plan(transient=False, **kw) -> FoamPlan:
@@ -174,3 +174,15 @@ def test_a_written_finite_field_qualifies(tmp_path):
     status, why = judge(rs, heat_plan(), outputs=[(1.0, str(folder))])
     print(f"finite field: status {status!r}, {why}")
     assert status == "converged", (status, why)
+
+
+def test_turbulent_foam_nonconv_message_has_two_sentences():
+    """Turbulent OpenFOAM non-convergence message gives one sentence for what happened and one for
+    what to change first."""
+    msg = foam_nonconv_message(
+        ["Stationary: SIMPLE reached its maximum of 2000 iterations with initial residuals k 5e-4 above 1e-07"],
+        FoamPlan(physics="spf", app="simpleFoam", transient=False, params={}, turbulence="k_epsilon"),
+    )
+    parts = [s.strip() for s in msg.strip().split(". ") if s.strip()]
+    assert len(parts) == 2, (parts, msg)
+    assert "2000" in parts[0] and "First" in parts[1] and "iterations" in parts[1], msg

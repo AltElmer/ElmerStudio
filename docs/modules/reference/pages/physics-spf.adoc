@@ -38,7 +38,7 @@ _OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k =
 _OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length (the channel height in 2D, the hydraulic diameter in 3D)._ |L |`+m+` | |Expression
 5+h|Elmer Turbulence
 |Under-relaxation factor +
-_Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. Both solves are damped with the same factor (0.75 verified on the segregated channel at 1e-5 coupling tolerance); a damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.75+` |Expression
+_Elmer backend. Initial damping of both the flow and the turbulence solve in every segregated iteration (default 0.5; lowered automatically to 0.25 and 0.175 if the turbulence residual stalls). A damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.5+` |Expression
 |Segregated iterations +
 _Elmer backend. Largest number of flow and turbulence solves in turn. A well-posed turbulent case can need hundreds to a few thousand iterations to reach Elmer's own 1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when larger._ | | |`+2500+` |Integer
 5+h|Elmer Solver
@@ -111,11 +111,11 @@ Selection: Domains (all by default) · Physics ribbon › Domains, or right-clic
 |Velocity field z | |`+m/s+` |`+0+` |Expression
 |Pressure |p |`+Pa+` |`+0+` |Expression
 |Turbulent kinetic energy +
-_Must be positive. A value of the order of (0.05·U)² for a flow speed U starts the iteration well._ |k |`+m^2/s^2+` |`+1e-3+` |Expression
+_Empty: computed from the inlet turbulence settings (3/2·(U·I)²), or 1e-3 if no inlet sets them. Enter a positive value to override._ |k |`+m^2/s^2+` | |Expression
 |Turbulent dissipation rate +
-_Must be positive. 0.09·k²/ε is the initial turbulent kinematic viscosity._ |ε |`+m^2/s^3+` |`+1e-3+` |Expression
+_Empty: computed from the inlet turbulence settings (0.09^(3/4)·k^(3/2)/L), or 1e-3 if no inlet sets them. Enter a positive value to override._ |ε |`+m^2/s^3+` | |Expression
 |Specific dissipation rate +
-_Must be positive. k/ω is the initial turbulent kinematic viscosity._ |ω |`+1/s+` |`+1+` |Expression
+_Empty: computed from the inlet turbulence settings (sqrt(k)/(0.09^(1/4)·L)), or 1 if no inlet sets them. Enter a positive value to override._ |ω |`+1/s+` | |Expression
 |===
 
 == Boundary features

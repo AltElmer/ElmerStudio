@@ -22,7 +22,7 @@ from .elmer import (ElmerInstall, RunState, parallel_problem, partition_command,
                     write_case)
 from .meshing import build_mesh
 from .model import Model, Node
-from .results import (Solution, mode_shape_problems, topology_to_npz, turbulence_yplus_warning,
+from .results import (Solution, mode_shape_problems, topology_to_npz, turbulence_reset_warning, turbulence_yplus_warning,
                       write_solution_meta)
 from .sif import build_sif, parse_list
 
@@ -443,6 +443,17 @@ def buoyancy_advice(folder: str) -> str:
             "Dependent study and run it until nothing changes, or the OpenFOAM backend)")
 
 
+def elmer_nonconv_message(diagnostics: list[str], meta: dict) -> str:
+    """What happened, then what to change first: for a turbulent flow the mesh and the damping, else the iterations."""
+    what = "; ".join(diagnostics)
+    if meta.get("turbulence"):
+        return (f"{what}. First add Boundary Layers on the walls to the mesh (or use a mapped mesh), and use the "
+                "k-omega SST model where the flow turns or separates; then lower the Under-relaxation factor of the "
+                "flow interface, for example to 0.15, or use the OpenFOAM backend.")
+    return (f"{what}. Raise the maximum number of iterations or the damping in the study's Solver Configurations, "
+            "or choose to keep unconverged solutions in the study settings.")
+
+
 def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
     """The status of one ElmerSolver run: ('failed', [message]) when Elmer stopped or wrote no result,
     ('not converged', [problems]) when nonlinear or coupling iterations ran out, else ('converged', [])."""
@@ -769,7 +780,8 @@ class StudyRunner:
                                                         "failed", afolder, diags_a)
                                 if status_a == "not converged":
                                     if use_bt or self.study.get("nonconv", "stop") != "keep":
-                                        raise StudyNotConverged("; ".join(diags_a), "not converged", afolder, diags_a)
+                                        raise StudyNotConverged(elmer_nonconv_message(diags_a, meta_a),
+                                                                "not converged", afolder, diags_a)
                                     for d in diags_a:
                                         self.emit("warning", f"NOT CONVERGED: {d}")
                                 if is_target:
@@ -877,10 +889,8 @@ class StudyRunner:
                                 self.emit("warning", f"NO MODE SHAPE: {d}")
                             if status == "not converged":
                                 if self.study.get("nonconv", "stop") != "keep":
-                                    raise StudyNotConverged("; ".join(diagnostics) + ". Raise the maximum number of iterations "
-                                                        "or the damping in the study's Solver Configurations, or choose to "
-                                                        "keep unconverged solutions in the study settings.",
-                                                        "not converged", folder, diagnostics)
+                                    raise StudyNotConverged(elmer_nonconv_message(diagnostics, meta),
+                                                            "not converged", folder, diagnostics)
                                 for d in diagnostics:
                                     self.emit("warning", f"NOT CONVERGED: {d}")
                             if ctrl.node is None:
@@ -915,10 +925,10 @@ class StudyRunner:
             for w in sol.turbulence_warnings:
                 meta["warnings"].append(w)
                 self.emit("warning", w)
-            ywarn = turbulence_yplus_warning(sol, fi)
-            if ywarn:
-                meta["warnings"].append(ywarn)
-                self.emit("warning", ywarn)
+            for w in (turbulence_reset_warning(sol), turbulence_yplus_warning(sol, fi)):
+                if w:
+                    meta["warnings"].append(w)
+                    self.emit("warning", w)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, units.ExprError) as exc:
             msg = f"Turbulence post-processing check skipped: {exc}"
             meta["warnings"].append(msg)

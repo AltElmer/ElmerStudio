@@ -318,13 +318,13 @@ def test_k_omega_sst_schemes_have_wall_dist():
 
 
 def test_turbulence_convection_schemes_steady_bounded_transient_not():
-    """simpleFoam: bounded Gauss; pimpleFoam: the unbounded limitedLinear that ESI's pimpleFoam RAS tutorials use
+    """simpleFoam: bounded upwind, which does not swing where the inlet meets a wall; pimpleFoam: the unbounded limitedLinear that ESI's pimpleFoam RAS tutorials use
     for k, epsilon and omega ("bounded" removes div(phi) from a steady equation and has no place in a transient one)."""
     from elmerstudio.core.backends.openfoam.case import _schemes
     for tm, q in (("k_epsilon", "epsilon"), ("k_omega_sst", "omega")):
         steady = _schemes(FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence=tm))
-        assert f"div(phi,k)      bounded Gauss linearUpwind grad(k);" in steady
-        assert f"div(phi,{q})" in steady and f"bounded Gauss linearUpwind grad({q});" in steady
+        assert "div(phi,k)      bounded Gauss upwind;" in steady
+        assert f"div(phi,{q})" in steady and steady.count("bounded Gauss upwind;") == 2
         trans = _schemes(FoamPlan("spf", "pimpleFoam", True, {}, sdim=2, turbulence=tm))
         assert "div(phi,k)      Gauss limitedLinear 1;" in trans, trans
         assert f"div(phi,{q})" in trans and f"Gauss limitedLinear 1;" in trans

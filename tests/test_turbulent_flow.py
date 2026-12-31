@@ -55,21 +55,7 @@ def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3"):
     ph = m.component.child("physics.spf")
     ph.props["turbulence_model"] = turbulence_model
     if turbulence_model != "laminar":
-        # converging segregated defaults: k-epsilon's fixed point is unstable,
-        # both solvers run under-relaxed at 0.75 (the Turbulence >
-        # Under-relaxation factor Prop default) and the iteration budget is
-        # in the thousands (Elmer's own references converge at 1e-4..1e-5)
         ph.props["turb_iters"] = "2500"
-        # initial turbulence consistent with inlet: k = 1.5*(U*I)^2, eps = 0.09^0.75*k^1.5/L
-        # U0 is string, turb_I=0.05, turb_L=5e-3
-        U = float(U0)
-        I = 0.05
-        L = 5e-3
-        k0 = 1.5 * (U * I) ** 2
-        ep0 = (0.09 ** 0.75) * (k0 ** 1.5) / L
-        init = next(f for f in ph.children if f.kind == "spf.init")
-        init.props["k0"] = str(k0)
-        init.props["ep0"] = str(ep0)
     inlet = geo.select("boundary", xmax=0)        # left edge (x == 0)
     outlet = geo.select("boundary", xmin=Lc)      # right edge (x == Lc)
     walls = [b for b in geo.select("boundary") if b not in inlet and b not in outlet]
@@ -99,7 +85,6 @@ def ke_channel_converges(elmer):
     on Elmer builds carrying upstream 5c6a1c29f and fails on every other build."""
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "k_epsilon", U0="10", hmax="6e-4")
-    ph.props["turb_relax"] = "0.25"
     tmp = tempfile.mkdtemp(prefix="es_probe_ke_")
     st = m.studies()[0]
     st.props["nonconv"] = "stop"
@@ -336,13 +321,7 @@ def _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=20, nx=80, Lc=0.5):
     ph = m.component.child("physics.spf")
     ph.props["turbulence_model"] = "k_epsilon"
     ph.props["turb_iters"] = "500"
-    ph.props["turb_relax"] = "0.25"
-    U, I, L = float(U0), 0.05, 5e-3
-    k0 = 1.5 * (U * I) ** 2
-    ep0 = (0.09 ** 0.75) * (k0 ** 1.5) / L
-    init = next(f for f in ph.children if f.kind == "spf.init")
-    init.props["k0"], init.props["ep0"] = str(k0), str(ep0)
-    B.add_feature(m, ph, "spf.inlet", inlet, U0=U0, turb_I=str(I), turb_L=str(L))
+    B.add_feature(m, ph, "spf.inlet", inlet, U0=U0, turb_I="0.05", turb_L="5e-3")
     B.add_feature(m, ph, "spf.outlet", outlet)
     B.add_feature(m, ph, "spf.wall", walls, delta_w=delta_w)
     return geo, ph, walls, H, Lc
@@ -570,14 +549,13 @@ def test_ke_stabilization_keyword_selects_plain_galerkin_on_elmer_9():
 
 def test_turb_relax_default_emits_verified_value():
     """With turb_relax unset, the SIF carries the verified-converging default
-    (0.75), not the stale Prop default (0.5)."""
+    (0.25), not the old 0.75."""
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "k_epsilon", U0="10")
     st = m.studies()[0]
     step = B.study_steps(st)[0]
     sif = build_sif(m, st, step, geo, 1).text
-    assert sif.count("Nonlinear System Relaxation Factor = Real 0.75") >= 2
-    assert "Nonlinear System Relaxation Factor = Real 0.5" not in sif
+    assert re.findall(r"Nonlinear System Relaxation Factor = Real (\S+)", sif) == ["0.25", "0.25"]
 
 
 @pytest.mark.parametrize("turb_relax", ["0.25", "0.5", "0.9"])
@@ -677,7 +655,6 @@ def test_turbulent_channel_log_law(elmer, ke_channel_converges):
     for hmax in ("1.2e-3", "6e-4"):
         m = B.new_model("2D", ["spf"], "stationary")
         geo, ph = _channel(m, "k_epsilon", U0="10", hmax=hmax)
-        ph.props["turb_relax"] = "0.25"
         mat = _material(m)
         rho = float(mat.props["values"]["rho"])      # the material the solve used (the keys "Density"/"Viscosity"
         mu = float(mat.props["values"]["mu"])        # do not exist, so the old lookups silently fell back to 1000 / 1e-3)
@@ -873,7 +850,6 @@ def _check_wall_law_below_yplus_10(elmer):
     nu = mu / rho
     dw = 2e-4
     ph.props["turb_iters"] = "500"
-    ph.props["turb_relax"] = "0.3"
     st = m.studies()[0]
     st.props["nonconv"] = "stop"
     folders = StudyRunner(m, st, tempfile.mkdtemp(prefix="es_turb_yp10_"), elmer).run()
@@ -902,7 +878,6 @@ def _check_field_dependent_density_and_reopen(elmer):
     mat = _material(m)
     mat.props["values"]["rho"] = "1000*(1+1e-9*p)"
     ph.props["turb_iters"] = "120"
-    ph.props["turb_relax"] = "0.3"
     st = m.studies()[0]
     st.props["nonconv"] = "keep"
     tmp = tempfile.mkdtemp(prefix="es_turb_rhop_")
@@ -1132,7 +1107,7 @@ def test_3d_wall_yplus_utau_face_point_eval_and_warning_share(tmp_path):
 
 def _build_developed_turbulent_channel(m, model_kind: str, re_b: float = 40000.0,
                                        L_over_H: float = 60.0, ny: int = 32, nx: int = 160,
-                                       delta_w: float = 2e-4, turb_iters: int = 500, turb_relax: float = 0.75):
+                                       delta_w: float = 2e-4, turb_iters: int = 500):
     """Build a 2D planar developed channel (60 H by default) for Dean friction, log-law, u_tau and nuT checks."""
     H = 0.01
     Lc = L_over_H * H
@@ -1154,17 +1129,7 @@ def _build_developed_turbulent_channel(m, model_kind: str, re_b: float = 40000.0
     ph = m.component.child("physics.spf")
     ph.props["turbulence_model"] = model_kind
     ph.props["turb_iters"] = str(turb_iters)
-    ph.props["turb_relax"] = str(turb_relax)
     I_in, L_t = 0.05, 0.07 * (2.0 * H)
-    k0 = 1.5 * (Ub_in * I_in) ** 2
-    ep0 = (0.09 ** 0.75) * (k0 ** 1.5) / L_t
-    om0 = math.sqrt(k0) / ((0.09 ** 0.25) * L_t)
-    init = next(f for f in ph.children if f.kind == "spf.init")
-    init.props["k0"] = str(k0)
-    if model_kind == "k_omega_sst":
-        init.props["om0"] = str(om0)
-    else:
-        init.props["ep0"] = str(ep0)
     B.add_feature(m, ph, "spf.inlet", inlet, U0=str(Ub_in), turb_I=str(I_in), turb_L=str(L_t))
     B.add_feature(m, ph, "spf.outlet", outlet)
     B.add_feature(m, ph, "spf.wall", walls, delta_w=str(delta_w))
@@ -1455,12 +1420,7 @@ def _check_inlet_flux_orientation_and_corners(elmer):
         turb_kw = {}
         if model_kind != "laminar":
             ph.props["turb_iters"] = "200"
-            ph.props["turb_relax"] = "0.75"
             I_in, L_t = 0.05, 0.07 * (2.0 * H)
-            k0 = 1.5 * (ub * I_in) ** 2
-            init = next(f for f in ph.children if f.kind == "spf.init")
-            init.props["k0"] = str(k0)
-            init.props["om0"] = str(math.sqrt(k0) / ((0.09 ** 0.25) * L_t))
             turb_kw = dict(turb_I=str(I_in), turb_L=str(L_t))
         if inlet_type == "volume_rate":
             B.add_feature(m, ph, "spf.inlet", inlet, type="volume_rate",
@@ -1540,12 +1500,7 @@ def _check_inlet_flux_orientation_and_corners(elmer):
     ph = m.component.child("physics.spf")
     ph.props["turbulence_model"] = "k_omega_sst"
     ph.props["turb_iters"] = "200"
-    ph.props["turb_relax"] = "0.5"
     ub = 2.0
-    k0 = 1.5 * (ub * 0.05) ** 2
-    init = next(f for f in ph.children if f.kind == "spf.init")
-    init.props["k0"] = str(k0)
-    init.props["om0"] = str(math.sqrt(k0) / ((0.09 ** 0.25) * 0.0014))
     B.add_feature(m, ph, "spf.inlet", inlet, U0=str(ub), turb_I="0.05", turb_L="0.0014")
     B.add_feature(m, ph, "spf.outlet", outlet)
     B.add_feature(m, ph, "spf.wall", walls, delta_w="4e-4")
@@ -1681,3 +1636,166 @@ def test_the_axis_of_a_flow_is_no_wall_and_wall_functions_need_a_distance():
     st = m.studies()[0]
     with pytest.raises(SifError, match="Wall distance"):
         build_sif(m, st, B.study_steps(st)[0], geo, 1)
+
+
+def _ic_section(sif_text: str) -> str:
+    m = re.search(r"Initial Condition 1\n(.*?)\nEnd", sif_text, re.S)
+    assert m is not None, sif_text
+    return m.group(1)
+
+
+def test_turbulent_init_auto_user_override_and_old_saved_model():
+    """Untouched initial k/epsilon/omega ('') are computed from the inlet; typing '1e-3' or loading
+    an old saved model that recorded '1e-3'/'1' keeps those values verbatim."""
+    import json
+    from elmerstudio.core.model import Model
+
+    # 1. Untouched new model (k_epsilon): automatic inlet-based start values
+    m_ke = B.new_model("2D", ["spf"], "stationary")
+    geo_ke, ph_ke = _channel(m_ke, "k_epsilon", U0="10")
+    init_ke = next(f for f in ph_ke.children if f.kind == "spf.init")
+    assert init_ke.props["k0"] == "" and init_ke.props["ep0"] == ""
+    st_ke = m_ke.studies()[0]
+    ic_ke = _ic_section(build_sif(m_ke, st_ke, B.study_steps(st_ke)[0], geo_ke, 1).text)
+    k_exp = 1.5 * (10.0 * 0.05) ** 2
+    ep_exp = (0.09 ** 0.75) * (k_exp ** 1.5) / 5e-3
+    k_got = float(re.search(r"Kinetic Energy = Real (\S+)", ic_ke).group(1))
+    ep_got = float(re.search(r"Kinetic Dissipation = Real (\S+)", ic_ke).group(1))
+    assert math.isclose(k_got, k_exp, rel_tol=1e-9), (k_got, k_exp)
+    assert math.isclose(ep_got, ep_exp, rel_tol=1e-9), (ep_got, ep_exp)
+
+    # 2. Untouched new model (k_omega_sst, volume_rate inlet): omega auto-derived without duplicate rate warning
+    m_sst = B.new_model("2D", ["spf"], "stationary")
+    m_sst.create("geom.rectangle", m_sst.component.child("geometry"), index=0, w="0.1", h="0.01")
+    B.add_material(m_sst, "Water, liquid", all_domains=True)
+    geo_sst = build_geometry(m_sst, display=False)
+    ph_sst = m_sst.component.child("physics.spf")
+    ph_sst.props["turbulence_model"] = "k_omega_sst"
+    inlet = geo_sst.select("boundary", xmax=0)
+    outlet = geo_sst.select("boundary", xmin=0.1)
+    walls = [b for b in geo_sst.select("boundary") if b not in inlet and b not in outlet]
+    B.add_feature(m_sst, ph_sst, "spf.inlet", inlet, type="volume_rate", volume_rate="0.04[m^3/s]",
+                  turb_I="0.05", turb_L="0.0014")
+    B.add_feature(m_sst, ph_sst, "spf.outlet", outlet)
+    B.add_feature(m_sst, ph_sst, "spf.wall", walls, delta_w="2e-4")
+    st_sst = m_sst.studies()[0]
+    sif_sst = build_sif(m_sst, st_sst, B.study_steps(st_sst)[0], geo_sst, 1)
+    ic_sst = _ic_section(sif_sst.text)
+    k_s = 1.5 * (4.0 * 0.05) ** 2
+    om_s = math.sqrt(k_s) / ((0.09 ** 0.25) * 0.0014)
+    assert math.isclose(float(re.search(r"Kinetic Energy = Real (\S+)", ic_sst).group(1)), k_s, rel_tol=1e-9)
+    assert math.isclose(float(re.search(r"Kinetic Dissipation = Real (\S+)", ic_sst).group(1)), om_s, rel_tol=1e-9)
+    assert sum("prescribed normal speed" in w for w in sif_sst.meta["warnings"]) == 1
+
+    # 3. User explicitly types '1e-3' (distinguished from untouched ''): kept verbatim
+    init_ke.props["k0"] = "1e-3"
+    init_ke.props["ep0"] = "1e-3"
+    ic_typed = _ic_section(build_sif(m_ke, st_ke, B.study_steps(st_ke)[0], geo_ke, 1).text)
+    assert math.isclose(float(re.search(r"Kinetic Energy = Real (\S+)", ic_typed).group(1)), 1e-3, rel_tol=1e-12)
+    assert math.isclose(float(re.search(r"Kinetic Dissipation = Real (\S+)", ic_typed).group(1)), 1e-3, rel_tol=1e-12)
+
+    # 4. Old saved model (JSON saved before automatic defaults: explicit k0=1e-3, ep0=1e-3, om0=1, turb_relax=0.75)
+    raw = json.loads(m_ke.to_json())
+    raw_spf = next(c for c in raw["root"]["children"][1]["children"] if c["kind"] == "physics.spf")
+    raw_spf["props"]["turb_relax"] = "0.75"
+    raw_init = next(c for c in raw_spf["children"] if c["kind"] == "spf.init")
+    raw_init["props"]["k0"] = "1e-3"
+    raw_init["props"]["ep0"] = "1e-3"
+    raw_init["props"]["om0"] = "1"
+    loaded = Model.from_dict(raw)
+    geo_old = build_geometry(loaded, display=False)
+    st_old = loaded.studies()[0]
+    sif_old = build_sif(loaded, st_old, B.study_steps(st_old)[0], geo_old, 1).text
+    ic_old = _ic_section(sif_old)
+    assert math.isclose(float(re.search(r"Kinetic Energy = Real (\S+)", ic_old).group(1)), 1e-3, rel_tol=1e-12)
+    assert math.isclose(float(re.search(r"Kinetic Dissipation = Real (\S+)", ic_old).group(1)), 1e-3, rel_tol=1e-12)
+    assert sif_old.count("Nonlinear System Relaxation Factor = Real 0.75") >= 2
+
+    # 5. Fallback when no inlet defines turbulence scales (closed cavity): safe positive defaults 1e-3 / 1e-3
+    m_no = B.new_model("2D", ["spf"], "stationary")
+    m_no.create("geom.rectangle", m_no.component.child("geometry"), index=0, w="0.1", h="0.01")
+    B.add_material(m_no, "Water, liquid", all_domains=True)
+    geo_no = build_geometry(m_no, display=False)
+    ph_no = m_no.component.child("physics.spf")
+    ph_no.props["turbulence_model"] = "k_epsilon"
+    B.add_feature(m_no, ph_no, "spf.wall", geo_no.select("boundary"), delta_w="2e-4")
+    st_no = m_no.studies()[0]
+    ic_no = _ic_section(build_sif(m_no, st_no, B.study_steps(st_no)[0], geo_no, 1).text)
+    assert math.isclose(float(re.search(r"Kinetic Energy = Real (\S+)", ic_no).group(1)), 1e-3, rel_tol=1e-12)
+    assert math.isclose(float(re.search(r"Kinetic Dissipation = Real (\S+)", ic_no).group(1)), 1e-3, rel_tol=1e-12)
+
+
+def _inlet_dissipation(sif_text: str):
+    """The inlet's dissipation of a solver input as a function of x and y (Elmer's MATC expression)."""
+    sec = next(s for s in re.split(r"(?=^Boundary Condition )", sif_text, flags=re.M) if "Kinetic Dissipation = " in s
+               and s.startswith("Boundary Condition"))
+    names, code = re.search(r'Kinetic Dissipation = Variable (.+)\n\s*Real MATC "(.+)"', sec).groups()
+    order = [n.strip() for n in names.split(",")]
+    assert set(order) <= {"Coordinate 1", "Coordinate 2"}, order
+
+    def at(x, y):
+        v = [{"Coordinate 1": x, "Coordinate 2": y}[n] for n in order]
+        tx = (lambda i: v[int(i)]) if len(v) > 1 else v[0]
+        return eval(code.replace("^", "**"), {"tx": tx, "sqrt": math.sqrt, "stmin": min, "stmax": max})
+    return at
+
+
+def test_the_inlet_length_scale_is_limited_next_to_a_wall():
+    """L at an inlet is at most kappa (d + delta_w), d the distance to the wall: epsilon meets the wall law's value
+    instead of jumping by a factor of 50 to 250.  Away from walls the typed L stays; a Symmetry does not limit it."""
+    H, L, dw, U = 0.01, 5e-4, 2e-4, 10.0
+    k = 1.5 * (U * 0.05) ** 2
+    for model, scale in (("k_epsilon", 0.09 ** 0.75 * k ** 1.5), ("k_omega_sst", math.sqrt(k) / 0.09 ** 0.25)):
+        for half in (False, True):
+            m = B.new_model("2D", ["spf"], "stationary")
+            m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.1", h=str(H))
+            B.add_material(m, "Water, liquid", all_domains=True)
+            geo = build_geometry(m, display=False)
+            ph = m.component.child("physics.spf")
+            ph.props["turbulence_model"] = model
+            B.add_feature(m, ph, "spf.inlet", geo.select("boundary", xmax=0), U0=str(U), turb_I="0.05", turb_L=str(L))
+            B.add_feature(m, ph, "spf.outlet", geo.select("boundary", xmin=0.1))
+            top = geo.select("boundary", ymin=H)
+            if half:
+                B.add_feature(m, ph, "spf.symmetry", top)
+            B.add_feature(m, ph, "spf.wall", geo.select("boundary", ymax=0) + ([] if half else top), delta_w=str(dw))
+            st = m.studies()[0]
+            at = _inlet_dissipation(build_sif(m, st, B.study_steps(st)[0], geo, 1).text)
+            assert math.isclose(at(0, 0), scale / (0.41 * dw), rel_tol=1e-6)
+            assert math.isclose(at(0, 5e-4), scale / (0.41 * 7e-4), rel_tol=1e-6)
+            assert math.isclose(at(0, H / 2), scale / L, rel_tol=1e-6)
+            assert math.isclose(at(0, H), scale / (L if half else 0.41 * dw), rel_tol=1e-6)
+
+
+def test_many_reset_nodes_give_a_warning_and_few_do_not(tmp_path):
+    """Elmer resets k and epsilon where the solve gave negative values (nu_T is then exactly nu; k = 1e-12 with SST)."""
+    from elmerstudio.core.results import turbulence_reset_warning
+    rho, mu = 1000.0, 1e-3
+    k = np.full(6, 0.02)
+    ep = 0.09 * k ** 2 / 1e-4                                            # nu_T = 100 nu
+    turb = {"model": "k_epsilon", "backend": "elmer", "cmu": 0.09, "rho": rho, "mu": mu, "walls": {}}
+
+    def warning(name, model, k, diss):
+        sol = _synthetic_solution(tmp_path / name, {"kinetic energy": k, "kinetic dissipation": diss,
+                                                    "wall distance": np.full(6, 1e-3), "velocity": np.ones((6, 3))},
+                                  {"turbulence": {**turb, "model": model}})
+        sol.arrays(0)
+        return turbulence_reset_warning(sol)
+    assert warning("good", "k_epsilon", k, ep) is None
+    bad = ep.copy()
+    bad[1] = rho * 0.09 * k[1] ** 2 / mu
+    text = warning("bad", "k_epsilon", k, bad)
+    assert "16.7% of the nodes" in text and "epsilon" in text and "Boundary Layers" in text
+    assert warning("sst", "k_omega_sst", k, np.full(6, 100.0)) is None
+    clipped = k.copy()
+    clipped[:2] = 1e-12
+    text = warning("sst_bad", "k_omega_sst", clipped, np.full(6, 100.0))
+    assert "33.3% of the nodes" in text and "omega" in text
+
+
+def test_the_message_of_a_turbulent_run_that_does_not_converge_names_the_mesh_first():
+    from elmerstudio.core.study_runner import elmer_nonconv_message
+    text = elmer_nonconv_message(["Stationary: not settled"], {"turbulence": {"model": "k_omega_sst"}})
+    assert text.startswith("Stationary: not settled. First add Boundary Layers") and "Under-relaxation" in text
+    text = elmer_nonconv_message(["Stationary: not settled"], {})
+    assert "Solver Configurations" in text and "Boundary Layers" not in text
