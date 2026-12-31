@@ -351,6 +351,7 @@ class GeometryResult:
     messages: list = field(default_factory=list)
     built_upto: str = ""
     revolved_boundary_measure: dict = field(default_factory=dict)
+    boundary_normal: dict = field(default_factory=dict)  # flat boundary -> {domain: unit outward normal}
 
     @property
     def diag(self) -> float:
@@ -1643,7 +1644,121 @@ class GeometryBuilder:
                     res.adj_down[level][num] = sorted(res.num_of[down_level][int(t)] for t in down
                                                       if int(t) in res.num_of[down_level])
         res.objects = object_names
+        self._boundary_normals(res)
         return res
+
+    def _boundary_normals(self, res: GeometryResult) -> None:
+        """Unit outward normal per adjacent domain for every flat boundary (line in 2D, plane in 3D).
+        Curved boundaries are omitted so callers keep Normal-Tangential conditions on them."""
+        import gmsh
+
+        def _snap(vec: np.ndarray) -> tuple[float, ...]:
+            v = np.where(np.abs(vec) < 1e-12, 0.0, vec)
+            ln = float(np.linalg.norm(v))
+            if ln > 0.0:
+                v = v / ln
+            return tuple(0.0 if x == 0.0 else float(x) for x in v)
+
+        bnds = res.tag_of.get("boundary", {})
+        if self.sdim == 2:
+            for b, t in bnds.items():
+                doms = res.adj_up.get("boundary", {}).get(b, ())
+                if not doms:
+                    continue
+                try:
+                    typ = gmsh.model.getType(1, t)
+                    lo, hi = gmsh.model.getParametrizationBounds(1, t)
+                    p0 = np.asarray(gmsh.model.getValue(1, t, [lo[0]]), float)[:2]
+                    p1 = np.asarray(gmsh.model.getValue(1, t, [hi[0]]), float)[:2]
+                except (RuntimeError, ValueError):
+                    continue
+                dv = p1 - p0
+                seg_len = float(np.hypot(dv[0], dv[1]))
+                if seg_len <= 1e-14 * res.diag:
+                    continue
+                n = np.array([dv[1] / seg_len, -dv[0] / seg_len], dtype=float)
+                if typ != "Line":
+                    try:
+                        mass = float(gmsh.model.occ.getMass(1, t))
+                        if abs(mass - seg_len) > 1e-6 * seg_len:
+                            continue
+                        flat = True
+                        for frac in (0.25, 0.5, 0.75):
+                            pt = np.asarray(gmsh.model.getValue(1, t, [lo[0] + (hi[0] - lo[0]) * frac]), float)[:2]
+                            if abs(float(np.dot(pt - p0, n))) > 1e-6 * seg_len:
+                                flat = False
+                                break
+                        if not flat:
+                            continue
+                    except (RuntimeError, ValueError):
+                        continue
+                pm = 0.5 * (p0 + p1)
+                span = min(seg_len, res.diag)
+                for d in doms:
+                    ftag = res.tag_of["domain"].get(d)
+                    if ftag is None:
+                        continue
+                    out_n = None
+                    for fac in (1e-3, 1e-4, 1e-5, 1e-6):
+                        eps = fac * span
+                        try:
+                            in_p = gmsh.model.isInside(2, ftag, [float(pm[0] + eps * n[0]),
+                                                                 float(pm[1] + eps * n[1]), 0.0]) > 0
+                            in_m = gmsh.model.isInside(2, ftag, [float(pm[0] - eps * n[0]),
+                                                                 float(pm[1] - eps * n[1]), 0.0]) > 0
+                        except (RuntimeError, ValueError):
+                            break
+                        if in_p != in_m:
+                            out_n = -n if in_p else n
+                            break
+                    if out_n is not None:
+                        res.boundary_normal.setdefault(b, {})[d] = _snap(out_n)
+        elif self.sdim == 3:
+            for b, t in bnds.items():
+                doms = res.adj_up.get("boundary", {}).get(b, ())
+                if not doms:
+                    continue
+                try:
+                    if gmsh.model.getType(2, t) != "Plane":
+                        continue
+                    lo, hi = gmsh.model.getParametrizationBounds(2, t)
+                except (RuntimeError, ValueError):
+                    continue
+                p_in, n = None, None
+                for fa, fb in ((0.5, 0.5), (0.25, 0.25), (0.75, 0.75), (0.25, 0.75), (0.75, 0.25),
+                               (0.5, 0.25), (0.25, 0.5)):
+                    uv = [lo[0] + (hi[0] - lo[0]) * fa, lo[1] + (hi[1] - lo[1]) * fb]
+                    try:
+                        if gmsh.model.isInside(2, t, uv, True) > 0:
+                            p_in = np.asarray(gmsh.model.getValue(2, t, uv), float)[:3]
+                            nv = np.asarray(gmsh.model.getNormal(t, uv), float)[:3]
+                            ln = float(np.linalg.norm(nv))
+                            if ln > 0.0:
+                                n = nv / ln
+                                break
+                    except (RuntimeError, ValueError):
+                        continue
+                if p_in is None or n is None:
+                    continue
+                area = res.measure.get("boundary", {}).get(b, float("nan"))
+                span = min(math.sqrt(area) / self.ufac, res.diag) if (math.isfinite(area) and area > 0.0) else res.diag
+                for d in doms:
+                    vtag = res.tag_of["domain"].get(d)
+                    if vtag is None:
+                        continue
+                    out_n = None
+                    for fac in (1e-3, 1e-4, 1e-5, 1e-6):
+                        eps = fac * span
+                        try:
+                            in_p = gmsh.model.isInside(3, vtag, [float(p_in[k] + eps * n[k]) for k in range(3)]) > 0
+                            in_m = gmsh.model.isInside(3, vtag, [float(p_in[k] - eps * n[k]) for k in range(3)]) > 0
+                        except (RuntimeError, ValueError):
+                            break
+                        if in_p != in_m:
+                            out_n = -n if in_p else n
+                            break
+                    if out_n is not None:
+                        res.boundary_normal.setdefault(b, {})[d] = _snap(out_n)
 
     def _contacts(self, res: GeometryResult) -> list:
         """Where objects of an assembly touch: per pair of objects, the coinciding boundaries of each (a boundary

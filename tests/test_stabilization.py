@@ -166,4 +166,15 @@ def test_normal_flow_outlet_in_the_sif():
     assert "Normal-Tangential Velocity" not in build_sif(m, st, B.study_steps(st)[0], geo, 100).text
     out.props["normal"] = True
     text = build_sif(m, st, B.study_steps(st)[0], geo, 100).text
-    assert "Normal-Tangential Velocity = Logical True" in text and "Velocity 2 = Real 0.0" in text
+    # Axis-aligned outlet at x=2 emits plain tangential Velocity 2 = 0 without Normal-Tangential rotation
+    assert "Normal-Tangential Velocity" not in text and "Velocity 2 = Real 0.0" in text
+
+    # Oblique (rotated) normal-flow outlet keeps Normal-Tangential Velocity = True
+    m2 = B.new_model("2D", ["spf"], "stationary")
+    m2.create("geom.rectangle", m2.component.child("geometry"), index=0, w="2", h="1", rot="30")
+    geo2 = build_geometry(m2, display=False)
+    spf2 = m2.component.child("physics.spf")
+    spf2.child("spf.fp").props.update(rho_src="user", rho="1000", mu_src="user", mu="1e-3")
+    out2 = B.add_feature(m2, spf2, "spf.outlet", [geo2.numbers["boundary"][-1]], normal=True)
+    text2 = build_sif(m2, m2.studies()[0], B.study_steps(m2.studies()[0])[0], geo2, 100).text
+    assert "Normal-Tangential Velocity = Logical True" in text2 and "Velocity 2 = Real 0.0" in text2

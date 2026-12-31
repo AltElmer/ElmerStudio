@@ -211,6 +211,42 @@ def test_poiseuille_2d():
     print(f"poiseuille 2D: outlet centerline {uo.max():.6g} vs 1.5*Q/H {umax_exact:.6g} m/s, rel err {err:.2%} "
           f"(Q_out/Q_in = {np.trapezoid(uo, yo) / Q:.6f}); fields {list(g.point_data.keys())}  {case}")
     assert err < 0.01
+    _check_pipe_with_nothing_set_on_the_axis()
+
+
+def _check_pipe_with_nothing_set_on_the_axis():
+    """Hagen and Poiseuille in an axisymmetric model whose axis the user did not touch: w = 2 W (1 - (r/R)^2) and
+    dp/dz = 8 mu W / R^2, with W the mean velocity.  With a no-slip wall on the axis w is 0 there, and dp/dz is too high."""
+    m = B.new_model("2Daxi", ["spf"], "stationary")
+    R, L, U = 0.005, 0.05, 0.002                                         # Re = 20: developed after about 1 cm
+    m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(R), h=str(L))
+    B.add_material(m, "Water, liquid", all_domains=True)
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.size", mesh, mode="custom", hmax="0.01", hmin="1e-5")
+    geo = build_geometry(m, display=False)
+    inlet, outlet = geo.select("boundary", ymax=0), geo.select("boundary", ymin=L)
+    sides = geo.select("boundary", xmax=0) + geo.select("boundary", xmin=R)
+    m.create("mesh.distribution", mesh, n=32).selection.entities = inlet + outlet
+    m.create("mesh.distribution", mesh, n=100).selection.entities = sides
+    m.create("mesh.mapped", mesh)
+    ph = m.component.child("physics.spf")
+    fp = next(f for f in ph.children if f.kind == "spf.fp")
+    fp.props.update(rho_src="user", rho="1000", mu_src="user", mu="1e-3")
+    B.add_feature(m, ph, "spf.inlet", inlet, U0=str(U))
+    B.add_feature(m, ph, "spf.outlet", outlet)
+    _mesh, _sif, _rs, files, case = solve(m)
+    g = read(files[-1])
+    P, w, p = np.asarray(g.points), np.asarray(g.point_data["velocity"])[:, 1], np.asarray(g.point_data["pressure"])
+    s = np.isclose(P[:, 1], 0.8 * L, atol=1e-9)
+    o = np.argsort(P[s, 0])
+    r, wr = P[s, 0][o], w[s][o]
+    W = np.trapezoid(wr * r, r) * 2 / R ** 2
+    err = np.abs(wr - 2 * W * (1 - (r / R) ** 2)).max() / (2 * W)
+    dev = (P[:, 1] > 0.5 * L) & (P[:, 1] < 0.9 * L)
+    ratio = -np.polyfit(P[dev, 1], p[dev], 1)[0] / (8 * 1e-3 * W / R ** 2)
+    print(f"pipe: velocity error {err:.2%}, dp/dz over 8 mu W/R^2 = {ratio:.4f}  {case}")
+    assert err < 0.01 and abs(ratio - 1) < 0.01
 
 
 def test_diffusion_1d_like():
