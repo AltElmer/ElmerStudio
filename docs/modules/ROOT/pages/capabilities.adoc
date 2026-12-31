@@ -434,14 +434,14 @@ Circuit quantities and node voltages (cir.v_<node>) are read from SaveScalars (s
   * Evidence: `test_nonisothermal_flow.py::test_heated_cavity_of_de_vahl_davis`
   * Evidence: `test_core.py::test_examples_build_and_generate_sif[flow_cylinder]`
 * **Elmer KESolver (k-epsilon)** (9.0, 26.2; not Elmer devel built 2026-09-09 to 2026-12-04) — [Partly qualified]
-  * stationary, 2D planar; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius (use OpenFOAM); checked against Dean's channel friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law; the end-to-end tests skip on the Elmer devel builds with the KESolver regression
+  * stationary, 2D planar; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius (use OpenFOAM); checked against Dean's channel friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law; needs Boundary Layers or a mapped mesh at the walls (a warning says when the mesh made the result unreliable); the end-to-end tests skip on the Elmer devel builds with the KESolver regression
   * Evidence: `test_turbulent_flow.py::test_turbulent_channel_log_law`
   * Evidence: `test_turbulent_flow.py::test_turbulent_channel_solve`
 * **Elmer SSTKomega (k-omega SST)** (9.0, 26.2) — [Partly qualified]
-  * stationary, 2D planar only; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius and SSTKomega leaves strain and vorticity unset there (use OpenFOAM); 3D and time-dependent turbulent flows use OpenFOAM; checked in a developed channel against Dean's friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law
+  * stationary, 2D planar only; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius and SSTKomega leaves strain and vorticity unset there (use OpenFOAM); 3D and time-dependent turbulent flows use OpenFOAM; checked in a developed channel against Dean's friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law; needs Boundary Layers or a mapped mesh at the walls, on free triangles alone it does not converge
   * Evidence: `test_turbulent_flow.py::test_turbulent_channel_solve`
 * **OpenFOAM (simpleFoam/pimpleFoam, foamRun)** (OpenCFD v1912 to v2606, Foundation 9 to 14, foam-extend 5.0) — [Partly qualified]
-  * no conjugate heat transfer between regions; RANS k-epsilon and k-omega SST checked in stationary channel flow only; volume forces must be constant in each domain
+  * no conjugate heat transfer between regions; RANS k-epsilon and k-omega SST checked in stationary channel and axisymmetric pipe flow only; volume forces must be constant in each domain
   * Evidence: `test_gui_openfoam.py::test_choose_openfoam_compute_plot`
   * Evidence: `test_openfoam.py::test_poiseuille_profile_and_pressure_drop`
   * Evidence: `test_openfoam_turbulence.py::test_ras_channel_friction_follows_dean`

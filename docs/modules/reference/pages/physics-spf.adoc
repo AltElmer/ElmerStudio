@@ -38,7 +38,7 @@ _OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k =
 _OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length (the channel height in 2D, the hydraulic diameter in 3D)._ |L |`+m+` | |Expression
 5+h|Elmer Turbulence
 |Under-relaxation factor +
-_Elmer backend. Initial damping of both the flow and the turbulence solve in every segregated iteration (default 0.5; lowered automatically to 0.25 and 0.175 if the turbulence residual stalls). A damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.5+` |Expression
+_Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. Lower it when the iterations swing without settling. A damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.25+` |Expression
 |Segregated iterations +
 _Elmer backend. Largest number of flow and turbulence solves in turn. A well-posed turbulent case can need hundreds to a few thousand iterations to reach Elmer's own 1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when larger._ | | |`+2500+` |Integer
 5+h|Elmer Solver
@@ -167,7 +167,7 @@ _Total into this inlet group. In planar 2D the rate is for one metre of depth. E
 |Turbulence intensity +
 _k-epsilon model: the inflow carries k = 3/2·(U·I)², with U the inflow speed_ |I |`+1+` |`+0.05+` |Expression
 |Turbulence length scale +
-_k-epsilon model: the inflow carries ε = 0.09^(3/4)·k^(3/2)/L. About 7 % of the hydraulic diameter for a fully developed duct flow._ |L |`+m+` | |Expression
+_k-epsilon model: the inflow carries ε = 0.09^(3/4)·k^(3/2)/L. About 7 % of the hydraulic diameter for a fully developed duct flow. With Elmer in 2D it is limited next to a wall to 0.41 times the distance to it._ |L |`+m+` | |Expression
 |Reference velocity +
 _k-epsilon model: the speed U that the turbulence intensity refers to at a pressure inlet_ |U |`+m/s+` | |Expression
 |===

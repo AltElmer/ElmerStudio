@@ -2,15 +2,14 @@
 
 Gate:  python -m pytest tests/test_turbulent_flow.py -q   exits 0
 
-Both k-epsilon (2D planar and 2D axisymmetric, stationary) and k-omega SST
-(2D planar, stationary) are supported on Elmer. Every keyword asserted here
-is verified against Elmer's SOLVER.KEYWORDS, KESolver.F90 and SSTKomega.F90.
+Both k-epsilon and k-omega SST (2D planar, stationary) are supported on Elmer.
+Every keyword asserted here is verified against Elmer's SOLVER.KEYWORDS,
+KESolver.F90 and SSTKomega.F90.
 
 The end-to-end runs drive ElmerSolver (segregated turbulent channel flows).
-Segregated k-epsilon converges only tenths of a percent per coupling
-iteration once wall functions are valid, so these tests use Elmer-matching
-converging defaults (under-relaxation 0.75 on both solvers, 2500 segregated
-iterations, coupling tolerance 1e-5) and each run takes a couple of minutes.
+They use Studio's own defaults (under-relaxation 0.25 on both solvers, start
+values from the inlet, coupling tolerance 1e-5) and meshes with elements along
+the walls: on free triangles alone Elmer resets k and epsilon in many nodes.
 """
 from __future__ import annotations
 
@@ -32,7 +31,7 @@ from elmerstudio.core.sif import build_sif
 from elmerstudio.core.study_runner import StudyRunner, StudyNotConverged
 
 
-def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3"):
+def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3", layers=3):
     """2D channel: inlet velocity, pressure outlet, noslip walls.
 
     The k-epsilon model needs delta_w (wall distance) on every noslip wall
@@ -40,9 +39,7 @@ def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3"):
     Elmer requirements, not UI defaults (Node.get does not fall back to Prop
     defaults).
 
-    For turbulent cases, initial k/epsilon are set consistent with the inlet
-    turbulence (k = 1.5*(U*I)^2, eps = 0.09^0.75*k^1.5/L) so the segregated
-    iteration doesn't waste thousands of steps ramping up from 1e-3.
+    Free triangles, in turbulent cases with *layers* Boundary Layers on the walls.
     """
     H, Lc = 0.01, 0.1
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(Lc), h=str(H))
@@ -62,6 +59,8 @@ def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3"):
     B.add_feature(m, ph, "spf.inlet", inlet, U0=U0, turb_I="0.05", turb_L="5e-3")
     B.add_feature(m, ph, "spf.outlet", outlet)
     B.add_feature(m, ph, "spf.wall", walls, delta_w="2e-4")
+    if turbulence_model != "laminar" and layers:
+        m.create("mesh.bl", mesh, n=layers, first="manual", h1=str(float(hmax) / 3)).selection.entities = walls
     return geo, ph
 
 
@@ -640,36 +639,29 @@ def _material(m):
 
 
 def test_turbulent_channel_log_law(elmer, ke_channel_converges):
-    """Verification: fully developed turbulent channel vs the log law, with the
-    tolerance taken from a mesh refinement run (coarse 44% -> fine 10% on this
-    mesh, measured; refinement must improve the fit).  The k-epsilon constant
-    Cmu=0.09 is wired into the material (KE Cmu = Real 0.09, asserted in
-    test_turbulence_sif_emits_k_epsilon); a Cmu=0.18 mutation does NOT worsen
-    the log-law fit on this metric (measured 6.5% vs 9.8%), so no
-    Cmu-mutation failure is observable here and that claim is reduced to the
-    refinement-supported tolerance below.
+    """Verification: the velocity of a turbulent channel follows the log law.
+
+    With Boundary Layers on the walls the error is 7.0 % (Elmer 9.0 and 26.2.1; 5.7 to 7.0 % for elements of 1.2, 0.9
+    and 0.6 mm), with 0.1 % of the nodes reset by Elmer.  Free triangles alone gave 10.6 % with 9 % of the nodes reset,
+    and 15.6 % with 63 % reset on the coarse mesh: that run converges too, and only the warning tells it from a good one.
+    A Cmu = 0.18 mutation does not worsen the fit; KE Cmu = 0.09 is asserted in test_turbulence_sif_emits_k_epsilon.
 
     Gated on ke_channel_converges (see test_turbulent_channel_solve)."""
     _skip_unless_ke_converges(ke_channel_converges, elmer)
-    errors = []
-    for hmax in ("1.2e-3", "6e-4"):
+    for hmax, layers in (("6e-4", 3), ("1.2e-3", 0)):
         m = B.new_model("2D", ["spf"], "stationary")
-        geo, ph = _channel(m, "k_epsilon", U0="10", hmax=hmax)
-        mat = _material(m)
-        rho = float(mat.props["values"]["rho"])      # the material the solve used (the keys "Density"/"Viscosity"
-        mu = float(mat.props["values"]["mu"])        # do not exist, so the old lookups silently fell back to 1000 / 1e-3)
-        tmp = tempfile.mkdtemp(prefix="es_turb_")
-        folders = _run_study(m, elmer, tmp)
-        sol = Solution(folders[-1])
-        bind_results(m, sol, geo)
-        err = _log_law_error(sol, 0.01, 0.1, rho, mu)
-        assert err is not None, f"mesh hmax={hmax} cannot host the log-law check"
-        errors.append(err)
-    (err_c, n_c), (err_f, n_f) = errors
-    # refinement-supported tolerance: fine-mesh log-law error measured 9.8%,
-    # acceptance 15% (~50% margin); refinement must improve (not degrade) the fit
-    assert err_f < 0.15, f"fine-mesh log-law error {err_f:.3g} exceeds tolerance ({n_f} points)"
-    assert err_f < err_c, f"log-law error {err_c:.3g} (coarse) -> {err_f:.3g} (fine): refinement broke down"
+        geo, ph = _channel(m, "k_epsilon", U0="10", hmax=hmax, layers=layers)
+        values = _material(m).props["values"]
+        folders = _run_study(m, elmer, tempfile.mkdtemp(prefix="es_turb_"))
+        sol = bind_results(m, Solution(folders[-1]), geo)
+        sol.arrays(0)
+        share = sol.turbulence_reset_share
+        warned = [w for w in sol.meta["warnings"] if "not reliable on this mesh" in w]
+        assert bool(warned) == (share >= 0.01), (hmax, layers, share, warned)
+        if layers:
+            err, n = _log_law_error(sol, 0.01, 0.1, float(values["rho"]), float(values["mu"]))
+            assert share < 0.01, share
+            assert err < 0.10, f"log-law error {err:.3g} ({n} points)"
 
 
 def test_turbulence_results_require_turbulence_interface(elmer):
