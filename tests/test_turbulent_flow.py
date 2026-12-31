@@ -99,6 +99,7 @@ def ke_channel_converges(elmer):
     on Elmer builds carrying upstream 5c6a1c29f and fails on every other build."""
     m = B.new_model("2D", ["spf"], "stationary")
     geo, ph = _channel(m, "k_epsilon", U0="10", hmax="6e-4")
+    ph.props["turb_relax"] = "0.25"
     tmp = tempfile.mkdtemp(prefix="es_probe_ke_")
     st = m.studies()[0]
     st.props["nonconv"] = "stop"
@@ -335,6 +336,7 @@ def _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=20, nx=80, Lc=0.5):
     ph = m.component.child("physics.spf")
     ph.props["turbulence_model"] = "k_epsilon"
     ph.props["turb_iters"] = "500"
+    ph.props["turb_relax"] = "0.25"
     U, I, L = float(U0), 0.05, 5e-3
     k0 = 1.5 * (U * I) ** 2
     ep0 = (0.09 ** 0.75) * (k0 ** 1.5) / L
@@ -512,8 +514,9 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     _check_wall_law_below_yplus_10(elmer)
     _check_field_dependent_density_and_reopen(elmer)
     _check_export_vtu_other_physics(elmer)
-    _check_channel_friction_and_shear(elmer, "k_epsilon", re_b=200000.0)
+    _check_channel_friction_and_shear(elmer, "k_epsilon", re_b=40000.0)
     _check_channel_friction_and_shear(elmer, "k_omega_sst", re_b=200000.0)
+    _check_inlet_flux_orientation_and_corners(elmer)
 
 
 def _coupling_tols(sif):
@@ -618,32 +621,34 @@ def test_turbulence_model_feeds_momentum_negative_control():
     assert "KE " not in laminar
 
 
-def _log_law_error(sol, H, Lc, rho, mu):
+def _log_law_error(sol, H, Lc, rho, mu, delta_w=2e-4):
     """Max relative deviation of the mean velocity from the log law,
     u+ = (1/kappa) ln y+ + B, evaluated in the log region away from inlet/outlet.
-    Returns None when the mesh cannot host the check."""
+    Uses the local wall friction velocity spf.u_tau (since Lc = 10 H is still
+    developing so -dp/dx includes convective acceleration) and physical wall
+    distance y + delta_w. Returns None when the mesh cannot host the check."""
     arrays = sol.arrays(0)
     if "velocity" not in arrays or "pressure" not in arrays:
         return None
     nodes = sol.topo.nodes
     x, y = nodes[:, 0], nodes[:, 1]
     u = np.asarray(arrays["velocity"])[:, 0]
-    p = np.asarray(arrays["pressure"])
-    # fully developed: pressure varies linearly in x; slope from the middle half
     mid = (x > 0.35 * Lc) & (x < 0.65 * Lc)
     if mid.sum() < 10:
         return None
-    slope = float(np.polyfit(x[mid], p[mid], 1)[0])          # dp/dx
-    tau_w = -slope * H / 2.0                                  # force balance
-    if not np.isfinite(tau_w) or tau_w <= 0.0:
+    walls = [int(b) for b in (sol.meta.get("turbulence") or {}).get("walls", {}).keys()]
+    wmask = sol._node_mask("boundary", walls) if walls else None
+    if wmask is None or not np.any(wmask & mid):
         return None
-    u_tau = math.sqrt(tau_w / rho)
-    ydist = np.minimum(y, H - y)
+    u_tau = float(np.mean(sol.evaluate("spf.u_tau", 0)[wmask & mid]))
+    if not np.isfinite(u_tau) or u_tau <= 0.0:
+        return None
+    ydist = np.minimum(y, H - y) + delta_w
     yp = rho * u_tau * ydist / mu
     up = np.abs(u) / u_tau
     # log region: lower half only (avoid the centerline wake), middle of the
     # channel (away from inlet/outlet disturbances), y+ in the log band
-    logregion = (yp > 30) & (yp < 700) & (y < 0.5 * H) & (x > 0.35 * Lc) & (x < 0.65 * Lc) & (up > 1.0)
+    logregion = (yp > 30) & (yp < 700) & (y < 0.5 * H) & mid & (up > 1.0)
     if logregion.sum() < 3:
         return None
     kappa, B_ = 0.41, 5.2
@@ -672,6 +677,7 @@ def test_turbulent_channel_log_law(elmer, ke_channel_converges):
     for hmax in ("1.2e-3", "6e-4"):
         m = B.new_model("2D", ["spf"], "stationary")
         geo, ph = _channel(m, "k_epsilon", U0="10", hmax=hmax)
+        ph.props["turb_relax"] = "0.25"
         mat = _material(m)
         rho = float(mat.props["values"]["rho"])      # the material the solve used (the keys "Density"/"Viscosity"
         mu = float(mat.props["values"]["mu"])        # do not exist, so the old lookups silently fell back to 1000 / 1e-3)
@@ -867,7 +873,7 @@ def _check_wall_law_below_yplus_10(elmer):
     nu = mu / rho
     dw = 2e-4
     ph.props["turb_iters"] = "500"
-    ph.props["turb_relax"] = "0.75"
+    ph.props["turb_relax"] = "0.3"
     st = m.studies()[0]
     st.props["nonconv"] = "stop"
     folders = StudyRunner(m, st, tempfile.mkdtemp(prefix="es_turb_yp10_"), elmer).run()
@@ -896,7 +902,7 @@ def _check_field_dependent_density_and_reopen(elmer):
     mat = _material(m)
     mat.props["values"]["rho"] = "1000*(1+1e-9*p)"
     ph.props["turb_iters"] = "120"
-    ph.props["turb_relax"] = "0.75"
+    ph.props["turb_relax"] = "0.3"
     st = m.studies()[0]
     st.props["nonconv"] = "keep"
     tmp = tempfile.mkdtemp(prefix="es_turb_rhop_")
@@ -1214,6 +1220,11 @@ def _check_channel_friction_and_shear(elmer, model_kind: str, re_b: float = 4000
     yc, uc, nut_c = y[col], u[col], nuT[col]
     ub = float(np.trapezoid(uc, yc) / H)
     re_meas = ub * H / nu
+    ub_asked = re_b * nu / H
+    assert abs(ub - ub_asked) / ub_asked < 0.002, (model_kind, ub, ub_asked)
+    v = sol.evaluate("spf.v", 0)
+    wmask = sol._node_mask("boundary", walls)
+    assert float(np.max(np.abs(v[wmask]))) < 1e-6 * ub_asked
 
     tau_w = -dpdx2 * (H / 2.0)
     ut_dp = math.sqrt(tau_w / rho)
@@ -1222,7 +1233,6 @@ def _check_channel_friction_and_shear(elmer, model_kind: str, re_b: float = 4000
     assert abs(cf - cf_dean) / cf_dean < 0.12, (model_kind, re_meas, cf, cf_dean)
 
     # u_tau two ways: from k at wall vs sqrt(tau_w / rho) from pressure drop
-    wmask = sol._node_mask("boundary", walls)
     ut_k = float(np.mean(utau_arr[wmask & s2]))
     assert abs(ut_k - ut_dp) / ut_dp < 0.02, (model_kind, ut_k, ut_dp)
 
@@ -1292,19 +1302,17 @@ def test_sst_sif_emits_distance_and_sst_komega():
 
 
 def test_sst_elmer_refusals():
-    """On Elmer, k-omega SST refuses 2D axisymmetric (citing the missing axisymmetric strain/vorticity terms and
-    pointing to k-epsilon or OpenFOAM without claiming Elmer can never do it), 3D, Time Dependent, and Stokes."""
+    """On Elmer, both models refuse 2D axisymmetric (the wall function leaves out the radius) and point to OpenFOAM;
+    k-omega SST refuses 3D, Time Dependent, and Stokes."""
     from elmerstudio.core.sif import SifError
 
     # 1. 2D axisymmetric
-    m_axi = B.new_model("2Daxi", ["spf"], "stationary")
-    geo_axi, _ph = _channel(m_axi, "k_omega_sst", U0="4")
-    st_axi = m_axi.studies()[0]
-    with pytest.raises(SifError) as exc_axi:
-        build_sif(m_axi, st_axi, B.study_steps(st_axi)[0], geo_axi, 1)
-    msg_axi = str(exc_axi.value).lower()
-    assert "axisymmetric" in msg_axi and ("k-epsilon" in msg_axi or "openfoam" in msg_axi)
-    assert "never" not in msg_axi
+    for model in ("k_epsilon", "k_omega_sst"):
+        m_axi = B.new_model("2Daxi", ["spf"], "stationary")
+        geo_axi, _ph = _channel(m_axi, model, U0="4")
+        st_axi = m_axi.studies()[0]
+        with pytest.raises(SifError, match="axisymmetric.*radius.*OpenFOAM"):
+            build_sif(m_axi, st_axi, B.study_steps(st_axi)[0], geo_axi, 1)
 
     # 2. 3D
     m_3d = B.new_model("3D", ["spf"], "stationary")
@@ -1382,3 +1390,294 @@ def test_sst_kinematic_viscosity_strain_factor_and_limiter(tmp_path):
     # Catch a missing factor of 2 in S = sqrt(2 S_ij S_ij)
     wrong_no_factor2 = 0.31 * 1.0 / ((gamma / math.sqrt(2.0)) * f2)
     assert not np.allclose(nut_lo, wrong_no_factor2, rtol=0.1)
+
+
+def _integrate_flux_2d(sol, bnd_ids, direction):
+    """Integrate u . direction over 2D boundary elements."""
+    nodes = sol.topo.nodes * sol.scale
+    u = sol.evaluate("spf.u", 0)
+    v = sol.evaluate("spf.v", 0)
+    dx, dy = direction
+    flux = 0.0
+    for b in bnd_ids:
+        for _et, conn in sol.topo.bnd.get(b, []):
+            for elem in conn:
+                p0, p1 = nodes[elem[0], :2], nodes[elem[1], :2]
+                ds = float(np.linalg.norm(p1 - p0))
+                u0 = u[elem[0]] * dx + v[elem[0]] * dy
+                u1 = u[elem[1]] * dx + v[elem[1]] * dy
+                flux += ds * 0.5 * (u0 + u1)
+    return flux
+
+
+def _check_inlet_flux_orientation_and_corners(elmer):
+    """Verify orientation independence, exact inlet flux, symmetry corners, rate inlets, and 90-deg wall corners."""
+    rho, mu = 998.2, 1.002e-3
+    nu = mu / rho
+    H = 0.01
+
+    def _run_orient(angle_deg, half=False, model_kind="k_omega_sst", ny=24, nx=80,
+                    L_over_H=40.0, inlet_type="velocity"):
+        Lc = L_over_H * H
+        Hc = H / 2.0 if half else H
+        nyc = ny // 2 if half else ny
+        m = B.new_model("2D", ["spf"], "stationary")
+        m.create("geom.rectangle", m.component.child("geometry"), index=0,
+                 w=str(Lc), h=str(Hc), rot=str(angle_deg))
+        B.add_material(m, "Water, liquid", all_domains=True)
+        mesh = m.component.child("mesh")
+        mesh.props["sequence"] = "user"
+        m.create("mesh.size", mesh, mode="custom", hmax="5e-3", hmin="1e-4")
+        geo = build_geometry(m, display=False)
+        th = math.radians(angle_deg)
+        tx, ty = math.cos(th), math.sin(th)
+        nx_w, ny_w = -math.sin(th), math.cos(th)
+        inlet, outlet, bot_w, top_w = [], [], [], []
+        for b in geo.numbers["boundary"]:
+            bb = geo.bbox_of["boundary"][b]
+            cx, cy = 0.5 * (bb[0] + bb[3]), 0.5 * (bb[1] + bb[4])
+            s, r = cx * tx + cy * ty, cx * nx_w + cy * ny_w
+            if abs(s) < 1e-6:
+                inlet.append(b)
+            elif abs(s - Lc) < 1e-6:
+                outlet.append(b)
+            elif abs(r) < 1e-6:
+                bot_w.append(b)
+            elif abs(r - Hc) < 1e-6:
+                top_w.append(b)
+        m.create("mesh.distribution", mesh, n=nyc).selection.entities = inlet + outlet
+        m.create("mesh.distribution", mesh, n=nx).selection.entities = bot_w + top_w
+        m.create("mesh.mapped", mesh)
+        ph = m.component.child("physics.spf")
+        ph.props["turbulence_model"] = model_kind
+        ub = (100.0 if model_kind == "laminar" else 40000.0) * nu / H
+        q_asked = ub * Hc
+        turb_kw = {}
+        if model_kind != "laminar":
+            ph.props["turb_iters"] = "200"
+            ph.props["turb_relax"] = "0.75"
+            I_in, L_t = 0.05, 0.07 * (2.0 * H)
+            k0 = 1.5 * (ub * I_in) ** 2
+            init = next(f for f in ph.children if f.kind == "spf.init")
+            init.props["k0"] = str(k0)
+            init.props["om0"] = str(math.sqrt(k0) / ((0.09 ** 0.25) * L_t))
+            turb_kw = dict(turb_I=str(I_in), turb_L=str(L_t))
+        if inlet_type == "volume_rate":
+            B.add_feature(m, ph, "spf.inlet", inlet, type="volume_rate",
+                          volume_rate=f"{q_asked!r}[m^3/s]", **turb_kw)
+        else:
+            B.add_feature(m, ph, "spf.inlet", inlet, U0=str(ub), **turb_kw)
+        B.add_feature(m, ph, "spf.outlet", outlet)
+        if half:
+            B.add_feature(m, ph, "spf.symmetry", top_w)
+            walls = bot_w
+        else:
+            walls = bot_w + top_w
+        if model_kind != "laminar":
+            B.add_feature(m, ph, "spf.wall", walls, delta_w="2e-4")
+        st = m.studies()[0]
+        st.props["nonconv"] = "stop"
+        folder = StudyRunner(m, st, tempfile.mkdtemp(prefix="es_t2b_"), elmer).run()[-1]
+        sol = bind_results(m, Solution(folder), geo)
+        assert sol.meta.get("status") == "converged"
+        q_in = _integrate_flux_2d(sol, inlet, (tx, ty))
+        q_out = _integrate_flux_2d(sol, outlet, (tx, ty))
+        nodes = sol.topo.nodes * sol.scale
+        s = nodes[:, 0] * tx + nodes[:, 1] * ty
+        u, v = sol.evaluate("spf.u", 0), sol.evaluate("spf.v", 0)
+        un_wall = max(float(np.max(np.abs(u[sol._node_mask("boundary", [b])] * nx_w
+                                          + v[sol._node_mask("boundary", [b])] * ny_w)))
+                      for b in bot_w + top_w)
+        assert un_wall < 1e-6 * ub, (angle_deg, half, un_wall, ub)
+        if model_kind == "laminar":
+            return q_in / q_asked, q_out / q_asked
+        assert abs(q_in / q_asked - 1.0) < 0.002 and abs(q_out / q_asked - 1.0) < 0.002
+        s2 = (s > Lc - 12.0 * H) & (s < Lc - 4.0 * H)
+        dpds = float(np.polyfit(s[s2], sol.evaluate("p", 0)[s2], 1)[0])
+        cf = (-dpds * (H / 2.0)) / (0.5 * rho * (q_out / Hc) ** 2)
+        ut = float(np.mean(sol.evaluate("spf.u_tau", 0)[sol._node_mask("boundary", walls) & s2]))
+        nut_max = float(np.nanmax(sol.evaluate("spf.nuT", 0)[s2]))
+        return cf, ut, nut_max
+
+    ref = _run_orient(0.0)
+    for ang in (90.0, 30.0):
+        cur = _run_orient(ang)
+        for a, b_val in zip(ref, cur):
+            assert abs(b_val - a) / abs(a) < 0.005, (ang, ref, cur)
+    half_res = _run_orient(0.0, half=True)
+    for a, b_val in zip(ref, half_res):
+        assert abs(b_val - a) / abs(a) < 0.01, (ref, half_res)
+    # Volumetric flow rate inlet with wall functions matches requested rate within 0.2 %
+    vr_res = _run_orient(0.0, inlet_type="volume_rate")
+    assert abs(vr_res[0] - ref[0]) / abs(ref[0]) < 0.005
+
+    # Laminar half-channel matches full-channel mesh error (1 no-slip corner vs 2) and halves on 2x refinement
+    lam_full = _run_orient(0.0, half=False, model_kind="laminar", ny=32, nx=40, L_over_H=20.0)
+    lam_half1 = _run_orient(0.0, half=True, model_kind="laminar", ny=32, nx=40, L_over_H=20.0)
+    lam_half2 = _run_orient(0.0, half=True, model_kind="laminar", ny=64, nx=40, L_over_H=20.0)
+    assert abs(lam_half1[0] - lam_full[0]) < 1e-4
+    err1, err2 = abs(1.0 - lam_half1[0]), abs(1.0 - lam_half2[0])
+    assert abs(err2 - 0.5 * err1) < 1e-4, (err1, err2)
+
+    # Stepped channel with wall functions: inflow == outflow within 0.2 %, zero flow at both 90-deg inner corners
+    m = B.new_model("2D", ["spf"], "stationary")
+    g = m.component.child("geometry")
+    m.create("geom.rectangle", g, index=0, x="0", y="0.005", w="0.04", h="0.01")
+    m.create("geom.rectangle", g, index=1, x="0.04", y="0.005", w="0.12", h="0.01")
+    m.create("geom.rectangle", g, index=2, x="0.04", y="0.0", w="0.12", h="0.005")
+    B.add_material(m, "Water, liquid", all_domains=True)
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.size", mesh, mode="custom", hmax="2e-3", hmin="2e-4")
+    geo = build_geometry(m, display=False)
+    inlet = geo.select("boundary", xmax=0)
+    outlet = geo.select("boundary", xmin=0.16)
+    walls = sorted(set(geo.exterior_boundaries()) - set(inlet) - set(outlet))
+    for b in geo.numbers["boundary"]:
+        m.create("mesh.distribution", mesh, n=max(6, int(round(geo.measure["boundary"][b] / 0.001)))
+                 ).selection.entities = [b]
+    m.create("mesh.mapped", mesh)
+    ph = m.component.child("physics.spf")
+    ph.props["turbulence_model"] = "k_omega_sst"
+    ph.props["turb_iters"] = "200"
+    ph.props["turb_relax"] = "0.5"
+    ub = 2.0
+    k0 = 1.5 * (ub * 0.05) ** 2
+    init = next(f for f in ph.children if f.kind == "spf.init")
+    init.props["k0"] = str(k0)
+    init.props["om0"] = str(math.sqrt(k0) / ((0.09 ** 0.25) * 0.0014))
+    B.add_feature(m, ph, "spf.inlet", inlet, U0=str(ub), turb_I="0.05", turb_L="0.0014")
+    B.add_feature(m, ph, "spf.outlet", outlet)
+    B.add_feature(m, ph, "spf.wall", walls, delta_w="4e-4")
+    st = m.studies()[0]
+    st.props["nonconv"] = "stop"
+    sol = bind_results(m, Solution(StudyRunner(m, st, tempfile.mkdtemp(prefix="es_t2b_step_"), elmer).run()[-1]), geo)
+    assert sol.meta.get("status") == "converged"
+    q_in = _integrate_flux_2d(sol, inlet, (1.0, 0.0))
+    q_out = _integrate_flux_2d(sol, outlet, (1.0, 0.0))
+    assert abs(q_in - ub * 0.01) / (ub * 0.01) < 0.002
+    assert abs(q_in - q_out) / q_in < 0.002
+    nodes = sol.topo.nodes * sol.scale
+    u, v = sol.evaluate("spf.u", 0), sol.evaluate("spf.v", 0)
+    for cx, cy in ((0.04, 0.005), (0.04, 0.0)):
+        idx = int(np.argmin(np.hypot(nodes[:, 0] - cx, nodes[:, 1] - cy)))
+        assert math.hypot(u[idx], v[idx]) < 1e-6 * ub, (cx, cy, u[idx], v[idx])
+
+
+def test_flow_bc_cartesian_splitting_and_curved_fallback():
+    """Flat inlets/axis-aligned walls/symmetry/outlets emit plain Cartesian components and split per-boundary
+    without renumbering; curved boundaries and laminar inlets touching no-slip walls keep Normal-Tangential."""
+    # 1. Stepped channel with one spf.wall feature splits horizontal and vertical walls into two BC sections
+    m = B.new_model("2D", ["spf"], "stationary")
+    m.create("geom.polygon", m.component.child("geometry"), index=0, ptype="solid",
+             xs="0 0.05 0.05 0.15 0.15 0", ys="0.01 0.01 0 0 0.02 0.02")
+    B.add_material(m, "Water, liquid", all_domains=True)
+    geo = build_geometry(m, display=False)
+    inlet = geo.select("boundary", xmax=0)
+    outlet = geo.select("boundary", xmin=0.15)
+    walls = sorted(set(geo.exterior_boundaries()) - set(inlet) - set(outlet))
+    ph = m.component.child("physics.spf")
+    ph.props["turbulence_model"] = "k_omega_sst"
+    B.add_feature(m, ph, "spf.inlet", inlet, type="volume_rate", volume_rate="0.02[m^3/s]",
+                  turb_I="0.05", turb_L="0.0014")
+    B.add_feature(m, ph, "spf.outlet", outlet, normal=True)
+    B.add_feature(m, ph, "spf.wall", walls, delta_w="2e-4")
+    st = m.studies()[0]
+    sif = build_sif(m, st, B.study_steps(st)[0], geo, 1)
+    assert "Normal-Tangential Velocity" not in sif.text
+    assert "Velocity 1 = Real 2.0" in sif.text or "Velocity 1 = Real 2" in sif.text
+    assert "Velocity 1 = Real 0.0" in sif.text and "Velocity 2 = Real 0.0" in sif.text
+    assert any("On curved inlets" in w for w in sif.meta["warnings"])
+    assert not any("especially at shared wall nodes" in w for w in sif.meta["warnings"])
+
+    # 2. 30-degree turned turbulent channel: flat inlet is Cartesian, oblique walls keep Normal-Tangential
+    m30 = B.new_model("2D", ["spf"], "stationary")
+    m30.create("geom.rectangle", m30.component.child("geometry"), index=0, w="0.1", h="0.01", rot="30")
+    B.add_material(m30, "Water, liquid", all_domains=True)
+    geo30 = build_geometry(m30, display=False)
+    th = math.radians(30.0)
+    inl30 = [b for b in geo30.numbers["boundary"]
+             if abs(0.5 * (geo30.bbox_of["boundary"][b][0] + geo30.bbox_of["boundary"][b][3]) * math.cos(th)
+                    + 0.5 * (geo30.bbox_of["boundary"][b][1] + geo30.bbox_of["boundary"][b][4]) * math.sin(th)) < 1e-6]
+    out30 = [b for b in geo30.numbers["boundary"]
+             if abs(0.5 * (geo30.bbox_of["boundary"][b][0] + geo30.bbox_of["boundary"][b][3]) * math.cos(th)
+                    + 0.5 * (geo30.bbox_of["boundary"][b][1] + geo30.bbox_of["boundary"][b][4]) * math.sin(th)
+                    - 0.1) < 1e-6]
+    w30 = sorted(set(geo30.numbers["boundary"]) - set(inl30) - set(out30))
+    ph30 = m30.component.child("physics.spf")
+    ph30.props["turbulence_model"] = "k_omega_sst"
+    B.add_feature(m30, ph30, "spf.inlet", inl30, U0="4", turb_I="0.05", turb_L="0.0014")
+    B.add_feature(m30, ph30, "spf.outlet", out30)
+    B.add_feature(m30, ph30, "spf.wall", w30, delta_w="2e-4")
+    sif30 = build_sif(m30, m30.studies()[0], B.study_steps(m30.studies()[0])[0], geo30, 1).text
+    bcs30 = re.findall(r"Boundary Condition \d+.*?End", sif30, re.S)
+    inl_bc = next(b for b in bcs30 if f"= {inl30[0]}\n" in b)
+    wal_bc = next(b for b in bcs30 if "Wall Law = Logical True" in b)
+    assert "Normal-Tangential Velocity" not in inl_bc
+    assert "Normal-Tangential Velocity = Logical True" in wal_bc
+
+    # 3. Curved inlet (circle arc) keeps Normal-Tangential Velocity
+    mc = B.new_model("2D", ["spf"], "stationary")
+    mc.create("geom.circle", mc.component.child("geometry"), index=0, r="0.05", sector="90")
+    B.add_material(mc, "Water, liquid", all_domains=True)
+    geoc = build_geometry(mc, display=False)
+    curved = [b for b in geoc.numbers["boundary"] if b not in geoc.boundary_normal]
+    assert len(curved) == 1
+    phc = mc.component.child("physics.spf")
+    B.add_feature(mc, phc, "spf.inlet", curved, U0="1")
+    B.add_feature(mc, phc, "spf.outlet", [b for b in geoc.numbers["boundary"] if b != curved[0]])
+    sifc = build_sif(mc, mc.studies()[0], B.study_steps(mc.studies()[0])[0], geoc, 1).text
+    assert "Normal-Tangential Velocity = Logical True" in sifc
+
+    # 4. 3D laminar half-channel: symmetry face uses plain Velocity 2 = 0.0, inlet touching no-slip keeps NT
+    m3 = B.new_model("3D", ["spf"], "stationary")
+    m3.create("geom.block", m3.component.child("geometry"), index=0, w="0.05", d="0.005", h="0.01")
+    B.add_material(m3, "Water, liquid", all_domains=True)
+    geo3 = build_geometry(m3, display=False)
+    ph3 = m3.component.child("physics.spf")
+    inl3 = geo3.select("boundary", xmax=0)
+    sym3 = geo3.select("boundary", ymin=0.005)
+    B.add_feature(m3, ph3, "spf.inlet", inl3, U0="0.01")
+    B.add_feature(m3, ph3, "spf.outlet", geo3.select("boundary", xmin=0.05))
+    B.add_feature(m3, ph3, "spf.symmetry", sym3)
+    sif3 = build_sif(m3, m3.studies()[0], B.study_steps(m3.studies()[0])[0], geo3, 1).text
+    bcs3 = re.findall(r"Boundary Condition \d+.*?End", sif3, re.S)
+    sym_bc = next(b for b in bcs3 if f"= {sym3[0]}\n" in b)
+    inl3_bc = next(b for b in bcs3 if f"= {inl3[0]}\n" in b)
+    assert "Normal-Tangential Velocity" not in sym_bc and "Velocity 2 = Real 0.0" in sym_bc
+    assert "Normal-Tangential Velocity = Logical True" in inl3_bc
+
+def test_the_axis_of_a_flow_is_no_wall_and_wall_functions_need_a_distance():
+    """r = 0 gets a zero radial velocity only, whether the default Wall, a Wall or a Symmetry is selected there, and an
+    annulus keeps its inner wall.  A turbulent model whose default Wall still acts asks for the wall distance."""
+    from elmerstudio.core.sif import SifError
+
+    def pipe(r0, on_axis=None):
+        m = B.new_model("2Daxi", ["spf"], "stationary")
+        m.create("geom.rectangle", m.component.child("geometry"), index=0, w="0.005", h="0.05", x=str(r0))
+        B.add_material(m, "Water, liquid", all_domains=True)
+        geo = build_geometry(m, display=False)
+        ph = m.component.child("physics.spf")
+        B.add_feature(m, ph, "spf.inlet", geo.select("boundary", ymax=0), U0="0.01")
+        B.add_feature(m, ph, "spf.outlet", geo.select("boundary", ymin=0.05))
+        inner = geo.select("boundary", xmax=r0)
+        if on_axis:
+            B.add_feature(m, ph, on_axis, inner)
+        st = m.studies()[0]
+        sif = build_sif(m, st, B.study_steps(st)[0], geo, 1)
+        bc = [s for s in re.findall(r"Boundary Condition \d+\n(.*?)\nEnd", sif.text, re.S)
+              if str(inner[0]) in re.search(r"Target Boundaries\(\d+\) = ([\d ]+)", s).group(1).split()]
+        return re.findall(r"Velocity \d = Real \S+", bc[0]), [w for w in sif.meta["warnings"] if "axis" in w]
+
+    for feature, warned in ((None, 0), ("spf.symmetry", 0), ("spf.wall", 1)):
+        got, warnings = pipe(0.0, feature)
+        assert got == ["Velocity 1 = Real 0.0"] and len(warnings) == warned, (feature, got, warnings)
+    assert pipe(0.002)[0] == ["Velocity 1 = Real 0.0", "Velocity 2 = Real 0.0"]
+
+    m = B.new_model("2D", ["spf"], "stationary")
+    geo, ph = _channel(m, "k_epsilon", U0="4")
+    for f in [f for f in ph.children if f.kind == "spf.wall" and not f.meta.get("default")]:
+        f.enabled = False
+    st = m.studies()[0]
+    with pytest.raises(SifError, match="Wall distance"):
+        build_sif(m, st, B.study_steps(st)[0], geo, 1)

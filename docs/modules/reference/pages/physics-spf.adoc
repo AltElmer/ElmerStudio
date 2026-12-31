@@ -30,7 +30,7 @@ Material properties used: Density (ρ), Dynamic viscosity (μ).
 5+h|Physical Model
 |Neglect inertial term (Stokes flow) | | |Off |Check box
 |Flow model +
-_A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary studies, 2D planar and 2D axisymmetric) and OpenFOAM. k-omega SST: Elmer (SSTKomega; stationary studies, 2D planar) and OpenFOAM._ | | |Laminar (none) |Laminar (none), RANS k-epsilon (kEpsilon), RANS k-omega SST (kOmegaSST)
+_A Reynolds-averaged model with wall functions. k-epsilon and k-omega SST: Elmer (KESolver, SSTKomega; stationary studies, 2D planar) and OpenFOAM._ | | |Laminar (none) |Laminar (none), RANS k-epsilon (kEpsilon), RANS k-omega SST (kOmegaSST)
 5+h|OpenFOAM Turbulence
 |Turbulence intensity +
 _OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k = 1.5 (U I)^2._ |I | |`+0.05+` |Expression

@@ -83,8 +83,7 @@ def physics_choice(pid: str) -> PhysicsDef:
         return replace(PHYSICS["spf"], name="Turbulent Flow",
                        description="Incompressible Reynolds-averaged flow. OpenFOAM supports k-epsilon and "
                                    "k-omega SST in stationary and time-dependent studies in 2D and 3D. "
-                                   "Elmer supports stationary k-epsilon in 2D planar and 2D axisymmetric models "
-                                   "and stationary k-omega SST in 2D planar models.")
+                                   "Elmer supports both in stationary studies of 2D planar models.")
     if pid == "spf":
         return replace(PHYSICS[pid], name="Laminar Flow")
     return PHYSICS[pid]
@@ -2389,8 +2388,13 @@ def _spf_rate_speed(n, ctx):
     speed = rate / area
     if not math.isfinite(speed):
         raise SifError(f"{n.label}: the specified flow and area do not yield a finite inlet velocity.")
+    if _spf_turbulent(n):
+        note = "On curved inlets, check the integrated mesh flux if the mesh approximates the CAD area."
+    else:
+        note = ("On no-slip walls shared inlet nodes stay at zero velocity, so the integrated mesh flux is "
+                "lower until the mesh is refined.")
     ctx.warnings.append(f"{n.label}: prescribed normal speed {speed:.6g} m/s from the nominal inlet rate "
-                        f"and CAD area {area:.6g} m². Check the integrated mesh flux, especially at shared wall nodes.")
+                        f"and CAD area {area:.6g} m². {note}")
     return repr(speed)
 
 
@@ -2420,7 +2424,8 @@ def _spf_inlet(n, ctx, d=None):
     if n.get("type", "velocity") == "pressure":
         return {"External Pressure": ctx.value(n.get("p0")), **turb}
     if normal_speed is not None:
-        out = {"Normal-Tangential Velocity": True, "Velocity 1": ctx.value(f"-({normal_speed})")}
+        out = {"Normal-Tangential Velocity": True, "Velocity 1": ctx.value(f"-({normal_speed})"),
+               "__normal_speed__": str(normal_speed)}
         for i in range(1, ctx.sdim):
             out[f"Velocity {i + 1}"] = 0.0
         return {**out, **turb}
@@ -2516,15 +2521,16 @@ def _spf_solvers(ph, ctx):
         return [s]
     from . import units
     from .sif import SifError
+    if ctx.axi:
+        # NavierStokesWallLaw (NavierStokes.F90, Elmer 9.0 to 26.2.1 and devel of December 2026) integrates over the
+        # boundary without the radius: the wall shear stress comes out 1/r times too large (r in m), 200 times in
+        # a pipe of 5 mm.  For SST, SSTKomega.F90 also leaves strain and vorticity unset outside Cartesian coordinates.
+        raise SifError(f"{ph.label}: turbulent flow in a 2D axisymmetric model is not available with Elmer, because its "
+                       "wall function leaves out the radius and the wall friction comes out wrong. Use the OpenFOAM "
+                       "backend instead")
     if model == "k_omega_sst":
         if ph.get("stokes", False):
             raise SifError(f"{ph.label}: the k-omega SST model and Stokes flow exclude each other")
-        if ctx.axi:
-            # Elmer 26.2 SSTKomega.F90 (lines 459-467, 522-529) sets Strain, Vorticity and VorticityMeasure only in
-            # Cartesian coordinates, leaving them undefined in axisymmetric models.
-            raise SifError(f"{ph.label}: k-omega SST on Elmer is not available for 2D axisymmetric models because "
-                           "Elmer's released SSTKomega solver omits the axisymmetric strain and vorticity terms; "
-                           "use k-epsilon or the OpenFOAM backend instead")
         if ctx.sdim == 3:
             raise SifError(f"{ph.label}: k-omega SST on Elmer is verified for 2D planar models only (not 3D); "
                            "use the OpenFOAM backend for 3D turbulent flow")
@@ -2535,8 +2541,8 @@ def _spf_solvers(ph, ctx):
         if ph.get("stokes", False):
             raise SifError(f"{ph.label}: the k-epsilon model and Stokes flow exclude each other")
         if ctx.step.kind != "study.stationary" or ctx.sdim == 3:
-            raise SifError(f"{ph.label}: the k-epsilon model is verified for stationary studies in 2D and 2D "
-                           "axisymmetric models only")
+            raise SifError(f"{ph.label}: the k-epsilon model is verified for stationary studies in 2D planar models "
+                           "only")
     try:
         relax = float(units.evaluate(str(ph.get("turb_relax", "0.75") or "0.75")))
         iters = int(ph.get("turb_iters", 2500) or 2500)
@@ -2594,9 +2600,8 @@ define_physics(PhysicsDef(
                       choices=[("laminar", "Laminar (none)"), ("k_epsilon", "RANS k-epsilon (kEpsilon)"),
                                ("k_omega_sst", "RANS k-omega SST (kOmegaSST)")],
                       section="Physical Model",
-                      tip="A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary "
-                          "studies, 2D planar and 2D axisymmetric) and OpenFOAM. k-omega SST: Elmer (SSTKomega; "
-                          "stationary studies, 2D planar) and OpenFOAM."),
+                      tip="A Reynolds-averaged model with wall functions. k-epsilon and k-omega SST: Elmer (KESolver, "
+                          "SSTKomega; stationary studies, 2D planar) and OpenFOAM."),
                  Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="OpenFOAM Turbulence",
                       symbol="I", tip="OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet "
                                       "k = 1.5 (U I)^2.",
