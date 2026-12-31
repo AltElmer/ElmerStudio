@@ -76,6 +76,19 @@ CATALOG = [
     ("mf.Wm", "magnetic field strength", "wm", "Magnetic energy density, 0.5 B.H of each body's own fields (an interface node takes the larger side); the energy per volume in a linear material only: Elmer's own energy is the integral of H.dB", "J/m^3", "scalar"),
     # Global scalar from SaveScalars (res: magnetic field energy); src is dummy (not in VTK arrays)
     ("mf.W_mag", "", None, "Magnetic field energy (global scalar from Elmer, J/m in a planar 2D model): the integral of H.dB, which is the integral of 0.5 B.H in a linear material", "J", "scalar"),
+    ("mf.ICoil_1", "", None,
+     "Coil 1 current (global scalar from circuit solve; mf.ICoil_2, ... for further coils)", "A", "scalar"),
+    ("mf.VCoil_1", "", None,
+     "Coil 1 voltage (global scalar from circuit solve; 1 m depth in 2D planar, full turn in 2D axi)", "V", "scalar"),
+    ("mf.RCoil_1", "", None,
+     "Coil 1 resistance (global scalar from circuit solve; 1 m depth in 2D planar, full turn in 2D axi)",
+     "ohm", "scalar"),
+    ("mf.ZCoil_1", "", None,
+     "Coil 1 impedance (Stationary and Frequency Domain; 1 m depth in 2D planar, full turn in 2D axi)",
+     "ohm", "scalar"),
+    ("mf.LCoil_1", "", None,
+     "Coil 1 inductance (Frequency Domain, Im(Z)/(2*pi*f); 1 m depth in 2D planar, full turn in 2D axi)",
+     "H", "scalar"),
     ("mf.Az", "az", None, "Magnetic vector potential, z component", "Wb/m", "scalar"),
     ("mf.J", "current density", "vec", "Current density", "A/m^2", "vector"),
     ("mf.normJ", "current density", "mag", "Current density norm", "A/m^2", "scalar"),
@@ -140,6 +153,7 @@ UNIT_FAMILIES = [
     ["A", "mA", "uA", "kA"], ["S/m", "S/cm", "mS/cm"], ["ohm*m^2", "ohm*cm^2"], ["T", "mT", "uT", "G"],
     ["W/m^3", "kW/m^3", "MW/m^3", "W/cm^3", "W/mm^3"], ["mol/m^3", "mmol/m^3", "mol/L", "mmol/L"],
     ["J/m^3", "kJ/m^3", "mJ/m^3"], ["C/m^2", "uC/m^2", "nC/m^2"], ["A/m", "kA/m"], ["Wb/m", "mWb/m"],
+    ["ohm", "mohm", "kohm", "Mohm"], ["H", "mH", "uH", "nH"], ["F", "mF", "uF", "nF", "pF"],
 ]
 
 
@@ -511,11 +525,8 @@ class Solution:
             self._scalars = (stamp, out)
         return self._scalars[1]
 
-    def scalar(self, name: str, i: int) -> float | None:
-        """The global result *name* (see SCALARS) at frame *i*; None when the run did not write it."""
-        entry = next((e for e in SCALARS if e[0] == name), None)
-        data = self.scalars() if entry else {}
-        col = next((data[src] for src in (entry[1] if entry else ()) if src in data), None)
+    def _scalar_row(self, col, i: int) -> int | None:
+        """Row index in a SaveScalars column matching frame *i*; None when rows do not align with frames."""
         if col is None or not len(col):
             return None
         files = getattr(self, "_files", [])
@@ -525,10 +536,124 @@ class Solution:
             row = len(col) - 1                       # a stationary solution: the converged state is the last row
         else:
             return None
-        if not 0 <= row < len(col):
-            return None
-        turn = 2 * math.pi if entry[5] and self.sdim == 2 and self.meta.get("axi") else 1.0
-        return float(col[row]) * turn
+        return row if 0 <= row < len(col) else None
+
+    def _circuit_scalars(self, i: int) -> list[tuple[str, str, str, object]]:
+        """Circuit global results (name, label, unit, value) at frame *i* from SaveScalars (scalars.dat).
+
+        In Frequency Domain, currents, voltages and coil impedances are complex (np.complex128) so real(), imag(),
+        abs() and arg() work directly; division by zero current produces NaN instead of crashing or inventing a value.
+        Empty when the run has no circuit columns in scalars.dat.
+        """
+        data = self.scalars()
+        if not data:
+            return []
+        depth = "" if (self.sdim == 2 and self.meta.get("axi")) else " (for 1 m of depth)"
+        freq_study = self.kind == "study.freq"
+
+        def read(stem: str):
+            kr, ki = f"res: {stem} re", f"res: {stem} im"
+            if kr in data and ki in data:
+                rr, ri = self._scalar_row(data[kr], i), self._scalar_row(data[ki], i)
+                if rr is not None and ri is not None:
+                    return np.complex128(complex(float(data[kr][rr]), float(data[ki][ri]))), True
+                return None, True
+            k = f"res: {stem}"
+            if k in data:
+                r = self._scalar_row(data[k], i)
+                if r is not None:
+                    return np.float64(float(data[k][r])), False
+            return None, False
+
+        out: list[tuple[str, str, str, object]] = []
+        coil_labels = self.meta.get("coil_labels") or {}
+        coil_ids = sorted({
+            int(m.group(1)) for key in data
+            for m in (re.fullmatch(r"res:\s*i_component\((\d+)\)(?:\s+re)?", key),) if m
+        })
+        for cid in coil_ids:
+            ic, is_cplx = read(f"i_component({cid})")
+            if ic is None:
+                continue
+            vc, _ = read(f"v_component({cid})")
+            rc, _ = read(f"r_component({cid})")
+            clbl = coil_labels.get(str(cid))
+            cname = f"Coil {cid} ({clbl})" if clbl else f"Coil {cid}"
+            out.append((f"mf.ICoil_{cid}", f"{cname} current", "A", ic))
+            if vc is not None:
+                out.append((f"mf.VCoil_{cid}", f"{cname} voltage{depth}", "V", vc))
+            if freq_study or is_cplx:
+                if vc is not None:
+                    ic_abs = float(abs(ic))
+                    if ic_abs > 0.0 and math.isfinite(ic_abs) and math.isfinite(float(abs(vc))):
+                        z = np.complex128(complex(vc) / complex(ic))
+                    else:
+                        z = np.complex128(complex(float("nan"), float("nan")))
+                    out.append((f"mf.ZCoil_{cid}", f"{cname} impedance{depth}", "ohm", z))
+                    out.append((f"mf.RCoil_{cid}", f"{cname} resistance{depth}", "ohm", np.float64(z.real)))
+                    fval = self.frames[i].value if 0 <= i < len(self.frames) else 0.0
+                    lval = (float(z.imag) / (2.0 * math.pi * fval)
+                            if (fval != 0.0 and math.isfinite(float(z.imag))) else float("nan"))
+                    out.append((f"mf.LCoil_{cid}", f"{cname} inductance{depth}", "H", np.float64(lval)))
+            elif self.kind == "study.stationary":
+                if vc is not None:
+                    ic_abs = float(abs(ic))
+                    z = (np.float64(float(vc) / float(ic))
+                         if (ic_abs > 0.0 and math.isfinite(ic_abs) and math.isfinite(float(vc)))
+                         else np.float64(float("nan")))
+                else:
+                    z = None
+                if rc is not None:
+                    out.append((f"mf.RCoil_{cid}", f"{cname} resistance{depth}", "ohm", rc))
+                elif z is not None:
+                    out.append((f"mf.RCoil_{cid}", f"{cname} resistance{depth}", "ohm", z))
+                if z is not None:
+                    out.append((f"mf.ZCoil_{cid}", f"{cname} impedance{depth}", "ohm", z))
+            else:
+                if rc is not None:
+                    out.append((f"mf.RCoil_{cid}", f"{cname} resistance{depth}", "ohm", rc))
+
+        offsets = self.meta.get("circuit_offsets") or {}
+        elems = sorted({
+            (m.group(2), m.group(1)) for key in data
+            for m in (re.fullmatch(r"res:\s*([iv])_([a-z0-9_]+)(?:\s+re)?", key),)
+            if m and not m.group(2).startswith("component")
+        })
+        for elem, qty in elems:
+            val, is_cplx = read(f"{qty}_{elem}")
+            if val is not None:
+                if self.kind == "study.time" and not is_cplx:
+                    off = offsets.get(f"{qty}_{elem}")
+                    if off:
+                        val = np.float64(float(val) + float(off))
+                unit = "A" if qty == "i" else "V"
+                what = "current" if qty == "i" else "voltage"
+                out.append((f"cir.{elem}_{qty}", f"{elem} {what}", unit, val))
+        node_map = self.meta.get("circuit_nodes") or {}
+        if node_map:
+            gnd = np.complex128(0.0) if freq_study else np.float64(0.0)
+            out.append(("cir.v_0", "Node 0 voltage (ground)", "V", gnd))
+            for stem, node_name in sorted(node_map.items(), key=lambda kv: kv[1]):
+                val, _is_cplx = read(stem)
+                if val is not None:
+                    out.append((f"cir.v_{node_name}", f"Node {node_name} voltage", "V", val))
+        return out
+
+    def scalar(self, name: str, i: int) -> float | complex | None:
+        """The global result *name* (SCALARS or circuit globals) at frame *i*; None when not written."""
+        entry = next((e for e in SCALARS if e[0] == name), None)
+        if entry is not None:
+            data = self.scalars()
+            col = next((data[src] for src in entry[1] if src in data), None)
+            row = self._scalar_row(col, i)
+            if row is None:
+                return None
+            turn = 2 * math.pi if entry[5] and self.sdim == 2 and self.meta.get("axi") else 1.0
+            return float(col[row]) * turn
+        for gname, _label, _unit, val in self._circuit_scalars(i):
+            if gname == name:
+                return complex(val) if isinstance(val, (complex, np.complexfloating)) else float(val)
+        return None
 
     def sides(self, i: int) -> dict:
         """Fields that jump at material interfaces, per domain: {array: {domain: (node indices, values)}}.
@@ -720,6 +845,8 @@ class Solution:
         for name, _src, label, unit2d, unit_axi, _turn in SCALARS:       # Elmer's global results: one number
             if self.scalar(name, i) is not None:
                 out.append((name, label, unit_axi if self.meta.get("axi") else unit2d, "scalar"))
+        for name, label, unit, _val in self._circuit_scalars(i):
+            out.append((name, label, unit, "scalar"))
         known = {c[1] for c in self.catalog}
         nastran_raw = set(NASTRAN_STRESS) | {"szz"} if self.meta.get("backend") == "nastran" and "stress" in arr else ()
         for k, a in arr.items():
@@ -822,6 +949,8 @@ class Solution:
             val = self.scalar(gname, i)
             if val is not None:
                 names[gname.replace(".", "_")] = val
+        for gname, _label, _unit, val in self._circuit_scalars(i):
+            names[gname.replace(".", "_")] = val
         kpi_cache: dict[tuple, dict] = {}
         for gname, (src, ents, factor) in self.globals.items():     # e.g. cd.es1.Itot, cd.es1.Ra, cd.es1.iavg
             if isinstance(src, str) and src.startswith("kpi:"):
@@ -1248,11 +1377,20 @@ class Solution:
     def describe(self, expr: str):
         """(label, SI unit) for an expression if it is a catalog variable."""
         e = SHORT.get(expr.strip(), expr.strip())
+        m_op = re.fullmatch(r"(real|imag|abs|arg)\(\s*([^()]+?)\s*\)", e)
+        if m_op:
+            op, inner = m_op.group(1), m_op.group(2)
+            lbl, unit = self.describe(inner)
+            return f"{op}({lbl})", ("rad" if op == "arg" else unit)
         if e in ("x", "y", "z", "r"):
             return f"{e}-coordinate", "m"
         for name, _src, label, unit2d, unit_axi, _turn in SCALARS:       # first: the catalog lists them with one unit
             if name == e or name.replace(".", "_") == e:
                 return label, unit_axi if self.meta.get("axi") else unit2d
+        if self.frames:
+            for name, label, unit, _val in self._circuit_scalars(self.frame_index("last")):
+                if name == e or name.replace(".", "_") == e:
+                    return label, unit
         for alias, src, comp, label, unit, kind in self.catalog:
             if alias == e or alias.replace(".", "_") == e:
                 return label, unit
@@ -1488,7 +1626,7 @@ def unit_edge_integral() -> float:
 
 
 # interface prefixes: tds.tflux, and a second instance's tds1.tflux
-_DOTTED = re.compile(r"\b((?:ht|solid|plate|es|ec|mf|spf|acpr|tds|pde|cd|tcd)\d*)((?:\.\w+)+)")
+_DOTTED = re.compile(r"\b((?:ht|solid|plate|es|ec|mf|cir|spf|acpr|tds|pde|cd|tcd)\d*)((?:\.\w+)+)")
 
 
 # VTK cell type -> dimension of the cell

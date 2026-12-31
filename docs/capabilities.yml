@@ -220,6 +220,7 @@ capabilities:
     dimensions: ["2D", "2Daxi"]
     formulations:
       - "magnetostatics": {equation: "curl(H) = J, B = curl(A), B = mu0*mur*H", material: ["mur", "sigma"]}
+      - "eddy_currents_transient": {equation: "curl(H) + sigma*dA/dt = J", material: ["mur", "sigma"]}
       - "eddy_currents_harmonic": {equation: "curl(H) + j*omega*sigma*A = J", material: ["mur", "sigma"]}
     studies: ["stationary", "time", "freq"]
     material_laws: ["constant", "user-defined", "library (20 C)"]
@@ -231,20 +232,20 @@ capabilities:
         version: "9.0+"
         status: "partly qualified"
         evidence: ["test_circuits_magnetodynamics.py::test_mf_stationary_solve_matches_the_field_of_a_round_wire", "test_circuits_magnetodynamics.py::test_skin_depth_harmonic_eddy_currents", "test_circuits_magnetodynamics.py::test_mf_harmonic_eddy_loss_matches_half_sigma_omega2_a2", "test_magnetic_energy.py::test_side_resolved_integral_matches_elmer", "test_magnetic_energy.py::test_energy_of_each_body_is_b_squared_over_two_mu", "test_magnetic_energy.py::test_energy_scalar_is_the_work_of_the_coil", "test_click_evaluate.py::test_click_on_2d_magnetic_flux_density"]
-        limitations: ["Time Dependent eddy currents (field diffusion) are not compared with a closed form; the frequency-domain checks are 2D Cartesian"]
+        limitations: ["transient eddy-current diffusion is checked in 2D Cartesian; frequency-domain eddy currents are checked in 2D Cartesian (slab skin depth and loss) and 2D axisymmetric (Bessel cylinder and massive coils)"]
     features:
       domain: ["mf.al", "mf.ecd", "mf.coil", "mf.init"]
       boundary: ["mf.mi", "mf.pot", "mf.pmc"]
-    result_variables: ["Az", "mf.normB", "mf.normH", "mf.Wm", "mf.W_mag", "mf.Q_loss"]
+    result_variables: ["Az", "mf.normB", "mf.normH", "mf.Wm", "mf.W_mag", "mf.Q_loss", "mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1"]
     notes: "2D and 2D axisymmetric only (no 3D A-V formulation). Out-of-plane current density and coils (stranded, massive)."
 
   - id: cir
     name: "Electrical Circuit"
     category: "AC/DC"
     subcategory: "Electromagnetic Fields"
-    dimensions: ["2D"]
+    dimensions: ["2D", "2Daxi"]
     formulations:
-      - "series_loop": {equation: "one source, resistors and Magnetic Fields coils in one series loop", backend: "CircuitsAndDynamics / CircuitsAndDynamicsHarmonic"}
+      - "series_loop": {equation: "single series loop (blank nodes) or general network with parallel branches, multiple sources and multiple coils (Node p / Node n with ground 0)", backend: "CircuitsAndDynamics / CircuitsAndDynamicsHarmonic"}
     studies: ["stationary", "time", "freq"]
     material_laws: ["constant"]
     mesh: ["gmsh (tetra/prism)", "ElmerGrid (blocks)"]
@@ -255,12 +256,12 @@ capabilities:
         version: "9.0+"
         status: "qualified"
         evidence: ["test_circuits_magnetodynamics.py::test_circuit_dc_current_is_ohms_law_with_the_coil_resistance_from_n_sigma_area", "test_circuits_magnetodynamics.py::test_massive_coil_dc_current_is_v_sigma_a", "test_circuits_magnetodynamics.py::test_circuit_transient_rl_step_follows_exp_of_minus_t_over_tau", "test_circuits_magnetodynamics.py::test_circuit_harmonic_impedance_is_r_plus_j_omega_l_with_l_from_stored_energy"]
-        limitations: ["one loop with one source; no inductors or capacitors as circuit elements, no parallel branches; 2D Cartesian only; coil current, voltage and impedance are written to circuit.dat but are not Studio result variables"]
+        limitations: ["at least one enabled Magnetic Fields coil is required by Elmer; 2D Cartesian and 2D axisymmetric only (no 3D); source values are constants"]
     features:
-      domain: ["cir.resistor", "cir.vsource", "cir.isource"]
+      domain: ["cir.resistor", "cir.inductor", "cir.capacitor", "cir.vsource", "cir.isource"]
       boundary: []
-    result_variables: []
-    notes: "Circuit quantities are in circuit.dat (SaveScalars) in the study folder."
+    result_variables: ["mf.ICoil_1", "mf.VCoil_1", "mf.RCoil_1", "mf.ZCoil_1", "mf.LCoil_1", "cir.vsource1_i", "cir.vsource1_v", "cir.resistor1_i", "cir.resistor1_v", "cir.inductor1_i", "cir.inductor1_v", "cir.capacitor1_i", "cir.capacitor1_v", "cir.v_0"]
+    notes: "Circuit quantities and node voltages (cir.v_<node>) are read from SaveScalars (scalars.dat) into Studio's global results across Stationary, Time Dependent and Frequency Domain studies (real(), imag(), abs() on complex harmonic values) in 2D Cartesian (per 1 m of depth) and 2D axisymmetric (full 2 pi turn) models, for stranded and massive coils. Inductors support initial current I0 and capacitors support initial voltage V0 in Time Dependent studies."
 
   - id: spf
     name: "Laminar Flow"
