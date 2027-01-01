@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,3 +66,14 @@ def test_frozen_optics_requires_its_packaged_binary(tmp_path, monkeypatch):
     native.library_path().write_bytes(b"not a shared library")
     with pytest.raises(RuntimeError, match="Missing optical runtime|Cannot load"):
         native._library()
+
+
+def test_every_place_with_the_version_of_a_release_has_the_same():
+    """The installation page named the files of 1.3.0 until 1.5.2, because nobody changed the third place."""
+    import elmerstudio
+
+    def found(path, pattern):
+        with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+            return re.findall(pattern, f.read(), re.M)
+    assert found(["pyproject.toml"], r'^version = "(.+)"$') == [elmerstudio.__version__]
+    assert found(["docs", "antora.yml"], r"^ +app-version: (\S+)$") == [elmerstudio.__version__]
