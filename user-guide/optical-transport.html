@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Optical ray tracing and radiative transport :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/optical-transport.html">
+    <link rel="prev" href="particle-tracing.html">
+    <link rel="next" href="optical-dose.html">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="particle-tracing.html">Particle tracing and residence time</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="optical-transport.html">Optical and radiative transport</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="spectral-response.html">Spectral response profiles</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-process-response.html">Biological and photochemical response</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-spectral-workflow.html">Spectral studies and optical volumes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-catalog.html">Optical catalog import and reuse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="openfoam-versions.html">OpenFOAM versions</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Single-Phase Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-optics.html">Ray Optics (optics)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/particle-tracing.html">Particle tracing</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-transport.html">Optical transport and ray tracing results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/languages.html">Backend languages and formal grammars</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="optical-transport.html">Optical and radiative transport</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/optical-transport.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Optical ray tracing and radiative transport</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>ElmerStudio includes a TracePro-style optical workbench: the <strong>Ray Optics</strong> physics interface
+(optical media from a material library, surface and region sources, surface finishes and
+detectors), a <strong>Ray Tracing</strong> study and linked optical results. The engine is a quantitative,
+steady, incoherent, unpolarised, three-dimensional Monte Carlo transport solver,
+not a rendering engine. It is not claimed to be equivalent to TracePro or COMSOL.
+The optical mesh is a conforming linear tetrahedral discretization in metres.
+By default the exterior is a void: a ray leaving the outer mesh has escaped. Setting
+<strong>Ray Optics &#8594; Exterior</strong> to <strong>Ambient</strong> instead gives a homogeneous exterior of the
+<strong>Exterior refractive index</strong>. In that mode rays cross the gaps between disjoint objects and
+re-enter them, which TracePro calls an implicit "air" scene. Air that should absorb or scatter
+must still be meshed as a domain.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="ray-optics-workflow"><a class="anchor" href="#ray-optics-workflow"></a>Ray Optics workflow</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>New model</strong> &#8594; Model Wizard &#8594; 3D &#8594; <strong>Optics &#8594; Ray Optics</strong> &#8594; study <strong>Ray Tracing</strong>.
+An existing model gets it by right-clicking the component &#8594; <strong>Add Physics &#8594; Ray Optics</strong>,
+and the study by right-clicking the root &#8594; <strong>Add Study &#8594; Ray Tracing</strong>.</p>
+</li>
+<li>
+<p>Build the geometry, including the air or other media rays travel through.</p>
+</li>
+<li>
+<p><strong>Materials</strong>: Add Material &#8594; category <strong>Optical</strong> (Vacuum, Fused silica, N-BK7,
+Sapphire (ordinary ray), PMMA, Polycarbonate), the built-in Air and Water, liquid (which carry
+optical data too) or <strong>User Optical Library</strong>. Each material has an
+<strong>Optical Properties</strong> section: refractive index, absorption and scattering coefficients
+and anisotropy g, each a spectral value. The material browser shows n at 486.1, 589.3 and 656.3 nm, the validity
+range and the data source. Right-click a material &#8594; <strong>Save Optical Properties to User Library</strong>
+to reuse your own (stored in <code>~/.config/elmerstudio/optical_materials.json</code>).</p>
+</li>
+<li>
+<p><strong>Ray Optics</strong> features (right-click the interface):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Optical Medium</strong> (domains, default): <strong>From material</strong>, or <strong>User defined</strong> n, absorption,
+scattering, g or extinction coefficient κ, and phase function (automatic, isotropic,
+Henyey-Greenstein, Rayleigh, tabulated).</p>
+</li>
+<li>
+<p><strong>Surface Source</strong> (boundaries): emits from the selected CAD faces in proportion to area,
+into a domain. With the ambient exterior, domain 0 emits outwards from an exterior face. Lambertian, normal, collimated or isotropic hemisphere.
+Power is a total flux, a radiant exitance (W/m²) or one power per band, distributed by a relative spectrum.</p>
+</li>
+<li>
+<p><strong>Region Source</strong> (Global): a point, line, rectangle or box emitter for lamps not in the CAD.</p>
+</li>
+<li>
+<p><strong>Ray File Source</strong> (Global): measured or exported rays from a text/CSV or NPZ file
+(see <a href="#ray-files">Ray File Source</a>).</p>
+</li>
+<li>
+<p><strong>Surface Finish</strong> (boundaries): mirror or diffuse reflector with reflectance R(λ), perfect
+absorber, or specular/Lambertian/absorbed fractions followed by Fresnel. Faces without
+a finish are smooth Fresnel dielectric interfaces. A finish can also carry a <strong>Thin-Film Coating</strong>
+and <strong>ABg Scatter</strong> (see <a href="#coatings-abg">Thin-film coatings and ABg scatter</a>).</p>
+</li>
+<li>
+<p><strong>Detector</strong> (boundaries): non-perturbing power tally. It can measure escaped power, incident power (all
+crossings), power entering from the ambient, or forward, backward or net power across interior
+faces along an axis, with a spectral response. <strong>Exterior refractive index</strong> on the interface sets the medium outside the model.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Ray Tracing</strong> study step: wavelengths (band centres) and optional band widths, rays per
+wavelength, independent batches (standard errors come from the batch spread), seed, event
+limit, rays saved for display, CPU threads and memory limit. <strong>Optical Mesh</strong> is either physics-controlled
+(sizes 1–9) or the component mesh sequence. <strong>Voxel Grid</strong> sets independent Cartesian scoring
+voxels fitted to the geometry or to a box, by counts or pitch. <strong>Path sorting depth</strong>
+records up to this many events per ray for the path sort (0 = off).</p>
+</li>
+<li>
+<p>Study header: <strong>Compute</strong>, <strong>Preview</strong> (2000 rays, flagged PREVIEW, not converged) and
+<strong>Estimate Resources</strong> (optical mesh, rays, memory; nothing is traced). Compute runs in
+the normal cancellable job. A stopped trace keeps its completed batches, marked PARTIAL.</p>
+</li>
+<li>
+<p>Results: a <strong>Ray Tracing</strong> dataset and <strong>Optical Plot</strong> nodes are created: <strong>Fluence Rate</strong> (field
+slice), <strong>Surface Irradiance</strong> (incident, absorbed, escaped and transmitted face maps) and
+<strong>Ray Paths</strong>. The <strong>Optical Report</strong> covers the energy balance, diagnostics, source band powers
+and detector powers with standard errors. Optical Plot also shows voxel-grid slices, any single
+band, error fields and a logarithmic colour scale. <strong>Export</strong> writes VTU or CSV cell averages, VTI voxels and VTP
+surface tallies or rays. The report exports as CSV. The Optical Report&#8217;s <strong>Report</strong> setting also
+offers <strong>Path sort</strong> and the <strong>Parametric sweep / optimization</strong> table.</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="spectral-values"><a class="anchor" href="#spectral-values"></a>Spectral values</h3>
+<div class="paragraph">
+<p>Every spectral property (n, coefficients, reflectance, source spectrum, detector response)
+is one of the following:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>a constant (or parameter expression);</p>
+</li>
+<li>
+<p>a wavelength table <code>[[nm, value], &#8230;&#8203;]</code>, linearly interpolated;</p>
+</li>
+<li>
+<p>a formula <code>{"formula": "&#8230;&#8203;", "range_nm": [lo, hi]}</code> in <code>lambda_um</code> / <code>lambda_nm</code>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The <strong>Table…</strong> button next to the field opens the spectral editor. It has a constant, table or
+formula mode, spreadsheet paste (Ctrl+V), CSV/TSV import, sorting, live validation and a plot.
+Values are never extrapolated outside the table or formula range: such a trace is refused.</p>
+</div>
+<div class="paragraph">
+<p>The built-in indices are dispersion formulas with stated validity ranges and references
+(Ciddor for air, Daimon &amp; Masumura for water, Malitson for fused silica, SCHOTT for N-BK7, and
+published Sellmeier fits for sapphire, PMMA and polycarbonate). Their absorption is zero:
+supply measured internal transmittance data for absorbing glasses.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="worked-check-two-line-absorbing-slab"><a class="anchor" href="#worked-check-two-line-absorbing-slab"></a>Worked check: two-line absorbing slab</h3>
+<div class="paragraph">
+<p>A 100 × 20 × 20 mm block with n = 1 has a 1 W normal <strong>Surface Source</strong> on x = 0 with spectrum
+<code>[[450,0.6],[650,0.4]]</code>. Absorption is <code>[[450,10],[650,0]]</code> 1/m, a <strong>Detector</strong> sits on x = 100 mm, and
+the voxel grid is 10 × 1 × 1. The detector reads 0.6 e<sup>-1</sup> + 0.4 = 0.620728 W, and the voxel fluence rate
+matches 2500 [0.6 e<sup>-10x</sup> + 0.4] W/m² averaged over each voxel. <code>tests/test_ray_optics.py</code>
+checks this to 1e-9 through the full model &#8594; mesh &#8594; trace &#8594; report path.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="tracepro-features"><a class="anchor" href="#tracepro-features"></a>Coatings, scatter, ray files, sweeps and optimization</h3>
+<div class="paragraph">
+<p>These features follow TracePro&#8217;s workflow. They are implemented and tested as described here,
+but ElmerStudio does not claim to be equivalent to TracePro.</p>
+</div>
+<div class="sect3">
+<h4 id="coatings-abg"><a class="anchor" href="#coatings-abg"></a>Thin-film coatings and ABg scatter</h4>
+<div class="paragraph">
+<p><strong>Surface Finish &#8594; Thin-film coating</strong> replaces the bare Fresnel interface with a layer stack.
+Each layer is a row of n, k and thickness in nm. n and k may be spectral, and a blank k means 0.
+Layers are listed from the <strong>Front (incidence) domain</strong> side. On exterior faces, leave that field
+blank to mean the exterior side.</p>
+</div>
+<div class="paragraph">
+<p>The stack is solved with the characteristic (transfer) matrix method. For each band it is
+tabulated over 257 incidence cosines. The kernel uses the s/p-averaged reflectance and
+absorptance, because rays carry no polarization state. Total internal reflection and absorbing
+layers are included. An absorbing stack reports its loss as surface absorption.</p>
+</div>
+<div class="paragraph">
+<p>Checks: a quarter-wave MgF<sub>2</sub> layer on glass gives R = n<sub>s</sub> − n<sub>f</sub><sup>2</sup>)/(n<sub>s</sub> + n<sub>f</sub><sup>2</sup><sup>2</sup> at
+normal incidence, and a bare stack gives Fresnel.</p>
+</div>
+<div class="paragraph">
+<p><strong>ABg Scatter</strong> adds the isotropic BSDF A/(B + |β − β<sub>0</sub>|<sup>g</sup>) per steradian. Here β is the
+projection of the ray direction onto the surface plane, and β<sub>0</sub> is that of the specular or
+refracted direction. It can be applied in reflection (BRDF), in transmission (BTDF) or both.</p>
+</div>
+<div class="paragraph">
+<p>The total integrated scatter TIS(β<sub>0</sub>) is integrated numerically over the hemisphere of real
+directions. That fraction is removed from the specular power and sampled from the same density.
+Coefficients whose TIS exceeds 1 are refused. With g = 0, ABg is Lambertian with
+TIS = πA/(B + 1).</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="ray-files"><a class="anchor" href="#ray-files"></a>Ray File Source</h4>
+<div class="paragraph">
+<p>A <strong>Ray File Source</strong> launches rays from a file. It suits measured source models and rays exported
+by other tools.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Text, CSV, <code>.dat</code> or <code>.ray</code> files have one ray per row: <code>x y z dx dy dz power [wavelength_nm]</code>.
+Values may be separated by whitespace, commas or semicolons. Non-numeric lines, such as headers
+and comments, are skipped, and every numeric row must have 7 or 8 columns.</p>
+</li>
+<li>
+<p>NPZ files hold arrays <code>position</code> (N×3), <code>direction</code> (N×3), <code>power</code> (N) and an optional <code>wavelength_nm</code> (N).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Length unit</strong> scales the coordinates. Directions are normalised.</p>
+</div>
+<div class="paragraph">
+<p>Each study band receives the rays whose wavelength falls in that band. Without band widths, a
+ray matches the nearest band centre within 0.5 nm. A file without wavelengths needs a single-band
+study. Rays outside every band are an error, not something that is silently dropped.</p>
+</div>
+<div class="paragraph">
+<p>Packets are drawn in proportion to ray power, and the total is the file power times
+<strong>Power scale factor</strong>. Starting points outside the mesh need the ambient exterior.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="path-sorting"><a class="anchor" href="#path-sorting"></a>Path sorting</h4>
+<div class="paragraph">
+<p>With <strong>Path sorting depth</strong> &gt; 0, every packet records its sequence of events (up to that depth),
+including the boundary or domain at each event:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>transmitted, specular, Lambertian, ABg reflected or transmitted;</p>
+</li>
+<li>
+<p>volume scatter;</p>
+</li>
+<li>
+<p>escaped, entered or absorbed.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Optical Report &#8594; Report: Path sort</strong> ranks distinct paths by the power they deliver. For each
+path it shows the power, its batch standard error, the fraction of emitted power, the number of
+rays and events, and how the path ended. Boundaries are named after the features that select
+them, and domains after their media. This is TracePro&#8217;s "path sort" for stray-light and ghost
+analysis.</p>
+</div>
+<div class="paragraph">
+<p>Power is attributed where a path ends: it escapes, enters a detector boundary or is absorbed
+completely at a surface. Partial surface absorption along a path and volume absorption are
+not attributed to paths. Paths longer than the depth end in <code>&#8230;&#8203; (truncated)</code>.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="parametric-sweeps"><a class="anchor" href="#parametric-sweeps"></a>Parametric sweeps</h4>
+<div class="paragraph">
+<p>Select the Ray Tracing study, then <span class="menuseq"><b class="menu">Study</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Parametric Sweep</b></span>. Any global parameter can be swept,
+including geometry. The optical mesh is rebuilt only when the swept parameter affects the
+geometry or mesh. Each case is stored in
+<code>sweep_NNN/result.npz</code>. The <strong>Parametric sweep / optimization table</strong> report shows a table with one row
+per case: parameter values, energy balance, and detector power ± standard error.</p>
+</div>
+<div class="paragraph">
+<p>Set <strong>Parameter case</strong> in the Ray Tracing dataset to view an individual case. 0 means the last
+case.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="optical-optimization"><a class="anchor" href="#optical-optimization"></a>Optical Optimization</h4>
+<div class="paragraph">
+<p>Study ribbon &#8594; <strong>Optical Optimization</strong> (available for a Ray Tracing study). It varies global
+parameters within bounds to maximise, minimise or reach a target power on a Ray Optics <strong>Detector</strong>.
+The current parameter values are the starting point.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>One parameter uses golden-section search; several use bounded Nelder–Mead in the normalised box.
+The search stops at <strong>Parameter tolerance</strong> (a fraction of each range) or after <strong>Maximum evaluations</strong>.</p>
+</li>
+<li>
+<p>Every evaluation traces <strong>Rays per evaluation</strong> with the same seed (common random numbers). This
+keeps design differences from being dominated by Monte Carlo noise. The optical mesh is reused
+unless a parameter changes the geometry or the mesh.</p>
+</li>
+<li>
+<p>The optimum is then traced with the study step&#8217;s full settings. The evaluation history is in the
+<strong>Parametric sweep / optimization table</strong> report and in <code>optimization.json</code>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>A sweep and an optimization cannot be combined in one study. Optimization is local: try
+several starting points for multimodal designs.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="headless"><a class="anchor" href="#headless"></a>Headless</h3>
+<div class="paragraph">
+<p><code>.venv/bin/python -m elmerstudio run model.esm --study std2 --export table:report.csv</code> runs a Ray Tracing study
+without the GUI. The JSON summary&#8217;s <code>derived</code> rows are the Optical Report.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="legacy-results-node"><a class="anchor" href="#legacy-results-node"></a>Legacy Results node</h3>
+<div class="paragraph">
+<p>Models made with the earlier <strong>Results &#8594; Optical Transport</strong> node still open and compute. Right-click
+it &#8594; <strong>Convert to Ray Optics Physics and Study</strong> to create an equivalent interface and study.
+The node itself is left unchanged.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="installation-and-headless-api"><a class="anchor" href="#installation-and-headless-api"></a>Installation and headless API</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The extended Linux AppImage includes the native C++17/OpenMP library.
+It uses the packaged binary and ignores development cache entries.
+Ray Tracing does not request an Elmer download. Desktop startup can unpack the bundled
+FEM archive locally. Headless <code>run</code> on a Ray Tracing study skips Elmer discovery entirely.
+A headless preview reports <code>solve.status</code> as <code>preview</code>. Check the returned <code>run_id</code> and
+<code>case_index</code> before comparing fields. Only a completed production calculation updates
+the current production dataset.</p>
+</div>
+<div class="paragraph">
+<p>For a source or wheel installation on Linux, install a GCC C++ compiler,
+then run from the existing Studio environment:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-shell hljs" data-lang="shell">.venv/bin/python -m elmerstudio.optical build
+.venv/bin/python -m elmerstudio.optical capabilities
+.venv/bin/python -m pytest tests/test_optics.py -q -s</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Importing or starting Studio does not compile anything. Builds go to the user&#8217;s
+cache directory, keyed by source digest; no native binary is committed.
+Set <code>CXX</code> to a compiler executable if necessary. MinGW/OpenMP is intended for Windows
+but has not been verified there. GPU execution is unsupported.</p>
+</div>
+<div class="paragraph">
+<p><code>elmerstudio.core.optics</code> exposes <code>OpticalMesh</code>, <code>Material</code>, <code>Source</code>, <code>Surface</code>,
+<code>Settings</code>, <code>EvaluationGrid</code>, <code>Case</code>, <code>solve</code> and <code>OpticalResult</code>, without importing Qt.
+<code>Case.save/load</code> records a versioned reproducible case. The CLI supports <code>validate</code>
+and <code>run CASE.npz NEW_OUTPUT_DIRECTORY</code>. Results include CSV, VTU, NPZ and JSON metadata.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="legacy-results-node-workflow"><a class="anchor" href="#legacy-results-node-workflow"></a>Legacy Results node workflow</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Create a Cartesian 3D component and build its geometry, including optical ambient spaces.</p>
+</li>
+<li>
+<p>In Results, add <strong>Optical Transport</strong> using the ribbon or the Results context menu.</p>
+</li>
+<li>
+<p>Enter the geometry component tag and independent optical mesh preset.</p>
+</li>
+<li>
+<p>Add <strong>Optical Material</strong> children and select their domains. Every domain must have exactly
+one material. Parameters may be constants/Studio expressions or JSON spectral tables.</p>
+</li>
+<li>
+<p>Add <strong>Radiation Source</strong> children. Power is per wavelength band. Position and emitting
+extent vectors are in metres, even when the CAD uses mm. Source samples must lie inside
+the optical domain; place surface sources just inside the appropriate medium.</p>
+</li>
+<li>
+<p>Optionally add selected <strong>Optical Surface</strong> coatings and non-perturbing <strong>Optical Detector</strong> nodes.</p>
+</li>
+<li>
+<p>Compute in the normal cancellable worker. <strong>Plot</strong> displays a volume-field slice;
+<strong>Statistics</strong> opens energy and detector values in the Table window. <strong>Export</strong> writes cell
+averages, band values and uncertainties. Optional <strong>Rays</strong> shows stored first-band
+histories, not the quantitative estimator. Export also offers independent-grid VTI
+and surface-tally VTP. Save the <code>.esm</code> to retain results and settings.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The CFD mesh and solutions are not modified. The optical mesher uses a model snapshot,
+Gmsh and linear tetrahedra. Changes to geometry, imported CAD content, optical properties,
+sources or numerical settings invalidate stored optical results. Display choices do not.
+Cancellation is checked between batch waves; a long single batch can delay cancellation.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="particle-exposure"><a class="anchor" href="#particle-exposure"></a>Particle exposure</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the existing Particle Tracing settings, enter the Ray Tracing dataset tag (for example <code>dset3</code>)
+or a legacy optical node tag (for example <code>opt1</code>) in <strong>Exposure &#8594; Optical result tag</strong>, then compute particle trajectories as usual.
+The additional integral is <code>optical_fluence</code> in J/m^2. Set trajectory colour to
+<code>integral_optical_fluence</code> to view accumulation. Existing CSV/VTP exports and weighted,
+censored residence-time statistics retain particle IDs, weights and termination statuses.</p>
+</div>
+<div class="paragraph">
+<p>For scripting or already-computed trajectories:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core.optical_fields import OpticalExposure, add_exposure
+coupled = add_exposure(trajectories, {"fluence": OpticalExposure(optical_result)})
+# Optional one-band exposure: OpticalExposure(optical_result, band=0)
+# Optional dimensionless action spectrum: OpticalExposure(optical_result, action_weights=[1, 0.2])
+coupled.export_csv("trajectories.csv")
+distribution = coupled.statistics(integral="fluence")</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Every saved trajectory chord is split at every crossed optical face; piecewise-constant
+cell exposure is integrated exactly in segment time, without projection onto CFD nodes.
+A thin illuminated cell cannot be skipped because the CFD trajectory lacks a point in it.
+This does not remove trajectory curvature error: refine particle <code>max_step</code> and compare doses.
+Stationary optics can be used with stationary or transient flow. Time-dependent optics
+are not supported. Leaving the optical domain raises an explicit coupling error.
+Optical-batch standard errors of final particle exposure are retained in tracking metadata;
+they account for spatial correlation of the optical field, not uncertain hydrodynamics.
+Mean-RANS pathlines still omit turbulent particle dispersion.
+Exposure statistics use the same released-weight normalization and censored/outlet
+accounting as the residence-time distribution. Moments are conditional on recovered
+outlet particles; unsuccessful trajectories and their accumulated doses remain in exports.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="estimator-and-physical-definitions"><a class="anchor" href="#estimator-and-physical-definitions"></a>Estimator and physical definitions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Packets carry steady radiant power in W. Each independent batch launches the full
+specified power and produces one field estimate. Published values are batch means;
+standard errors are <code>sample_std/sqrt(number_of_batches)</code>, not independent segment errors.
+Repeated visits and multiple scattering/reflections remain in the same batch.</p>
+</div>
+<div class="paragraph">
+<p>For a segment of length l in one material:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>integral P ds = P0 * (-expm1(-mu_a*l))/mu_a</code>, or <code>P0*l</code> when <code>mu_a=0</code>.</p>
+</li>
+<li>
+<p>Scalar fluence rate is the summed integral divided by tetrahedron volume, in W/m^2.</p>
+</li>
+<li>
+<p>Absorbed power density is the independently accumulated absorbed power divided by volume,
+in W/m^3.</p>
+</li>
+<li>
+<p>Radiation flux is the direction-weighted track-length estimator, in W/m^2.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>These are <strong>cell averages</strong>, not pointwise values or surface irradiance. Evaluation
+returns the containing cell average without cross-interface smoothing or extrapolation.
+The implementation does not derive fluence by division of absorption tallies.
+See <a href="https://doi.org/10.1364/BOE.477339">Sassaroli (2023)</a>.</p>
+</div>
+<div class="paragraph">
+<p>Wavelengths are in nm with no visible-only restriction. Source powers are integrated
+over user-defined discrete bands/lines, in W, <strong>not</strong> W/nm. Their sum is the spectral integral.
+For continuous spectra, the caller must perform explicit spectral quadrature.
+Optional <code>Case.bandwidths_nm</code> defines positive, non-overlapping finite band widths.
+<code>result.spectral_density()</code> then gives band-average W/(m^2 nm), not an inferred line
+width or a continuously resolved spectrum.
+Properties accept constants or increasing wavelength/value tables; extrapolation is rejected.
+Absorption can be supplied directly or derived from kappa, never both.
+No measured liquid/gas/solid property values are invented or bundled.</p>
+</div>
+<div class="paragraph">
+<p>Volume scattering uses exponential <strong>scattering</strong> optical depth with continuous absorption.
+Isotropic, Henyey-Greenstein, Rayleigh and tabulated angular laws are supported.
+Tabulated rows are <code>[cos(theta), density_per_steradian]</code>, covering [-1,1] and normalized
+under <code>2*pi*dcos(theta)</code>. The piecewise-linear density is sampled directly.
+Mie preprocessing and inelastic processes are not implemented.
+Elastic optical depth is carried across material interfaces.</p>
+</div>
+<div class="paragraph">
+<p>Interfaces use Snell and unpolarised Fresnel power probabilities including total internal
+reflection. An optional surface coating first absorbs its specified fraction and routes
+specified specular/diffuse fractions; the remaining branch sees the dielectric interface.
+Do not supply measured total reflection as this coating and count Fresnel a second time.
+Lambertian directions follow a cosine-weighted hemisphere distribution.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="independent-evaluation-grids-and-surface-measurements"><a class="anchor" href="#independent-evaluation-grids-and-surface-measurements"></a>Independent evaluation grids and surface measurements</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>An optional <code>EvaluationGrid(origin, spacing, shape)</code> directly scores every crossing
+segment into Cartesian voxels, independently of tetrahedral geometry resolution.
+It is not a resampling of tetrahedral averages. <code>grid_values()</code> returns integrated-band
+fluence or absorbed power density and batch standard errors; <code>export_grid()</code> writes VTI.
+The GUI&#8217;s grid-shape setting covers the optical mesh bounding box.</p>
+</div>
+<div class="paragraph">
+<p>Grid values are <strong>full-voxel volume averages</strong>, with zero contribution outside the meshed
+domain. A voxel can contain void or multiple materials. Use tetrahedral fields for
+material identification, discontinuity-preserving coordinate queries and particle coupling.
+Refine both geometry and scoring resolution separately.</p>
+</div>
+<div class="paragraph">
+<p><code>surface_mesh()</code> exports labelled/internal and exterior triangle tallies with boundary
+IDs, areas, incident/absorbed/escaped W, W/m^2 and standard errors in W.
+Internal incident tallies sum crossings from <strong>both sides</strong>, including repeat visits;
+they are not oriented irradiance or net transmitted power. <code>detector()</code> is a virtual,
+non-perturbing selected-face measurement, optionally weighted by spectral response.
+Angular acceptance, general planar detector geometry and numerical aperture are not
+implemented. Surface absorption must be requested explicitly as a physical coating.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="validity-and-limitations"><a class="anchor" href="#validity-and-limitations"></a>Validity and limitations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Energy records distinguish escape, volume/surface absorption, event-limited packets and
+numerically lost packets. No roulette or arbitrary weight cutoff is used. Event-limited
+power is <strong>not absorption</strong>. Closed non-absorbing fully reflective cases are rejected;
+other trapped configurations are detected by unresolved-power diagnostics.
+Field evaluation rejects cancelled or insufficient-batch results and unresolved power
+above 1e-8 of emitted power. This threshold is a diagnostic, not a proof of convergence.</p>
+</div>
+<div class="paragraph">
+<p>Statistical error does not include geometric error, spatial averaging error, material-data
+uncertainty or spectral quadrature error. Zero-tally cells have undefined relative error:
+zero samples do not establish zero radiation. Perform independent resolution/packet studies.
+Faceted refractive normals are those of the mesh, not exact CAD normals.
+Thick layers must be explicitly resolved by a conforming mesh. Thin films are modelled only as
+interface coatings (see <a href="#coatings-abg">Thin-film coatings and ABg scatter</a>).
+Not implemented:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>polarization state tracking (coatings are s/p averaged per interaction);</p>
+</li>
+<li>
+<p>diffraction and other coherent effects beyond thin-film interference;</p>
+</li>
+<li>
+<p>measured tabulated BSDF data (only ABg, Lambertian and specular);</p>
+</li>
+<li>
+<p>importance sampling, ray splitting or Russian roulette;</p>
+</li>
+<li>
+<p>GRIN media, fluorescence, photon time-of-flight and moving geometry;</p>
+</li>
+<li>
+<p>GPU execution;</p>
+</li>
+<li>
+<p>automatic enclosure of CAD assemblies (the ambient exterior must be enabled explicitly).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Region sources support points, lines, parallelograms and parallelepipeds with uniform spatial
+sampling, plus collimated, isotropic or Lambertian directions. Surface sources emit from CAD
+faces, and ray files supply arbitrary measured rays. Gaussian beam profiles and
+source-correlated spectral sampling are not implemented.
+General conservative mapping into heat/species solvers is not supplied; exported
+absorbed power density alone is not a validated conservative multiphysics coupling.
+Resource figures are allocation estimates, not operating-system memory/time quotas.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="reproducible-verification-and-demonstration"><a class="anchor" href="#reproducible-verification-and-demonstration"></a>Reproducible verification and demonstration</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-shell hljs" data-lang="shell">.venv/bin/python tools/optical_demo.py --output /tmp/new-optical-demo
+.venv/bin/python tools/optical_benchmark.py --output /tmp/new-optical-scaling.json
+.venv/bin/python -m pytest tests/test_optics.py tests/test_optical_exposure.py tests/test_optical_demo.py -q -s</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The demo requires ElmerSolver and writes a reopenable <code>optical_channel.esm</code>, independent
+optical/CFD meshes, source case, optical fields, trajectories and <code>verification.json</code>.
+Its 0.1 x 0.02 x 0.02 m plug-flow channel has speed 0.01 m/s, slip walls, a 1 W collimated
+beam and <strong>synthetic</strong> index-matched absorption 10/m. It is not measured water optics or
+a biologically validated reactor. The exact residence time is 10 s and exact fluence
+is 15803.01397 J/m^2. A 100-particle run recovered every particle at the outlet and
+gave mean fluence relative error 0.00833%.</p>
+</div>
+<div class="paragraph">
+<p>Verification includes zero-absorption/Beer-Lambert slab cell integrals (errors below
+3.5e-10 W m), Fresnel/Snell/TIR histories, multiple-scattering mean-path invariance,
+local uniform-radiance equilibrium, inverse-square voxel averages, angular moments,
+independent narrow-sheet exposure and mesh/packet convergence. These are analytical
+checks, not an independent comparison against MMC, MCX or commercial software.</p>
+</div>
+<div class="paragraph">
+<p>Three seeds with 8000 versus 128000 packets gave standard-error reduction factors
+3.85&#8212;&#8203;4.18, consistent with the expected factor 4. Spatial averaging and faceted
+geometry errors are separate: the central-emitter dielectric sphere check refines
+640 to 15225 tetrahedra against the exact repeated-diameter path sum, reducing relative
+error from 1.19% to 0.28% with no numerically lost power. This bounded
+curved-surface check is not validation of arbitrary lenses, thin windows or rough optics.</p>
+</div>
+<div class="paragraph">
+<p>On the four-core development workstation, a 256000-packet, 384-tetrahedron,
+strongly scattering case took approximately 27.1/14.8/10.3 s at 1/2/4 threads
+(2.63x four-thread speedup). Fixed-batch tallies were bitwise identical.
+These measurements include Python orchestration; they do not guarantee scaling on
+other machines or cases. Run the benchmark locally rather than assuming a GPU is present.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="optional-local-agent-interface"><a class="anchor" href="#optional-local-agent-interface"></a>Optional local agent interface</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The deterministic <code>elmerstudio.optical_jobs.OpticalJobs</code> service accepts saved cases
+within an explicitly scoped workspace. It provides validation/resource estimates,
+queued study execution, job IDs/progress/cancellation, energy accounting, field queries,
+exports and exposure integration of saved Particle Tracing NPZ files.
+The optional MCP adapter exposes these operations over <strong>local stdio only</strong>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-shell hljs" data-lang="shell">.venv/bin/pip install '.[optical-agent]'
+.venv/bin/python -m elmerstudio.optical_mcp /absolute/path/to/authorised-workspace</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>This optional dependency is the MIT-licensed Python MCP SDK (tested with 1.30.0);
+neither Qt, an LLM nor MCP is required for headless optics.
+Configure a client to launch that command with the project virtual environment.
+<code>run_study</code> returns a job ID immediately. Query <code>get_job_status</code> and physical diagnostics;
+completion does not establish statistical or spatial convergence.
+Identical active/completed cases are reused within the current process.</p>
+</div>
+<div class="paragraph">
+<p>Defaults limit jobs to one million packets across bands, four native threads,
+1024 MiB estimated memory, 10000 events per packet and eight queued/running jobs.
+Paths are workspace-relative, symlink escapes are rejected, inputs use pickle-free NPZ
+and exports refuse overwrites. Field queries and exposure input sizes are bounded.
+Failures are recorded explicitly. Cancellation waits for the current batch wave.
+Status/results persist, but workers do not survive process exit; abandoned records
+are reported as interrupted. This is a trusted single-user local integration, not
+a hardened multi-tenant sandbox, remote API, authentication service or autonomous optimizer.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="backend-decision-and-licenses"><a class="anchor" href="#backend-decision-and-licenses"></a>Backend decision and licenses</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Reviewed sources:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="https://github.com/fangq/mmc">MMC</a>: tetrahedral scientific photon transport, CPU SSE/OpenMP
+and optional GPU backends, mesh/dual-grid fluence output and Python integration.
+GPL-3.0-or-later per its actual LICENSE.txt. A strong independent comparison/future backend;
+not integrated or benchmarked in this milestone.</p>
+</li>
+<li>
+<p><a href="https://github.com/fangq/mcx">MCX</a>: established voxel fluence solver, primarily GPU-oriented;
+not selected as the essential CPU path for this workstation.</p>
+</li>
+<li>
+<p><a href="https://www.raysect.org/">Raysect</a>: spectral scientific tracing with compiled Cython loops,
+extensible materials and observers. Its published license is BSD-3-Clause. A suitable
+candidate for detector-oriented optics; a forward volume estimator would require evaluation.</p>
+</li>
+<li>
+<p><a href="https://geant4.web.cern.ch/">Geant4</a>: general optical-photon physics; substantial installation
+and application-specific scoring integration. Its own Geant4 license requires separate
+redistribution review; no dependency is added.</p>
+</li>
+<li>
+<p><a href="https://www.embree.org/">Embree</a>: geometric intersection acceleration, not a complete
+radiative-transfer solver. It does not supply the required physical estimator by itself.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Selected initial implementation: a small, original C++/OpenMP tetrahedral power-packet kernel,
+with explicit track-length scoring, independent-batch accounting and the existing NumPy/VTK
+integration. This avoids adapting renderer pixel estimators and makes the zero-absorption limit
+directly verifiable. It also creates a verification obligation: this is a new reference backend,
+not automatically as validated as mature MC software.</p>
+</div>
+<div class="paragraph">
+<p>No candidate solver source is copied, linked or redistributed. New code uses Studio&#8217;s
+GPL-2.0-or-later license. Existing NumPy (BSD-3-Clause) and VTK (BSD-3-Clause) are reused.
+The GCC OpenMP runtime has its own GPL/runtime-exception licensing; distributors must retain
+the relevant runtime notices. Process separation is not treated as a license exemption.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="optical-property-libraries"><a class="anchor" href="#optical-property-libraries"></a>Optical property libraries</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Open <strong>Materials → Optical Library</strong> to browse bulk, surface and source properties. The bulk tab also appears under <strong>Add Material</strong>. <strong>Manage</strong> creates, edits, duplicates,
+renames and deletes user properties, and imports or exports native bulk JSON catalogs.
+Duplicate a built-in to edit its copy. <strong>Compare</strong> shows refractive index, absorption or
+calculated internal transmittance at a selected optical path. <strong>Apply Optical Data</strong> copies
+spectra and provenance to the existing material selected in the model tree while preserving
+its engineering fields.</p>
+</div>
+<div class="paragraph">
+<p><strong>Water UVT presets</strong> describe internal transmittance at 254 nm through 10 mm.
+<strong>Water UVT…</strong> generates a user material at the specified wavelength and path.
+These spectra are restricted to their reference wavelength and assume zero scattering.
+Use supplied spectral data for broadband sources.</p>
+</div>
+<div class="paragraph">
+<p>On an absorption coefficient, open <strong>Table…</strong> and choose <strong>Import internal transmittance…</strong>.
+Supply fractions, percentages or decadic absorbance and enter the optical path in mm.
+Use data corrected for interface loss with negligible scattering. Treat zero or saturated
+transmission as a measurement bound. The editor rejects conversion of zero transmission
+to an infinite coefficient. Use <strong>Export…</strong> to save the active table.</p>
+</div>
+<div class="paragraph">
+<p>Right-click a <strong>Surface Finish</strong> or <strong>Surface Source</strong> to apply or save an optical library
+profile. The finish picker includes ideal laws and a mixed opaque reflector generator.
+The source picker includes illustrative monochromatic Lambertian emitters. Add the
+selected line to the study wavelengths. Geometry, power, exitance and receiving media
+remain settings of the assigned feature.</p>
+</div>
+<div class="sect2">
+<h3 id="tracepro-catalogs"><a class="anchor" href="#tracepro-catalogs"></a>TracePro catalogs</h3>
+<div class="paragraph">
+<p><a href="optical-catalog.html" class="xref page">Optical catalog import and reuse</a> describes the private bulk store, qualification labels and a complete spectral workflow.</p>
+</div>
+<div class="paragraph">
+<p>Choose <strong>Import TracePro…</strong> from <strong>Add Material</strong> and open a closed, checkpointed SQLite
+database. Browse catalogs, select properties and review their spectra. Supported
+material inputs are isotropic tables and a qualified Sellmeier 1 index with separate
+tabulated absorption. Confirm the selected reference temperature and zero bulk
+scattering assumption. A multi-selection uses that temperature for each record.
+Incompatible records are reported in the import summary.</p>
+</div>
+<div class="paragraph">
+<p>The adapter converts wavelength in µm to nm and bulk absorption in inverse
+millimetres to inverse metres. It preserves original data and provenance, bounds
+the compiled model to its supported spectral coverage and assigns distinct names
+to duplicates. Applied properties can be reused after the original database is
+unavailable. The browser converts complete scalar surface R/A/T tables when polarization, angles,
+side-dependent behavior, coatings and BSDF scattering are absent. Confirm applying the same
+data on both sides and over the model&#8217;s incidence angles. Nonzero absolute transmission
+requires equal refractive indices on both sides. Opaque user-made mixed Lambertian/specular
+profiles remain available. The browser warns when another single-row surface in the catalog
+has identical numerical data. TracePro Fresnel-relative scatter and unqualified BSDFs
+remain reference only.</p>
+</div>
+<div class="paragraph">
+<p>For a separable physical source table, explicitly choose <strong>Discrete line weights</strong> or
+<strong>Piecewise-linear spectral density</strong> and choose the supported emission direction
+distribution for your model. Imported source weights remain relative. Enter physical
+watts or radiant exitance on the project feature. This mapping uses your interpretation
+of the data. It is distinct from a verified TracePro source equivalence. Spectra described
+as biologically weighted and measured joint spectral-angular tables cannot be activated.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="setup-and-optical-runs"><a class="anchor" href="#setup-and-optical-runs"></a>Setup and optical runs</h3>
+<div class="paragraph">
+<p><strong>Inspect Setup</strong> draws emission axes and the independent measurement box and reports
+source areas, receiving media, band powers and voxel pitch. Tetrahedral, voxel and
+surface plots support wavelength selection where the corresponding tally is available.</p>
+</div>
+<div class="paragraph">
+<p>A dataset follows the latest successful production run by default. Use <strong>Optical run</strong>
+to pin a stored run and <strong>Parameter case</strong> for a sweep case. Preview, partial and
+failed executions preserve the previous production result. Particle Tracing selects
+an optical dataset by name and uses its exact run and sweep case. Quantitative
+exposure rejects preview and unresolved results.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="spectral-bands-and-convergence"><a class="anchor" href="#spectral-bands-and-convergence"></a>Spectral bands and convergence</h3>
+<div class="paragraph">
+<p><a href="optical-spectral-workflow.html" class="xref page">Spectral studies and optical volumes</a> covers automatic and explicit
+intervals, full-spectrum versus in-band normalization, and a runnable synthetic comparison.
+Existing legacy studies retain their original sampling or full-table integration behavior.</p>
+</div>
+<div class="paragraph">
+<p>Use <strong>Estimate Resources</strong> and the source property inspector to review actual solver band
+powers. Use finer bins where transmission, absorption or detector response changes rapidly,
+and retain exact wavelengths for important lines. Repeat at finer spectral resolution and
+compare your target observables. Batch standard error measures sampling uncertainty and
+does not include spectral or geometric discretization error.</p>
+</div>
+<div class="paragraph">
+<p>Select <strong>Line Profile</strong> on an optical dataset to sample cell-average fluence between two
+coordinates in metres. A second dataset can be overlaid at the same sample points and wavelength.
+Export preserves run identity and batch standard error.</p>
+</div>
+<div class="paragraph">
+<p>Use <a href="optical-dose.html" class="xref page">Optical Dose Analysis</a> to evaluate saved trajectories or stationary optical fields without rerunning their solvers.</p>
+</div>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="particle-tracing.html">Particle tracing and residence time</a></span>
+  <span class="next"><a href="optical-dose.html">Optical Dose Analysis</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

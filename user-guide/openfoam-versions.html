@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>OpenFOAM versions :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/openfoam-versions.html">
+    <link rel="prev" href="openfoam.html">
+    <link rel="next" href="nastran.html">
+    <meta name="description" content="Which OpenFOAM distributions and versions Elmer Studio writes cases for, what each one calls its solvers and dictionaries, and which of this was run.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="particle-tracing.html">Particle tracing and residence time</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-transport.html">Optical and radiative transport</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="spectral-response.html">Spectral response profiles</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-process-response.html">Biological and photochemical response</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-spectral-workflow.html">Spectral studies and optical volumes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-catalog.html">Optical catalog import and reuse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+<ul class="nav-list">
+  <li class="nav-item is-current-page" data-depth="3">
+    <a class="nav-link" href="openfoam-versions.html">OpenFOAM versions</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Single-Phase Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-optics.html">Ray Optics (optics)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/particle-tracing.html">Particle tracing</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-transport.html">Optical transport and ray tracing results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/languages.html">Backend languages and formal grammars</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="openfoam.html">OpenFOAM backend</a></li>
+    <li><a href="openfoam-versions.html">OpenFOAM versions</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/openfoam-versions.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">OpenFOAM versions</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>"OpenFOAM" is three code bases that share a file format and disagree about names: <strong>OpenCFD</strong> (openfoam.com, versions like v2606), the <strong>OpenFOAM Foundation</strong> (openfoam.org, whole numbers) and <strong>foam-extend</strong>. Elmer Studio finds out which one is installed and which version it is, from the name of the folder, <code>etc/bashrc</code> and <code>META-INFO/api-info</code>, and writes the case for that version. The Messages pane names the distribution, the version and the folder when a run starts.</p>
+</div>
+<div class="paragraph">
+<p>All differences are in one file of the source code, <code>elmerstudio/core/backends/openfoam/dialect.py</code>.</p>
+</div>
+<div class="paragraph">
+<p>Every statement on this page has one of three marks:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>run</strong>: the test suite solved real cases with this version and compared them with exact or published solutions;</p>
+</li>
+<li>
+<p><strong>source</strong>: read from the source code of this version, never run;</p>
+</li>
+<li>
+<p><strong>unknown</strong>: neither.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="which-versions"><a class="anchor" href="#which-versions"></a>Which versions</h2>
+<div class="sectionbody">
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 22.2222%;">
+<col style="width: 33.3333%;">
+<col style="width: 11.1111%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Distribution</th>
+<th class="tableblock halign-left valign-top">Versions</th>
+<th class="tableblock halign-left valign-top">Mark</th>
+<th class="tableblock halign-left valign-top">Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCFD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">v1912, v2006, v2012, v2106, v2112, v2206, v2212, v2306, v2312, v2406, v2412, v2506, v2512, v2606</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">run</p></td>
+<td class="tableblock halign-left valign-top"></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCFD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">v1606, v1612, v1706, v1712</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">source</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Single files were read: the solvers, the boundary conditions, the sources and the names of the dictionaries</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCFD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">v1806, v1812, v1906</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">source</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The same files</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCFD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">v2612</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">source</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The same files without the boundary conditions, whose place has changed</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Foundation</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">9, 10, 11, 12, 13, 14</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">run</p></td>
+<td class="tableblock halign-left valign-top"></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Foundation</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">4, 5, 6, 7, 8</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">source</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No package for a current Linux at hand when this was tested</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Foundation</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">development version</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">source</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Written as for version 14</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">foam-extend</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">5.0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">run</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Three tests do not apply: it refuses what they need, see below</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">foam-extend</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">4.0, 4.1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">source</p></td>
+<td class="tableblock halign-left valign-top"></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCFD before v1606, Foundation before 4, foam-extend before 4.0</p></td>
+<td class="tableblock halign-left valign-top"></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">refused</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">With a message that names the oldest version that works</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>A version that was not run gets a warning at <strong>Compute</strong>: its names come from its source code, so compare the result with a known solution. A version newer than the newest in this table is written as for the newest one, also with a warning. Both solve; neither is silent.</p>
+</div>
+<div class="sect2">
+<h3 id="forks"><a class="anchor" href="#forks"></a>Forks</h3>
+<div class="paragraph">
+<p>These are maintained or in use, and none was run. Nothing in Elmer Studio is made for them.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 60%;">
+<col style="width: 20%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Fork</th>
+<th class="tableblock halign-left valign-top">What it is</th>
+<th class="tableblock halign-left valign-top">Mark</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">blueCFD-Core 2024-1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The Foundation&#8217;s version 12 built for Windows</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">unknown</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">SPUMA (Cineca)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCFD v2412 and v2512 for GPUs, with the same dictionaries and extra command-line options for its memory pool; needs a GPU</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">unknown</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">RapidCFD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">An old Foundation version for CUDA</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">unknown</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">HELYX-Core (ENGYS)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A fork of the Foundation&#8217;s version 2.2 with its own dictionaries</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">unknown</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="what-studio-solves-and-with-what"><a class="anchor" href="#what-studio-solves-and-with-what"></a>What Studio solves, and with what</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The solver that runs for each kind of study.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 20%;">
+<col style="width: 13.3333%;">
+<col style="width: 13.3333%;">
+<col style="width: 13.3333%;">
+<col style="width: 20.0001%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Study</th>
+<th class="tableblock halign-left valign-top">OpenCFD</th>
+<th class="tableblock halign-left valign-top">Foundation 4 to 6</th>
+<th class="tableblock halign-left valign-top">Foundation 7 to 10</th>
+<th class="tableblock halign-left valign-top">Foundation 11 and later</th>
+<th class="tableblock halign-left valign-top">foam-extend</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heat Transfer</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>laplacianFoam</code>; v1606 with a heat source: <code>scalarTransportFoam</code> with zero velocity</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>laplacianFoam</code>; version 4 with a heat source: <code>scalarTransportFoam</code> with zero velocity</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>laplacianFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>laplacianFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>laplacianFoam</code>; with a heat source a copy that Studio compiles</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Laminar Flow and turbulence, stationary</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>simpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>simpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>simpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamRun</code>, module <code>incompressibleFluid</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>simpleFoam</code>; with a turbulence model a copy that Studio compiles</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Laminar Flow and turbulence, time dependent</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamRun</code>, module <code>incompressibleFluid</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pimpleFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Nonisothermal Flow, stationary</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantBoussinesqSimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantBoussinesqSimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">7 to 9: <code>buoyantSimpleFoam</code>; 10: <code>buoyantFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamRun</code>, module <code>fluid</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantBoussinesqSimpleFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Nonisothermal Flow, time dependent</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantBoussinesqPimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantBoussinesqPimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">7 to 9: <code>buoyantPimpleFoam</code>; 10: <code>buoyantFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamRun</code>, module <code>fluid</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantBoussinesqPisoFoam</code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect1">
+<h2 id="names"><a class="anchor" href="#names"></a>Names and syntax</h2>
+<div class="sectionbody">
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 16.6666%;">
+<col style="width: 33.3333%;">
+<col style="width: 25.0001%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">What</th>
+<th class="tableblock halign-left valign-top">OpenCFD</th>
+<th class="tableblock halign-left valign-top">Foundation</th>
+<th class="tableblock halign-left valign-top">foam-extend</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Viscosity, diffusivity</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transportProperties</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transportProperties</code>; from 10 <code>physicalProperties</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transportProperties</code>, with the name and the dimensions of every value</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Fluid of a buoyant flow</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transportProperties</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transportProperties</code>; 7 to 9 <code>thermophysicalProperties</code>; from 10 <code>physicalProperties</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transportProperties</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Turbulence model</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>turbulenceProperties</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>turbulenceProperties</code>; from 8 <code>momentumTransport</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>turbulenceProperties</code> and <code>RASProperties</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heat and momentum sources</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>system/fvOptions</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>system/fvOptions</code> (4 ignores it in <code>laplacianFoam</code>); from 9 <code>constant/fvModels</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">none in the solvers</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Source type</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>scalarSemiImplicitSource</code>, <code>injectionRateSuSp</code> (up to v1706 in a sub-dictionary)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">the same up to 7 (4 in a sub-dictionary); from 8 <code>semiImplicitSource</code> with <code>explicit</code> and <code>implicit</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">none</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No-slip wall</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>noSlip</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>noSlip</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>fixedValue</code> with zero</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pressure of a buoyant flow at a wall</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>fixedFluxPressure</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>fixedFluxPressure</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>buoyantPressure</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Buoyant equation of pressure</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>p_rgh</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>p_rgh</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>p</code> in 4.0 and 4.1, <code>p_rgh</code> in 5.0</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Settings of the buoyant solution</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SIMPLE</code>, <code>PIMPLE</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SIMPLE</code>, <code>PIMPLE</code>; from 10 always <code>PIMPLE</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SIMPLE</code>, <code>PISO</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>blockMeshDict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>system/</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>system/</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>constant/polyMesh/</code>, one grading per block</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Convection schemes of stationary flows</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>bounded Gauss</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>bounded Gauss</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>Gauss</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Second order in time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>backward</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>backward</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">conduction <code>CrankNicolson 1</code>, flow none that works</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Gradient on unstructured meshes</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pointCellsLeastSquares</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pointCellsLeastSquares</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2D <code>leastSquares</code>, 3D <code>extendedLeastSquares</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Parallel runs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>decomposePar</code>, <code>-parallel</code>, <code>reconstructPar</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">the same</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">the same</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Results</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ASCII fields</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ASCII fields</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ASCII fields</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect1">
+<h2 id="differences-that-change-a-result"><a class="anchor" href="#differences-that-change-a-result"></a>Differences that change a result</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Buoyancy in the Foundation&#8217;s versions from 7 on.</strong> They have no solver for the Boussinesq equations, only one with a variable density. Studio multiplies gravity by a number S and divides the thermal expansion by it: the buoyancy stays, and the density varies S times less everywhere else. S is 10<sup>4</sup> α ΔT, with the temperature difference ΔT of the model, so the density varies by 10<sup>−4</sup> at most. The heat capacity and the conductivity are multiplied by 10<sup>6</sup>, which removes the heat made by pressure and motion. The result agrees with that of the Boussinesq solvers.</p>
+</li>
+<li>
+<p><strong>Time steps of the conduction in the Foundation&#8217;s versions.</strong> On an unstructured mesh, repeated solves within one step shift the <code>backward</code> scheme by half a step. Studio solves once per step there.</p>
+</li>
+<li>
+<p><strong>foam-extend: solvers that Studio compiles.</strong> The first study with a heat source or a turbulence model takes a minute or two longer: Studio copies the solver&#8217;s source code from the installation, changes one equation and compiles it into its own data folder. Heat sources are missing in foam-extend&#8217;s solvers. With a turbulence model its <code>simpleFoam</code> diverged in every test with wall functions, because it writes a part of the turbulent stress as a product of two gradients; the copy uses the form of the other distributions. The compiler and the source code of foam-extend must be installed for this.</p>
+</li>
+<li>
+<p><strong>foam-extend: accuracy.</strong> <code>backward</code> works as Euler; Studio uses Crank-Nicolson for conduction, and Euler, with a warning, for flow. Its gradient schemes lose about 10 % of the pressure drop on tetrahedra, also with a warning. 5.0 cannot give a pressure on the boundary of a buoyant flow, and no version takes different volume forces in different domains; both are refused.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="wider"><a class="anchor" href="#wider"></a>What the distributions have beyond this</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Elmer Studio does not write cases for these yet. The names are from the source trees (<strong>source</strong>); for OpenCFD only v2606 was read, so other versions are <strong>unknown</strong>.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 14.2857%;">
+<col style="width: 21.4285%;">
+<col style="width: 21.4285%;">
+<col style="width: 21.4285%;">
+<col style="width: 21.4288%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Model</th>
+<th class="tableblock halign-left valign-top">OpenCFD v2606</th>
+<th class="tableblock halign-left valign-top">Foundation 4 to 10</th>
+<th class="tableblock halign-left valign-top">Foundation 11 and later</th>
+<th class="tableblock halign-left valign-top">foam-extend 4.0 to 5.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Compressible flow</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>rhoSimpleFoam</code>, <code>rhoPimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>rhoSimpleFoam</code>, <code>rhoPimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">module <code>fluid</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>rhoSimpleFoam</code>, <code>rhoPimpleFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Heat in fluid and solid regions</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>chtMultiRegionSimpleFoam</code>, <code>chtMultiRegionFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">4, 5: both; 6 to 10: <code>chtMultiRegionFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamMultiRun</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>chtMultiRegionSimpleFoam</code>, <code>chtMultiRegionFoam</code>, <code>conjugateHeatFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Two fluids with an interface</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>interFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>interFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">module <code>incompressibleVoF</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>interFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Species and reactions</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>reactingFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>reactingFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">module <code>multicomponentFluid</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>reactingFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Moving mesh</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pimpleFoam</code>, <code>overPimpleDyMFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">4, 5: <code>pimpleDyMFoam</code>; 6 to 10: <code>pimpleFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamRun</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pimpleDyMFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mesh tools</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>blockMesh</code>, <code>snappyHexMesh</code>, <code>foamyHexMesh</code>, <code>gmshToFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>blockMesh</code>, <code>snappyHexMesh</code>, <code>foamyHexMesh</code>, <code>gmshToFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>blockMesh</code>, <code>snappyHexMesh</code>, <code>gmshToFoam</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>blockMesh</code>, <code>snappyHexMesh</code>, <code>cartesianMesh</code>, <code>gmshToFoam</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Function objects afterwards</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>postProcess</code>, <code>yPlus</code>, <code>wallShearStress</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>postProcess</code>, <code>yPlus</code>, <code>wallShearStress</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>foamPostProcess</code>, <code>yPlus</code>, <code>wallShearStress</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>wallShearStress</code> from 4.1</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>The order in which these are planned: values that change with time and unequal output times; a Fluid domain with its own velocity; radiation to the surroundings; different materials per domain; turbulence in Nonisothermal Flow; heat in fluid and solid regions; compressible flow; species; two fluids; moving mesh; opening an existing OpenFOAM case.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="checking-a-version-yourself"><a class="anchor" href="#checking-a-version-yourself"></a>Checking a version yourself</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-shell hljs" data-lang="shell">ELMERSTUDIO_FOAM_EXPECT="Foundation 14,OpenCFD v2606" ELMERSTUDIO_FOAM_REPORT=report pytest tests/versions/openfoam_versions.py</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>runs the whole OpenFOAM test suite once for every version found on the computer, fails when an expected one is missing, and writes one report per version.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="sources"><a class="anchor" href="#sources"></a>Sources</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The runs are recorded in <code>docs/openfoam-versions.json</code>: per version the number of tests that passed, and the names of those that did not apply.</p>
+</div>
+<div class="paragraph">
+<p>The release trees <code>OpenFOAM/OpenFOAM-4.x</code> to <code>OpenFOAM-14</code> and <code>OpenFOAM-dev</code> on GitHub (Foundation), the installed source of v2606 and single files of v1606 to v1906 and v2612 (OpenCFD), and the release trees of foam-extend 4.0, 4.1 and 5.0.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="openfoam.html">OpenFOAM backend</a></span>
+  <span class="next"><a href="nastran.html">NASTRAN-95 backend</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

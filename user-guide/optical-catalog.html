@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Optical catalog import and reuse :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/optical-catalog.html">
+    <link rel="prev" href="optical-spectral-workflow.html">
+    <link rel="next" href="magnetic-energy.html">
+    <meta name="description" content="Load, inspect and use private optical properties in Ray Optics.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="particle-tracing.html">Particle tracing and residence time</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-transport.html">Optical and radiative transport</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="spectral-response.html">Spectral response profiles</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-process-response.html">Biological and photochemical response</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-spectral-workflow.html">Spectral studies and optical volumes</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="optical-catalog.html">Optical catalog import and reuse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="openfoam-versions.html">OpenFOAM versions</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Single-Phase Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-optics.html">Ray Optics (optics)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/particle-tracing.html">Particle tracing</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-transport.html">Optical transport and ray tracing results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/languages.html">Backend languages and formal grammars</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="optical-catalog.html">Optical catalog import and reuse</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/optical-catalog.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Optical catalog import and reuse</h1>
+<div class="sect1">
+<h2 id="build-a-private-catalog"><a class="anchor" href="#build-a-private-catalog"></a>Build a private catalog</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Open <strong>Materials → Optical Property Library</strong> and choose <strong>Import Properties → TracePro database</strong> from Bulk Materials. Select a local checkpointed SQLite database.</p>
+</li>
+<li>
+<p>Browse a catalog and inspect a record. Use <strong>Save to local catalog</strong> to stage selected records, a complete catalog, or all available catalogs.</p>
+</li>
+<li>
+<p>Review the dry-run counts. Save new records to retain any conflicting local versions. Choose replacement explicitly when updating source records. Import cancellation rolls back the record changes.</p>
+</li>
+<li>
+<p>Choose <strong>Build Native Properties</strong> and review the physical assumptions. The batch makes supported records directly available in Bulk Materials, Surface Properties and Optical Sources.</p>
+</li>
+<li>
+<p>Use <strong>Import Properties → Advanced → Import Diagnostics</strong> to inspect raw records and diagnostics. Filter by qualification or a stored wavelength. The validity interval of the active converted property may be narrower.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The batch operation records opaque IDs derived from a source namespace, catalog table and exact record name. All headers of an ambiguous name group remain available in the raw snapshot. Re-importing unchanged snapshots skips duplicates. CLI imports can use separate namespaces for independently maintained sources.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">python -m tools.import_optical_catalog /path/to/catalog.db
+python -m tools.import_optical_catalog /path/to/catalog.db --save --build-native --zero-scattering --symmetric-surfaces</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The local SQLite store is <code>$XDG_CONFIG_HOME/elmerstudio/optical_catalog.sqlite3</code> or <code>~/.config/elmerstudio/optical_catalog.sqlite3</code> by default. Updates back up an existing store before writing. Existing <code>optical_materials.json</code> and <code>optical_profiles.json</code> remain the editable libraries in that directory. The raw and generated property tables share the native SQLite file. The library reads built-ins, generated entries and existing user files through one selection workflow. Duplicate a protected entry to make an editable copy. Applying a property records its physical values and provenance in the project. Later catalog changes leave saved project snapshots intact. The project and native catalog remain usable without the original TracePro file.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="understand-the-qualification-labels"><a class="anchor" href="#understand-the-qualification-labels"></a>Understand the qualification labels</h2>
+<div class="sectionbody">
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Label</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Qualified</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Direct conversion with a verified physical interpretation. No TracePro record is promoted to this class automatically.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Conditional</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A converter accepts at least one reference temperature under explicit assumptions. The batch import prompts once for the relevant assumptions and records them in every affected snapshot.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Reference only</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Browse raw data and metadata. The supported converter cannot represent the model or establish the interpretation.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Invalid</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The import detected ambiguous headers or malformed data in the candidate conversion. The original record remains available for inspection.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>The converter supports isotropic index tables and Schott, Sellmeier I, Extended Schott, Herzberger and Conrady dispersion with bounded validity. Dispersion-only records require the explicit zero-absorption option and finite spectral bounds. Measured negative attenuation and conflicting repeated samples are rejected. Identical numerical repeats are folded with provenance. It converts wavelengths from µm to nm and the TracePro tabulated bulk attenuation coefficient from mm⁻¹ to m⁻¹. Intensity transmission through the bulk is exp(−μ<sub>a</sub> L). A measured total transmission including interfaces cannot be used directly as a bulk absorption coefficient.</p>
+</div>
+<div class="paragraph">
+<p>Scalar surfaces require a complete passive incident-power partition with matching s and p power fractions. For opaque ABg with g = 0, the constant BRDF integrates to a reflected Lambertian fraction of πA/(B + 1). General ABg and transmitted scatter remain in Import Diagnostics. The user must accept applying the table on both sides over the relevant angles. A transmitting scalar table requires matched indices. This keeps a measured reflectance partition from being applied again as a Fresnel term.</p>
+</div>
+<div class="paragraph">
+<p>Radiometric monochromatic Lambertian and uniform sources retain their documented cone half-angle. For tables described by the source database as unweighted, advanced bulk import offers an explicit choice of discrete relative lines or piecewise-linear relative density. A source table does not establish electrical or absolute radiant power. Joint spectral–angular, germicidally weighted, advanced polarization, measured BSDF, GRIN, fluorescence and coating-stack records remain inspectable as reference data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="build-a-spectral-ray-optics-study"><a class="anchor" href="#build-a-spectral-ray-optics-study"></a>Build a spectral Ray Optics study</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>In <strong>Model Wizard</strong>, choose <strong>3D → Ray Optics → Ray Tracing</strong>. Build the geometry.</p>
+</li>
+<li>
+<p>In <strong>Bulk Materials</strong>, inspect a generated medium and its reference temperature. Confirm the stored assumptions suit your use, then select <strong>Use in Optical Medium</strong> or add it to the component. Use <strong>Compare</strong> in Bulk Materials to inspect index, absorption and transmission at your optical path length. Use <strong>Manage → New</strong> for your own measured or modeled values. Apply <strong>Optical Data</strong> to an existing assigned material to preserve its thermal and flow properties. The UVT presets give internal transmission at 254 nm over 10 mm and provide no broadband inference.</p>
+</li>
+<li>
+<p>Select an existing surface profile or create one, then apply it to a finish on selected CAD faces. A synthetic example is an opaque 90% reflector with half its reflected power in the specular component. Its incident fractions are 0.45 specular, 0.45 diffuse and 0.10 absorbed.</p>
+</li>
+<li>
+<p>For a mercury source, identify a physically emitted spectrum and declare whether the table describes discrete lines or a sampled density. A public synthetic two-line model can use 254 and 365 nm with weights 0.6 and 0.4. Choose the angular model that represents your source, apply the reusable profile to a Surface Source, and set the emitting face, side, and physical radiant power in watts. Use <a href="optical-spectral-workflow.html" class="xref page">automatic or explicit band edges</a> and review the launched band powers. Refine the spectral bands where the medium or detector response changes rapidly.</p>
+</li>
+<li>
+<p>Add a detector and independent fluence measurement grid. Run a production calculation after resolving preflight warnings. Inspect the energy balance, detector power in W, volumetric scalar fluence rate in W/m² and surface irradiance. Batch uncertainty covers packet sampling. Mesh, spectral and physical model uncertainties need their own checks.</p>
+</li>
+<li>
+<p>To calculate exposure with a separate CFD study, compute Elmer or <a href="openfoam.html" class="xref page">OpenFOAM</a> flow, then select its solution and the intended production Optical Solution run and sweep case on Particle Tracing. The resulting trajectory integral is in J/m². Verify field coverage, recovery and residence time. See <a href="particle-tracing.html" class="xref page">particle tracing and residence time</a> and <a href="optical-transport.html" class="xref page">Ray Optics, headless execution and the optional MCP API</a>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Raw records, converted profile exports and project archives may all contain local catalog data. Review redistribution rights before sharing any of them.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="move-a-local-optical-library-between-computers"><a class="anchor" href="#move-a-local-optical-library-between-computers"></a>Move a local optical library between computers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Close the application before copying the native library. Transfer the material and profile JSON files plus the native catalog and spectral response and survival model SQLite databases from the user configuration folder (the elmerstudio subfolder of XDG_CONFIG_HOME, or ~/.config by default). Keep a backup and preserve the provenance and licensing of each private record. The original TracePro database is unnecessary for an imported native library. Saved project snapshots travel with the project independently of this procedure.</p>
+</div>
+<div class="paragraph">
+<p><strong>Import Properties → Advanced → Import Diagnostics</strong> opens with <strong>Available for conversion</strong>. Select <strong>Reference only</strong>, <strong>Invalid</strong> or <strong>All records and diagnostics</strong> to inspect other data. Conditional conversion still requires the assumptions shown for each property. Imported raw records are retained. The optical Bulk Materials tab lists materials with optical properties. Use the general Material Browser for mechanical, fluid and thermal assignment.</p>
+</div>
+<div class="paragraph">
+<p>In Bulk Materials, choose <strong>Manage → Define from Optical Measurements</strong> to enter a single wavelength or paste a spectral table. Supply a real refractive index and one measured ordinate: internal transmittance in percent, decadic internal optical density, absorption coefficient in m⁻¹, or the nonnegative imaginary refractive index <em>k</em>. Use vacuum wavelength in nm. Transmittance and optical density require the optical path length and a measurement corrected for interface and collection losses. Use this conversion only when scattering is negligible. The preview shows derived absorption, and the saved property retains the input table and the bounded wavelength interval. The conversion interpolates absorption between samples and assumes a constant real index within the entered range. For dispersive index or scattering, use the individual property editors.</p>
+</div>
+<div class="paragraph">
+<p><strong>Manage → Interpolate Material Family</strong> interpolates real index and absorption between two compatible nonscattering properties. Enter the same physical parameter and unit at both endpoints and the target. The target must lie between the endpoints. The output uses the shared wavelength interval and retains both parent snapshots. These interpolations are engineering models and require scientific justification. Single-wavelength Water UVT presets retain their 254 nm validity. The advanced Water-UV interpolation command still derives a broadband model from two compatible Water-UV spectra and a target reference transmittance.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="edit-spectral-data"><a class="anchor" href="#edit-spectral-data"></a>Edit spectral data</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The browser groups records by optical family. Search expands matching categories, and the category context menu can expand or collapse the whole tree. Provenance and original catalog references stay with each property. Edit or Duplicate opens a draft copy of a protected source or surface. Saving adds one editable property and selects it. Cancelling leaves the library intact. Source Profile puts the spectrum, angular law, monochromatic override and cone angle in one editor. Surface Property edits the components of one surface partition in the same dialog. The spectrum table supports rectangular copy and paste, row insertion and deletion, sorting, CSV or TSV import and export, and Undo and Redo. Undo covers a full pasted block, deletion, sort or table import. The history belongs to the open editor and Cancel leaves the stored record intact. Use the splitters, zoom controls and live plots to inspect valid ranges. Imported raw coordinate columns are separate from physical ordinates.</p>
+</div>
+<div class="paragraph">
+<p>Right-click a property to add it to Favorites. The context menu can filter the current family to <strong>Favorites</strong> or <strong>Recently Viewed</strong>. The active family, selected property, dialog geometry and splitter position are saved per desktop profile. Use <strong>All Properties</strong> to restore browsing across the family. Use polar or Cartesian projection to inspect a source&#8217;s emission law. The log spectrum view displays positive ordinates on a logarithmic scale.</p>
+</div>
+<div class="paragraph">
+<p>Native JSON imports preview new names, duplicates and name conflicts. For an occupied name with different content, the preview gives the property a distinct numbered name. An identical import is skipped. Confirming the preview publishes the native batch in one file replacement. TracePro database imports continue to use the existing staging and dry-run workflow.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="conversion-provenance"><a class="anchor" href="#conversion-provenance"></a>Conversion provenance</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The raw key contains the source namespace, table and case-sensitive name. Generated identity additionally records the reference temperature. Each generated record carries the raw SHA-256, converter revision, units through the native property schema and recorded assumptions. Generated records are rebuilt transactionally. A cancelled build leaves the previously generated table available. Raw data and saved user copies are separate from that rebuild.</p>
+</div>
+<div class="paragraph">
+<p>See the <a href="https://lambdares.com/hubfs/TracePro_Users_Manual_2026.pdf">TracePro 2026 User Manual</a>, especially the material interpolation formulas, total integrated scatter and the surface-source angular definitions.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="optical-spectral-workflow.html">Spectral studies and optical volumes</a></span>
+  <span class="next"><a href="magnetic-energy.html">Magnetic energy and inductance</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

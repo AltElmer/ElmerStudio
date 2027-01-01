@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Biological and photochemical response :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/optical-process-response.html">
+    <link rel="prev" href="spectral-response.html">
+    <link rel="next" href="optical-spectral-workflow.html">
+    <meta name="description" content="Evaluate user-calibrated processes from saved physical or effective optical dose.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="particle-tracing.html">Particle tracing and residence time</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-transport.html">Optical and radiative transport</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="spectral-response.html">Spectral response profiles</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="optical-process-response.html">Biological and photochemical response</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-spectral-workflow.html">Spectral studies and optical volumes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-catalog.html">Optical catalog import and reuse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="openfoam-versions.html">OpenFOAM versions</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Single-Phase Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-optics.html">Ray Optics (optics)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/particle-tracing.html">Particle tracing</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-transport.html">Optical transport and ray tracing results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/languages.html">Backend languages and formal grammars</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="optical-process-response.html">Biological and photochemical response</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/optical-process-response.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Biological and photochemical response</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Choose <strong>Process Response…</strong> on a completed <a href="optical-dose.html" class="xref page">Optical Dose Analysis</a>. The calculation uses saved dose and requires no CFD, particle or optical rerun. The source archive, optical run and case, calibration snapshots and population are recorded. The application keeps one saved derivative per response type per dose node. Create separate dose nodes to keep separate historical comparisons. Reopen the dialog to export CSV with JSON metadata, JSON alone or NPZ, or to map a saved static or surface field.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="biological-response"><a class="anchor" href="#biological-response"></a>Biological response</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Open <strong>Survival Calibration Library…</strong> in the Biological dialog. Enter the endpoint, calibration conditions, reference, exposure unit and calibrated dose range. Choose a log-linear model with D10 or enter a monotone table of survival fractions or log reductions. The table is interpolated in log reduction. Tabulated zero survival is undefined as a finite log reduction. Record detection limits separately.</p>
+</li>
+<li>
+<p>Select a calibration using physical radiant exposure, or first evaluate an <a href="spectral-response.html" class="xref page">energy-weighted spectral response</a> and select <strong>Use saved energy-weighted response for this exact dose</strong>. An effective-dose calibration requires the specific response revision, including its spectral normalization.</p>
+</li>
+<li>
+<p>Optionally choose a RED reference with the same endpoint, conditions and exposure basis. Exposure units can differ. Evaluate and inspect the modeled curves, aggregate statistics and outlet results. For static and surface analyses, map local survival fraction or log reduction.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>For each eligible observation, the selected model gives survival s(H). The population survival is the weighted mean of those fractions. The aggregate log reduction is the negative base-ten logarithm of that mean. Evaluating a heterogeneous population at its mean dose can produce a different answer. Static and surface survival statistics use volume and area weights and assume initially uniform specimen density. Independent voxel scores represent whole voxels, including any mixed material or void.</p>
+</div>
+<div class="paragraph">
+<p>Aggregate survival is conditional on the eligible calibrated observations. Particle statistics include recovered trajectories with complete exposure, restricted to the selected outlets when applicable. The report carries the selected denominator, released and recovered weights, coverage, weight outside the calibration range, and excluded fraction. It also reports per-outlet results. An unavailable exposure is undefined. The whole released population needs separate accounting before inferring a system-wide response.</p>
+</div>
+<div class="paragraph">
+<p>Model-predicted RED is the dose at which the explicitly selected reference curve produces the aggregate modeled survival. The application rejects incompatible references and reports unavailable RED outside the reference range. On a plateau it chooses the lowest calibrated dose giving the result. A measured RED requires a separate experimentally established dose-response relationship and measured response. See the <a href="https://www.epa.gov/system/files/documents/2022-10/ultraviolet-disinfection-guidance-manual-2006.pdf#page=22">EPA guidance on measured RED</a>.</p>
+</div>
+<div class="paragraph">
+<p>Where independent optical batches are available, a joint delete-one-batch jackknife reevaluates the population with each batch removed. Each replicate uses the same observations and spectral bands, preserving shared optical uncertainty. If a replicate leaves calibration, the corresponding uncertainty is unavailable. Calibration, transport discretization and population sampling uncertainty require separate assessment.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="photon-quantities-and-fixed-field-photochemistry"><a class="anchor" href="#photon-quantities-and-fixed-field-photochemistry"></a>Photon quantities and fixed-field photochemistry</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Photon fluence uses the energy and calculation wavelength of each transported band, with the factor λ/(hc). An absorbed-energy input yields <strong>absorbed</strong> photon counts. An incident surface or volumetric fluence input yields incident surface or local photon fluence, respectively. Finite bands use a calculation-wavelength approximation that requires explicit acceptance. Check convergence by refining the optical spectrum where photon energy or the response changes appreciably.</p>
+</div>
+<div class="paragraph">
+<p>To predict the amount associated with a specified photochemical event:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Compute <strong>Absorbed volumetric energy density</strong> or <strong>Absorbed surface energy per area</strong> in Dose Analysis.</p>
+</li>
+<li>
+<p>In <strong>Optical Property Library → Photochemical</strong>, define a <strong>Species absorption share</strong> from independent attribution, between zero and one, and a <strong>Quantum yield</strong>. Record matching species, calibration conditions and the source of the share.</p>
+</li>
+<li>
+<p>Open <strong>Process Response… → Photochemical</strong>, select the profiles, identify the absorbing species and event, and confirm the share applies throughout the selected field. Use the map and report to inspect the result.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>For each band, the calculation multiplies total absorbed photon fluence by the species' share of absorption and the number of events per absorbed photon. It divides the sum by the Avogadro constant to obtain mol/m³ for volume or mol/m² for surface. This follows the <a href="https://goldbook.iupac.org/terms/view/Q04991">IUPAC definition of quantum yield</a>. A local share of unity requires independent evidence that the species accounts for all absorption. The reference library can store cross-sections and molar absorption coefficients for future models. The current calculation requires an independently specified spectral share rather than inferring it from those coefficients. Spatially varying shares, depletion, competing kinetics, diffusion and chemical feedback require an extended physical model.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="python-and-reproducible-example"><a class="anchor" href="#python-and-reproducible-example"></a>Python and reproducible example</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Use elmerstudio.core.biological_response.evaluate_biological and elmerstudio.core.photochemistry.evaluate_photochemistry. Results expose statistics(), save(), load() and export(). The survival result also exposes outlet_statistics() and field(). Survival revisions can be moved independently as JSON. The local calibration database is survival_models.sqlite3 alongside the optical property library. A saved project carries the used revisions.</p>
+</div>
+<div class="paragraph">
+<p>Run python -m tools.spectral_process_demo /path/to/new-directory. The example builds a synthetic two-band project, computes its physical dose, derives effective exposure and modeled survival, and maps a synthetic absorbed-energy photochemical response. Pass --dose-project /path/to/synthetic-dose.esm to reuse an archive produced by the M6 dose demo without running optical transport again. The example uses invented calibrations for numerical verification.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="published-reference-properties"><a class="anchor" href="#published-reference-properties"></a>Published reference properties</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>From <strong>Survival Models → Import Properties</strong>, choose <strong>Laboratory yeast reference</strong> to review and load the <a href="https://doi.org/10.1371/journal.pgen.1010085.s014">WY499 control data of Selvam et al.</a>. The record preserves three trials of the colony-formation assay, the mean survival at each exposure and the assay conditions. ElmerStudio plots the trials with the calibration and interpolates between means in log-reduction space. The model accepts monochromatic 254 nm exposure within the measured dose range for that assay. The model describes the laboratory control under the documented conditions. Reactor performance requires independent validation.</p>
+</div>
+<div class="paragraph">
+<p>From <strong>Photochemical → Import Properties</strong>, choose <strong>Aqueous hydrogen peroxide references</strong>. The two records are the aqueous decadic molar absorptivity sampled in <a href="https://doi.org/10.1088/1361-6463/ad31e1">Petković et al., Table 2</a> and the hydroxyl radical quantum yield reported by <a href="https://doi.org/10.1021/es071379t">Goldstein et al.</a>. The absorptivity describes the chemical species and can be inspected as reference data. Fixed-field response also requires an independently established species absorption share and does not solve chemical kinetics.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="spectral-response.html">Spectral response profiles</a></span>
+  <span class="next"><a href="optical-spectral-workflow.html">Spectral studies and optical volumes</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

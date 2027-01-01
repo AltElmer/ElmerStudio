@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Spectral studies and optical volumes :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/optical-spectral-workflow.html">
+    <link rel="prev" href="optical-process-response.html">
+    <link rel="next" href="optical-catalog.html">
+    <meta name="description" content="Select a spectral interval, account for radiant power, and compare direct-scored optical fields.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="particle-tracing.html">Particle tracing and residence time</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-transport.html">Optical and radiative transport</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="spectral-response.html">Spectral response profiles</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-process-response.html">Biological and photochemical response</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="optical-spectral-workflow.html">Spectral studies and optical volumes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-catalog.html">Optical catalog import and reuse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="openfoam-versions.html">OpenFOAM versions</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Single-Phase Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-optics.html">Ray Optics (optics)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/particle-tracing.html">Particle tracing</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-transport.html">Optical transport and ray tracing results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/languages.html">Backend languages and formal grammars</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="optical-spectral-workflow.html">Spectral studies and optical volumes</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/optical-spectral-workflow.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Spectral studies and optical volumes</h1>
+<div class="sect1">
+<h2 id="select-calculation-wavelengths"><a class="anchor" href="#select-calculation-wavelengths"></a>Select calculation wavelengths</h2>
+<div class="sectionbody">
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Spectral mode</th>
+<th class="tableblock halign-left valign-top">Calculation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Monochromatic</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Trace at exactly the requested wavelength. A source defined as a line must match it.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Automatic wavelength range</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set the minimum, maximum and maximum band width. From 200 to 310 nm at 5 nm gives 22 bands. If needed, the final interval is shorter to reach the specified maximum.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Explicit band edges</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Specify increasing edges, including finer bins near rapid material or detector response changes.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Manual centres or exact lines</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Enter the actual wavelengths. Include every nonzero source line to trace the lines at their exact wavelengths. Optional widths apply to legacy sampled-at-centre spectra.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Legacy study spectrum</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Preserves existing study behavior. Edges override centres and must cover a complete density table.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Automatic range and explicit edges integrate the piecewise-linear density over the intersection of the source support and each bin. Integration accounts for endpoints between source samples. Transport and response properties are evaluated at midpoints. Binned discrete lines contribute their full weights to their containing bins, with interior edges assigned to the upper bin and outer endpoints included. Use manual centres to avoid shifting an exact line to a bin midpoint. Dark bins remain in the results with zero launched rays and zero tallies. The study must contain some launched power.</p>
+</div>
+<div class="paragraph">
+<p><strong>Effective spectrum</strong> lists band count and centres. Inactive values are preserved when switching modes and have no effect on calculation in the other modes. The solver checks all calculation wavelengths against property validity ranges. An out-of-range diagnostic identifies the affected property. Adjust the requested wavelengths or provide data covering them. ElmerStudio does not extrapolate optical tables or silently narrow the study interval.</p>
+</div>
+<div class="sect2">
+<h3 id="power-in-the-spectral-interval"><a class="anchor" href="#power-in-the-spectral-interval"></a>Power in the spectral interval</h3>
+<div class="paragraph">
+<p>In either interval mode select <strong>Power refers to</strong> on each source.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Full source spectrum</strong> multiplies the specified radiant flux by the retained spectral fraction. Radiant exitance is first multiplied by emitting area to obtain flux.</p>
+</li>
+<li>
+<p><strong>Selected study interval</strong> normalizes the retained distribution to the specified in-band flux or exitance. If a full-spectrum integral is defined, the displayed excluded power is inferred using that normalization. Centre-sampled relative spectra do not define a full integral and require the in-band convention for interval studies.</p>
+</li>
+<li>
+<p><strong>Band powers</strong> specify one absolute power per calculation wavelength. The program does not reweight them. Ray files retain absolute per-ray powers and exact wavelength matching.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The source profile and its provenance are preserved. The report includes the spectral interval, actual band powers, full tabulated range, retained fraction, launched power and excluded power where defined. Only launched power enters the transport energy balance. To assess quadrature accuracy, refine the interval bins and compare the observable. Batch standard error quantifies sample variability and excludes spectral discretization and geometry error.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="inspect-and-estimate-before-tracing"><a class="anchor" href="#inspect-and-estimate-before-tracing"></a>Inspect and estimate before tracing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Use <strong>Select optical material</strong>, <strong>Select source profile</strong> or <strong>Select surface property</strong> directly from the corresponding feature. The material can be copied into the Optical Medium. The surface and source libraries open their relevant local catalogs. Eligible records still require explicit activation. The assigned source feature controls emitting faces, medium and radiant power.</p>
+</div>
+<div class="paragraph">
+<p><strong>Inspect Setup</strong> checks optical geometry, receiving domains, emission direction, input coverage and resource bounds. It draws emission axes and the independent measurement box and reveals Messages. <strong>Setup OK</strong> confirms preflight checks. It does not establish model validity or convergence. <strong>Estimate Resources</strong> opens a table with optical mesh counts, actual wavelengths, band powers, proposed ray and batch counts, voxel pitch, working memory estimate and memory limit.</p>
+</div>
+<div class="sect2">
+<h3 id="working-memory-budget"><a class="anchor" href="#working-memory-budget"></a>Working memory budget</h3>
+<div class="paragraph">
+<p>New Ray Tracing studies use <strong>Automatic (runtime headroom)</strong> in <strong>Computation → Memory budget</strong>. The budget uses the smallest observable headroom from available physical RAM, Linux cgroup memory limits, and the process address-space limit where supported. It excludes swap and holds back the greater of the selected reserve (512 MiB by default) and 10% of that headroom. The resource table shows installed and available RAM, the application’s resident memory, the limiting constraint, and the selected budget. Preview and Compute sample current headroom when preparing their cases.</p>
+</div>
+<div class="paragraph">
+<p>Earlier saved studies keep their previous numerical cap as a <strong>Manual limit</strong>. Choose Automatic to migrate the study, or specify an explicit cap. From Python, set <code>memory_mode="manual"</code> and <code>memory_limit_mb</code> together on a new Ray Tracing step. The standalone optical CLI measures the current headroom when it loads an automatic case bundle. The MCP worker also enforces its configured service cap and rechecks its budget when starting a queued job.</p>
+</div>
+<div class="paragraph">
+<p>The budget screens estimated optical working allocations after mesh preparation. It is an estimate taken at one point in time. Mesher, renderer, archival compression, unusually diverse path sorting, competing jobs that grow during a run and platform-specific limits unavailable to the application can change peak memory use. If the estimate exceeds the budget, review grid, band and ray settings before increasing the cap.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="ambient-exterior"><a class="anchor" href="#ambient-exterior"></a>Ambient exterior</h3>
+<div class="paragraph">
+<p>Set <strong>Exterior</strong> to <strong>Ambient medium</strong> for a transparent unmeshed gap between separate meshed objects. Set the exterior refractive index and assign receiving domain 0 when emitting outward into the ambient. Use an explicit modeled volume for absorption or scattering in the gap.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="visualize-and-compare-the-measurement-volume"><a class="anchor" href="#visualize-and-compare-the-measurement-volume"></a>Visualize and compare the measurement volume</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <strong>Optical Plot</strong>, choose a voxel slice, orthogonal slices, volume rendering or voxel isosurfaces. These views require a previously scored independent Cartesian measurement grid. They can display integrated or single-band fluence rate (W/m²), absorbed power density (W/m³), or available uncertainty.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Orthogonal slices accept a subset of x, y and z and independent fractional positions.</p>
+</li>
+<li>
+<p>Volume rendering provides opacity ramps and a cutaway that removes lower-index voxel planes. Enable the translucent optical mesh boundary to see the geometry in context.</p>
+</li>
+<li>
+<p>Isosurfaces accept one or more levels in physical field units.</p>
+</li>
+<li>
+<p>Select <strong>Fixed physical limits</strong> with the same values, color map and scale when comparing runs. Zero and negative values are excluded from logarithmic coloring. Relative error is undefined where the mean tally is zero.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Optical transport tetrahedra and the independent measurement voxels serve different purposes. Voxel slices preserve directly scored full-voxel averages. Isosurfaces interpolate between voxel centres for display. Volume rendering uses samples at voxel centres with display interpolation. The displayed extent runs from the first centre to the last. The outline shows full grid bounds. A zero tally does not define a geometry mask. No display interpolation affects numerical export or Particle Tracing.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="export-numerical-volumes"><a class="anchor" href="#export-numerical-volumes"></a>Export numerical volumes</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>From a voxel view choose <strong>Export</strong> and select an NPZ archive, a complete spectral NPZ, an individual NPY field, or VTI. NPZ includes both means and standard errors with a JSON metadata string. NPY exports the selected field or uncertainty with a JSON sidecar. The arrays can be opened with NumPy and allow_pickle=False. Integrated and individual-band axes are [x,y,z]. Complete spectral archives use [band,x,y,z]. Voxel centres are origin plus (index + 0.5) times pitch, in metres.</p>
+</div>
+<div class="paragraph">
+<p>Metadata records grid geometry, axis order, array shape, field units, wavelengths and edges where defined, run identity, sweep case, preview or partial status, and uncertainty convention. Standard errors for integrated results use the per-batch sum across wavelengths. Undefined uncertainties remain NaN.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="synthetic-polychromatic-irradiation-cell"><a class="anchor" href="#synthetic-polychromatic-irradiation-cell"></a>Synthetic polychromatic irradiation cell</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Build the native kernel, then run:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">python -m tools.optical_spectral_demo /path/to/new-output-directory</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Open spectral-cell.esm in the output directory. The project uses a 100 × 20 × 20 mm planar reactor cell, a synthetic triangular spectrum, a 22-band study and four sweep cases. The matched-index medium has gray absorption corresponding to 100%, 90%, 80% or 60% internal transmittance at 1 cm. These scenarios assume wavelength-independent loss over the calculation interval. A single measured transmittance at one wavelength cannot determine a complete spectrum. Compare the four volume plots on the shared scale. Export an NPZ and inspect the field shape. The reference report checks escaped power against the independently integrated spectrum and Beer–Lambert propagation over the cell length.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="optical-process-response.html">Biological and photochemical response</a></span>
+  <span class="next"><a href="optical-catalog.html">Optical catalog import and reuse</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>

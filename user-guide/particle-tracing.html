@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Lagrangian particle tracing :: Elmer Studio</title>
+    <link rel="canonical" href="https://altelmer.github.io/ElmerStudio/user-guide/particle-tracing.html">
+    <link rel="prev" href="results.html">
+    <link rel="next" href="optical-transport.html">
+    <meta name="description" content="Physical-time passive pathlines, scalar exposure, quantitative export and residence time distributions.">
+    <meta name="generator" content="Antora 3.2.1">
+    <link rel="stylesheet" href="../_/css/site.css">
+    <link rel="stylesheet" href="../_/css/site-extra.css">
+    <link rel="icon" href="../_/img/logo.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#1f3d66">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  </head>
+  <body class="article">
+<header class="header">
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <a class="navbar-item brand" href="https://altelmer.github.io/ElmerStudio">
+        <img class="brand-logo" src="../_/img/logo.svg" alt="" width="28" height="28">
+        <span class="brand-name">Elmer Studio</span>
+      </a>
+      <div class="navbar-item search hide-for-print">
+        <div id="search-field" class="field">
+          <input id="search-input" type="text" placeholder="Search the docs">
+        </div>
+      </div>
+      <button class="navbar-burger" data-target="topbar-nav" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+    <div id="topbar-nav" class="navbar-menu">
+      <div class="navbar-end">
+        <a class="navbar-item" href="../installation.html">Install</a>
+        <a class="navbar-item" href="../quick-start.html">Quick start</a>
+        <a class="navbar-item" href="../tutorials/index.html">Tutorials</a>
+        <a class="navbar-item" href="../user-guide/index.html">User guide</a>
+        <a class="navbar-item" href="../reference/index.html">Reference</a>
+        <div class="navbar-item">
+          <span class="control">
+            <a class="button download" href="https://github.com/AltElmer/ElmerStudio/releases/latest">Download</a>
+          </span>
+        </div>
+        <a class="navbar-item github" href="https://github.com/AltElmer/ElmerStudio" title="Source code on GitHub" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+</header>
+<div class="body">
+<div class="nav-container" data-component="ROOT" data-version="">
+  <aside class="nav">
+    <div class="panels">
+<div class="nav-panel-menu is-active" data-panel="menu">
+  <nav class="nav-menu">
+    <button class="nav-menu-toggle" aria-label="Toggle expand/collapse all" style="display: none"></button>
+    <h3 class="title"><a href="../index.html">Elmer Studio</a></h3>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Getting started</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../index.html">Introduction</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../installation.html">Installation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../quick-start.html">Quick start: your first model</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../user-interface.html">The desktop</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../keyboard-shortcuts.html">Keyboard and mouse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../comsol-users.html">Coming from COMSOL</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Tutorials</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/application-library.html">Application Library examples</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/busbar.html">Busbar: Joule heating</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/wrench.html">Wrench: solid mechanics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/postprocessing.html">Postprocessing and visualization</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/acoustics.html">Acoustics</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/electrochemistry.html">Electrochemistry: current distribution</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/deforming-electrodes.html">Electrochemistry: deforming electrodes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/capacitance.html">Capacitance of two balls</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/nastran.html">NASTRAN-95: one model, two solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/pdae.html">Solving without a mesh: pdae-asymp</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../tutorials/scripting.html">Scripting a model in Python</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">User guide</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="index.html">The modeling workflow</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="models-and-files.html">Models, files and the Model Builder</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="definitions.html">Parameters, variables and functions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="geometry.html">Geometry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="selections.html">Selections</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="physics.html">Physics interfaces</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="electrochemistry.html">Electrochemistry</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="studies.html">Studies and solving</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="gossamer-structures.html">Prestress, buckling and large deformation</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="results.html">Results</a>
+  </li>
+  <li class="nav-item is-current-page" data-depth="2">
+    <a class="nav-link" href="particle-tracing.html">Particle tracing and residence time</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-transport.html">Optical and radiative transport</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="spectral-response.html">Spectral response profiles</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-process-response.html">Biological and photochemical response</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-spectral-workflow.html">Spectral studies and optical volumes</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="optical-catalog.html">Optical catalog import and reuse</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="magnetic-energy.html">Magnetic energy and inductance</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="elmer.html">Elmer under the hood</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <a class="nav-link" href="openfoam.html">OpenFOAM backend</a>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="openfoam-versions.html">OpenFOAM versions</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="nastran.html">NASTRAN-95 backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="opencourant.html">OpenCourant backend</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="pdae.html">pdae-asymp backend: no mesh</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Reference</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/index.html">Overview</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">Physics interfaces</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ht.html">Heat Transfer in Solids (ht)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-solid.html">Solid Mechanics (solid)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-plate.html">Plate (plate)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-es.html">Electrostatics (es)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-ec.html">Electric Currents (ec)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cd.html">Secondary Current Distribution (cd)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-mf.html">Magnetic Fields (mf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-cir.html">Electrical Circuit (cir)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-spf.html">Single-Phase Flow (spf)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-acpr.html">Pressure Acoustics, Frequency Domain (acpr)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-tds.html">Transport of Diluted Species (tds)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-pde.html">Coefficient Form PDE (pde)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/physics-optics.html">Ray Optics (optics)</a>
+  </li>
+  <li class="nav-item" data-depth="3">
+    <a class="nav-link" href="../reference/multiphysics.html">Multiphysics couplings</a>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/definitions.html">Definitions</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/geometry.html">Geometry features</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/materials.html">Materials</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/mesh.html">Mesh</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/studies.html">Studies and solvers</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/datasets.html">Datasets</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/derived-values.html">Derived values</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/plots.html">Plot groups and plots</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/particle-tracing.html">Particle tracing</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-transport.html">Optical transport and ray tracing results</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/optical-dose.html">Optical Dose Analysis</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/export.html">Export</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/result-variables.html">Result variables</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/expressions.html">Expressions and units</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/programming.html">Programming</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/headless.html">Headless CLI and Python API</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../reference/languages.html">Backend languages and formal grammars</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+  <li class="nav-item" data-depth="0">
+<ul class="nav-list">
+  <li class="nav-item" data-depth="1">
+    <button class="nav-item-toggle"></button>
+    <span class="nav-text">About</span>
+<ul class="nav-list">
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../verification.html">Verification</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../troubleshooting.html">Troubleshooting and FAQ</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../known-limitations.html">Known limitations</a>
+  </li>
+  <li class="nav-item" data-depth="2">
+    <a class="nav-link" href="../contributing.html">Contributing</a>
+  </li>
+</ul>
+  </li>
+</ul>
+  </li>
+</ul>
+  </nav>
+</div>
+<div class="nav-panel-explore" data-panel="explore">
+  <div class="context">
+    <span class="title">Elmer Studio</span>
+    <span class="version"></span>
+  </div>
+  <ul class="components">
+    <li class="component is-current">
+      <div class="title"><a href="../index.html">Elmer Studio</a></div>
+    </li>
+  </ul>
+</div>
+    </div>
+  </aside>
+</div>
+<main class="article">
+<div class="toolbar" role="navigation">
+<button class="nav-toggle"></button>
+  <a href="../index.html" class="home-link"></a>
+<nav class="breadcrumbs" aria-label="breadcrumbs">
+  <ul>
+    <li><a href="../index.html">Elmer Studio</a></li>
+    <li>User guide</li>
+    <li><a href="particle-tracing.html">Particle tracing and residence time</a></li>
+  </ul>
+</nav>
+<div class="edit-this-page"><a href="https://github.com/AltElmer/ElmerStudio/edit/main/docs/modules/user-guide/pages/particle-tracing.adoc">Edit this Page</a></div>
+</div>
+  <div class="content">
+<aside class="toc sidebar" data-title="Contents" data-levels="2">
+  <div class="toc-menu"></div>
+</aside>
+<article class="doc">
+<h1 class="page">Lagrangian particle tracing</h1>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Particle Tracing</strong> follows massless passive tracers, dr/dt = u(r,t), through a previously computed CFD solution.
+It never reruns ElmerSolver. A stationary field produces physical-time trajectories in that fixed field.
+A transient field produces <strong>pathlines</strong>, not instantaneous streamlines.
+All tracing coordinates, velocities and times are <strong>SI</strong>: metres, metres per second and seconds, even when the geometry uses millimetres or the study displays minutes.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="results-workflow"><a class="anchor" href="#results-workflow"></a>Results workflow</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Compute a Cartesian 2D or 3D CFD study, or open a model containing its solution.</p>
+</li>
+<li>
+<p>Choose <span class="menuseq"><b class="menu">Results</b>&#160;<i class="fa fa-angle-right caret"></i> <b class="menuitem">Particle Tracing</b></span>, or right-click <strong>Results</strong> and add <strong>Particle Tracing</strong>.</p>
+</li>
+<li>
+<p>Select an original <strong>Solution</strong> dataset and velocity expression (normally <code>spf.u_vec</code>).
+Use the variable picker for available vector fields, or enter comma-separated component expressions.</p>
+</li>
+<li>
+<p>Choose the release mode. For boundary/surface release, use the normal boundary selection list or graphical picking.
+Add <strong>Outlet</strong> and <strong>Wall</strong> subnodes and select their boundaries using the same picking mechanism.
+<strong>Unclassified exterior boundaries are open</strong>, including a release inlet with reverse flow.</p>
+</li>
+<li>
+<p>Set count, distribution, release time and maximum tracking time.
+Count means <strong>particles per pulse</strong>. Duration zero releases once; a positive duration releases pulses at the specified frequency (Hz), including a pulse at the end when it lies on the schedule.
+A coordinate CSV has a header <code>x,y</code> or <code>x,y,z</code>, in metres; every row is used at every pulse, regardless of the count setting.</p>
+</li>
+<li>
+<p>Optionally add scalar-expression rows, each with a unique export name.
+An optional SI field-unit label documents expressions whose unit cannot be inferred; it does not rescale values.</p>
+</li>
+<li>
+<p>Click <strong>Compute</strong>. The normal progress indicator and <strong>Stop</strong> control remain available.
+Stop keeps all planned particle records, including partially tracked and not-yet-released particles, with status <code>cancelled</code> and their original weights.
+Injection preparation completes before cancellation is applied to integration.
+Wait for postprocessing to finish before replacing the model; closing during tracking requests cancellation and waits for partial results to be saved.</p>
+</li>
+<li>
+<p>Choose <strong>Trajectories</strong>, <strong>Statistics</strong>, <strong>Animate</strong>, <strong>Export</strong> or <strong>Movie</strong>.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Point, line, box-region, selected-boundary/surface and imported-coordinate releases are supported.
+Box regions reject points outside the mesh.
+Uniform boundary injection uses stratified area samples; random injection uses random area samples.
+Flow-weighted injection samples only positive inward flux, proportional to max(0, u.n_in).
+Equal particle weights then represent equal parcels of inward volumetric flow, not equal areas.
+The random seed and actual initial positions are retained for reproducibility.
+Boundary seeds are projected onto the original FE face and moved slightly towards its adjacent cell interior.
+Curved-face seeding uses tessellated area/normal quadrature; refine the release mesh to assess seeding sensitivity.</p>
+</div>
+<div class="admonitionblock important">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-important" title="Important"></i>
+</td>
+<td class="content">
+Uniform/random spatial injection with equal weights measures a <strong>spatially sampled</strong> residence-time distribution.
+It is not a volumetric-flow RTD for a nonuniform inlet profile. Use inward-flux injection for that interpretation,
+or supply physically appropriate weights through the Python API.
+For time-varying inlet flow, equal pulse weights represent equal pulses, not automatically the varying volume injected between pulses.
+</td>
+</tr>
+</table>
+</div>
+<div class="paragraph">
+<p>Use <strong>Flow Study</strong> in Particle Tracing settings to open the study behind the selected CFD Solution dataset. In Dose Analysis, <strong>Optical Setup</strong> opens the selected Ray Tracing dataset&#8217;s study and <strong>Particle Setup</strong> opens or creates the trajectory configuration. These navigation actions leave execution to the user. Setup can be edited before the result exists; Compute shows a reason when a required solution or selected case is unavailable.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="numerical-model-and-termination"><a class="anchor" href="#numerical-model-and-termination"></a>Numerical model and termination</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The engine caches the bulk and exterior-boundary spatial locators.
+It evaluates existing result expressions at mesh nodes and samples them with the containing VTK cell&#8217;s FE shape functions,
+including supported quadratic triangles, quadrilaterals and tetrahedra.
+Expressions are evaluated <strong>at nodes</strong>, then interpolated; this differs from evaluating an arbitrary nonlinear analytic expression exactly at each particle position.
+Transient nodal fields are linearly interpolated between stored <strong>physical</strong> times.
+Integration steps stop at frame times; values are never extrapolated before the first or after the last stored frame.
+Elmer generally does not save the requested initial state: choose a release time at or after the first <strong>available</strong> output.</p>
+</div>
+<div class="paragraph">
+<p>Adaptive Bogacki-Shampine RK3(2) integrates position, arc length and scalar exposure together.
+Set maximum/minimum step, relative tolerance, absolute tolerance (in the corresponding SI state units),
+maximum attempts and steady stagnation threshold.
+Every RK stage chord and final step is tested against exterior FE faces, including internal obstacles.
+Two exact shortcuts skip that geometric query: a chord whose ends lie in the same linear simplex (convex) cell,
+and a chord shorter than its start cell&#8217;s precomputed lower bound on the distance to any exterior face.
+Points are first located by a vectorised barycentric test in the particle&#8217;s previous linear simplex, falling back to the VTK locator.
+Suspected crossings cause step reduction; intersections are localised to the spatial tolerance.
+The final very short event interval uses a local linear correction.
+Internal material interfaces are not domain exits.
+For the default CFD velocity, solution metadata restricting velocity to fluid domains is honoured:
+the fluid/solid interface then becomes an exterior tracing boundary, without tracing through the solid.
+Reduce the maximum step and tolerances and refine the CFD mesh/time outputs to assess convergence of the quantities of interest.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Exported status</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>outlet</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Intersected a selected outlet; counted as recovered.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>open_boundary</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Intersected another exterior boundary.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>max_time</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Reached the configured elapsed-time limit; may include recirculating particles.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>end_of_data</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Reached the last available transient output.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>wall</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Intersected a selected wall.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>stagnated</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Steady velocity was below the configured threshold.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>numerical_failure</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Invalid location/field, unresolved step, time-resolution problem or exhausted attempts; diagnostic retained.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cancelled</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Stopped by the user; partial samples and original weights retained.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>A recirculating particle is not declared trapped merely because it revisits a point.
+It remains trackable until its time/attempt limit or another termination event.
+Transient zero velocity is not immediately declared stagnation: the flow may accelerate later.
+A detected wall encounter is reported, not reflected or clipped into an apparently successful outlet path.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="exposure-and-dose"><a class="anchor" href="#exposure-and-dose"></a>Exposure and dose</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For every selected scalar or supported expression F, the engine integrates A = integral F(r(t),t) dt.
+The generic mechanism applies to temperature exposure, chemical exposure, fluence and other engineering quantities.
+For example, add an export name <code>dose</code>, expression <code>E0*(1+x/0.22[m])</code> and field-unit label <code>W/m^2</code>,
+with parameter <code>E0 = 100[W/m^2]</code>. The dose values have units J/m^2.
+Selecting temperature <code>T</code> gives K.s.
+The expression <code>1</code> gives elapsed time; <code>spf.U</code> integrates to path length.
+Add the same names to the trajectory colour setting as <code>integral_dose</code>, <code>integral_age</code>, etc.</p>
+</div>
+<div class="paragraph">
+<p>Scalar values must be finite throughout the traced fluid region.
+No arbitrary random displacement, turbulent dispersion, Brownian motion, inertia or particle feedback is added.
+In stationary RANS solutions these are trajectories in the <strong>mean velocity field</strong>, not predictions of turbulent residence/dose distributions.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="trajectories-motion-and-export"><a class="anchor" href="#trajectories-motion-and-export"></a>Trajectories, motion and export</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Trajectories overlay the computational mesh and a scalar-field snapshot at the last saved solution frame.
+Choose a background scalar expression and colour paths by <code>particle_id</code>, <code>speed</code>, <code>time</code>, <code>elapsed_time</code>,
+<code>residence_time</code>, <code>path_length</code> or <code>integral_&lt;name&gt;</code>.
+Green/red points mark release/termination locations.
+Limit the displayed count or specify particle IDs; this changes <strong>only the view</strong>, never statistics or exported data.
+<strong>Animate</strong> displays moving points with a physical-time annotation; press it again or <strong>Stop</strong> to stop playback.
+<strong>Movie</strong> uses the existing snapshot/theme and GIF infrastructure, rendering frames through GUI timer events and encoding in a worker.
+The background is a labelled fixed-frame snapshot, not an animation of the transient fluid field.</p>
+</div>
+<div class="paragraph">
+<p><strong>Export</strong> writes <strong>all</strong> particles, including unsuccessful/incomplete ones:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>CSV: the selected filename holds samples; companion <code>_particles.csv</code>, <code>_metadata.json</code> and <code>_rtd.json</code> files hold summaries, provenance and statistics.</p>
+</li>
+<li>
+<p>VTP: polyline/point geometry with sample arrays, velocity, termination codes/boundaries and metadata (status names in field data).</p>
+</li>
+<li>
+<p>NPZ: compressed, pickle-free arrays, summaries and metadata, reloadable with <code>TraceResult.load</code>.</p>
+</li>
+<li>
+<p>Parquet (optional, only when the <code>pyarrow</code> package is installed): columnar samples with the CSV columns,
+a companion <code>_particles.parquet</code> summary table, metadata in the Parquet schema and the same JSON companions.
+Without <code>pyarrow</code>, the export reports a clear error; ElmerStudio does not require it.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Sample columns are <code>particle_id</code>, <code>sample_index</code>, <code>release_time</code>, <code>time</code>, <code>elapsed_time</code>,
+<code>x,y,z</code>, <code>vx,vy,vz</code>, <code>speed</code>, <code>path_length</code>, <code>statistical_weight</code> and any <code>integral_&lt;name&gt;</code> columns.
+Each particle summary contains initial/final coordinates, release/termination times, elapsed residence time,
+length, status, boundary ID, diagnostic, weight and final integrated quantities.
+Metadata retains source solution metadata, field expressions/units, exact releases, seed, settings and timing.
+GUI computations also store a content digest of the source solution to detect overwritten CFD results.
+Stored trajectories and their mesh are packaged with the model when <strong>Save solutions</strong> is enabled.
+Changing numerical inputs requires recomputation; changing colours/subsets does not.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="residence-time-distributions"><a class="anchor" href="#residence-time-distributions"></a>Residence time distributions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Select the <strong>Particle Tracing</strong> node and click <strong>Statistics</strong> in its settings header (or its context menu).
+The plots replace the Graphics view and the table opens in the <strong>Table</strong> window; there is no separate Statistics tree node.
+It displays a weighted histogram/PDF, cumulative recovery, mean, median, standard deviation, percentiles,
+minimum/maximum, status fractions and outlet recovery. Exposure plots show the first selected integrated quantity at recovered outlets.
+Moments and percentiles are explicitly <strong>conditional on recovered outlet particles</strong>.
+Histogram, PDF and CDF use <strong>all released statistical weight</strong> as denominator:
+the CDF ends at the recovery fraction, not necessarily one.
+Wall encounters, open-boundary exits, end-of-data, cancellation, failure, maximum-time and stagnation records remain visible.
+No survival-analysis correction is inferred from censored particles.
+For stationary flow with selected outlets, the statistics table also reports the nominal hydraulic residence time V/Q:
+V is the traced fluid area (2D, per unit depth) or volume (3D) and Q the outflow through the selected outlets,
+integrated from the FE velocity with the face-midpoint rule. For flux-weighted injection into a domain without dead zones,
+the recovered mean residence time should approach V/Q; a markedly smaller mean indicates stagnant or bypassed volume,
+a larger one usually indicates incomplete recovery or insufficient particle numbers. It is stored as <code>hydraulic_residence</code>
+in the metadata and <code>hydraulic_residence_time</code> in the <code>_rtd.json</code> statistics.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="reproducible-cylinder-demonstration"><a class="anchor" href="#reproducible-cylinder-demonstration"></a>Reproducible cylinder demonstration</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The Application Libraries example <strong>Particle transport - cylinder residence time and scalar exposure</strong>
+(<code>--example particle_cylinder</code>) reuses the existing <code>flow_past_cylinder</code> geometry/physics.
+Compute its study, select its Particle Tracing node and click <strong>Compute</strong>.
+The <code>age</code> integral should equal residence time; <code>distance</code> should equal path length.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">.venv/bin/python tools/particle_demo.py --output /tmp/particle-demo
+.venv/bin/python tools/particle_demo.py --transient --output /tmp/particle-transient
+# Reuse a computed cylinder solution, without running a solver:
+.venv/bin/python tools/particle_demo.py --solution /path/to/sol_0_0 --output /tmp/particle-reuse
+.venv/bin/python -m elmerstudio /tmp/particle-demo/particle_cylinder.esm</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Use fresh output directories. The script writes an openable <code>.esm</code>, trajectory CSV/VTP and JSON statistics.
+The short transient demonstration verifies start-up and end-of-data handling; it does <strong>not</strong> claim resolved vortex shedding.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="python-api"><a class="anchor" href="#python-api"></a>Python API</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">from elmerstudio.core import builder as B
+from elmerstudio.core.nodes import bind_results
+from elmerstudio.core.particles import MeshField, TrackingSettings, make_release, trace
+from elmerstudio.core.results import Solution
+
+model = B.new_model("2D", ["spf"], "stationary")
+solution = bind_results(model, Solution("/path/to/sol_0_0"))
+field = MeshField.from_solution(solution, scalars={"age": "1"})
+release = make_release(field, mode="line", count=100,
+                       point=(0.001, 0.001, 0), end=(0.001, 0.04, 0), seed=3)
+result = trace(field, release, TrackingSettings(max_time=400, max_step=0.5))
+result.export_csv("trajectories.csv")
+result.polydata().save("trajectories.vtp")
+print(result.statistics())</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Select actual outlet/wall boundary IDs in <code>TrackingSettings</code> for classified exits and RTD recovery.
+For external fields, the low-level <code>MeshField(grid, loader, times=&#8230;&#8203;, boundary=&#8230;&#8203;, scalars=&#8230;&#8203;)</code> API
+accepts explicitly aligned nodal velocity/scalar arrays in SI.
+It is the caller&#8217;s responsibility to perform and verify any spatial/temporal registration of those arrays.
+There is no GUI import of unregistered external scalar volumes.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="verification-and-performance"><a class="anchor" href="#verification-and-performance"></a>Verification and performance</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Run <code>.venv/bin/python -m pytest tests/test_particles.py tests/test_particle_integration.py tests/test_gui_particles.py -q -s</code>.
+The integration tests require ElmerSolver; GUI tests require the desktop&#8217;s normal Qt/OpenGL display.
+Tests assert numerical tolerances rather than relying on pictures.
+The GUI checks real worker/event-loop responsiveness, rendered scenes/screenshots, animated GIF frames, cancellation, exports and reopening a saved model.</p>
+</div>
+<div class="paragraph">
+<p>Initial Linux/Python 3.12 measurements (single process; timings are indicative, not a platform-independent limit):</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 40%;">
+<col style="width: 60%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Case</th>
+<th class="tableblock halign-left valign-top">Measured result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1,000 uniform-flow particles, 5,000 samples</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.19 s integration; maximum endpoint error 5.55e-17 m.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">10,000 uniform-flow particles, 50,000 samples</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1.87 s integration; maximum endpoint error 5.55e-17 m; all 10,000 retained at the time limit.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Solid rotation, one revolution, radius 0.2 m</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Endpoint error 4.96e-3 m at relative tolerance 1e-3; 5.09e-7 m at 1e-7.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Hydraulic residence time, parabolic-plus-plug channel profile</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">V/Q 0.857449 s vs analytic 0.857143 s (discrete-face error 3.6e-4 relative); flux-weighted mean RTD of 1,500 particles 0.850693 s (0.8% below V/Q).</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Steady cylinder, 948 linear triangles, 32 flux-seeded particles</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1.57 s tracking; 32 outlet exits, 100% recovery, no numerical failures.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Transient cylinder start-up, same mesh, 32 particles</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0.26 s tracking; all retained as end-of-data, no numerical failures.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Steady reproducible demonstration, 1,000 particles, 268,304 samples</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">9.9 s tracking (54 s before the barycentric/clearance fast path); 983 outlet exits, 12 time-limited, 5 stagnated; recovery 0.983, conditional mean residence time 118.32 s.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Additional assertions cover uniform exit/residence time and constant exposure (1e-8&#8212;&#8203;1e-7 absolute),
+spatially varying exposure (2e-8 absolute), quadratic Poiseuille velocity interpolation (1e-12),
+analytical transient displacement, obstacle interception despite oversized proposed steps,
+3D transport/quadratic tetrahedral interpolation, fluid/solid domain restriction, weighted/censored RTD,
+reproducible flux sampling and sample/summary export round trips.
+The tests print fresh timings/errors where measured.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="current-limits-and-next-extensions"><a class="anchor" href="#current-limits-and-next-extensions"></a>Current limits and next extensions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Supported: fixed Cartesian meshes, deterministic stationary/transient pathlines, adaptive integration,
+spatial/flux injection, scalar exposure, classified termination, weighted recovery, model persistence and quantitative export.
+Axisymmetry, ALE/moving/remeshed meshes, derived/mirrored datasets, stochastic dispersion, reaction-specific dose-response/RED,
+and unregistered external-field GUI import are not implemented (Parquet export is optional and needs <code>pyarrow</code>).
+These cases are rejected or unavailable, not silently approximated.
+Higher-order interpolation is limited by the FE cell support in VTK; curved-face <strong>seeding</strong> uses approximate area quadrature.
+Point location uses cached barycentric inverses with a VTK <code>FindCell</code> fallback; boundary-hit queries are skipped only when a chord is provably inside one convex cell or shorter than the cell&#8217;s boundary clearance. Some per-step Python overhead remains, and output memory grows with the number of accepted samples.
+The engine batches RK stages and reuses locators, but very large/long traces need application-specific benchmarking.
+Loading stored traces and checking source integrity currently run on the GUI thread; very large result archives can pause on access.
+Priorities for extensions are asynchronous reload/validation, compiled/batched cell evaluation, streaming sample storage, independently validated
+axisymmetric/ALE transport and physically justified turbulent dispersion using available turbulence quantities.</p>
+</div>
+<div class="paragraph">
+<p>Use <a href="optical-dose.html" class="xref page">Optical Dose Analysis</a> to evaluate saved trajectories or stationary optical fields without rerunning their solvers.</p>
+</div>
+</div>
+</div>
+<nav class="pagination">
+  <span class="prev"><a href="results.html">Results</a></span>
+  <span class="next"><a href="optical-transport.html">Optical and radiative transport</a></span>
+</nav>
+</article>
+  </div>
+</main>
+</div>
+<footer class="footer">
+  <p>
+    <strong>Elmer Studio</strong> is free software under the GNU General Public License, version 2 or later.
+    It drives the open-source <a href="https://www.elmerfem.org">Elmer FEM</a> solver.
+    It is an independent project, not affiliated with COMSOL AB or CSC.
+  </p>
+  <p>
+    <a href="https://github.com/AltElmer/ElmerStudio">Source code</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/issues">Report an issue</a> ·
+    <a href="https://github.com/AltElmer/ElmerStudio/releases">Releases</a> ·
+    Built with <a href="https://antora.org">Antora</a> from AsciiDoc.
+  </p>
+</footer>
+<script id="site-script" src="../_/js/site.js" data-ui-root-path="../_"></script>
+<script async src="../_/js/vendor/highlight.js"></script>
+<script src="../_/js/vendor/lunr.js"></script>
+<script src="../_/js/search-ui.js" id="search-ui-script" data-site-root-path=".." data-snippet-length="100" data-stylesheet="../_/css/search.css"></script>
+<script async src="../search-index.js"></script>
+  </body>
+</html>
