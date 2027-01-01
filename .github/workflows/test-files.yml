@@ -1,0 +1,43 @@
+# Temporary: issue 60, a real Fortran program started by the packaged Studio.  Deleted after the test.
+name: Issue 60
+on:
+  push:
+    branches: [test/issue-60]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc-fortran
+      - run: |
+          gh release download v1.5.1 --dir v151 --pattern "*windows-x64.exe"
+          gh release download v1.6.0 --dir v160 --pattern "*windows-x64.exe"
+      - shell: msys2 {0}
+        run: |
+          mkdir -p nas/rf nas/rf_clean && gfortran --version | head -1 && gfortran -static -o nas/nastrn.exe test60/nastrn.f && objdump -p nas/nastrn.exe | grep "DLL Name"
+      - shell: python
+        run: |
+          import glob, json, os, subprocess
+          for ver in ("v151", "v160"):
+              exe = os.path.abspath(glob.glob(f"{ver}/*.exe")[0])
+              for own in (False, True):
+                  env = dict(os.environ, NASTRAN_ROOT=os.path.abspath("nas"), ELMERSTUDIO_DATA=os.path.abspath("data"), ELMERSTUDIO_RECOVERY_DIR=os.path.abspath("rec"))
+                  if own: env.update(DBMEM="12000000", OCMEM="2000000")
+                  r = subprocess.run([exe, "run", "test60/nas.esm", "--json", "o.json", "--keep"], env=env, timeout=600)
+                  got = json.load(open("o.json", encoding="utf-8"))
+                  print("RESULT", ver, "own variables" if own else "no variables", "exit", r.returncode, json.dumps(got.get("error") or got.get("solve"))[:500], flush=True)
+                  found = sorted(glob.glob(os.environ["TEMP"] + "/elmerstudio_*/**/case.err", recursive=True), key=os.path.getmtime)
+                  if found:
+                      print("RESULT   case.err:", " ".join(open(found[-1], errors="replace").read().split())[:400])
+                      print("RESULT   case.out:", " ".join(open(found[-1][:-3] + "out", errors="replace").read().split())[:200], flush=True)
