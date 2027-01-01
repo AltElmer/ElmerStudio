@@ -162,8 +162,44 @@ def validate_rel_path(rel: str) -> bytes:
     return encoded
 
 
+def _version_rc(version: str) -> str:
+    """Build a Win32 VS_VERSION_INFO resource block for windres."""
+    validate_version(version)
+    nums = [int(x) for x in re.findall(r"\d+", version)[:4]]
+    while len(nums) < 4:
+        nums.append(0)
+    quad = ",".join(str(min(n, 65535)) for n in nums)
+    return (
+        "1 VERSIONINFO\n"
+        f"FILEVERSION {quad}\n"
+        f"PRODUCTVERSION {quad}\n"
+        "FILEOS 0x40004L\n"
+        "FILETYPE 0x1L\n"
+        "BEGIN\n"
+        '  BLOCK "StringFileInfo"\n'
+        "  BEGIN\n"
+        '    BLOCK "040904B0"\n'
+        "    BEGIN\n"
+        '      VALUE "CompanyName", "AltElmer\\0"\n'
+        '      VALUE "FileDescription", "Elmer Studio\\0"\n'
+        f'      VALUE "FileVersion", "{version}\\0"\n'
+        '      VALUE "InternalName", "ElmerStudio\\0"\n'
+        '      VALUE "OriginalFilename", "ElmerStudio.exe\\0"\n'
+        '      VALUE "ProductName", "Elmer Studio\\0"\n'
+        f'      VALUE "ProductVersion", "{version}\\0"\n'
+        "    END\n"
+        "  END\n"
+        '  BLOCK "VarFileInfo"\n'
+        "  BEGIN\n"
+        '    VALUE "Translation", 0x0409, 1200\n'
+        "  END\n"
+        "END"
+    )
+
+
 def build_launcher(output_exe: Path | str, *, toolchain: Toolchain | None = None,
-                   icon: Path | str | None = None, extra_cflags: tuple[str, ...] = ()) -> Path:
+                   icon: Path | str | None = None, version: str | None = None,
+                   extra_cflags: tuple[str, ...] = ()) -> Path:
     """Compile packaging/windows/launcher.c into a static, GUI-subsystem Win32 executable."""
     tc = toolchain or find_toolchain()
     if tc is None:
@@ -175,7 +211,7 @@ def build_launcher(output_exe: Path | str, *, toolchain: Toolchain | None = None
         env = dict(os.environ)
         env["PATH"] = str(tc.gcc.parent) + os.pathsep + env.get("PATH", "")
         res_obj: Path | None = None
-        if tc.windres is not None and (LAUNCHER_MANIFEST.is_file() or icon is not None):
+        if tc.windres is not None and (LAUNCHER_MANIFEST.is_file() or icon is not None or version is not None):
             rc_lines = []
             if icon is not None:
                 ico_posix = Path(icon).resolve().as_posix()
@@ -183,6 +219,8 @@ def build_launcher(output_exe: Path | str, *, toolchain: Toolchain | None = None
             if LAUNCHER_MANIFEST.is_file():
                 man_posix = LAUNCHER_MANIFEST.resolve().as_posix()
                 rc_lines.append(f'1 24 "{man_posix}"')
+            if version is not None:
+                rc_lines.append(_version_rc(version))
             rc_file = Path(tmp) / "launcher.rc"
             res_obj = Path(tmp) / "launcher_res.o"
             rc_file.write_text("\n".join(rc_lines) + "\n", encoding="utf-8")
@@ -404,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(prefix="es_pack_") as tmp:
         launcher = Path(args.launcher) if args.launcher else build_launcher(
-            Path(tmp) / "launcher.exe", icon=args.icon
+            Path(tmp) / "launcher.exe", icon=args.icon, version=args.version
         )
         res = pack(launcher, args.source_dir, args.output, args.version, compress_level=args.level)
     print(f"Packed {res.file_count} files ({res.total_raw_size} bytes raw) into {res.output} "

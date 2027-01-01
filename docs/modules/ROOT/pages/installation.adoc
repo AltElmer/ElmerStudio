@@ -23,7 +23,7 @@ Every release on the {url-releases}[GitHub Releases page] carries one self-conta
 [cols="1,2,3",options="header"]
 |===
 |System |File |How to use it
-|Windows (x64; Windows on ARM through x64 emulation) |`ElmerStudio-{app-version}-windows-x64.exe` |Run it.
+|Windows (x64; Windows on ARM through x64 emulation) |`ElmerStudio-{app-version}-windows-x64.exe` |Run it. The first start unpacks the app once into `%LOCALAPPDATA%\ElmerStudio\app` (about 640 MB; `ELMERSTUDIO_DATA` moves the data folder); later starts run from there. (Version 1.6.0 and older unpack into a temporary folder at every start.)
 |macOS 15 or newer, Apple silicon (best effort) |`ElmerStudio-{app-version}-macos-arm64.dmg` |Open it and drag *Elmer Studio* to *Applications*. (Version 1.3.0 and older: a file without `.dmg`; `chmod +x` it and run it in Terminal.)
 |macOS 15 or newer, Intel Mac (best effort) |`ElmerStudio-{app-version}-macos-x86_64.dmg` |As above.
 |Linux x86-64 |`ElmerStudio-{app-version}-linux-x86_64.AppImage` |`chmod +x` the file, then run it.
@@ -158,5 +158,7 @@ From source, run the same options as `python -m elmerstudio ...`.
 
 == Updating and uninstalling
 
-* Replace or delete the downloaded file. Elmer Studio's own Elmer stays in its data folder (above) for the next version that pins the same build; delete that folder to remove it.
+* Replace or delete the downloaded file.
+* On Windows, each release after 1.6.0 unpacks once into `%LOCALAPPDATA%\ElmerStudio\app` (about 640 MB). When you run a different version, the older version's folder is removed once it is no longer used. Elmer Studio's own Elmer stays in its data folder (above) for the next version that pins the same build.
+* To remove everything, delete the downloaded file and the data folder (`%LOCALAPPDATA%\ElmerStudio` on Windows, `~/Library/Application Support/ElmerStudio` on macOS, `~/.local/share/ElmerStudio` on Linux, or `ELMERSTUDIO_DATA` if set). On Windows and macOS this folder also holds the recovery copies of models you did not save, in `recovery`: open Elmer Studio once and save what you need before you delete it.
 * Your models (`.esm` files) are separate and stay where you saved them.

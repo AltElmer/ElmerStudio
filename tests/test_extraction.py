@@ -63,8 +63,11 @@ def test_a_folder_in_use_is_never_deleted(tmp_path):
     with open(busy / "python312.dll", "rb"):
         assert X.purge(str(tmp_path)) == (0, 0)
         assert (busy / "python312.dll").exists()
-    assert X.purge(str(tmp_path))[0] == 1                       # once closed, it goes
-    assert not busy.exists()
+    # once closed, it goes; a virus scanner may still have the file open for a moment, and then a later purge takes it
+    end = time.monotonic() + 10
+    while (n := X.purge(str(tmp_path))[0]) == 0 and time.monotonic() < end:
+        time.sleep(0.1)
+    assert n == 1 and not busy.exists()
 
 
 @pytest.mark.skip_budget_exempt   # Windows-only behaviour: skipping elsewhere is expected
@@ -114,7 +117,35 @@ def test_onedir_install_and_generic_deleting_directory_are_ignored(tmp_path, mon
     unrelated = _bundle(tmp_path, "_MEIother.deleting", ours=False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(own), raising=False)
+    monkeypatch.delenv("ELMERSTUDIO_LAUNCHER", raising=False)
     assert X.clean_up_in_background() is None
     assert not (own / X.OWNER).exists()
     assert X.stale(str(tmp_path)) == []
     assert unrelated.exists()
+
+
+def test_launched_onedir_cleans_legacy_mei_folders_in_temp(tmp_path, monkeypatch):
+    """Under the Windows self-unpacking launcher, _MEIPASS is _internal, yet leftover _MEI* folders
+    from 1.6.0 and older in Temp are still cleaned up using the same safety rules."""
+    import tempfile
+
+    own = tmp_path / "app" / "1.5.2-abcdef012345" / "_internal"
+    own.mkdir(parents=True)
+    temp_dir = tmp_path / "temp"
+    dead = _bundle(temp_dir, "_MEI7001", owner=_dead_owner())
+    alive = _bundle(temp_dir, "_MEI7002", owner={"pid": os.getpid(), "started": X._start_time(os.getpid())})
+    other = _bundle(temp_dir, "_MEI7003", ours=False)
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(own), raising=False)
+    monkeypatch.setenv("ELMERSTUDIO_LAUNCHER", str(tmp_path / "ElmerStudio.exe"))
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(temp_dir))
+
+    t = X.clean_up_in_background()
+    assert t is not None
+    t.join(timeout=10)
+    assert not t.is_alive()
+    assert not (own / X.OWNER).exists()
+    assert not dead.exists()
+    assert alive.exists()
+    assert other.exists()

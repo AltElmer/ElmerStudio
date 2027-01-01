@@ -65,3 +65,23 @@ def test_frozen_optics_requires_its_packaged_binary(tmp_path, monkeypatch):
     native.library_path().write_bytes(b"not a shared library")
     with pytest.raises(RuntimeError, match="Missing optical runtime|Cannot load"):
         native._library()
+
+
+def test_windows_spec_uses_onedir_and_ships_zlib_and_gcc_runtime_notices():
+    """Windows uses a one-folder build for the launcher, and packaging/licenses carries zlib and GCC notices."""
+    spec = open(os.path.join(ROOT, "packaging", "elmerstudio.spec"), encoding="utf-8").read()
+    assert 'ONEFILE = sys.platform == "darwin"' in spec
+    zlib_lic = os.path.join(ROOT, "packaging", "licenses", "ZLIB.txt")
+    gcc_exc = os.path.join(ROOT, "packaging", "licenses", "GCC-RUNTIME-EXCEPTION.txt")
+    third_party = open(os.path.join(ROOT, "packaging", "licenses", "THIRD-PARTY.txt"), encoding="utf-8").read()
+    assert os.path.isfile(zlib_lic) and "Jean-loup Gailly" in open(zlib_lic, encoding="utf-8").read()
+    assert os.path.isfile(gcc_exc) and "GCC RUNTIME LIBRARY EXCEPTION" in open(gcc_exc, encoding="utf-8").read()
+    assert "zlib" in third_party.lower()
+
+
+def test_solvers_bundle_dirs_includes_launcher_folder(tmp_path, monkeypatch):
+    """When started through the Windows launcher, bundle_dirs() also checks solvers/ beside the launcher."""
+    from elmerstudio.core import solvers
+    launcher = tmp_path / "downloads" / "ElmerStudio-1.5.2-windows-x64.exe"
+    monkeypatch.setenv("ELMERSTUDIO_LAUNCHER", str(launcher))
+    assert os.path.join(str(tmp_path / "downloads"), "solvers") in solvers.bundle_dirs()

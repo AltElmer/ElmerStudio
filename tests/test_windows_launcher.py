@@ -183,6 +183,10 @@ int wmain(int argc, wchar_t **argv) {
             write_json_str(hf, handle_type_name(STD_OUTPUT_HANDLE));
             write_utf8_raw(hf, ", \"stderr_type\": ", 17);
             write_json_str(hf, handle_type_name(STD_ERROR_HANDLE));
+            wchar_t *launcher_env = get_env_dyn(L"ELMERSTUDIO_LAUNCHER");
+            write_utf8_raw(hf, ", \"launcher_env\": ", 18);
+            write_json_str(hf, launcher_env ? launcher_env : L"");
+            free(launcher_env);
             write_utf8_raw(hf, ", \"argv\": [", 11);
             for (int i = 0; i < argc; i++) {
                 if (i > 0) write_utf8_raw(hf, ", ", 2);
@@ -1330,3 +1334,116 @@ def test_cleanup_respects_byte1_shared_lock_and_live_repair_does_not_wait(built_
         if proc_a.poll() is None:
             proc_a.kill()
             proc_a.wait(timeout=10)
+
+
+def _read_version_strings(exe_path: Path) -> dict[str, str]:
+    """Read VS_VERSION_INFO string fields from a Windows PE file via version.dll."""
+    ver = ctypes.windll.version
+    ver.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    ver.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+    ver.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    ver.GetFileVersionInfoW.restype = wintypes.BOOL
+    ver.VerQueryValueW.argtypes = [
+        ctypes.c_void_p, wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint),
+    ]
+    ver.VerQueryValueW.restype = wintypes.BOOL
+
+    handle = wintypes.DWORD(0)
+    size = ver.GetFileVersionInfoSizeW(str(exe_path), ctypes.byref(handle))
+    if size == 0:
+        return {}
+    buf = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(str(exe_path), 0, size, buf):
+        return {}
+    out: dict[str, str] = {}
+    for field in ("FileVersion", "ProductVersion", "ProductName", "FileDescription"):
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint(0)
+        sub = f"\\StringFileInfo\\040904b0\\{field}"
+        if ver.VerQueryValueW(buf, sub, ctypes.byref(ptr), ctypes.byref(length)) and ptr.value and length.value:
+            out[field] = ctypes.wstring_at(ptr.value).rstrip("\x00")
+    return out
+
+
+@_launcher_test
+def test_launcher_sets_env_embeds_version_info_and_cxx_discovery(built_binaries, tmp_path, monkeypatch):
+    """Launcher passes ELMERSTUDIO_LAUNCHER to child, embeds version metadata, and find_toolchain works via CXX."""
+    # Verify find_toolchain() discovers gcc + libz.a through CXX (as release.yml sets it).
+    gxx = _TOOLCHAIN.gcc.with_name("g++.exe")
+    if gxx.is_file():
+        monkeypatch.delenv("CC", raising=False)
+        monkeypatch.setenv("CXX", str(gxx))
+        tc_via_cxx = winpack.find_toolchain()
+        assert tc_via_cxx is not None
+        assert tc_via_cxx.gcc.resolve() == _TOOLCHAIN.gcc.resolve()
+        assert tc_via_cxx.libz.is_file()
+
+    ver_launcher = winpack.build_launcher(
+        tmp_path / "ver_launcher.exe",
+        toolchain=_TOOLCHAIN,
+        version="1.5.2",
+    )
+    meta = _read_version_strings(ver_launcher)
+    assert meta.get("ProductName") == "Elmer Studio", meta
+    assert meta.get("FileDescription") == "Elmer Studio", meta
+    assert meta.get("FileVersion") == "1.5.2", meta
+    assert meta.get("ProductVersion") == "1.5.2", meta
+
+    src = _make_payload_dir(tmp_path / "src", built_binaries["stub"])
+    packed = tmp_path / "ElmerStudio-1.5.2-windows-x64.exe"
+    winpack.pack(ver_launcher, src, packed, version="1.5.2")
+
+    report = tmp_path / "env_report.json"
+    r = subprocess.run(
+        [str(packed), "--quit-after", "1"],
+        env=_isolated_env(tmp_path / "data", tmp_path / "rec", STUB_REPORT_FILE=str(report)),
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    info = json.loads(report.read_text(encoding="utf-8"))
+    assert Path(info["launcher_env"]).resolve() == packed.resolve()
+
+
+@_launcher_test
+def test_win_taskbar_relaunch_properties_roundtrip(tmp_path, monkeypatch):
+    """Taskbar AppUserModelID and relaunch properties are written to a real window and read back."""
+    from elmerstudio.ui import win_taskbar
+
+    user32 = ctypes.windll.user32
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.DestroyWindow.restype = wintypes.BOOL
+
+    hwnd = user32.CreateWindowExW(0, "STATIC", "ElmerStudioTest", 0, 0, 0, 100, 100, None, None, None, None)
+    assert hwnd, "CreateWindowExW failed"
+    try:
+        # With ELMERSTUDIO_LAUNCHER unset: nothing is written.
+        monkeypatch.delenv("ELMERSTUDIO_LAUNCHER", raising=False)
+        win_taskbar.apply_window_relaunch_properties(int(hwnd))
+        assert win_taskbar.read_window_app_properties(int(hwnd)) == {}
+
+        # With ELMERSTUDIO_LAUNCHER set: process AppID and all four relaunch properties are written.
+        fake_launcher = str(tmp_path / "Downloads" / "ElmerStudio-1.5.2-windows-x64.exe")
+        monkeypatch.setenv("ELMERSTUDIO_LAUNCHER", fake_launcher)
+        assert win_taskbar.set_process_app_id() is True
+        assert win_taskbar.get_process_app_id() == win_taskbar.APP_USER_MODEL_ID
+
+        assert win_taskbar.apply_window_relaunch_properties(int(hwnd)) is True
+        props = win_taskbar.read_window_app_properties(int(hwnd))
+        assert props == {
+            "id": "AltElmer.ElmerStudio",
+            "relaunch_command": f'"{fake_launcher}"',
+            "relaunch_display_name": "Elmer Studio",
+            "relaunch_icon": f"{fake_launcher},0",
+        }, props
+
+        # An invalid HWND never raises.
+        assert win_taskbar.apply_window_relaunch_properties(0) is False
+    finally:
+        user32.DestroyWindow(hwnd)

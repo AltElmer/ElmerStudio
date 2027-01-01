@@ -1945,14 +1945,20 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE hprev, LPWSTR lpcmd, int nshow) {
     CloseHandle(hExe);
     free_pack_index(&idx);
     free(exe_long);
-    free(exe_path);
     if (!ready) {
+        free(exe_path);
         release_version_use_lock(hTargetLock);
         free(target_name);
         free(app_dir_long);
         free(target_long);
         return 1;
     }
+
+    /* Expose the downloaded launcher's own path to the child for solvers/ lookup and taskbar pinning. */
+    wchar_t *launcher_plain = strip_long_prefix_dup(exe_path);
+    SetEnvironmentVariableW(L"ELMERSTUDIO_LAUNCHER", launcher_plain ? launcher_plain : exe_path);
+    free(launcher_plain);
+    free(exe_path);
 
     /* Build child executable path and writable command line (CreateProcessW modifies lpCommandLine). */
     wchar_t *child_long = wstr_join(target_long, L"\\", TARGET_EXE_NAME);

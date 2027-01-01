@@ -14,7 +14,8 @@ PyVista, pyvistaqt       MIT                                         *.dist-info
 NumPy                    BSD-3-Clause and others                     numpy-*.dist-info                 https://numpy.org
 Matplotlib               Matplotlib licence (PSF-based)              matplotlib-*.dist-info            https://matplotlib.org
 Python                   PSF-2.0                                     PYTHON                            https://www.python.org
-GCC runtime libraries    GPL-3.0 with the runtime library exception  GPL-3.0 and, where present, the folders beside this file    https://gcc.gnu.org
+zlib (Windows launcher)  zlib licence                                ZLIB.txt                          https://zlib.net
+GCC runtime libraries    GPL-3.0 with runtime exception              GPL-3.0, GCC-RUNTIME-EXCEPTION    https://gcc.gnu.org
 
 The Linux packages also have libraries of Ubuntu 22.04, on which they are built (https://packages.ubuntu.com/jammy).
 
