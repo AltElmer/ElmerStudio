@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -85,3 +86,14 @@ def test_solvers_bundle_dirs_includes_launcher_folder(tmp_path, monkeypatch):
     launcher = tmp_path / "downloads" / "ElmerStudio-1.5.2-windows-x64.exe"
     monkeypatch.setenv("ELMERSTUDIO_LAUNCHER", str(launcher))
     assert os.path.join(str(tmp_path / "downloads"), "solvers") in solvers.bundle_dirs()
+
+
+def test_every_place_with_the_version_of_a_release_has_the_same():
+    """The installation page named the files of 1.3.0 until 1.5.2, because nobody changed the third place."""
+    import elmerstudio
+
+    def found(path, pattern):
+        with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+            return re.findall(pattern, f.read(), re.M)
+    assert found(["pyproject.toml"], r'^version = "(.+)"$') == [elmerstudio.__version__]
+    assert found(["docs", "antora.yml"], r"^ +app-version: (\S+)$") == [elmerstudio.__version__]
