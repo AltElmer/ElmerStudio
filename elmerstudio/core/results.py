@@ -969,12 +969,16 @@ class Solution:
             if nut is not None:
                 out["turbulent viscosity"] = nut
 
-        # Nodes where the last solve gave k or epsilon at or below zero: KESolver resets them so that nu_T is exactly
-        # the fluid's own viscosity, SSTKomega sets k to 1e-12.
+        # Nodes where the last solve gave k or epsilon at or below zero.  KESolver resets them so that nu_T is exactly
+        # the fluid's own viscosity (9.0 to 26.2.1), or to exactly KE Clip = 1e-6 of the largest k and epsilon (the
+        # KESolver rewritten in December 2026, and k in the older ones); SSTKomega sets k to 1e-12.
         if (need_nut_ke or need_nut_sst) and rho is not None and mu is not None and "turbulent viscosity" in out:
             if model == "k_epsilon":
                 with np.errstate(divide="ignore", invalid="ignore"):
                     reset = np.abs(np.asarray(out["turbulent viscosity"], float) * rho / mu - 1.0) < 1e-6
+                for name in ("kinetic energy", "kinetic dissipation"):
+                    v = np.asarray(out[name], float)
+                    reset |= np.isclose(v, 1e-6 * np.nanmax(v), rtol=1e-4, atol=0.0)
             else:
                 reset = np.asarray(out["kinetic energy"], float) <= 1.0001e-12
             self.turbulence_reset_share = float(np.mean(reset)) if n else 0.0
@@ -2137,8 +2141,9 @@ def turbulence_reset_warning(sol: Solution, min_share: float = 0.01) -> str | No
     second = "omega" if (sol.meta.get("turbulence") or {}).get("model") == "k_omega_sst" else "epsilon"
     return (f"The turbulence result is not reliable on this mesh: the solve gave negative k or {second} on "
             f"{100.0 * share:.1f}% of the nodes, and Elmer reset them. The turbulent viscosity and the wall friction "
-            "can be wrong by a large factor. Add Boundary Layers on the walls to the mesh (or use a mapped mesh), use the "
-            "k-omega SST model where the flow turns or separates, or use the OpenFOAM backend.")
+            "can be wrong by a large factor. Add Boundary Layers on the walls to the mesh, with a first layer of about the "
+            "Wall distance (delta_w), use the k-omega SST model where the flow turns or separates, or use the OpenFOAM "
+            "backend.")
 
 
 def _split_quadratic_edges(g):

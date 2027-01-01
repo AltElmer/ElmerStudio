@@ -2372,7 +2372,9 @@ feature("spf.wall", "Wall", "wall", "default_feature", "boundary", "bc", _spf_wa
                                   visible=lambda p: SPF_TURBULENT(p) and p.get("cond", "noslip") == "noslip",
                                   tip="Wall functions (k-epsilon / k-omega SST): the boundary of the model lies this "
                                       "far off the physical wall, in the logarithmic layer. Choose it so that "
-                                      "δ_w·u_τ/ν is between about 30 and 300.")],
+                                      "δ_w·u_τ/ν is between about 30 and 300. With k-epsilon the first element on the "
+                                      "wall should be at most 1.5 times as thick as δ_w: use Boundary Layers in the "
+                                      "mesh.")],
         equation=r"$\mathbf{u} = \mathbf{0}$")
 
 

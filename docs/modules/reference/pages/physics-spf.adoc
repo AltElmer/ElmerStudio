@@ -135,7 +135,7 @@ latexmath:[\mathbf{u} = \mathbf{0}]
 _With a RANS turbulence model a No slip wall uses wall functions._ | | |No slip |No slip, Slip
 5+h|Wall Functions
 |Wall distance +
-_Wall functions (k-epsilon / k-omega SST): the boundary of the model lies this far off the physical wall, in the logarithmic layer. Choose it so that δ_w·u_τ/ν is between about 30 and 300._ |δ_w |`+m+` | |Expression
+_Wall functions (k-epsilon / k-omega SST): the boundary of the model lies this far off the physical wall, in the logarithmic layer. Choose it so that δ_w·u_τ/ν is between about 30 and 300. With k-epsilon the first element on the wall should be at most 1.5 times as thick as δ_w: use Boundary Layers in the mesh._ |δ_w |`+m+` | |Expression
 |===
 
 [#spf-inlet]

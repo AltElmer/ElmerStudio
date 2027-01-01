@@ -302,8 +302,9 @@ def test_turbulence_laminar_emits_no_model():
     assert "Kinetic Energy" not in sif
 
 
-def _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=20, nx=80, Lc=0.5):
-    """2D developed channel (50 H long, mapped quads) for verifying wall-law u_tau against momentum balance."""
+def _developed_quad_channel(m, U0="10", delta_w="2e-4", ny=40, nx=80, Lc=0.5):
+    """2D developed channel (50 H long, mapped quads) for verifying wall-law u_tau against momentum balance.  The first
+    element is 1.25 delta_w thick: with 2.5 (ny=20) the iteration hovered near 1e-4 and settled by luck, if at all."""
     H = 0.01
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(Lc), h=str(H))
     B.add_material(m, "Water, liquid", all_domains=True)
@@ -447,7 +448,8 @@ def _check_turbulent_results_force_balance_and_warnings(elmer):
 
     # Valid wall y+ in [30, 300]: no y+ warning emitted
     assert not any(k == "warning" and "y+" in str(p) for k, p in events), events
-    assert not any("y+" in w for w in (sol.meta.get("warnings") or []))
+    assert not any("y+" in w or "thick" in w or "not reliable" in w for w in (sol.meta.get("warnings") or []))
+    assert sol.turbulence_reset_share == 0.0
 
     # Too-small delta_w -> y+ < 30 -> warning in Messages with share and Wall distance advice
     for bad_dw, expect_phrase in (("2e-5", "below 30"), ("1.5e-3", "above 300")):
@@ -1778,11 +1780,37 @@ def test_many_reset_nodes_give_a_warning_and_few_do_not(tmp_path):
     bad[1] = rho * 0.09 * k[1] ** 2 / mu
     text = warning("bad", "k_epsilon", k, bad)
     assert "16.7% of the nodes" in text and "epsilon" in text and "Boundary Layers" in text
+    floor_k, floor_ep = k.copy(), ep.copy()                              # the KESolver rewritten in December 2026
+    floor_k[2], floor_ep[2] = 1e-6 * k.max(), 1e-6 * ep.max()
+    assert "16.7% of the nodes" in warning("floor", "k_epsilon", floor_k, floor_ep)
+    small = ep.copy()
+    small[2] = 3e-6 * ep.max()                                           # small, but the solver's own value
+    assert warning("small", "k_epsilon", k, small) is None
     assert warning("sst", "k_omega_sst", k, np.full(6, 100.0)) is None
     clipped = k.copy()
     clipped[:2] = 1e-12
     text = warning("sst_bad", "k_omega_sst", clipped, np.full(6, 100.0))
     assert "33.3% of the nodes" in text and "omega" in text
+
+
+def test_a_first_element_too_thick_for_k_epsilon_is_reported_before_the_solve():
+    """1.25 and 1.5 delta_w pass, 2.5 does not; free triangles do not, with Boundary Layers they do; SST is not meant."""
+    from elmerstudio.core.meshing import build_mesh
+    from elmerstudio.core.study_runner import wall_element_warning
+
+    def warning(channel, model="k_epsilon", **kw):
+        m = B.new_model("2D", ["spf"], "stationary")
+        out = channel(m, **kw)
+        out[1].props["turbulence_model"] = model
+        mesh, st = build_mesh(m), m.studies()[0]
+        return wall_element_warning(mesh, build_sif(m, st, B.study_steps(st)[0], mesh.geometry, len(mesh.nodes)).meta["turbulence"])
+    assert warning(_developed_quad_channel) is None
+    assert warning(_developed_quad_channel, ny=33) is None
+    text = warning(_developed_quad_channel, ny=20)
+    assert "2.5 times as thick" in text and "Boundary Layers" in text
+    assert warning(_developed_quad_channel, model="k_omega_sst", ny=20) is None
+    assert warning(_channel, hmax="6e-4", U0="10", layers=3) is None
+    assert "times as thick" in warning(_channel, hmax="6e-4", U0="10", layers=0)
 
 
 def test_the_message_of_a_turbulent_run_that_does_not_converge_names_the_mesh_first():

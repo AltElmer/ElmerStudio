@@ -443,12 +443,53 @@ def buoyancy_advice(folder: str) -> str:
             "Dependent study and run it until nothing changes, or the OpenFOAM backend)")
 
 
+WALL_ELEMENT_LIMIT = 1.6                              # first element over delta_w; 1.56 settles, 1.92 does not
+
+
+def wall_element_warning(mesh, turbulence: dict | None) -> str | None:
+    """Warning text when the first element on a wall with wall functions is too thick for Elmer's k-epsilon solve.
+
+    Epsilon falls like 1/(distance to the wall), from u_tau^3/(kappa delta_w).  Linear elements thicker than about 1.6
+    delta_w cannot follow that: the next row of nodes gets negative values, Elmer resets them and the iteration hovers
+    (a channel at 10 m/s: 1.56 delta_w and thinner settles in 50 iterations on every mesh, 1.92 not in 250).  k-omega
+    SST settles there with 4.2 delta_w, without reset nodes."""
+    if not turbulence or turbulence.get("model") != "k_epsilon" or mesh.sdim != 2:
+        return None
+    X, n = np.asarray(mesh.nodes, float)[:, :2] * mesh.scale, len(mesh.nodes)
+    height: dict[int, float] = {}                          # edge (as one number) -> height of the element on it
+    blocks = [(c[:, :3 if gt in (2, 9) else 4], 2.0 if gt in (2, 9) else 1.0)
+              for parts in mesh.bulk.values() for gt, c in parts if gt in (2, 9, 3, 10, 16)]
+    wall_edges = {int(b): np.sort(np.vstack([np.asarray(c)[:, :2] for _gt, c in mesh.bnd[int(b)]]), axis=1)
+                  for b in turbulence.get("walls") or {} if mesh.bnd.get(int(b))}
+    if not wall_edges:
+        return None
+    wanted = np.unique(np.concatenate([e[:, 0].astype(np.int64) * n + e[:, 1] for e in wall_edges.values()]))
+    for conn, factor in blocks:
+        c = np.asarray(conn, dtype=np.int64)
+        P, Q = X[c], X[np.roll(c, -1, axis=1)]
+        area = 0.5 * np.abs(np.sum(P[:, :, 0] * Q[:, :, 1] - Q[:, :, 0] * P[:, :, 1], axis=1))
+        ends = np.sort(np.stack([c, np.roll(c, -1, axis=1)], axis=2), axis=2)
+        keys, length = ends[:, :, 0] * n + ends[:, :, 1], np.linalg.norm(Q - P, axis=2)
+        for e, k in zip(*np.nonzero(np.isin(keys, wanted))):
+            height[int(keys[e, k])] = factor * area[e] / length[e, k]
+    worst = 0.0
+    for b, e in wall_edges.items():
+        dw = turbulence["walls"][str(b)]
+        if isinstance(dw, (int, float)) and dw > 0:
+            worst = max([worst, *(height.get(int(k), 0.0) / dw for k in e[:, 0].astype(np.int64) * n + e[:, 1])])
+    if worst <= WALL_ELEMENT_LIMIT:
+        return None
+    return (f"The first element on the wall is up to {worst:.1f} times as thick as the Wall distance (delta_w). Above "
+            f"about 1.5 times, Elmer's k-epsilon solve gives negative values next to the wall and may not settle. Add "
+            "Boundary Layers on the walls, with a first layer of about delta_w, or use the k-omega SST model.")
+
+
 def elmer_nonconv_message(diagnostics: list[str], meta: dict) -> str:
     """What happened, then what to change first: for a turbulent flow the mesh and the damping, else the iterations."""
     what = "; ".join(diagnostics)
     if meta.get("turbulence"):
-        return (f"{what}. First add Boundary Layers on the walls to the mesh (or use a mapped mesh), and use the "
-                "k-omega SST model where the flow turns or separates; then lower the Under-relaxation factor of the "
+        return (f"{what}. First add Boundary Layers on the walls to the mesh, with a first layer of about the Wall "
+                "distance (delta_w), and use the k-omega SST model where the flow turns or separates; then lower the Under-relaxation factor of the "
                 "flow interface, for example to 0.15, or use the OpenFOAM backend.")
     return (f"{what}. Raise the maximum number of iterations or the damping in the study's Solver Configurations, "
             "or choose to keep unconverged solutions in the study settings.")
@@ -828,6 +869,9 @@ class StudyRunner:
                             sif = build_sif(self.model, self.study, step, mesh.geometry, len(mesh.nodes), step_overrides,
                                             continuation=cont, save_restart=True, initial_restart=init is not None,
                                             nproc=self.nproc)
+                            thick = wall_element_warning(mesh, sif.meta.get("turbulence"))
+                            if thick:
+                                sif.meta.setdefault("warnings", []).append(thick)
                             for w in sif.meta.get("warnings", []):
                                 self.emit("warning", w)
                             write_case(folder, mesh.to_elmer(), sif.text)
