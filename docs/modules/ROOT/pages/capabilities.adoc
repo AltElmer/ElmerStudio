@@ -131,8 +131,8 @@ Convection requires prescribed velocity or coupled flow (spf). Heat flux and rad
 
 ==== Features
 
-* Domain features: solid.lemm, solid.damp, solid.bodyload, solid.gravity, solid.rotframe, solid.init
-* Boundary features: solid.fixed, solid.disp, solid.roller, solid.symmetry, solid.bload, solid.spring, solid.free
+* Domain features: solid.lemm, solid.damp, solid.bodyload, solid.gravity, solid.rotframe, solid.init, solid.initvel
+* Boundary features: solid.fixed, solid.disp, solid.roller, solid.symmetry, solid.bload, solid.spring, solid.binitvel, solid.free
 
 ==== Result variables
 

@@ -39,9 +39,11 @@ def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3", layers=3)
     Elmer requirements, not UI defaults (Node.get does not fall back to Prop
     defaults).
 
-    Free triangles, in turbulent cases with *layers* Boundary Layers on the walls.
+    Free triangles, in turbulent cases with *layers* Boundary Layers on the walls.  The first one is at most 1.5 times
+    delta_w thick: with 2.5 times, k-epsilon settled or not by chance (at 10 m/s on the development build of Elmer of
+    2026-12-31 it stopped at 2e-4, at 9.7 and 10.3 m/s it settled); Studio warns above 1.6 times.
     """
-    H, Lc = 0.01, 0.1
+    H, Lc, delta_w = 0.01, 0.1, 2e-4
     m.create("geom.rectangle", m.component.child("geometry"), index=0, w=str(Lc), h=str(H))
     B.add_material(m, "Water, liquid", all_domains=True)
     mesh = m.component.child("mesh")
@@ -58,9 +60,10 @@ def _channel(m, turbulence_model="k_epsilon", U0="0.1", hmax="1.5e-3", layers=3)
     walls = [b for b in geo.select("boundary") if b not in inlet and b not in outlet]
     B.add_feature(m, ph, "spf.inlet", inlet, U0=U0, turb_I="0.05", turb_L="5e-3")
     B.add_feature(m, ph, "spf.outlet", outlet)
-    B.add_feature(m, ph, "spf.wall", walls, delta_w="2e-4")
+    B.add_feature(m, ph, "spf.wall", walls, delta_w=str(delta_w))
     if turbulence_model != "laminar" and layers:
-        m.create("mesh.bl", mesh, n=layers, first="manual", h1=str(float(hmax) / 3)).selection.entities = walls
+        h1 = min(float(hmax) / 3, 1.5 * delta_w)
+        m.create("mesh.bl", mesh, n=layers, first="manual", h1=f"{h1:g}").selection.entities = walls
     return geo, ph
 
 

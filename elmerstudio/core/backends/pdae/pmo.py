@@ -20,7 +20,7 @@ import numpy as np
 from ... import units
 from ...builder import physics_nodes, study_steps
 from ...model import Model, Node, is_axisymmetric
-from ...physics import COUPLINGS, FEATURES, instance_variable, physics_def
+from ...physics import COUPLINGS, FEATURES, initial_velocity_refusal, instance_variable, physics_def
 from ...sif import SifContext, SifError, _entities, _feature_fns, _features, _stack_solid_bc, parse_list
 from .refusal import PdaeRefusal
 from .step import boundary_name
@@ -106,6 +106,8 @@ def _check_component(model, comp, step, skind, active) -> str | None:
             return f"{ph.label} in an axisymmetric component is not supported by this backend. {OTHER}."
         if pid == "solid" and ph.get("nlgeom", False):
             return f"{ph.label}: geometric nonlinearity is not supported. {OTHER}."
+        if why := initial_velocity_refusal(ph, "pdae-asymp"):
+            return why
         for f in ph.children:
             if not f.enabled:
                 continue

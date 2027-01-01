@@ -24,7 +24,7 @@ from .meshing import build_mesh
 from .model import Model, Node
 from .results import (Solution, mode_shape_problems, topology_to_npz, turbulence_reset_warning, turbulence_yplus_warning,
                       write_solution_meta)
-from .sif import build_sif, parse_list
+from .sif import build_sif, elmer_feature_refusal, parse_list
 
 
 def physics_ancestor(node: Node) -> Node | None:
@@ -692,7 +692,7 @@ class StudyRunner:
         if study_backend(self.study) == "pdae":
             from .backends.pdae.runner import PdaeStudy
             return PdaeStudy(self).run()
-        why = explicit_step_refusal(self.study, "Elmer")
+        why = explicit_step_refusal(self.study, "Elmer") or elmer_feature_refusal(self.model, self.study)
         if why:
             raise RuntimeError(why)
         if self.inst is None:

@@ -203,6 +203,22 @@ def validate_ast(doc: RadDocument, source: str = "<string>") -> tuple[Diagnostic
                 gid = int(ps[-1])
                 if gid not in grnod_ids:
                     diags.append(Diagnostic("error", "RAD004", f"/{b.keyword} references undefined /GRNOD id {gid}", b.span))
+        elif b.root == "INIVEL" and b.segments[:2] == ("INIVEL", "TRA"):
+            if len(b.lines) < 2:
+                diags.append(Diagnostic("error", "RAD003", f"/{b.keyword} is missing velocity data line", b.span))
+            else:
+                raw_ln = b.lines[1]
+                ps = raw_ln.split()
+                if len(ps) < 5 and len(raw_ln) >= 61:          # fixed columns: a blank velocity is 0
+                    ps = [raw_ln[k:k + 20].strip() or "0" for k in (0, 20, 40)] + [raw_ln[60:70].strip()]
+                if len(ps) < 4 or not all(_NUM_RE.match(x) for x in ps[:3]) or not _INT_RE.match(ps[3]):
+                    diags.append(Diagnostic(
+                        "error", "RAD003",
+                        f"/{b.keyword} data line must be 'vx vy vz grnd_ID [skew_ID]', got '{raw_ln.strip()}'",
+                        b.span))
+                elif grnod_ids and int(ps[3]) not in grnod_ids:
+                    diags.append(Diagnostic(
+                        "error", "RAD004", f"/{b.keyword} references undefined /GRNOD id {int(ps[3])}", b.span))
         elif b.root in _RAD_ELEM_KINDS and node_ids:
             _kind, n_req = _RAD_ELEM_KINDS[b.root]
             for ln in b.lines:

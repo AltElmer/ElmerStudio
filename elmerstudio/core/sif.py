@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import units
-from .builder import ensure_solver_configs, physics_nodes
+from .builder import ensure_solver_configs, physics_nodes, step_components, study_steps
 from .materials import MATPROPS
 from .model import Model, Node, is_axisymmetric, space_dim
-from .physics import COUPLINGS, FEATURES, instance_variable, physics_def
+from .physics import COUPLINGS, FEATURES, initial_velocity_refusal, instance_variable, physics_def
 
 SIGMA_SB = 5.670374419e-08
 
@@ -29,6 +29,19 @@ MORTAR_PHYSICS = {"ht", "es", "ec", "pde"}
 
 class SifError(ValueError):
     pass
+
+
+def elmer_feature_refusal(model: Model, study: Node) -> str | None:
+    """Why Elmer cannot solve *study*: a feature of an interface it solves is for another backend only, or None."""
+    for step in study_steps(study):
+        sel = step.props.get("physics", {}) or {}
+        for comp in step_components(model, step):
+            for ph in physics_nodes(model, comp):
+                if ph.enabled and sel.get(ph.tag, True):
+                    why = initial_velocity_refusal(ph, "Elmer")
+                    if why:
+                        return why
+    return None
 
 
 # --------------------------------------------------------------------------- value helpers
@@ -1119,6 +1132,10 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
     *quasi_static_time*: one time step of a Time Dependent study whose geometry moves (deforming electrodes): the
     physics are solved as stationary on the present shape, with the time `t` in expressions fixed to this value (s)."""
     ctx = SifContext(model, study, step, geo, n_nodes, overrides)
+    for ph in ctx.active:
+        why = initial_velocity_refusal(ph, "Elmer")
+        if why:
+            raise SifError(why)
     if quasi_static_time is not None:
         ctx.fields.pop("t", None)
         ctx.params["t"] = float(quasi_static_time)

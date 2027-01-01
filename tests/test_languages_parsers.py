@@ -373,6 +373,34 @@ m
     codes = {d.code for d in res_bad.diagnostics}
     assert {"RAD001", "RAD004"} <= codes
 
+    # /INIVEL/TRA with multiple disjoint node groups passes; undefined /GRNOD or bad numbers fail
+    multi_iv = starter.replace(
+        "/END",
+        "/GRNOD/NODE/2\n"
+        "initial velocity 1\n"
+        "         2         3\n"
+        "/GRNOD/NODE/3\n"
+        "initial velocity 2\n"
+        "         4\n"
+        "/INIVEL/TRA/1\n"
+        "initial velocity 1\n"
+        "  1.000000000000e+01  0.000000000000e+00  0.000000000000e+00         2         0\n"
+        "/INIVEL/TRA/2\n"
+        "initial velocity 2\n"
+        " -5.000000000000e+00  0.000000000000e+00  0.000000000000e+00         3         0\n"
+        "/END",
+    )
+    res_iv = parse(multi_iv, language="opencourant")
+    assert res_iv.ok, res_iv.format_diagnostics(multi_iv)
+    assert len(res_iv.ast.by_root("INIVEL")) == 2
+
+    blank = multi_iv.replace("  1.000000000000e+01  0.000000000000e+00", "  1.000000000000e+01" + 20 * " ")
+    assert blank != multi_iv and parse(blank, language="opencourant").ok, "a blank component is 0"
+    bad_iv_ref = multi_iv.replace("         3         0", "        99         0")
+    assert "RAD004" in {d.code for d in parse(bad_iv_ref, language="opencourant").diagnostics}
+    bad_iv_num = multi_iv.replace("  1.000000000000e+01", "            not_a_vx")
+    assert "RAD003" in {d.code for d in parse(bad_iv_num, language="opencourant").diagnostics}
+
 
 # --------------------------------------------------------------------------- 7. pdae-asymp .pmo
 def test_pmo_valid_and_errors():

@@ -2330,8 +2330,13 @@ class MainWindow(QMainWindow):
                 return str(exc)
             if not optics_physics(self.model, step):
                 return "Enable a Ray Optics interface in the Ray Tracing step."
-        if backend == "elmer" and self.inst is None:
-            return _own_elmer_unavailable()
+        if backend == "elmer":
+            from ..core.sif import elmer_feature_refusal
+            why = elmer_feature_refusal(self.model, study)
+            if why:
+                return why
+            if self.inst is None:
+                return _own_elmer_unavailable()
         return None
 
     def action_unavailable(self, node, action):

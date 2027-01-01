@@ -22,7 +22,8 @@ If the model cannot be solved, *Compute* is unavailable and its tooltip says why
 |Linear Elastic Material (E, ν, ρ), no yield stress |`/MAT/ELAST` (law 1)
 |Linear Elastic Material and a *Yield stress* |`/MAT/PLAS_JOHNS` (law 2, Johnson-Cook with no strain rate or temperature term): von Mises yield, sigma = sigma~y~ + H·ε~p~ with the *Hardening modulus* H (0 is perfectly plastic)
 |Fixed Constraint |`/BCS` on the boundary's nodes, all translations and rotations
-|*Initial velocity* of the step |`/INIVEL/TRA` on every node (the nodes of a Fixed Constraint stay at rest)
+|*Initial Velocity* (domain or boundary feature of Solid Mechanics) |one `/GRNOD/NODE` group and one `/INIVEL/TRA` card per distinct nonzero velocity (no card for velocity zero); each node appears in at most one group. Precedence: a boundary *Initial Velocity* beats a domain one, a domain one beats the step's *Initial velocity*, and at the same level the node lower in the tree wins. Nodes of a *Fixed Constraint* stay at rest. Where two touching domains share the nodes of a common face, the domain *Initial Velocity* lower in the tree sets those shared nodes (or the only domain node covering either side, unless a boundary *Initial Velocity* is placed on that face)
+|*Initial velocity* of the step |`/INIVEL/TRA` fallback applied to every node not covered by an *Initial Velocity* feature (the nodes of a Fixed Constraint stay at rest)
 |*End time*, *Output interval* |the number after `/RUN`, and `/ANIM/DT` and `/TFILE`
 |*Minimum time step* |`/DT/NODA/CST` (mass scaling). Blank: the solver's own stable step
 |3D tetrahedra, 8-node hexahedra |`/TETRA4`, `/BRICK` with `/PROP/SOLID`. A 10-node tetrahedron is split into 8 linear ones that keep all the nodes
@@ -31,13 +32,28 @@ If the model cannot be solved, *Compute* is unavailable and its tooltip says why
 
 Every domain becomes one part with its own material and property (a part per element type); node and element numbers are those of the mesh.
 
+=== Example: a moving body hitting a body at rest
+
+To launch one block into another at rest (or kick one end face of a stationary bar):
+
+. Build two touching blocks in *Geometry* (for example, `x = 0..0.5 m` and `x = 0.5..1.0 m`) and assign a material.
+. Under *Solid Mechanics*, add menu:Physics[Domains > Initial Velocity], select the moving block (domain 1), and set `vx = 10[m/s]`, `vy = 0`, `vz = 0`. Leave the step's *Initial velocity* blank (or set a second *Initial Velocity* node on domain 2 if you want the second body to move differently, or to keep the shared interface face at rest).
+. To excite a wave from one end of a stationary bar instead, add menu:Physics[Boundaries > Initial Velocity], select the end face, and set its velocity components.
+. Add a *Study* with *Solver backend* set to *OpenCourant (explicit dynamics)* and one *Explicit Dynamics* step, set *End time* and *Output interval*, and click *Compute*.
+
+The two blocks are one body to the solver: they share the nodes of their common face, so they stay joined. What you see is the first wave after the impact, with the common velocity of 5 m/s behind it. Blocks that separate again need contact, which is not mapped.
+
+A velocity on a face moves only the nodes of that face, and they carry the mass of half a layer of elements. The momentum of such a kick therefore halves when the mesh is made twice as fine (measured on a bar of 50, 100 and 200 elements: 0.314, 0.157 and 0.079 kg·m/s). For a pulse that does not depend on the mesh, cut a thin domain at the end of the bar and give the velocity to that domain. After a kick of a single layer of nodes the sum of internal and kinetic energy also swings by tens of percent, because the motion is as fast as the time step; the momentum is exact.
+
 == What is refused, before anything runs
 
 Each is reported with a sentence and nothing is substituted:
 
 * any study that is not exactly one enabled Explicit Dynamics step (a second step, an initial solution from another study, a Parametric Sweep);
 * more than one component, an axisymmetric component, more than one physics interface, an interface other than Solid Mechanics, a multiphysics coupling;
-* Solid Mechanics features other than Linear Elastic Material, Initial Values, Free and Fixed Constraint: loads, prescribed displacements, rollers, damping and gravity are not mapped;
+* Solid Mechanics features other than Linear Elastic Material, Initial Values, Initial Velocity, Free and Fixed Constraint: loads, prescribed displacements, rollers, damping and gravity are not mapped;
+* an *Initial Velocity* (or *Fixed Constraint*) whose selection is empty or matches no node of the mesh;
+* an *Initial Velocity* feature in a study whose solver backend is Elmer, NASTRAN-95, pdae-asymp or OpenFOAM: each refuses it with a message instead of ignoring it;
 * prisms, pyramids and other quadratic element types (second-order hexahedra and quadrilaterals);
 * a *Yield stress* in a 2D component with the Plane strain approximation (set it to Plane stress, or use a 3D model);
 * an Explicit Dynamics step in a study whose solver backend is Elmer, NASTRAN-95 or OpenFOAM, which would otherwise ignore it: those backends refuse it with a message;
@@ -63,6 +79,8 @@ The reference is the one-dimensional wave in a bar (E = 210 GPa, ρ = 7850 kg/m�
 The total energy is computed here as internal plus kinetic energy. The solver's own total (the last column of the converted time history, which has no name) agrees with that sum to 6e-7 of the initial energy in these runs, and the tests require 1e-4.
 
 Also: the kinetic energy at t = 0 equals ½·m·v~0~² with the solver's lumped nodal masses to 1e-6; the stress ahead of the front stays below 0.14 Pa while the plateau is 4e8 Pa; the energy moves from kinetic to internal (half of it is internal at L/(2c)), so that its conservation is not trivial.
+
+*Initial Velocity on a part of the model.* With the left half of a free bar (100 elements) at 10 m/s and the right half at rest, two waves leave the middle at c (+0.27% and +0.29%), the material between them moves at 5 m/s (+0.003%) with the stress ρ c v~0~/2 (-0.05%), and the momentum does not change. With a kick of one end face only, the momentum stays at its first value and the centre of mass moves as that momentum says. In a Studio model of two blocks the first frame has the velocity on the nodes of the chosen domain or face and zero on all others.
 
 *Elastic-plastic.* With a yield stress sigma~y~ = 250 MPa, v~0~ = -2σ~y~/(ρ c) and linear hardening with the plastic modulus H = E/3 (tangent modulus E/4), theory gives an elastic precursor of σ~y~ at c and a plastic wave at c/2 with 2σ~y~ behind it. Measured: 1.989·σ~y~ behind the plastic wave, 0.9995·σ~y~ between the waves, and the plastic front at 0.4424 m where 0.4500 m is expected (-1.7%). For perfect plasticity the continuum answer is a momentum gain of σ~y~·A per second and a plastic work rate of σ~y~·A·|v~0~|/2: the solver gives +4.0% and +5.0% on 50 elements along the bar, +3.0% and +3.5% on 100, and +2.8% and +2.8% on 200, converging slowly and from above (the tests require at most 6% and a smaller error at each refinement) (the yielding zone is one element thick and carries σ~y~ on a larger area as it is squeezed). The stress of no cell exceeds σ~y~, and the energy is conserved to 0.05%.
 

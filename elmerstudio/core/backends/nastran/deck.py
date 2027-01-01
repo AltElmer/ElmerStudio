@@ -17,7 +17,7 @@ import numpy as np
 from ... import units
 from ...builder import explicit_step_refusal, physics_nodes, study_steps
 from ...model import Model, Node, is_axisymmetric
-from ...physics import COUPLINGS, FEATURES, physics_def
+from ...physics import COUPLINGS, FEATURES, initial_velocity_refusal, physics_def
 
 SUPPORTED_PHYSICS = {"solid": "Solid Mechanics", "ht": "Heat Transfer in Solids"}
 SUPPORTED_FEATURES = {
@@ -128,6 +128,9 @@ def _check_component(model: Model, study: Node, comp: Node):
                 _fail(f"{ph.label} is not supported by the NASTRAN-95 backend (solves Solid Mechanics and Heat Transfer only).")
             if ph.get("nlgeom", False):
                 _fail(f"{ph.label} includes geometric nonlinearity, which the NASTRAN-95 backend does not solve.")
+            why = initial_velocity_refusal(ph, "NASTRAN-95")
+            if why:
+                raise NastranRefusal(why)
             for f in ph.children:
                 if not f.enabled or f.kind in SUPPORTED_FEATURES[pid]:
                     continue
