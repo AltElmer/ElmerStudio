@@ -282,6 +282,28 @@ def test_the_flow_in_an_axisymmetric_pipe(openfoam):
     print(f"axisymmetric pipe: {sol.meta['foam']['cells']} cells, dp/dz = {slope:.4f} Pa/m (0.32), velocity error {err:.4f}")
     assert slope == pytest.approx(0.32, rel=0.02) and err < 0.02
     _check_a_turbulent_pipe()
+    _check_the_flow_over_a_step()
+
+
+def _check_the_flow_over_a_step():
+    """k-omega SST settles behind an inlet where the boundary layer begins (with a relaxation of 0.9 it flipped between
+    two states for ever).  The flow turns at 5.31 H in the first row of nodes, 0.1 H above the wall; by the wall shear
+    stress it reattaches at 5.48 H on this mesh, 5.66 and 5.81 on finer ones (measured: 6.26)."""
+    from test_turbulent_flow import STEP_H as H, step_model
+    m, _geo, _at = step_model()
+    B.ensure_solver_configs(m, m.studies()[0]).children[0].props["nl_maxit"] = 1000
+    sol = run(m, "component")
+    assert sol.meta["status"] == "converged", sol.meta["diagnostics"]
+    P, u = xyz(sol), last(sol)["u"]
+    row = P[:, 1][(P[:, 1] > 1e-9) & (P[:, 0] > H)].min()           # the first nodes off the lower wall
+    i = np.where(np.isclose(P[:, 1], row) & (P[:, 0] > 2 * H))[0]
+    i = i[np.argsort(P[i, 0])]
+    x, w = P[i, 0] / H, u[i]
+    j = int(np.argmax(w > 0))
+    assert w[0] < 0 < w[j] and (w[j:] > 0).all()
+    at = x[j - 1] - w[j - 1] * (x[j] - x[j - 1]) / (w[j] - w[j - 1])
+    print(f"backward-facing step: reattachment at {at:.2f} H")
+    assert at == pytest.approx(5.31, abs=0.2)
 
 
 def _check_a_turbulent_pipe():

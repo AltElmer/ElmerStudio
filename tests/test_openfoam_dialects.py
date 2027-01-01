@@ -53,16 +53,17 @@ def test_binary_cell_zones_are_refused_with_an_ascii_diagnostic(tmp_path):
         dicts.read_cell_zones(path)
 
 
-def test_foundation_steady_sst_relaxation_preserves_tolerances():
+def test_steady_sst_is_relaxed_more_than_k_epsilon_with_the_same_tolerances():
     from elmerstudio.core.backends.openfoam.case import FoamPlan, _solution
     from elmerstudio.core.backends.openfoam.dialect import FOUNDATION, OPENCFD
 
     plan = FoamPlan("spf", "simpleFoam", False, {}, sdim=2, turbulence="k_omega_sst", dialect=OPENCFD)
     external = _solution(plan)
     foundation = _solution(replace(plan, dialect=FOUNDATION))
-    before, relaxation = foundation.split("relaxationFactors", 1)
-    assert before == external.split("relaxationFactors", 1)[0]
-    assert "omega          0.7;" in relaxation
+    assert foundation == external                       # at 0.9 both flip between two states behind an inlet
+    assert "omega          0.7;" in external.split("relaxationFactors", 1)[1]
+    k_epsilon = _solution(replace(plan, turbulence="k_epsilon"))
+    assert "epsilon          0.9;" in k_epsilon.split("relaxationFactors", 1)[1]
 
 
 # =========================================================================== versions

@@ -495,6 +495,13 @@ def elmer_nonconv_message(diagnostics: list[str], meta: dict) -> str:
             "or choose to keep unconverged solutions in the study settings.")
 
 
+def elmer_failed_message(diagnostics: list[str], meta: dict) -> str:
+    """Elmer's own message; when a turbulent solve ran away (its numbers overflowed), also what to change."""
+    if meta.get("turbulence") and re.search("InvertMatrix|Numerical Error|NaN", diagnostics[0]):
+        return elmer_nonconv_message([f"{diagnostics[0]} (the turbulent flow solve ran away)"], meta)
+    return diagnostics[0]
+
+
 def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
     """The status of one ElmerSolver run: ('failed', [message]) when Elmer stopped or wrote no result,
     ('not converged', [problems]) when nonlinear or coupling iterations ran out, else ('converged', [])."""
@@ -817,7 +824,7 @@ class StudyRunner:
                                 with open(os.path.join(afolder, "solver.log"), "w", errors="replace") as f:
                                     f.write("\n".join(rs_a.lines))
                                 if status_a == "failed":
-                                    raise StudyRunError(diags_a[0] or f"{step.label}: solver run failed",
+                                    raise StudyRunError(elmer_failed_message(diags_a, meta_a) or f"{step.label}: solver run failed",
                                                         "failed", afolder, diags_a)
                                 if status_a == "not converged":
                                     if use_bt or self.study.get("nonconv", "stop") != "keep":
@@ -927,7 +934,7 @@ class StudyRunner:
                             with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                                 f.write("\n".join(rs.lines))
                             if status == "failed":
-                                raise StudyRunError(diagnostics[0] or f"{step.label}: solver run failed",
+                                raise StudyRunError(elmer_failed_message(diagnostics, meta) or f"{step.label}: solver run failed",
                                                     "failed", folder, diagnostics)
                             for d in shapes:
                                 self.emit("warning", f"NO MODE SHAPE: {d}")

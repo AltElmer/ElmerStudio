@@ -497,6 +497,7 @@ def test_turbulent_channel_solve(elmer, ke_channel_converges):
     _check_channel_friction_and_shear(elmer, "k_epsilon", re_b=40000.0)
     _check_channel_friction_and_shear(elmer, "k_omega_sst", re_b=200000.0)
     _check_inlet_flux_orientation_and_corners(elmer)
+    _check_backward_facing_step_reattachment(elmer)
 
 
 def _coupling_tols(sif):
@@ -557,6 +558,8 @@ def test_turb_relax_default_emits_verified_value():
     step = B.study_steps(st)[0]
     sif = build_sif(m, st, step, geo, 1).text
     assert re.findall(r"Nonlinear System Relaxation Factor = Real (\S+)", sif) == ["0.25", "0.25"]
+    # Picard to the end: Elmer would keep Newton on between the coupling iterations
+    assert [float(v) for v in re.findall(r"Newton After Tolerance = Real (\S+)", sif)] == [0.0, 0.0]
 
 
 @pytest.mark.parametrize("turb_relax", ["0.25", "0.5", "0.9"])
@@ -1813,8 +1816,163 @@ def test_a_first_element_too_thick_for_k_epsilon_is_reported_before_the_solve():
     assert "times as thick" in warning(_channel, hmax="6e-4", U0="10", layers=0)
 
 
+STEP_H, STEP_DW = 0.0127, 1.0e-3                     # Driver and Seegmiller's step, and the wall distance
+
+
+def step_model():
+    """Air over the backward-facing step of Driver and Seegmiller (1985), k-omega SST, for both backends: 8 H before the
+    step, 9 H behind it, a mapped mesh of 3,935 nodes.  Returns the model, its geometry and the groups of walls."""
+    import gmsh
+    from elmerstudio.core.geometry import GeometryBuilder
+    from elmerstudio.core.gmsh_session import session
+
+    H, dw = STEP_H, STEP_DW
+    L_in, L_out = 90.0 * H, 40.0 * H
+    m = B.new_model("2D", ["spf"], "stationary")
+    g = m.component.child("geometry")
+    r1 = m.create("geom.rectangle", g, index=0, x=f"{-L_in:.12g}", y=f"{H:.12g}",
+                  w=f"{L_in:.12g}", h=f"{8.0 * H:.12g}")
+    r2 = m.create("geom.rectangle", g, index=1, x="0", y=f"{H:.12g}",
+                  w=f"{L_out:.12g}", h=f"{8.0 * H:.12g}")
+    r3 = m.create("geom.rectangle", g, index=2, x="0", y="0",
+                  w=f"{L_out:.12g}", h=f"{H:.12g}")
+    m.create("geom.union", g, index=3, input=[r1.tag, r2.tag, r3.tag], interior=True)
+    B.add_material(m, "Air", all_domains=True)
+
+    with session("bfs_test_orient"):
+        geo = GeometryBuilder(m, g).build(display=False)
+        orient = {}
+        for b, tag in geo.tag_of["boundary"].items():
+            u0, u1 = gmsh.model.getParametrizationBounds(1, tag)
+            p0 = gmsh.model.getValue(1, tag, [u0[0]])
+            p1 = gmsh.model.getValue(1, tag, [u1[0]])
+            orient[b] = (float(p1[0] - p0[0]), float(p1[1] - p0[1]))
+
+    tol = 1e-6 * H
+    ext = set(geo.exterior_boundaries())
+    inlet = [b for b in ext if abs(geo.bbox_of["boundary"][b][0] + L_in) < tol
+             and abs(geo.bbox_of["boundary"][b][3] + L_in) < tol]
+    outlet = [b for b in ext if abs(geo.bbox_of["boundary"][b][0] - L_out) < tol
+              and abs(geo.bbox_of["boundary"][b][3] - L_out) < tol]
+    walls = sorted(ext - set(inlet) - set(outlet))
+    bot_wall = [b for b in walls if abs(geo.bbox_of["boundary"][b][1]) < tol
+                and abs(geo.bbox_of["boundary"][b][4]) < tol]
+    up_bot = [b for b in walls if abs(geo.bbox_of["boundary"][b][1] - H) < tol
+              and abs(geo.bbox_of["boundary"][b][4] - H) < tol]
+    top_walls = [b for b in walls if abs(geo.bbox_of["boundary"][b][1] - 9.0 * H) < tol
+                 and abs(geo.bbox_of["boundary"][b][4] - 9.0 * H) < tol]
+    for b in walls + inlet + outlet:
+        assert len(geo.adj_up["boundary"].get(b, [])) == 1, b
+
+    horiz_in, horiz_out, vert_step, vert_up = [], [], [], []
+    for b in geo.numbers["boundary"]:
+        bb = geo.bbox_of["boundary"][b]
+        if (bb[3] - bb[0]) > (bb[4] - bb[1]):
+            (horiz_in if bb[3] <= tol else horiz_out).append(b)
+        else:
+            (vert_step if bb[4] <= H + tol else vert_up).append(b)
+
+    mesh = m.component.child("mesh")
+    mesh.props["sequence"] = "user"
+    m.create("mesh.size", mesh, mode="custom", hmax=str(4.0 * H), hmin=str(H / 40.0))
+    for b in horiz_in:
+        m.create("mesh.distribution", mesh, n=44, ratio="40",
+                 reverse=bool(orient[b][0] > 0)).selection.entities = [b]
+    for b in horiz_out:
+        m.create("mesh.distribution", mesh, n=80, ratio="14",
+                 reverse=bool(orient[b][0] < 0)).selection.entities = [b]
+    m.create("mesh.distribution", mesh, n=10, ratio="1").selection.entities = vert_step
+    m.create("mesh.distribution", mesh, n=24, ratio="8", symmetric=True).selection.entities = vert_up
+    m.create("mesh.mapped", mesh)
+
+    ph = m.component.child("physics.spf")
+    ph.props.update(turbulence_model="k_omega_sst", turb_iters="300", turb_length=f"{0.07 * 16.0 * H:.8g}")
+    B.add_feature(m, ph, "spf.inlet", inlet, U0="41.2", turb_I="0.05", turb_L=f"{0.07 * 16.0 * H:.8g}")
+    B.add_feature(m, ph, "spf.outlet", outlet)
+    B.add_feature(m, ph, "spf.wall", walls, delta_w=f"{dw:.8g}")
+    return m, geo, {"bottom": bot_wall, "before": up_bot, "top": top_walls}
+
+
+def _check_backward_facing_step_reattachment(elmer):
+    """Reattachment behind the step, measured at 6.26 +/- 0.10 H (Re_H about 36,000; NASA's case 2DBFS).
+
+    Three meshes, each 1.5 times finer (3,935, 8,734 and 19,382 nodes), gave 6.04, 5.92 and 5.83 on Elmer 26.2.1, and
+    9.0 the same on the first two: 7 % short on the finest.  Hence 10 %.  With twice the turbulent viscosity the mesh
+    used here gives 5.20, and k-epsilon 4.83: both fail.  The run also guards Picard iterations: with Elmer's switch to
+    Newton this model ran away."""
+    from elmerstudio.core.meshing import build_mesh
+    from elmerstudio.core.study_runner import wall_element_warning
+
+    H, dw, L_in, L_out = STEP_H, STEP_DW, 90.0 * STEP_H, 40.0 * STEP_H
+    m, geo, at = step_model()
+    bot_wall, up_bot, top_walls = at["bottom"], at["before"], at["top"]
+
+    # Verify first wall element satisfies the <= 1.5 delta_w rule (tested against k-epsilon check too)
+    mr = build_mesh(m)
+    st = m.studies()[0]
+    st.props["nonconv"] = "stop"
+    turb_meta = build_sif(m, st, B.study_steps(st)[0], mr.geometry, len(mr.nodes)).meta["turbulence"]
+    assert wall_element_warning(mr, {**turb_meta, "model": "k_epsilon"}) is None
+
+    folder = StudyRunner(m, st, tempfile.mkdtemp(prefix="es_bfs_"), elmer).run()[-1]
+    sol = bind_results(m, Solution(folder), geo)
+    assert sol.meta.get("status") == "converged", sol.meta.get("diagnostics")
+    sol.arrays(0)
+    assert sol.turbulence_reset_share < 0.01, sol.turbulence_reset_share
+
+    nodes = sol.topo.nodes * sol.scale
+    x, y = nodes[:, 0], nodes[:, 1]
+    u = sol.evaluate("spf.u", 0)
+    yp = sol.evaluate("spf.yPlus", 0)
+    bw_mask = sol._node_mask("boundary", bot_wall)
+    bw_idx = np.where(bw_mask)[0]
+    bw_idx = bw_idx[np.argsort(x[bw_idx])]
+    xb, ub = x[bw_idx] / H, u[bw_idx]
+
+    # Locate primary recirculation trough in [1, 12] H (skips small counter-rotating corner vortex near x = 0)
+    band = np.where((xb >= 1.0) & (xb <= 12.0))[0]
+    i_min = int(band[np.argmin(ub[band])])
+    assert ub[i_min] < 0.0, f"no reversed flow on bottom wall: min u = {ub[i_min]}"
+    x_R_H = float("nan")
+    for j in range(i_min, len(xb) - 1):
+        if ub[j] <= 0.0 and ub[j + 1] > 0.0:
+            x_R_H = float(xb[j] + (-ub[j] / (ub[j + 1] - ub[j])) * (xb[j + 1] - xb[j]))
+            assert float(np.min(ub[j + 1:])) > 0.0
+            break
+    assert math.isfinite(x_R_H), "reattachment crossing not found"
+    assert abs(x_R_H - 6.26) / 6.26 < 0.10, f"x_R/H = {x_R_H:.3f} outside 10% of 6.26"
+
+    # Straight-wall y+ in [30, 300] and upstream boundary layer close to Driver & Seegmiller (~1.5 H, Re_H ~ 36,000)
+    up_w = sol._node_mask("boundary", up_bot + top_walls) & (x > (-L_in + 5 * H)) & (x < -2 * H)
+    dn_top = sol._node_mask("boundary", top_walls) & (x > 2 * H) & (x < L_out - 2 * H)
+    dn_rec = bw_mask & (x > 12.0 * H) & (x < L_out - 2 * H)
+    straight_yp = yp[up_w | dn_top | dn_rec]
+    straight_yp = straight_yp[np.isfinite(straight_yp)]
+    assert float(np.min(straight_yp)) >= 30.0 and float(np.max(straight_yp)) <= 300.0, (
+        float(np.min(straight_yp)), float(np.max(straight_yp)))
+
+    xs = np.unique(np.round(x, 10))
+    xt = xs[np.argmin(np.abs(xs - (-4.0 * H)))]
+    col = np.where(np.isclose(x, xt, atol=1e-9) & (y >= H - 1e-9))[0]
+    col = col[np.argsort(y[col])]
+    yc, uc = y[col] - H, u[col]
+    umax = float(np.max(uc))
+    re_H = umax * H / (1.814e-5 / 1.204)
+    assert abs(re_H - 36000.0) / 36000.0 < 0.05, re_H
+    bot_bl = yc <= 4.0 * H
+    yb_bl, ub_bl = yc[bot_bl], uc[bot_bl]
+    i1 = int(np.where(ub_bl >= 0.99 * umax)[0][0])
+    d99_H = float((yb_bl[i1 - 1] + ((0.99 * umax - ub_bl[i1 - 1]) / (ub_bl[i1] - ub_bl[i1 - 1]))
+                   * (yb_bl[i1] - yb_bl[i1 - 1]) + dw) / H)
+    assert 1.2 <= d99_H <= 2.1, d99_H
+
+
 def test_the_message_of_a_turbulent_run_that_does_not_converge_names_the_mesh_first():
-    from elmerstudio.core.study_runner import elmer_nonconv_message
+    from elmerstudio.core.study_runner import elmer_failed_message, elmer_nonconv_message
+    ran_away, sst = "ERROR:: InvertMatrix: inversion needs successful LU-decomposition", {"turbulence": {"model": "k_omega_sst"}}
+    assert "ran away" in elmer_failed_message([ran_away], sst) and "Boundary Layers" in elmer_failed_message([ran_away], sst)
+    assert elmer_failed_message([ran_away], {}) == ran_away
+    assert elmer_failed_message(["ERROR:: no mesh"], sst) == "ERROR:: no mesh"
     text = elmer_nonconv_message(["Stationary: not settled"], {"turbulence": {"model": "k_omega_sst"}})
     assert text.startswith("Stationary: not settled. First add Boundary Layers") and "Under-relaxation" in text
     text = elmer_nonconv_message(["Stationary: not settled"], {})

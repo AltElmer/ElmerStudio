@@ -2615,6 +2615,12 @@ def _spf_solvers(ph, ctx):
     # one under-relaxed solve of the flow and of the turbulence per coupling (steady-state) iteration.
     turb_nl = nonlin(maxit=1, tol=1e-6, newton_after=20, relax=relax)
     ns_nl = nonlin(maxit=1, tol=1e-6, newton_after=10, relax=relax)
+    # Picard iterations to the end.  Elmer keeps its Newton switch between the coupling iterations (a saved variable in
+    # FlowSolve), so once the damped change of the flow fell below 1e-3, every later solve was a Newton step with the
+    # turbulent viscosity held fixed.  Behind a step k-omega SST then ran away on three of eight models, to an error
+    # from InvertMatrix; with Picard iterations all of them settle, on Elmer 9.0 and 26.2.1.
+    for nl in (turb_nl, ns_nl):
+        nl.update({"Nonlinear System Newton After Iterations": 100000, "Nonlinear System Newton After Tolerance": 0.0})
     s.update(ctx.solver_settings(ph, dict(ns_nl)))
     s["__coupling_min__"] = iters
     # measured on the channel (Elmer 9.0): 1e-5 converges in ~390 steady-state iterations, 1e-6 stalls near 1e-4

@@ -228,9 +228,10 @@ class FoamDialect:
     def steady_relaxation(self, P) -> float:
         if self.extend:
             return 0.7
-        # The SST channel oscillates at 0.9 with the Foundation's versions.  Stronger relaxation of the equations keeps the
-        # fixed point and the residual targets.
-        return 0.7 if self.family == "Foundation" and P.turbulence == "k_omega_sst" else 0.9
+        # k-omega SST flips between two states at 0.9, next to the inlet where the boundary layer begins: the channel
+        # with the Foundation's versions, the flow over a step with OpenCFD v2606.  Stronger relaxation of the equations
+        # keeps the fixed point and the residual targets.
+        return 0.7 if P.turbulence == "k_omega_sst" else 0.9
 
     # ----------------------------------------------------------------------------------------------- numerical schemes
     def schemes(self, text: str) -> str:
