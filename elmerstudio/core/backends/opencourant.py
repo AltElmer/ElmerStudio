@@ -5,8 +5,8 @@ separate programs, so nothing here links against them.
 
 What is mapped, and nothing else: linear elastic (``/MAT/ELAST`` = LAW1) or elastic-plastic with linear hardening
 (``/MAT/PLAS_JOHNS`` = LAW2) solids (4-node tetrahedra, 8-node bricks) and plane-stress shells (triangles and
-quadrilaterals of a 2D component), Fixed Constraints, one initial velocity for the whole body, an end time and an
-output interval.
+quadrilaterals of a 2D component), Fixed Constraints, initial velocities on the whole body or on selected domains and
+boundaries, an end time and an output interval.
 
 Real usage, from the release's INSTALL.md::
 
@@ -172,11 +172,13 @@ class Deck:
     end_time: float
     output_interval: float
     fixed: list[tuple[str, str, np.ndarray]] = field(default_factory=list)   # (tra "111", rot "111", 0-based nodes)
-    velocity: tuple[float, float, float] | None = None                       # initial velocity of every node
+    velocity: tuple[float, float, float] | None = None                       # initial velocity of every node (fallback)
     membrane: bool = False          # shells in the xy-plane act as plane stress: out-of-plane motion is locked
     min_dt: float = 0.0             # > 0: /DT/NODA/CST mass scaling that keeps the step above this
     title: str = "ElmerStudio"
     name: str = "model"
+    # ((vx, vy, vz), 0-based node indices) in precedence order (later overrides earlier, fixed nodes stay at rest)
+    velocities: list[tuple[tuple[float, float, float], np.ndarray]] = field(default_factory=list)
 
 
 def _i(v) -> str:
@@ -268,12 +270,46 @@ def write_starter_deck(deck: Deck, path: str | None = None) -> str:
         what = "plane stress: no out-of-plane motion" if (tra, rot) == ("001", "110") else f"held {tra} {rot}"
         groups.append(_block(f"/GRNOD/NODE/{gid}", what, *_id_rows(np.asarray(ids) + 1)))
         bcs.append(_block(f"/BCS/{gid}", what, f"   {tra} {rot}" + _i(0) + _i(gid)))
-    inivel = ""
-    if deck.velocity is not None and any(deck.velocity):
-        gid += 1
-        groups.append(_block(f"/GRNOD/NODE/{gid}", "all nodes", *_id_rows(np.arange(len(nodes)) + 1)))
-        inivel = _block("/INIVEL/TRA/1", "initial velocity", "".join(_f(v) for v in deck.velocity) + _i(gid) + _i(0))
-    out += groups + bcs + [inivel] + props + parts + elems
+    inivels: list[str] = []
+    if not deck.velocities:
+        if deck.velocity is not None and any(deck.velocity):
+            gid += 1
+            groups.append(_block(f"/GRNOD/NODE/{gid}", "all nodes", *_id_rows(np.arange(len(nodes)) + 1)))
+            inivels.append(_block("/INIVEL/TRA/1", "initial velocity",
+                                  "".join(_f(v) for v in deck.velocity) + _i(gid) + _i(0)))
+    else:
+        def _norm_vel(v) -> tuple[float, float, float]:
+            return (float(v[0]) + 0.0, float(v[1]) + 0.0, float(v[2]) + 0.0)
+
+        assigned: dict[int, tuple[float, float, float]] = {}
+        if deck.velocity is not None:
+            v_step = _norm_vel(deck.velocity)
+            if any(v_step):
+                for n in range(len(nodes)):
+                    assigned[n] = v_step
+        for vel, ids in deck.velocities:
+            v_norm = _norm_vel(vel)
+            for n in np.asarray(ids, int):
+                n_int = int(n)
+                if not (0 <= n_int < len(nodes)):
+                    raise OpenCourantRefusal(
+                        f"Initial velocity node index {n_int} is out of range (0..{len(nodes) - 1}).")
+                if any(v_norm):
+                    assigned[n_int] = v_norm
+                else:
+                    assigned.pop(n_int, None)
+        for n, (a, _b) in held.items():
+            if len(a) == 3:                                  # Fixed Constraint: all three translations held
+                assigned.pop(n, None)
+        by_vel: dict[tuple[float, float, float], list[int]] = {}
+        for n, vel in sorted(assigned.items()):
+            by_vel.setdefault(vel, []).append(n)
+        for ivid, (vel, ids) in enumerate(by_vel.items(), start=1):
+            gid += 1
+            what = f"initial velocity {ivid}"
+            groups.append(_block(f"/GRNOD/NODE/{gid}", what, *_id_rows(np.asarray(ids) + 1)))
+            inivels.append(_block(f"/INIVEL/TRA/{ivid}", what, "".join(_f(v) for v in vel) + _i(gid) + _i(0)))
+    out += groups + bcs + inivels + props + parts + elems
     out.append("/END\n")
     text = "".join(out)
     if path:
@@ -501,7 +537,7 @@ def parse_vtk(path: str) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- from the Studio model to a deck
 
-SUPPORTED_FEATURES = {"solid.lemm", "solid.init", "solid.free", "solid.fixed"}
+SUPPORTED_FEATURES = {"solid.lemm", "solid.init", "solid.free", "solid.fixed", "solid.initvel", "solid.binitvel"}
 # gmsh element type -> (deck element kind, dimension)
 _MESH_KINDS = {2: ("shell", 2), 3: ("shell", 2), 9: ("shell", 2), 4: ("tetra4", 3), 11: ("tetra4", 3), 5: ("brick", 3)}
 
@@ -575,13 +611,14 @@ def check_model(model, study) -> str | None:
             for f in active[0].children:
                 if f.enabled and f.kind == "solid.init" and any(str(f.get(f"u{c}", "0")).strip() not in ("", "0")
                                                                 for c in "xyz"):
-                    _fail(f"{f.label} sets an initial displacement; the initial velocity of the step is the only "
-                          f"initial state OpenCourant takes.")
+                    _fail(f"{f.label} sets an initial displacement; initial velocity is the only initial state "
+                          f"OpenCourant takes.")
                 if not f.enabled or f.kind in SUPPORTED_FEATURES:
                     continue
                 if f.kind in FEATURES and FEATURES[f.kind].section == "post":
                     continue
-                _fail(f"{f.label} is not mapped to OpenCourant: only Linear Elastic Material and Fixed Constraint are.")
+                _fail(f"{f.label} is not mapped to OpenCourant: only Linear Elastic Material, Fixed Constraint "
+                      f"and Initial Velocity are.")
             mp = comp.child("multiphysics")
             for c in (mp.children if mp is not None and mp.enabled else []):
                 if c.enabled and c.kind in COUPLINGS:
@@ -608,6 +645,25 @@ def _velocity(text, model, sdim: int):
                                  f"in m/s, not {len(toks)}.")
     v = [_number(t, model, "Initial velocity") for t in toks] + [0.0] * (3 - sdim)
     return (v[0], v[1], v[2])
+
+
+def _feature_velocity(f, model, sdim: int) -> tuple[float, float, float]:
+    comps = [_number(str(f.get(f"v{c}", "0") or "").strip() or "0", model, f"{f.label} (v{c})")
+             for c in "xyz"[:sdim]]
+    comps += [0.0] * (3 - sdim)
+    return (comps[0], comps[1], comps[2])
+
+
+def _entity_nodes(f, table: dict, kind_word: str) -> np.ndarray:
+    sel = f.selection
+    ents = [] if sel is None else sel.resolve(table)
+    ids: set[int] = set()
+    for e in ents:
+        for _gt, conn in table[e]:
+            ids.update(int(i) for i in np.asarray(conn).ravel())
+    if not ids:
+        raise OpenCourantRefusal(f"{f.label} selects no {kind_word} of the mesh.")
+    return np.array(sorted(ids), int)
 
 
 def plan_deck(model, study, mesh) -> Deck:
@@ -700,6 +756,11 @@ def plan_deck(model, study, mesh) -> Deck:
         if not ids:
             raise OpenCourantRefusal(f"{f.label} selects no boundary of the mesh.")
         fixed.append(("111", "111", np.array(sorted(ids), int)))
+    dom_vels = [(_feature_velocity(f, model, sdim), _entity_nodes(f, mesh.bulk, "domain"))
+                for f in ph.children if f.enabled and f.kind == "solid.initvel"]
+    bnd_vels = [(_feature_velocity(f, model, sdim), _entity_nodes(f, mesh.bnd, "boundary"))
+                for f in ph.children if f.enabled and f.kind == "solid.binitvel"]
+    velocities = dom_vels + bnd_vels
     end_time = _number(step.get("end_time", "1"), model, "End time")
     interval = _number(step.get("output_interval", "0.1"), model, "Output interval")
     if end_time <= 0 or interval <= 0:
@@ -708,7 +769,7 @@ def plan_deck(model, study, mesh) -> Deck:
         raise OpenCourantRefusal(f"{end_time / interval:.0f} output frames are asked for; at most 2000.")
     min_dt = _number(step.get("min_dt", "") or "0", model, "Minimum time step")
     return Deck(nodes, parts, end_time, interval, fixed, _velocity(step.get("initial_velocity", ""), model, sdim),
-                membrane=sdim == 2, min_dt=min_dt, title=f"{study.label}")
+                membrane=sdim == 2, min_dt=min_dt, title=f"{study.label}", velocities=velocities)
 
 
 # --------------------------------------------------------------------------- the study runner entry point

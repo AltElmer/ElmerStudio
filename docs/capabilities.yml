@@ -79,8 +79,8 @@ capabilities:
         evidence: ["test_pdae.py::test_bar_in_tension", "test_pdae.py::test_turned_bar_on_inclined_rollers", "test_pdae.py::test_two_materials_side_by_side_under_tension", "test_pdae.py::test_free_thermal_expansion_has_no_stress", "test_pdae.py::test_cantilever_eigenfrequency"]
         limitations: ["linear elastic, Stationary and Eigenfrequency, not axisymmetric; stress concentrations and clamped corners converge slowly (1e-3 is typical); rollers on inclined boundaries in 2D only; checked against closed forms of a bar and a slender beam, and a plate with a hole against Elmer by hand"]
     features:
-      domain: ["solid.lemm", "solid.damp", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.init"]
-      boundary: ["solid.fixed", "solid.disp", "solid.roller", "solid.symmetry", "solid.bload", "solid.spring", "solid.free"]
+      domain: ["solid.lemm", "solid.damp", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.init", "solid.initvel"]
+      boundary: ["solid.fixed", "solid.disp", "solid.roller", "solid.symmetry", "solid.bload", "solid.spring", "solid.binitvel", "solid.free"]
     result_variables: ["solid.disp", "solid.mises", "solid.stress", "solid.strain"]
     notes: "Frequency domain stresses not computed (Elmer gives real part only). Roller/Symmetry must be on axis-aligned boundaries. Prestressed eigenfrequency and linear buckling analyses use the model's loads as prestress (not in 2D axisymmetric). No contact, nonlinear materials other than Saint Venant-Kirchhoff, or prestressed harmonic."
 

@@ -281,6 +281,8 @@ def _interface_cases():
                             yield Case(f"{tag} solver {lin} {v}", _sif(m, geo), frozenset(), ps)
                 # every feature kind of the interface, alone and in each of its alternative settings
                 for kind in kinds:
+                    if kind in FEATURES and FEATURES[kind].section == "none":
+                        continue
                     for label, alt in [("", {})] + _alternatives(kind):
                         m2, _ph2, geo2 = _model(pid, sdim, study, [(kind, alt)])
                         yield Case(f"{tag} {kind} {label}".strip(), _sif(m2, geo2), frozenset({kind}), ps)
@@ -332,8 +334,9 @@ def test_the_cases_cover_every_feature_and_study_kind():
     seen = set().union(*(c.features for c in cases))
     parents = {"ht.fluid.eq": "ht.fluid", "cd.elyte.eq": "cd.elyte", "tds.tp.eq": "tds.tp",
                "tds.reac.mat": "tds.reac", "pde.cfeq.src": "pde.cfeq"}
-    no_sif = {k for pd in PHYSICS.values() if not pd.elmer
-              for k in pd.domain + pd.boundary + pd.edge + pd.point + [d[0] for d in pd.defaults]}
+    no_sif = ({k for pd in PHYSICS.values() if not pd.elmer
+               for k in pd.domain + pd.boundary + pd.edge + pd.point + [d[0] for d in pd.defaults]}
+              | {k for k, f in FEATURES.items() if f.section == "none"})
     expected = {parents.get(k, k) for k in FEATURES if k not in no_sif}
     assert not expected - seen, f"feature kinds no case builds: {sorted(expected - seen)}"
     grid = {c.physics_study for c in cases if c.physics_study}

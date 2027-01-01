@@ -276,6 +276,29 @@ feature("solid.lemm", "Linear Elastic Material", "lemm", "feature_domain", "doma
 feature("solid.init", "Initial Values", "init", "initial_values", "domain", "ic",
         lambda n, ctx, d: {f"Displacement {i + 1}": ctx.value(n.get(f"u{c}", "0")) for i, c in enumerate("xyz"[:ctx.sdim])},
         default=True, props=vec_props("u", "Displacement field", "m", "Initial Values"))
+_SOLID_INITVEL_DESC = (
+    "Initial translational velocity at t = 0 for an Explicit Dynamics study (OpenCourant). "
+    "Overrides the step's Initial velocity on the selected entities; a boundary Initial Velocity "
+    "beats a domain one, and a lower node in the tree beats an earlier one. Nodes of a Fixed "
+    "Constraint stay at rest."
+)
+feature("solid.initvel", "Initial Velocity", "ivel", "feature_domain", "domain", "none", None,
+        props=vec_props("v", "Velocity", "m/s", "Initial Velocity"),
+        equation=r"$\mathbf{v}(t=0) = \mathbf{v}_0$", description=_SOLID_INITVEL_DESC)
+feature("solid.binitvel", "Initial Velocity", "bivel", "feature_boundary", "boundary", "none", None,
+        props=vec_props("v", "Velocity", "m/s", "Initial Velocity"),
+        equation=r"$\mathbf{v}(t=0) = \mathbf{v}_0$", description=_SOLID_INITVEL_DESC)
+INITIAL_VELOCITY = ("solid.initvel", "solid.binitvel")
+
+
+def initial_velocity_refusal(ph, backend: str) -> str | None:
+    """Why *backend* cannot solve the interface *ph*: it has an Initial Velocity, which only OpenCourant takes."""
+    f = next((c for c in ph.children if c.enabled and c.kind in INITIAL_VELOCITY), None)
+    return None if f is None else (
+        f"{f.label} ({ph.label}) is not mapped to {backend}: only OpenCourant takes an initial velocity. Choose "
+        f"OpenCourant with an Explicit Dynamics step, or disable {f.label}.")
+
+
 feature("solid.free", "Free", "free", "default_feature", "boundary", "bc", None, default=True,
         equation=r"$\mathbf{S}\cdot\mathbf{n} = \mathbf{0}$")
 feature("solid.fixed", "Fixed Constraint", "fix", "feature_boundary", "boundary", "bc",
@@ -471,8 +494,10 @@ define_physics(PhysicsDef(
              "v": ("Displacement 2", "Displacement field, y component", "m"),
              "w": ("Displacement 3", "Displacement field, z component", "m")},
     defaults=[("solid.lemm", "domain"), ("solid.init", "domain"), ("solid.free", "boundary")],
-    domain=["solid.lemm", "solid.damp", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.init"],
-    boundary=["solid.fixed", "solid.disp", "solid.roller", "solid.symmetry", "solid.bload", "solid.spring", "solid.free"],
+    domain=["solid.lemm", "solid.damp", "solid.bodyload", "solid.gravity", "solid.rotframe", "solid.init",
+            "solid.initvel"],
+    boundary=["solid.fixed", "solid.disp", "solid.roller", "solid.symmetry", "solid.bload", "solid.spring",
+              "solid.binitvel", "solid.free"],
     mat_props=["E", "nu", "rho"], solvers=_solid_solvers, plots=_solid_plots,
     description="Linear elastic stress analysis: stationary, transient (Bossak), eigenfrequencies and frequency "
                 "response with Rayleigh damping. Elmer StressSolver.",

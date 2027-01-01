@@ -363,7 +363,8 @@ register(NodeType("study.explicit", "Explicit Dynamics", "expd", "explicit_dynam
          tip="Blank: the solver chooses the stable step. A value: /DT/NODA/CST adds mass to the nodes whose stable step "
              "would be shorter, which changes the dynamics"),
     Prop("initial_velocity", "Initial velocity:", "string", "", section="Explicit Dynamics",
-         tip="vx vy [vz] in m/s, applied to every node at t = 0; the nodes of a Fixed Constraint stay at rest"),
+         tip="vx vy [vz] in m/s, applied at t = 0 to every node not covered by an Initial Velocity feature of Solid "
+             "Mechanics; the nodes of a Fixed Constraint stay at rest"),
     Prop("yield_stress", "Yield stress:", "string", "", section="Explicit Dynamics", unit="Pa",
          tip="Blank: linear elastic (/MAT/ELAST). A value: elastic-plastic with von Mises yield (/MAT/PLAS_JOHNS)"),
     Prop("hardening", "Hardening modulus:", "string", "0", section="Explicit Dynamics", unit="Pa",

@@ -157,7 +157,7 @@ _Time between written animation frames_ | |`+s+` |`+0.1+` |Text
 _Blank: the solver chooses the stable step. A value: /DT/NODA/CST adds mass to the nodes whose stable step would be shorter, which changes the dynamics_ | |`+s+` | |Text
 5+h|Explicit Dynamics
 |Initial velocity +
-_vx vy [vz] in m/s, applied to every node at t = 0; the nodes of a Fixed Constraint stay at rest_ | | | |Text
+_vx vy [vz] in m/s, applied at t = 0 to every node not covered by an Initial Velocity feature of Solid Mechanics; the nodes of a Fixed Constraint stay at rest_ | | | |Text
 |Yield stress +
 _Blank: linear elastic (/MAT/ELAST). A value: elastic-plastic with von Mises yield (/MAT/PLAS_JOHNS)_ | |`+Pa+` | |Text
 |Hardening modulus +

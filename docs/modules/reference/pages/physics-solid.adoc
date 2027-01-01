@@ -145,6 +145,24 @@ Selection: Domains (all by default) · Physics ribbon › Domains, or right-clic
 |Displacement field z | |`+m+` |`+0+` |Expression
 |===
 
+[#solid-initvel]
+=== Initial Velocity
+
+Initial translational velocity at t = 0 for an Explicit Dynamics study (OpenCourant). Overrides the step's Initial velocity on the selected entities; a boundary Initial Velocity beats a domain one, and a lower node in the tree beats an earlier one. Nodes of a Fixed Constraint stay at rest.
+
+Selection: Domains · Physics ribbon › Domains, or right-click the interface in the Model Builder
+
+latexmath:[\mathbf{v}(t=0) = \mathbf{v}_0]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Initial Velocity
+|Velocity x | |`+m/s+` |`+0+` |Expression
+|Velocity y | |`+m/s+` |`+0+` |Expression
+|Velocity z | |`+m/s+` |`+0+` |Expression
+|===
+
 == Boundary features
 
 [#solid-fixed]
@@ -226,6 +244,24 @@ latexmath:[\mathbf{S}\cdot\mathbf{n} = -k_A\mathbf{u}]
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Spring
 |Spring constant per unit area |k_A |`+N/m^3+` |`+1e9+` |Expression
+|===
+
+[#solid-binitvel]
+=== Initial Velocity
+
+Initial translational velocity at t = 0 for an Explicit Dynamics study (OpenCourant). Overrides the step's Initial velocity on the selected entities; a boundary Initial Velocity beats a domain one, and a lower node in the tree beats an earlier one. Nodes of a Fixed Constraint stay at rest.
+
+Selection: Boundaries · Physics ribbon › Boundaries, or right-click the interface in the Model Builder
+
+latexmath:[\mathbf{v}(t=0) = \mathbf{v}_0]
+
+[cols="3,1,1,2,3",options="header",stripes=even]
+|===
+|Setting |Symbol |Unit |Default |Choices / type
+5+h|Initial Velocity
+|Velocity x | |`+m/s+` |`+0+` |Expression
+|Velocity y | |`+m/s+` |`+0+` |Expression
+|Velocity z | |`+m/s+` |`+0+` |Expression
 |===
 
 [#solid-free]
