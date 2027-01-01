@@ -1,5 +1,6 @@
-# PyInstaller spec.  Windows and macOS: one self-contained executable (onefile) that runs where it is downloaded.
-# Linux: a one-folder build that packaging/build.py turns into a single AppImage.
+# PyInstaller spec.  Windows and Linux: a one-folder build that packaging/build.py packs behind the native
+# self-unpacking launcher (Windows) or turns into a single AppImage (Linux).
+# macOS: one self-contained executable (onefile); the released macOS .dmg is built by packaging/macos/package.py.
 # Build with:  python packaging/build.py
 import os
 import sys
@@ -12,7 +13,7 @@ ICONS = os.path.join(SPECPATH, "icons")
 sys.path.insert(0, ROOT)
 from elmerstudio import __version__  # noqa: E402
 
-ONEFILE = not sys.platform.startswith("linux")
+ONEFILE = sys.platform == "darwin"
 
 # gmsh.py looks for its shared library next to itself; in the bundle that is the bundle root
 binaries = [(gmsh.libpath, ".")]
@@ -34,6 +35,8 @@ if sys.platform in ("win32", "linux") or os.environ.get("CXX"):
                                  ("libstdc++", gpl_runtime), ("libwinpthread", ("COPYING",))):
             for name in files:
                 notice = notices / component / name
+                if not notice.is_file() and component in ("libgomp", "libgcc", "libstdc++"):
+                    notice = notices / "gcc-libs" / name
                 if not notice.is_file():
                     raise RuntimeError(f"Missing MinGW runtime notice: {notice}. Use the documented MSYS2 toolchain.")
                 datas.append((str(notice), f"licenses/{component}"))

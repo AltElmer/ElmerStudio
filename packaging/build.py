@@ -3,7 +3,7 @@
     python packaging/build.py [--skip-pyinstaller] [--no-smoke]
 
 Output, the only file in dist/release/ (download and run, nothing to unpack or install):
-  Windows  ElmerStudio-<v>-windows-<arch>.exe   (PyInstaller onefile)
+  Windows  ElmerStudio-<v>-windows-<arch>.exe   (self-unpacking launcher + one-folder build)
   macOS    ElmerStudio-<v>-macos-<arch>         (PyInstaller onefile, a command-line executable)
   Linux    ElmerStudio-<v>-linux-<arch>.AppImage (needs appimagetool; x86_64 and aarch64)
 The self-test runs on that file itself, so what is released is what was tested.
@@ -120,11 +120,7 @@ def write_commit():
 
 
 def frozen_output():
-    """What PyInstaller made: the onefile executable (Windows, macOS) or the one-folder build (Linux)."""
-    if sys.platform == "win32":
-        return os.path.join(DIST, "ElmerStudio.exe")
-    if sys.platform == "darwin":
-        return os.path.join(DIST, "ElmerStudio")
+    """What PyInstaller made: the onefile executable (macOS) or the one-folder build (Windows, Linux)."""
     return os.path.join(DIST, "ElmerStudio")
 
 
@@ -158,6 +154,34 @@ def appimage(dest):
     run([tool, appdir, dest], env=dict(os.environ, ARCH=platform.machine()))
 
 
+def _load_windows_packer():
+    import importlib.util
+    path = os.path.join(PKG, "windows", "pack.py")
+    spec = importlib.util.spec_from_file_location("elmerstudio_windows_pack", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def windows_launcher(dest):
+    """Compile the Windows self-unpacking launcher with icon and version info and attach the one-folder build."""
+    winpack = _load_windows_packer()
+    tc = winpack.find_toolchain()
+    if tc is None:
+        raise SystemExit(
+            "No Windows GCC with static zlib (libz.a and zlib.h) found: "
+            "set CC/CXX or install MSYS2 mingw-w64-x86_64-gcc and mingw-w64-x86_64-zlib."
+        )
+    icon = os.path.join(PKG, "icons", "elmerstudio.ico")
+    launcher = os.path.join(DIST, "windows-launcher.exe")
+    print(f"+ compiling Windows launcher with {tc.gcc} (zlib: {tc.libz})", flush=True)
+    winpack.build_launcher(launcher, toolchain=tc, icon=icon if os.path.isfile(icon) else None, version=VERSION)
+    res = winpack.pack(launcher, frozen_output(), dest, VERSION)
+    print(f"packed {res.file_count} files ({res.total_raw_size / 2**20:.1f} MiB raw) -> {dest} "
+          f"[{res.install_dir_name}]", flush=True)
+
+
 def release_file():
     """Put the single release file into dist/release/ and return its path."""
     shutil.rmtree(RELEASE, ignore_errors=True)
@@ -165,7 +189,7 @@ def release_file():
     name = f"ElmerStudio-{VERSION}-{plat()}-{arch()}"
     if sys.platform == "win32":
         dest = os.path.join(RELEASE, name + ".exe")
-        shutil.copy2(frozen_output(), dest)
+        windows_launcher(dest)
     elif sys.platform == "darwin":
         dest = os.path.join(RELEASE, name)
         shutil.copy2(frozen_output(), dest)
@@ -243,6 +267,8 @@ def optical_selftest(exe):
     if sys.platform == "win32":
         system = env.get("SystemRoot", r"C:\Windows")
         env["PATH"] = os.pathsep.join((os.path.join(system, "System32"), system))
+        env.setdefault("ELMERSTUDIO_DATA", os.path.join(DIST, "optical-data"))
+        env.setdefault("ELMERSTUDIO_RECOVERY_DIR", os.path.join(DIST, "optical-recovery"))
     proc = subprocess.run([exe, "--selftest-optical", output], env=env, timeout=180)
     with open(output, encoding="utf-8") as stream:
         report = json.load(stream)
@@ -259,10 +285,13 @@ def smoke(exe):
         os.remove(res)
     cmd = [exe, "--example", "heat_sink", "--quit-after", "5", "--selftest-out", res, "--selftest-compute",
            "--selftest-ui"]
+    env = dict(os.environ)
+    env.setdefault("ELMERSTUDIO_DATA", os.path.join(DIST, "smoke-data"))
+    env.setdefault("ELMERSTUDIO_RECOVERY_DIR", os.path.join(DIST, "smoke-recovery"))
     print("+", " ".join(cmd), flush=True)
     try:
-        # a onefile executable unpacks itself into a temporary folder first: allow for that
-        proc = subprocess.run(cmd, timeout=300, capture_output=True, text=True)
+        # the first start unpacks the Windows launcher (or a macOS onefile executable): allow for that
+        proc = subprocess.run(cmd, timeout=300, capture_output=True, text=True, env=env)
     except subprocess.TimeoutExpired:
         print("frozen application did not exit (modal error dialog?)", flush=True)
         raise SystemExit("frozen application timed out")

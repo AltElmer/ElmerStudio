@@ -1,10 +1,11 @@
-"""Leftover unpacked copies of the one-file Elmer Studio, removed at start.
+"""Leftover unpacked copies of PyInstaller one-file Elmer Studio builds, removed at start.
 
-The one-file executable (Windows, macOS) unpacks itself, about 0.6 GB with its solvers, into a new ``_MEI*``
-folder in the temporary folder at every start. Its launcher process deletes that folder when the app exits. When
-the app is ended by force (NovoSurface OS ending its job, Task Manager, a power loss), the launcher dies with it and
-the folder stays: one PC collected 84 of them (11.9 GB) in four weeks. So every start marks its own folder (an owner
-file with its process id and start time) and deletes the folders that earlier Elmer Studio runs left behind.
+Older Windows releases (1.6.0 and earlier) and macOS one-file builds unpacked about 0.6 GB into a new ``_MEI*``
+folder in the temporary folder at every start. Their launcher process deleted that folder when the app exited, but
+when ended by force (Task Manager, a power loss), the folder stayed: one PC collected 84 of them (11.9 GB) in four
+weeks. Newer Windows builds unpack once under the data folder via the native launcher (ELMERSTUDIO_LAUNCHER) and
+still run this cleanup on the temporary folder so leftovers from older versions are removed. One-file builds also
+mark their own ``_MEI*`` folder with an owner file (process id and start time).
 
 A folder is deleted only when all of these hold:
 - it is Elmer Studio's: it holds the owner file or, for builds made before the owner file, the ``elmerstudio`` data
@@ -24,6 +25,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 
@@ -148,20 +150,30 @@ def purge(base: str, own: str | None = None, now: float | None = None) -> tuple[
 
 
 def clean_up_in_background() -> threading.Thread | None:
-    """In a one-file build: claim this run's folder and delete earlier runs' leftovers without delaying the start."""
-    own = getattr(sys, "_MEIPASS", None)
-    if (not getattr(sys, "frozen", False) or not own or not os.path.isdir(own)
-            or not _MEI.fullmatch(os.path.basename(os.path.normpath(own)))):
+    """In a frozen one-file build (or a Windows launcher-started one-folder build): delete earlier one-file
+    leftovers in the temporary folder without delaying the start."""
+    if not getattr(sys, "frozen", False):
         return None
-    try:
-        claim(own)
-    except OSError:
-        pass
-    base = os.path.dirname(os.path.abspath(own))
+    own = getattr(sys, "_MEIPASS", None)
+    is_mei = bool(own and os.path.isdir(own) and _MEI.fullmatch(os.path.basename(os.path.normpath(own))))
+    if is_mei:
+        try:
+            claim(own)
+        except OSError:
+            pass
+        base = os.path.dirname(os.path.abspath(own))
+        keep = own
+    elif os.environ.get("ELMERSTUDIO_LAUNCHER"):
+        # The Windows self-unpacking launcher runs a one-folder build (no _MEI* folder of its own);
+        # still sweep Temp for leftover _MEI* folders left by older one-file versions.
+        base = tempfile.gettempdir()
+        keep = None
+    else:
+        return None
 
     def run():
         try:
-            n, freed = purge(base, own)
+            n, freed = purge(base, keep)
             if n:
                 print(f"Removed {n} leftover unpacked Elmer Studio folder(s), {freed / 1e9:.1f} GB, from {base}",
                       flush=True)

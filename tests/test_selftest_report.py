@@ -321,10 +321,10 @@ def test_the_commit_is_written_before_pyinstaller_runs(tmp_path):
     assert order == ["commit", "solvers", "pyinstaller"]              # written first, and smoke() skipped with --no-smoke
 
 
-def test_the_spec_collects_the_commit_and_builds_onefile_outside_linux():
+def test_the_spec_collects_the_commit_and_builds_onefile_only_for_macos():
     spec_src = (ROOT / "packaging" / "elmerstudio.spec").read_text(encoding="utf-8")
     assert '".commit"' in spec_src and "datas += [(commit, \".\")]" in spec_src
-    assert 'ONEFILE = not sys.platform.startswith("linux")' in spec_src
+    assert 'ONEFILE = sys.platform == "darwin"' in spec_src
 
 
 def test_the_smoke_test_runs_the_release_file_itself():

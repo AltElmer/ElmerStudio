@@ -203,6 +203,26 @@ jobs:
           command -v simpleFoam
           xvfb-run -a pytest tests/test_openfoam.py tests/test_nonisothermal_flow.py tests/test_gui_openfoam.py tests/test_foam_qualification.py tests/test_openfoam_complete.py tests/test_openfoam_turbulence.py tests/test_openfoam_cancel.py tests/test_openfoam_dialects.py tests/test_openfoam_mesh.py tests/test_openfoam_forces.py tests/test_flow_rate_inlet.py tests/test_gui_stabilization.py -v -rs
 
+      - name: Provision Windows GCC and static zlib for launcher tests
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib
+
+      - name: Export Windows launcher compiler through CC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $cc = Join-Path $env:MSYS2_ROOT 'mingw64/bin/gcc.exe'
+          "CC=$cc" >> $env:GITHUB_ENV
+          & $cc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: "Engine tests (Windows; no Elmer on this runner: its solver tests skip; NASTRAN-95 runs)"
         if: runner.os == 'Windows'
         env:

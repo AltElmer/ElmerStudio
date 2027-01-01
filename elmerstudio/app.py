@@ -97,6 +97,8 @@ def main(argv=None):
     import warnings
     warnings.filterwarnings("ignore", message=".*extract_surface.*")
     warnings.filterwarnings("ignore", message=".*Tight layout not applied.*")
+    from .ui import win_taskbar
+    win_taskbar.set_process_app_id()
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
@@ -109,6 +111,7 @@ def main(argv=None):
     from .ui.main_window import MainWindow
     w = MainWindow(args.file, elmer_home=args.elmer_home, show_new=not (args.no_new or args.example or args.file))
     w.show()
+    win_taskbar.apply_window_relaunch_properties(int(w.winId()))
     if args.example:
         w.open_example(args.example)
     if args.quit_after:

@@ -111,6 +111,11 @@ def bundle_dirs() -> list[str]:
         out.append(os.path.join(meipass, "solvers"))
     if getattr(sys, "frozen", False):
         out.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "solvers"))
+    launcher = os.environ.get("ELMERSTUDIO_LAUNCHER")
+    if launcher:
+        cand = os.path.join(os.path.dirname(os.path.abspath(launcher)), "solvers")
+        if cand not in out:
+            out.append(cand)
     return out
 
 

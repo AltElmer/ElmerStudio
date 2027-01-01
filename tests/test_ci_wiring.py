@@ -197,3 +197,36 @@ def test_workflow_step_names_hold_no_colon():
         m = re.match(r"\s+- name: (.*)$", line)
         if m and not m.group(1).startswith(('"', "'")):
             assert ": " not in m.group(1), line
+
+
+def test_ci_windows_provisions_launcher_gcc_and_zlib_via_cc_only():
+    """Windows CI installs gcc + static zlib for launcher tests and exposes gcc only via CC (not PATH or CXX)."""
+    data = yaml.safe_load(_ci())
+    win_matrix = [m for m in data["jobs"]["test"]["strategy"]["matrix"]["include"] if m["os"] == "windows-latest"][0]
+    assert str(win_matrix["skip_budget"]) == "483"
+
+    steps = data["jobs"]["test"]["steps"]
+    msys = [s for s in steps if str(s.get("uses", "")).startswith("msys2/setup-msys2")]
+    assert len(msys) == 1, msys
+    assert msys[0]["if"] == "runner.os == 'Windows'"
+    pkgs = msys[0].get("with", {}).get("install", "")
+    assert "mingw-w64-x86_64-gcc" in pkgs and "mingw-w64-x86_64-zlib" in pkgs, pkgs
+
+    cc_step = _step(steps, "Export Windows launcher compiler through CC")
+    assert cc_step["if"] == "runner.os == 'Windows'"
+    code = _code(cc_step)
+    assert "CC=" in code and "GITHUB_ENV" in code
+    assert "GITHUB_PATH" not in code and "CXX=" not in code
+
+
+def test_release_windows_installs_static_zlib():
+    """Release workflow installs mingw-w64-x86_64-zlib alongside gcc and libgomp on Windows."""
+    rel_path = os.path.join(os.path.dirname(CI), "release.yml")
+    with open(rel_path, encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    steps = data["jobs"]["bundle"]["steps"]
+    msys = [s for s in steps if str(s.get("uses", "")).startswith("msys2/setup-msys2")]
+    assert len(msys) == 1
+    pkgs = msys[0].get("with", {}).get("install", "")
+    for pkg in ("mingw-w64-x86_64-gcc", "mingw-w64-x86_64-libgomp", "mingw-w64-x86_64-zlib"):
+        assert pkg in pkgs, pkgs
