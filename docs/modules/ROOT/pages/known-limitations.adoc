@@ -37,7 +37,7 @@ This list is deliberately explicit.
 |===
 +
 Elmer 9.0 gave the same as 26.2.1 where it was run (k-omega SST on the first two meshes, k-epsilon on the second). From the second to the finest mesh the Elmer results change by less than 2 %, the OpenFOAM results still by 3 %. On the finest mesh part of the wall cells of OpenFOAM lie below y^+^ = 30. Use k-omega SST behind steps, and do not expect a reattachment length better than 10 %.
-* Versions up to 1.5.2 could stop with an error from `InvertMatrix` in such flows with Elmer's k-omega SST model, and with OpenFOAM (measured on v2606) k-omega SST could swing between two states until the iterations ran out. Both are corrected; the results of runs that converged are the same within 0.5 %.
+* In versions up to 1.5.2, k-omega SST with OpenFOAM (measured on v2606) could swing between two states behind an inlet until the iterations ran out. This is corrected.
 * The turbulence length scale of an inlet is limited next to a wall to 0.41 times the distance to it (Elmer, 2D). Without this limit epsilon jumps by a factor of 50 to 250 at the corner, and k-epsilon does not settle.
 * Elmer development builds compiled between 9 September 2026 (5c6a1c29f) and 4 December 2026 (fix 35631f95b, reported as ElmerCSC/elmerfem#1014) do not converge the k-epsilon model, because the lower limit of epsilon no longer resets k. The end-to-end tests skip on those builds, and on builds of 4 December itself, which may or may not have the fix; on any other build they fail if the channel does not converge.
 * A turbulent study stops its coupling iteration at a tolerance of 1e-5 at the tightest: 1e-6 stalls near 1e-4 and never converges, so a smaller value is raised to 1e-5 with a warning.
