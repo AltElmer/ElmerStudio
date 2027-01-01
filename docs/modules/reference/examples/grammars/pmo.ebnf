@@ -1,6 +1,7 @@
 /* Canonical W3C EBNF (+ PEG ordered choice) for pdae-asymp PDE-Modelica (.pmo) files.
    Covers model header/end, parameter/constant/domain/eigenvalue/field declarations,
-   equation / initial equation / boundary equation sections, at(...)/on(...) selectors,
+   equation / initial equation / boundary equation sections and the algorithm sections of the same names,
+   at(...)/on(...) selectors, known values given with := and relations with =,
    and arithmetic/PDE expressions (pder, der, functions, power, if-then-else). */
 
 Document        ::= S? ModelDecl S?
@@ -16,8 +17,11 @@ DomainAxisDecl  ::= "domain" S TypeName S Ident S? "(" S? NamedArg ( S? "," S? N
 EigenDecl       ::= "eigenvalue" S TypeName S Ident ( S? StringLit )? S? ";"
 FieldDecl       ::= "field" S TypeName S Ident S? "(" S? Ident ( S? "," S? Ident )* S? ")" ( S? StringLit )? S? ";"
 
-Section         ::= ( "initial" S "equation" | "boundary" S "equation" | "equation" ) S? ( EqStmt S? )*
-EqStmt          ::= ( Selector S? ":" S? )? Expr S? "=" S? Expr S? ";"
+Section         ::= AlgorithmSec | EquationSec
+AlgorithmSec    ::= ( "initial" S "algorithm" | "boundary" S "algorithm" | "algorithm" ) S? ( AssignStmt S? )*
+EquationSec     ::= ( "initial" S "equation" | "boundary" S "equation" | "equation" ) S? ( EqStmt S? )*
+AssignStmt      ::= ( Selector S? ":" S? )? Expr S? ":=" S? Expr S? ";"
+EqStmt          ::= ( Selector S? ":" S? )? Expr S? ( ":=" | "=" ) S? Expr S? ";"
 Selector        ::= ( "at" | "on" ) S? "(" S? SelectorArg ( S? "," S? SelectorArg )* S? ")"
 SelectorArg     ::= Expr ( S? "=" S? Expr )?
 NamedArg        ::= Ident S? "=" S? Expr

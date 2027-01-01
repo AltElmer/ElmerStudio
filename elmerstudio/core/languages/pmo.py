@@ -15,6 +15,8 @@ _NUM_RE = re.compile(r"^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*")
 _TYPES = frozenset({"Real", "Integer", "Boolean", "String"})
 _PREC = {"+": 1, "-": 1, "*": 2, "/": 2, "^": 3}
+_SECTIONS = tuple(f"{when}{kind}" for when in ("", "initial ", "boundary ") for kind in ("algorithm", "equation"))
+_KNOWN_NAMES = frozenset("x y z r t time pi sin cos tan asin acos atan atan2 sinh cosh tanh exp log log10 sqrt abs sign min max".split())
 
 
 # --------------------------------------------------------------------------- AST
@@ -37,11 +39,12 @@ class PmoDecl:
 
 @dataclass(frozen=True)
 class PmoEquation:
-    section: str                    # "equation" | "initial equation" | "boundary equation"
+    section: str                    # one of _SECTIONS: "equation", "boundary algorithm", ...
     selector: str                   # "" | "at(x=0)" | "on(D1.b1)"
     lhs: PmoExpr
     rhs: PmoExpr
     span: Span
+    op: str = "="                   # ":=" gives the left side a known value, "=" relates the two sides
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,10 @@ def tokenize(text: str, source: str = "<string>") -> tuple[tuple[Token, ...], tu
             end = i + m_id.end()
             emit("IDENT", text[i:end], i, end)
             i = end
+            continue
+        if text.startswith(":=", i):
+            emit("ASSIGN", ":=", i, i + 2)
+            i += 2
             continue
         if ch in "+-*/^=(),;:.":
             kind = {
@@ -274,12 +281,13 @@ class _PmoParser:
                 end_name = en.text if en else ""
                 self.expect_semi(f"end {end_name}", tok.span)
                 break
-            if tok.kind == "IDENT" and tok.text == "equation":
-                cur_sec = "equation"
+            if tok.kind == "IDENT" and tok.text in ("equation", "algorithm"):
+                cur_sec = tok.text
                 self.i += 1
                 continue
-            if tok.kind == "IDENT" and tok.text in ("initial", "boundary") and self.peek().kind == "IDENT" and self.peek().text == "equation":
-                cur_sec = f"{tok.text} equation"
+            if tok.kind == "IDENT" and tok.text in ("initial", "boundary") and self.peek().kind == "IDENT" \
+                    and self.peek().text in ("equation", "algorithm"):
+                cur_sec = f"{tok.text} {self.peek().text}"
                 self.i += 2
                 continue
 
@@ -387,13 +395,15 @@ class _PmoParser:
             if self.eat("COLON") is None:
                 self.diags.append(Diagnostic("error", "PMO006", f"expected ':' after selector '{sel}'", self.cur().span))
         lhs = self.parse_expr()
-        if self.eat("EQ") is None:
-            self.diags.append(Diagnostic("error", "PMO006", "expected '=' in equation statement", self.cur().span))
+        op = self.eat("ASSIGN") or (None if section.endswith("algorithm") else self.eat("EQ"))
+        if op is None:
+            wanted = "':=' in algorithm statement" if section.endswith("algorithm") else "'=' in equation statement"
+            self.diags.append(Diagnostic("error", "PMO006", f"expected {wanted}", self.cur().span))
             self.sync_semi()
             return None
         rhs = self.parse_expr()
-        end = self.expect_semi("equation", start)
-        return PmoEquation(section=section, selector=sel, lhs=lhs, rhs=rhs, span=start.merge(end))
+        end = self.expect_semi("statement" if section.endswith("algorithm") else "equation", start)
+        return PmoEquation(section=section, selector=sel, lhs=lhs, rhs=rhs, span=start.merge(end), op=op.text)
 
 
 def parse(text: str, source: str = "<string>", *, validate: bool = True) -> ParseResult[PmoDocument]:
@@ -464,13 +474,13 @@ def render(doc: PmoDocument) -> str:
             out.append(f"  eigenvalue {d.type_name} {d.name}{note};")
         elif d.kind == "field":
             out.append(f"  field {d.type_name} {d.name}({', '.join(d.args)}){note};")
-    for sec in ("equation", "initial equation", "boundary equation"):
+    for sec in _SECTIONS:
         sec_eqs = [eq for eq in doc.equations if eq.section == sec]
         if sec_eqs:
             out.append(sec)
             for eq in sec_eqs:
                 pfx = f"{eq.selector}: " if eq.selector else ""
-                out.append(f"  {pfx}{_render_pmo_expr(eq.lhs)} = {_render_pmo_expr(eq.rhs)};")
+                out.append(f"  {pfx}{_render_pmo_expr(eq.lhs)} {eq.op} {_render_pmo_expr(eq.rhs)};")
     out.append(f"end {doc.end_name or doc.name};")
     return "\n".join(out) + "\n"
 
@@ -513,7 +523,7 @@ def to_ir(doc: PmoDocument) -> tuple[CanonicalModel, tuple[str, ...]]:
     bc_i = 1
     for eq in doc.equations:
         lhs_s, rhs_s = _render_pmo_expr(eq.lhs), _render_pmo_expr(eq.rhs)
-        if eq.section == "boundary equation":
+        if eq.section.startswith("boundary "):
             bcs.append(IrBoundaryCondition(id=bc_i, name=eq.selector or f"BC {bc_i}",
                                            targets=(eq.selector,) if eq.selector else (),
                                            kind="generic", values={lhs_s: rhs_s}))
@@ -526,6 +536,42 @@ def to_ir(doc: PmoDocument) -> tuple[CanonicalModel, tuple[str, ...]]:
                            structured_grid=grid, boundary_conditions=bcs, equations=ir_eqs,
                            study=IrStudy(kind=study_kind, physics=("pde",), end_time=end_time))
     return model, tuple(unsupported)
+
+
+def _condition(when: str, sel: str, lhs: str, rhs: Any, params: set[str], span: Span) -> PmoEquation:
+    """A boundary or initial condition of the IR.  A known value for one unknown, its value at a place or one of its slopes
+    is assigned with := in an algorithm section; anything else relates unknowns and stays an equation with =."""
+    def known(text) -> bool:
+        return set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", str(text))) <= params | _KNOWN_NAMES
+
+    def assigned() -> tuple[str, Any] | None:
+        """(target, value), with the known factors of the target divided out: 2*pder(u, x) = q gives q/2."""
+        diags: list[Diagnostic] = []
+        parser = _PmoParser(tokenize(lhs)[0], diags)
+        e, value = parser.parse_expr(), rhs
+        if diags or parser.cur().kind != "EOF" or not known(rhs):
+            return None
+        while e.kind in ("unary", "binary"):
+            if e.kind == "unary":
+                sign, e = e.value
+                value = f"-({value})" if sign == "-" else value
+                continue
+            op, a, b = e.value
+            if op == "*" and known(_render_pmo_expr(b)):
+                a, b = b, a
+            if op == "*" and known(_render_pmo_expr(a)):
+                e, value = b, f"({value})/({_render_pmo_expr(a)})"
+            elif op == "/" and known(_render_pmo_expr(b)):
+                e, value = a, f"({value})*({_render_pmo_expr(b)})"
+            else:
+                return None
+        name = e.value if e.kind == "ident" else e.value[0] if e.kind == "call" else "integral"
+        return None if known(name) or name == "integral" else (_render_pmo_expr(e), value)
+
+    found = assigned()
+    target, value = found or (lhs, rhs)
+    return PmoEquation(f"{when} {'algorithm' if found else 'equation'}", sel, PmoExpr("ident", target, span),
+                       PmoExpr("number" if isinstance(value, (int, float)) else "ident", value, span), span, ":=" if found else "=")
 
 
 def from_ir(ir: CanonicalModel) -> tuple[PmoDocument, tuple[str, ...]]:
@@ -551,16 +597,18 @@ def from_ir(ir: CanonicalModel) -> tuple[PmoDocument, tuple[str, ...]]:
             unsupported.append("Unstructured mesh cannot be represented in mesh-free .pmo; defaulted to unit box domain")
     decls.append(PmoDecl("field", "Real", "u", coords, "", dummy))
     eqs: list[PmoEquation] = []
+    params = {p.name for p in ir.parameters}
     for eq in ir.equations:
-        sec = "initial equation" if eq.kind == "initial" else "equation"
-        eqs.append(PmoEquation(sec, "", PmoExpr("ident", eq.lhs, dummy), PmoExpr("ident", eq.rhs, dummy), dummy))
+        if eq.kind == "initial":
+            eqs.append(_condition("initial", "", eq.lhs, eq.rhs, params, dummy))
+        else:
+            eqs.append(PmoEquation("equation", "", PmoExpr("ident", eq.lhs, dummy), PmoExpr("ident", eq.rhs, dummy), dummy))
     if not eqs:
         eqs.append(PmoEquation("equation", "", PmoExpr("call", ("pder", (PmoExpr("ident", "u", dummy), PmoExpr("ident", coords[0], dummy), PmoExpr("number", 2, dummy))), dummy), PmoExpr("number", 0, dummy), dummy))
     for bc in ir.boundary_conditions:
         sel = str(bc.targets[0]) if bc.targets and str(bc.targets[0]).startswith(("at(", "on(")) else f"at({coords[0]}=0)"
         for k, v in bc.values.items():
-            eqs.append(PmoEquation("boundary equation", sel, PmoExpr("ident", k, dummy),
-                                   PmoExpr("number", v, dummy) if isinstance(v, (int, float)) else PmoExpr("ident", str(v), dummy), dummy))
+            eqs.append(_condition("boundary", sel, k, v, params, dummy))
     return PmoDocument(mname, mname, ir.title, tuple(decls), tuple(eqs), dummy), tuple(unsupported)
 
 

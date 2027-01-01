@@ -10,8 +10,9 @@ model CoolingFin "An aluminium fin on a hot wall, cooled by air on both sides"
   field Real T(x, y);
 equation
   k*(pder(T, x, 2) + pder(T, y, 2)) = 0;
+boundary algorithm
+  at(x=0): T := Twall;
 boundary equation
-  at(x=0): T = Twall;
   at(x=0.05): k*pder(T, x) = -h*T;
   at(y=0): k*pder(T, y) = h*T;
   at(y=b): k*pder(T, y) = -h*T;

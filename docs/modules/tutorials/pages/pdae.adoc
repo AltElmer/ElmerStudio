@@ -68,6 +68,7 @@ image::ROOT:screenshots/tutorial_pdae_2_no_mesh.png["Settings of Mesh 1 with the
 image::ROOT:screenshots/tutorial_pdae_3_model.png["The .pmo model: a STEP file as domain D1, the heat equation, and one condition for each boundary",role=screenshot]
 
 It is short: the outline comes from a STEP file, then follow the heat equation and one condition for each boundary, `b1` to `b8`.
+The temperatures there are known, so they are assigned with `:=`; equations have `=`.
 The unknown `T1` is the temperature above `ht_ref`, the colder of the two temperatures.
 
 === Solve
@@ -157,7 +158,7 @@ Elmer is the better choice for this problem.
 
 `examples/pdae/cooling_fin.pmo` describes a cooling fin in the language of pdae-asymp.
 
-. Click menu:File[Open] and choose the file. It opens in its own window.
+. Click menu:File[Open] and choose the file. It opens in its own window. The temperature of the wall is known and assigned with `:=`; the three cooled sides relate the slope to the temperature and are equations with `=`.
 . Enter `+at(x=0): -k*pder(T, x)+` in _Integral of_: the heat that the wall gives to the fin.
 . Click *Run*.
 
