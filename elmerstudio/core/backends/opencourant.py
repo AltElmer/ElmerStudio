@@ -38,6 +38,7 @@ __all__ = [
 ]
 
 TIMEOUT = float(os.environ.get("ELMERSTUDIO_OPENCOURANT_TIMEOUT", "3600"))
+_NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)          # Windows: no console window for the programs
 
 
 class OpenCourantRefusal(RuntimeError):
@@ -71,6 +72,9 @@ def _tool(exec_dir: str, name: str) -> str | None:
     return None
 
 
+_VERSIONS: dict[tuple[str, int, int], str] = {}              # (starter, its time, its size) -> version
+
+
 @dataclass
 class OpenCourantInstall:
     root: str
@@ -78,7 +82,26 @@ class OpenCourantInstall:
     engine: str
     th_to_csv: str | None
     anim_to_vtk: str | None
-    version: str = ""
+
+    @property
+    def version(self) -> str:
+        """What the starter says about itself; "" when it does not run.  The program is only started when a solve
+        asks for it (the window looks for the installation at every click), and once for each starter file."""
+        try:
+            st = os.stat(self.starter)
+        except OSError:
+            return ""
+        key = (self.starter, st.st_mtime_ns, st.st_size)
+        if not _VERSIONS.get(key):             # no answer is not kept: it may run once its libraries are in place
+            try:
+                out = subprocess.run([self.starter, "-v"], capture_output=True, text=True, errors="replace",
+                                     timeout=60, env=self.env(), creationflags=_NOWIN).stdout
+            except (OSError, subprocess.SubprocessError):
+                return ""
+            m = re.search(r"CommitID:\s*(\w+)", out)
+            r = re.search(r"Reader\s*:\s*(\S+)", out)
+            _VERSIONS[key] = ("commit " + m.group(1)[:10] if m else "") + (f", reader {r.group(1)}" if r else "")
+        return _VERSIONS[key]
 
     @property
     def exec_dir(self) -> str:
@@ -112,23 +135,15 @@ def _install_at(root: str) -> OpenCourantInstall | None:
     starter, engine = _tool(exec_dir, "starter"), _tool(exec_dir, "engine")
     if not starter or not engine:
         return None
-    inst = OpenCourantInstall(root, starter, engine, _tool(exec_dir, "th_to_csv"), _tool(exec_dir, "anim_to_vtk"))
-    try:
-        out = subprocess.run([starter, "-v"], capture_output=True, text=True, errors="replace", timeout=60,
-                             env=inst.env()).stdout
-        m = re.search(r"CommitID:\s*(\w+)", out)
-        r = re.search(r"Reader\s*:\s*(\S+)", out)
-        inst.version = ("commit " + m.group(1)[:10] if m else "") + (f", reader {r.group(1)}" if r else "")
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return inst
+    return OpenCourantInstall(root, starter, engine, _tool(exec_dir, "th_to_csv"), _tool(exec_dir, "anim_to_vtk"))
 
 
 def find_opencourant(preferred: str | None = None) -> OpenCourantInstall | None:
     """Locate an OpenCourant (or OpenRadioss) release: a folder with ``exec/starter_*`` and ``exec/engine_*``.
 
     Looks at the folder given, ``OPENCOURANT_PATH`` / ``OPENCOURANT_ROOT`` (``OPENRADIOSS_PATH`` /
-    ``OPENRADIOSS_ROOT`` for OpenRadioss) and a few conventional places; None when there is none."""
+    ``OPENRADIOSS_ROOT`` for OpenRadioss) and a few conventional places; None when there is none.  Only files are looked
+    at and nothing is started, so this is cheap enough for every refresh of the window."""
     home = os.path.expanduser("~")
     candidates = [preferred, os.environ.get("OPENCOURANT_PATH"), os.environ.get("OPENCOURANT_ROOT"),
                   os.environ.get("OPENRADIOSS_PATH"), os.environ.get("OPENRADIOSS_ROOT"),
@@ -346,11 +361,11 @@ def _run(argv: list[str], cwd: str, env: dict, log: list[str], stdout_to: str | 
         if stdout_to:
             with open(stdout_to, "w", newline="\n") as f:
                 r = subprocess.run(argv, cwd=cwd, env=env, stdout=f, stderr=subprocess.PIPE, text=True,
-                                   errors="replace", timeout=TIMEOUT)
+                                   errors="replace", timeout=TIMEOUT, creationflags=_NOWIN)
             log.append(r.stderr or "")
         else:
             r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, errors="replace",
-                               timeout=TIMEOUT)
+                               timeout=TIMEOUT, creationflags=_NOWIN)
             log += [r.stdout, r.stderr]
     except OSError as exc:               # not executable, not a program of this platform, a missing library ...
         raise RuntimeError(f"{os.path.basename(argv[0])} could not be started: {exc}") from exc

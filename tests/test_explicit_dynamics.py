@@ -784,6 +784,77 @@ def test_discovery_picks_the_default_binaries_of_the_platform(tmp_path, monkeypa
     assert oc.find_opencourant(other) is None or oc.find_opencourant(other).root != other
 
 
+def _release_that_counts(root, monkeypatch, answer="CommitID: cb760c206e34\nReader : 20260918_f907fe76\n"):
+    """A release folder at *root*; returns the lists of the programs started from it (none of them really runs) and of
+    their creation flags."""
+    tag, ext = oc._platform()
+    gf = "_gf" if tag.startswith("linux") else ""
+    _fake_release(root, [f"{t}_{tag}{gf}{ext}" for t in ("starter", "engine", "th_to_csv", "anim_to_vtk")])
+    started, flags = [], []
+
+    def run(argv, **kw):
+        started.append((os.path.basename(argv[0]).split("_")[0], *argv[1:]))
+        flags.append(kw.get("creationflags", 0))
+        return oc.subprocess.CompletedProcess(argv, 0, stdout=answer, stderr="")
+    monkeypatch.setattr(oc.subprocess, "run", run)
+    return started, flags
+
+
+def test_the_version_is_read_when_it_is_asked_for_and_once(tmp_path, monkeypatch):
+    """Looking for the release starts nothing (issue 69: the window does it at every click); the version is read from
+    the starter when a solve reports it, once, and again after the release was replaced in the same folder."""
+    root = str(tmp_path / "rel")
+    started, flags = _release_that_counts(root, monkeypatch)
+    for _ in range(3):
+        inst = oc.find_opencourant(root)
+    assert inst.root == root and started == []
+    assert inst.version == "commit cb760c206e, reader 20260918_f907fe76" and inst.version in inst.describe()
+    assert oc.find_opencourant(root).version == inst.version
+    assert started == [("starter", "-v")]
+    assert flags == [getattr(oc.subprocess, "CREATE_NO_WINDOW", 0)], "on Windows a console window opens"
+    with open(inst.starter, "w") as f:
+        f.write("another release")
+    assert oc.find_opencourant(root).version and started == [("starter", "-v")] * 2
+
+
+def test_a_starter_without_an_answer_is_asked_again(tmp_path, monkeypatch):
+    """A starter that misses a library prints nothing; that must not stay the version of this session."""
+    root = str(tmp_path / "rel")
+    started, _flags = _release_that_counts(root, monkeypatch, answer="")
+    inst = oc.find_opencourant(root)
+    assert "version unknown" in inst.describe() and inst.version == "" and len(started) >= 2
+
+
+def test_clicks_in_the_model_builder_start_no_program(tmp_path, monkeypatch):
+    """Issue 69: with OpenCourant selected every click started the 50 MB starter two to six times."""
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from elmerstudio.ui.main_window import MainWindow
+    root = str(tmp_path / "rel")
+    w = MainWindow(None, show_new=False)
+    try:
+        started, _flags = _release_that_counts(root, monkeypatch)
+        monkeypatch.setenv("OPENCOURANT_PATH", root)
+        m, st, _step, _geo = _studio_bar("3D")
+        w._set_model(m, None)
+        assert w.opencourant_unavailable(st) is None, "the release is found, so the check got as far as the programs"
+        for node in (m.component.child("geometry"), m.component.child("physics.solid"), st, st.children[0]):
+            w.tree.select(node)
+            app.processEvents()
+        m.create("geom.block", m.component.child("geometry"))
+        w.tree.refresh()
+        w.update_actions()
+        app.processEvents()
+        assert started == []
+        monkeypatch.setenv("OPENCOURANT_PATH", str(tmp_path / "empty"))
+        gone = oc.find_opencourant()
+        assert gone is None or gone.root != root, "another folder takes effect at once"
+    finally:
+        w.dirty = False
+        w.close()
+        app.processEvents()
+
 def test_no_installation_is_reported_not_skipped(tmp_path, monkeypatch):
     for k in ("OPENCOURANT_PATH", "OPENCOURANT_ROOT", "OPENRADIOSS_PATH", "OPENRADIOSS_ROOT"):
         monkeypatch.delenv(k, raising=False)
