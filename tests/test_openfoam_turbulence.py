@@ -174,16 +174,66 @@ def test_ras_channel_first_cell_follows_the_log_law(openfoam, model):
     assert abs(u_plus - law) / law < 0.08, (model, u_plus, law, yp1)
 
 
+def _check_openfoam_turbulence_results(r: dict, model: str):
+    """Verify Studio turbulence results (spf.nuT, spf.muT, spf.om/ep, spf.yPlus, spf.u_tau) on the solved OpenFOAM
+    channel against OpenFOAM's own yPlus and wallShearStress fields (called from existing openfoam tests)."""
+    from elmerstudio.core import units
+    sol = Solution(r["folder"])
+    avail = {a: u for a, _l, u, _k in sol.available()}
+    assert avail["spf.muT"] == "Pa*s" and avail["spf.nuT"] == "m^2/s"
+    assert avail["spf.yPlus"] == "1" and avail["spf.u_tau"] == "m/s"
+    assert avail["spf.k"] == "m^2/s^2"
+    if model == "k_epsilon":
+        assert avail["spf.ep"] == "m^2/s^3" and "spf.om" not in avail
+    else:
+        assert avail["spf.om"] == "1/s" and "spf.ep" not in avail
+        with pytest.raises(units.ExprError):
+            sol.evaluate("spf.ep", 0)
+    rho = sol.meta["foam"]["rho"]
+    nuT = sol.evaluate("spf.nuT", 0)
+    muT = sol.evaluate("spf.muT", 0)
+    assert np.all(np.isfinite(nuT)) and float(np.max(nuT)) > 0.0
+    assert np.allclose(muT, rho * nuT, rtol=1e-12)
+    # Wall y+ and u_tau averaged on walls match OpenFOAM's yPlus and wallShearStress
+    yp_vals = sol.evaluate("spf.yPlus", 0)
+    ut_vals = sol.evaluate("spf.u_tau", 0)
+    finite = np.isfinite(yp_vals)
+    assert finite.any() and (~finite).any()                                 # defined on walls only, NaN in interior
+    yp_of_avg = float(np.mean([avg for _lo, _hi, avg in r["yplus"]]))
+    wall_bnds = [b for b in sorted(sol.topo.bnd) if np.all(np.isfinite(yp_vals[sol._node_mask("boundary", [b])]))]
+    assert len(wall_bnds) == 2
+    yp_studio = sol.integrate("spf.yPlus", 0, "boundary", wall_bnds, average=True)
+    assert abs(yp_studio - yp_of_avg) / yp_of_avg < 0.05, (model, yp_studio, yp_of_avg)
+    ut_expected = float(np.sqrt(r["cf_wss"] * 0.5 * r["ub"] ** 2))
+    ut_mid = float(sol.point_eval("spf.u_tau", 0, [[68.0 * H, 0.0]])[0])
+    assert abs(ut_mid - ut_expected) / ut_expected < 0.05, (model, ut_mid, ut_expected)
+    assert not any("y+" in w for w in (sol.meta.get("warnings") or []))
+    # Solver log in foam/ must still hold the solver's iterations (not overwritten by post-processing)
+    case = os.path.join(r["folder"], "foam")
+    # (on foam-extend Studio runs its own copy, simpleFoamWithConservativeStress)
+    solver_logs = [fn for fn in os.listdir(case) if fn.startswith(("log.simpleFoam", "log.foamRun"))]
+    assert solver_logs, os.listdir(case)
+    slog = open(os.path.join(case, solver_logs[0]), errors="replace").read()
+    assert "-postProcess" not in slog.splitlines()[0], slog.splitlines()[:5]
+    assert "Solving for U" in slog and "Time =" in slog
+    assert any(os.path.isfile(os.path.join(case, fn)) for fn in ("log.yPlus", "log.yPlusRAS"))
+    assert os.path.isfile(os.path.join(case, "log.wallShearStress"))
+
+
 @pytest.mark.parametrize("model", ["k_epsilon", "k_omega_sst"])
 def test_ras_channel_wall_yplus_is_in_the_wall_function_range(openfoam, model):
-    yp = _measure(model)["yplus"]
+    r = _measure(model)
+    yp = r["yplus"]
     assert len(yp) == 2                                                     # both walls, read from OpenFOAM's yPlus
     for lo, hi, avg in yp:
         assert 30 <= lo and hi <= 300, (model, lo, hi, avg)
+    _check_openfoam_turbulence_results(r, model)
 
 
 def test_laminar_channel_friction_is_far_from_dean(openfoam):
-    """Negative control: with no turbulence model the same channel has a much lower Cf, outside Dean's band."""
+    """Negative control: with no turbulence model the same channel has a much lower Cf, outside Dean's band,
+    and Studio offers no turbulence results."""
+    from elmerstudio.core import units
     lam, ras = _measure("laminar"), _measure("k_epsilon")
     dean = _dean(lam["re_b"])
     assert lam["re_b"] == pytest.approx(RE_B, rel=1e-3)
@@ -192,3 +242,9 @@ def test_laminar_channel_friction_is_far_from_dean(openfoam):
     assert lam["cf_wss"] < 0.5 * dean, (lam["cf_wss"], dean)
     assert ras["cf_wss"] > 2 * lam["cf_wss"], (ras["cf_wss"], lam["cf_wss"])
     assert "RASModel" not in lam["log"] and "Solving for epsilon" not in lam["log"]
+    sol = Solution(lam["folder"])
+    avail = {a for a, *_ in sol.available()}
+    for name in ("spf.k", "spf.ep", "spf.om", "spf.muT", "spf.nuT", "spf.yPlus", "spf.u_tau"):
+        assert name not in avail, name
+        with pytest.raises(units.ExprError):
+            sol.evaluate(name, 0)

@@ -171,3 +171,58 @@ def read_internal_field(path: str, width: int) -> tuple[np.ndarray | None, float
     if len(vals) != n * width:
         raise ValueError(f"{path}: internalField has {len(vals)} of {n * width} values")
     return (vals.reshape(n, width) if width > 1 else vals), None
+
+
+def _subdict(text: str, name: str) -> str | None:
+    """Body of a named OpenFOAM sub-dictionary ``<name> { ... }``, matched by brace depth; None if absent."""
+    pat = re.compile(rf"(?<![\w.-]){re.escape(name)}\s*\{{")
+    m = pat.search(text)
+    if m is None:
+        return None
+    depth = 1
+    for tok in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}]', text[m.end():]):
+        depth += (tok[0] == "{") - (tok[0] == "}")
+        if depth == 0:
+            return text[m.end():m.end() + tok.start()]
+    return None
+
+
+def read_boundary_field(path: str, patch: str, width: int, n_faces: int) -> np.ndarray | None:
+    """The ``value`` entry of *patch* inside ``boundaryField`` of a vol field, as a (n_faces,) or (n_faces, width)
+    array; None when the patch is absent or carries no ``value`` entry (e.g. symmetryPlane, zeroGradient)."""
+    bf = _subdict(read_text(path), "boundaryField")
+    if bf is None:
+        return None
+    body = _subdict(bf, patch)
+    if body is None:
+        return None
+    m = re.search(r"(?<![A-Za-z0-9_])value\s+(uniform|nonuniform)\s+", body)
+    if m is None:
+        return None
+    rest = body[m.end():]
+    if m.group(1) == "uniform":
+        if width == 1:
+            return np.full(n_faces, float(_NUM.match(rest.lstrip()).group(0)), dtype=float)
+        vals = _NUM.findall(rest[:rest.index(")") + 1])
+        return np.tile(np.array(vals[:width], dtype=float), (n_faces, 1))
+    mb = re.match(r"\s*(?:List<\w+>\s*)?(\d+)\s*\{\s*([^}]+)\}", rest)
+    if mb is not None:
+        n = int(mb.group(1))
+        if n != n_faces:
+            raise ValueError(f"{path}: boundaryField {patch} has {n} values for {n_faces} faces")
+        nums = _NUM.findall(mb.group(2))
+        if width == 1:
+            return np.full(n_faces, float(nums[0]), dtype=float)
+        return np.tile(np.array(nums[:width], dtype=float), (n_faces, 1))
+    mm = re.match(r"\s*(?:List<\w+>\s*)?(\d+)\s*\(", rest)
+    if mm is None:
+        raise ValueError(f"{path}: unreadable boundaryField {patch} value")
+    n = int(mm.group(1))
+    end = rest.index(";", mm.end()) if ";" in rest[mm.end():] else None
+    nums = _NUM.findall(rest[mm.end():end])
+    vals = np.array(nums[:n * width], dtype=float)
+    if len(vals) != n * width:
+        raise ValueError(f"{path}: boundaryField {patch} has {len(vals)} of {n * width} values")
+    if n != n_faces:
+        raise ValueError(f"{path}: boundaryField {patch} has {n} values for {n_faces} faces")
+    return vals.reshape(n, width) if width > 1 else vals

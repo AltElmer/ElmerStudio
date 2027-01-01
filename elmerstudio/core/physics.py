@@ -83,7 +83,7 @@ def physics_choice(pid: str) -> PhysicsDef:
         return replace(PHYSICS["spf"], name="Turbulent Flow",
                        description="Incompressible Reynolds-averaged flow. OpenFOAM supports k-epsilon and "
                                    "k-omega SST in stationary and time-dependent studies in 2D and 3D. "
-                                   "Elmer k-epsilon is available for stationary studies of 2D planar models.")
+                                   "Elmer supports both in stationary studies of 2D planar models.")
     if pid == "spf":
         return replace(PHYSICS[pid], name="Laminar Flow")
     return PHYSICS[pid]
@@ -2208,35 +2208,117 @@ define_physics(PhysicsDef(
 KE_CONSTANTS = {"KE SigmaK": 1.0, "KE SigmaE": 1.3, "KE C1": 1.44, "KE C2": 1.92, "KE Cmu": 0.09, "KE Clip": 1.0e-6}
 def SPF_TURBULENT(vis):
     properties = vis.get("__physics") or {}
+    return (properties.get("turbulence_model") in ("k_epsilon", "k_omega_sst")
+            and properties.get("__flow_backend") != "openfoam")
+
+
+def SPF_KE(vis):
+    properties = vis.get("__physics") or {}
     return properties.get("turbulence_model") == "k_epsilon" and properties.get("__flow_backend") != "openfoam"
 
 
-def _spf_turbulent(node) -> bool:
+def SPF_SST(vis):
+    properties = vis.get("__physics") or {}
+    return properties.get("turbulence_model") == "k_omega_sst" and properties.get("__flow_backend") != "openfoam"
+
+
+def _spf_model(node) -> str:
     ph = node if node.kind.startswith("physics.") else node.ancestor("physics.")
-    return ph is not None and ph.get("turbulence_model", "laminar") == "k_epsilon"
+    return str(ph.get("turbulence_model", "laminar")) if ph is not None else "laminar"
+
+
+def _spf_turbulent(node) -> bool:
+    return _spf_model(node) in ("k_epsilon", "k_omega_sst")
+
+
+def _spf_sst(node) -> bool:
+    return _spf_model(node) == "k_omega_sst"
 
 
 def _spf_need(n, key, what):
     v = str(n.get(key, "") or "").strip()
     if not v:
         from .sif import SifError
-        raise SifError(f"{n.label}: the k-epsilon model needs {what}")
+        name = "k-omega SST" if _spf_sst(n) else "k-epsilon"
+        raise SifError(f"{n.label}: the {name} model needs {what}")
     return v
 
 
 def _spf_fp(n, ctx, d):
     out = {"Density": ctx.matval(n, "rho", d), "Viscosity": ctx.matval(n, "mu", d)}
-    if _spf_turbulent(n):
+    model = _spf_model(n)
+    if model == "k_epsilon":
         out.update({"Viscosity Model": "ke", **KE_CONSTANTS})
+    elif model == "k_omega_sst":
+        # Elmer's SSTKomega and MaterialModels use built-in Menter SST constants; KE keywords have no effect.
+        out["Viscosity Model"] = "sst k-omega"
     return out
+
+
+def _spf_auto_init_turbulence(ph, ctx):
+    """Derive initial (k, epsilon, omega) from the fastest enabled inlet's turbulence settings.
+
+    Falls back to (1e-3, 1e-3, 1.0) when no inlet yields finite positive speed, intensity and length scale.
+    """
+    from . import units
+    from .sif import SifError
+    cmu = KE_CONSTANTS["KE Cmu"]
+    best = None
+    for inl in (ph.children if ph is not None else ()):
+        if not inl.enabled or inl.kind != "spf.inlet":
+            continue
+        itype = inl.get("type", "velocity")
+        try:
+            if itype == "pressure":
+                speed_expr = str(inl.get("Uref", "") or "").strip()
+            elif itype in INLET_RATE_UNITS:
+                speed_expr = _spf_rate_speed(inl, ctx, warn=False)
+            elif inl.get("spec", "normal") == "normal":
+                speed_expr = str(inl.get("U0", "") or "").strip()
+            else:
+                speed_expr = "sqrt(" + "+".join(f"({inl.get(f'u{c}', '0')})^2" for c in "xyz"[:ctx.sdim]) + ")"
+            i_expr = str(inl.get("turb_I", "") or "").strip()
+            l_expr = str(inl.get("turb_L", "") or "").strip()
+            if not speed_expr or not i_expr or not l_expr:
+                continue
+            u_val = float(complex(units.evaluate(ctx._inline_funcs(ctx._expand(speed_expr)), ctx.params)).real)
+            i_val = float(complex(units.evaluate(ctx._inline_funcs(ctx._expand(i_expr)), ctx.params)).real)
+            l_val = float(complex(units.evaluate(ctx._inline_funcs(ctx._expand(l_expr)), ctx.params)).real)
+        except (TypeError, ValueError, ZeroDivisionError, SifError):
+            continue
+        if not (math.isfinite(u_val) and math.isfinite(i_val) and math.isfinite(l_val)):
+            continue
+        if u_val <= 0.0 or i_val <= 0.0 or l_val <= 0.0:
+            continue
+        if best is None or u_val > best[0]:
+            best = (u_val, i_val, l_val)
+    if best is None:
+        return 1e-3, 1e-3, 1.0
+    u_val, i_val, l_val = best
+    k0 = 1.5 * (u_val * i_val) ** 2
+    ep0 = (cmu ** 0.75) * (k0 ** 1.5) / l_val
+    om0 = math.sqrt(k0) / ((cmu ** 0.25) * l_val)
+    if not (math.isfinite(k0) and k0 > 0.0 and math.isfinite(ep0) and ep0 > 0.0 and math.isfinite(om0) and om0 > 0.0):
+        return 1e-3, 1e-3, 1.0
+    return k0, ep0, om0
 
 
 def _spf_init(n, ctx, d):
     out = {**{f"Velocity {i + 1}": ctx.value(n.get(f"u{c}", "0")) for i, c in enumerate("xyz"[:ctx.sdim])},
            "Pressure": ctx.value(n.get("p0", "0"))}
-    if _spf_turbulent(n):
-        out["Kinetic Energy"] = ctx.value(n.get("k0", "1e-3") or "1e-3")
-        out["Kinetic Dissipation"] = ctx.value(n.get("ep0", "1e-3") or "1e-3")
+    model = _spf_model(n)
+    if model not in ("k_epsilon", "k_omega_sst"):
+        return out
+    k_raw = str(n.get("k0", "") or "").strip()
+    d_key = "om0" if model == "k_omega_sst" else "ep0"
+    d_raw = str(n.get(d_key, "") or "").strip()
+    auto_k = auto_d = None
+    if not k_raw or not d_raw:
+        auto_k, auto_ep, auto_om = _spf_auto_init_turbulence(n.parent, ctx)
+        auto_d = auto_om if model == "k_omega_sst" else auto_ep
+    out["Kinetic Energy"] = ctx.value(k_raw) if k_raw else float(auto_k)
+    # Elmer's SSTKomega stores specific dissipation omega in the variable named "Kinetic Dissipation".
+    out["Kinetic Dissipation"] = ctx.value(d_raw) if d_raw else float(auto_d)
     return out
 
 
@@ -2246,17 +2328,19 @@ def _spf_wall(n, ctx, d=None):
     if not _spf_turbulent(n):
         return {f"Velocity {i + 1}": 0.0 for i in range(ctx.sdim)}
     # wall functions: the boundary lies in the logarithmic layer, a distance delta_w off the physical wall; the
-    # flow does not cross it and Reichardt's law gives the wall shear stress, k and epsilon there. delta_w is a
-    # genuine Elmer requirement (KESolver reads "Boundary Layer Thickness" with no default), so an explicit No
-    # slip wall must carry it. Auto-created default wall features are placeholders (overridden by explicit
-    # wall/inlet/outlet features) and are therefore not required to carry it.
+    # flow does not cross it and Reichardt's law gives the wall shear stress, k and epsilon/omega there.
+    # For k-omega SST, DistanceSolver1 also requires Wall Distance = delta_w on wall-function boundaries
+    # (as in Elmer's Step_sst-kw-wf.sif), not 0, so the wall-distance field starts at delta_w.
     kws = {"Normal-Tangential Velocity": True, "Velocity 1": 0.0, "Wall Law": True}
     dw = str(n.get("delta_w", "") or "").strip()
     if dw:
         kws["Boundary Layer Thickness"] = ctx.value(dw)
+        if _spf_sst(n):
+            kws["Wall Distance"] = ctx.value(dw)
     elif not bool(n.meta.get("default")):
         from .sif import SifError
-        raise SifError(f"{n.label}: the k-epsilon model needs delta_w (wall distance) on a No slip wall "
+        name = "k-omega SST" if _spf_sst(n) else "k-epsilon"
+        raise SifError(f"{n.label}: the {name} model needs delta_w (wall distance) on a No slip wall "
                        "(wall functions)")
     return kws
 
@@ -2267,23 +2351,30 @@ feature("spf.fp", "Fluid Properties", "fp", "feature_domain", "domain", "materia
 feature("spf.init", "Initial Values", "init", "initial_values", "domain", "ic", _spf_init,
         default=True, props=[*vec_props("u", "Velocity field", "m/s", "Initial Values"),
                              Prop("p0", "Pressure:", default="0", unit="Pa", section="Initial Values", symbol="p"),
-                             Prop("k0", "Turbulent kinetic energy:", default="1e-3", unit="m^2/s^2",
+                             Prop("k0", "Turbulent kinetic energy:", default="", unit="m^2/s^2",
                                   section="Initial Values", symbol="k", visible=SPF_TURBULENT,
-                                  tip="Must be positive. A value of the order of (0.05·U)² for a flow speed U "
-                                      "starts the iteration well."),
-                             Prop("ep0", "Turbulent dissipation rate:", default="1e-3", unit="m^2/s^3",
-                                  section="Initial Values", symbol="ε", visible=SPF_TURBULENT,
-                                  tip="Must be positive. 0.09·k²/ε is the initial turbulent kinematic viscosity.")])
+                                  tip="Empty: computed from the inlet turbulence settings (3/2·(U·I)²), or 1e-3 if "
+                                      "no inlet sets them. Enter a positive value to override."),
+                             Prop("ep0", "Turbulent dissipation rate:", default="", unit="m^2/s^3",
+                                  section="Initial Values", symbol="ε", visible=SPF_KE,
+                                  tip="Empty: computed from the inlet turbulence settings (0.09^(3/4)·k^(3/2)/L), or "
+                                      "1e-3 if no inlet sets them. Enter a positive value to override."),
+                             Prop("om0", "Specific dissipation rate:", default="", unit="1/s",
+                                  section="Initial Values", symbol="ω", visible=SPF_SST,
+                                  tip="Empty: computed from the inlet turbulence settings (sqrt(k)/(0.09^(1/4)·L)), "
+                                      "or 1 if no inlet sets them. Enter a positive value to override.")])
 feature("spf.wall", "Wall", "wall", "default_feature", "boundary", "bc", _spf_wall,
         default=True, props=[Prop("cond", "Wall condition:", "choice", "noslip",
                                   choices=[("noslip", "No slip"), ("slip", "Slip")], section="Boundary Condition",
-                                  tip="With the k-epsilon model a No slip wall uses wall functions."),
+                                  tip="With a RANS turbulence model a No slip wall uses wall functions."),
                              Prop("delta_w", "Wall distance:", default="", unit="m", section="Wall Functions",
                                   symbol="δ_w",
                                   visible=lambda p: SPF_TURBULENT(p) and p.get("cond", "noslip") == "noslip",
-                                  tip="Wall functions (k-epsilon): the boundary of the model lies this far off the "
-                                      "physical wall, in the logarithmic layer. Choose it so that "
-                                      "δ_w·u_τ/ν is between about 30 and 300.")],
+                                  tip="Wall functions (k-epsilon / k-omega SST): the boundary of the model lies this "
+                                      "far off the physical wall, in the logarithmic layer. Choose it so that "
+                                      "δ_w·u_τ/ν is between about 30 and 300. With k-epsilon the first element on the "
+                                      "wall should be at most 1.5 times as thick as δ_w: use Boundary Layers in the "
+                                      "mesh.")],
         equation=r"$\mathbf{u} = \mathbf{0}$")
 
 
@@ -2312,7 +2403,7 @@ def inlet_rate_value(node, ctx):
     return value
 
 
-def _spf_rate_speed(n, ctx):
+def _spf_rate_speed(n, ctx, *, warn: bool = True):
     from .sif import SifError, _entities, _features
     from . import units
 
@@ -2359,14 +2450,15 @@ def _spf_rate_speed(n, ctx):
     else:
         note = ("On no-slip walls shared inlet nodes stay at zero velocity, so the integrated mesh flux is "
                 "lower until the mesh is refined.")
-    ctx.warnings.append(f"{n.label}: prescribed normal speed {speed:.6g} m/s from the nominal inlet rate "
-                        f"and CAD area {area:.6g} m². {note}")
+    if warn:
+        ctx.warnings.append(f"{n.label}: prescribed normal speed {speed:.6g} m/s from the nominal inlet rate "
+                            f"and CAD area {area:.6g} m². {note}")
     return repr(speed)
 
 
 def _spf_inlet_turbulence(n, ctx, normal_speed=None):
-    """k and epsilon of an inlet from the turbulence intensity I and length scale L:
-    k = 3/2 (U I)^2,  epsilon = C_mu^(3/4) k^(3/2) / L."""
+    """Inlet turbulence from intensity I and length scale L:
+    k = 3/2 (U I)^2,  epsilon = C_mu^(3/4) k^(3/2) / L,  omega = sqrt(k) / (C_mu^(1/4) L)."""
     if n.get("type", "velocity") == "pressure":
         speed = _spf_need(n, "Uref", "a reference velocity at a pressure inlet")
     elif normal_speed is not None:
@@ -2375,8 +2467,13 @@ def _spf_inlet_turbulence(n, ctx, normal_speed=None):
         speed = "sqrt(" + "+".join(f"({n.get(f'u{c}', '0')})^2" for c in "xyz"[:ctx.sdim]) + ")"
     k = f"1.5*(({speed})*({_spf_need(n, 'turb_I', 'a turbulence intensity at the inlet')}))^2"
     length = _spf_need(n, "turb_L", "a turbulence length scale at the inlet")
-    return {"Kinetic Energy": ctx.value(k),
-            "Kinetic Dissipation": ctx.value(f"{KE_CONSTANTS['KE Cmu'] ** 0.75!r}*({k})^1.5/({length})")}
+    cmu = KE_CONSTANTS["KE Cmu"]
+    if _spf_sst(n):
+        diss = f"sqrt({k})/({cmu ** 0.25!r}*({length}))"
+    else:
+        diss = f"{cmu ** 0.75!r}*({k})^1.5/({length})"
+    return {"Kinetic Energy": ctx.value(k), "Kinetic Dissipation": ctx.value(diss),
+            "__turb_dissipation__": (diss, length)}                 # limited near a wall by sif._limit_inlet_length
 
 
 def _spf_inlet(n, ctx, d=None):
@@ -2420,7 +2517,8 @@ feature("spf.inlet", "Inlet", "inl", "flow_inlet", "boundary", "bc", _spf_inlet,
                Prop("turb_L", "Turbulence length scale:", default="", unit="m", section="Turbulence Conditions",
                     symbol="L", visible=SPF_TURBULENT,
                     tip="k-epsilon model: the inflow carries ε = 0.09^(3/4)·k^(3/2)/L. About 7 % of the hydraulic "
-                        "diameter for a fully developed duct flow."),
+                        "diameter for a fully developed duct flow. With Elmer in 2D it is limited next to a wall "
+                        "to 0.41 times the distance to it."),
                Prop("Uref", "Reference velocity:", default="", unit="m/s", section="Turbulence Conditions",
                     symbol="U", visible=lambda p: SPF_TURBULENT(p) and p.get("type") == "pressure",
                     tip="k-epsilon model: the speed U that the turbulence intensity refers to at a pressure inlet")],
@@ -2477,27 +2575,34 @@ def _spf_solvers(ph, ctx):
          "Variable": f"Flow Solution[Velocity:{d} Pressure:1]", "Stabilize": True}
     if ph.get("stokes", False):
         ctx.equation_extra["NS Convect"] = False
-    if ph.get("turbulence_model", "laminar") == "k_omega_sst":
-        from .sif import SifError
-        raise SifError(f"{ph.label}: k-omega SST is solved by the OpenFOAM backend only; with Elmer choose k-epsilon "
-                       "or laminar flow")
+    model = _spf_model(ph)
     if not _spf_turbulent(ph):
         s.update(ctx.solver_settings(ph, nonlin(maxit=ctx.nl_iters(ph, 30), tol=1e-6, newton_after=5, relax=1.0)))
         return [s]
     from . import units
     from .sif import SifError
-    if ph.get("stokes", False):
-        raise SifError(f"{ph.label}: the k-epsilon model and Stokes flow exclude each other")
     if ctx.axi:
         # NavierStokesWallLaw (NavierStokes.F90, Elmer 9.0 to 26.2.1 and devel of December 2026) integrates over the
         # boundary without the radius: the wall shear stress comes out 1/r times too large (r in m), 200 times in
-        # a pipe of 5 mm.
+        # a pipe of 5 mm.  For SST, SSTKomega.F90 also leaves strain and vorticity unset outside Cartesian coordinates.
         raise SifError(f"{ph.label}: turbulent flow in a 2D axisymmetric model is not available with Elmer, because its "
                        "wall function leaves out the radius and the wall friction comes out wrong. Use the OpenFOAM "
                        "backend instead")
-    if ctx.step.kind != "study.stationary" or ctx.sdim == 3:
-        raise SifError(f"{ph.label}: the k-epsilon model is verified for stationary studies in 2D planar models "
-                       "only")
+    if model == "k_omega_sst":
+        if ph.get("stokes", False):
+            raise SifError(f"{ph.label}: the k-omega SST model and Stokes flow exclude each other")
+        if ctx.sdim == 3:
+            raise SifError(f"{ph.label}: k-omega SST on Elmer is verified for 2D planar models only (not 3D); "
+                           "use the OpenFOAM backend for 3D turbulent flow")
+        if ctx.step.kind != "study.stationary":
+            raise SifError(f"{ph.label}: k-omega SST on Elmer is verified for stationary studies only; "
+                           "use the OpenFOAM backend for time-dependent turbulent flow")
+    else:
+        if ph.get("stokes", False):
+            raise SifError(f"{ph.label}: the k-epsilon model and Stokes flow exclude each other")
+        if ctx.step.kind != "study.stationary" or ctx.sdim == 3:
+            raise SifError(f"{ph.label}: the k-epsilon model is verified for stationary studies in 2D planar models "
+                           "only")
     try:
         relax = float(units.evaluate(str(ph.get("turb_relax", "0.25") or "0.25")))
         iters = int(ph.get("turb_iters", 2500) or 2500)
@@ -2505,14 +2610,29 @@ def _spf_solvers(ph, ctx):
         raise SifError(f"{ph.label}: {exc}") from exc
     if not 0.0 < relax <= 1.0 or iters < 1:
         raise SifError(f"{ph.label}: the under-relaxation factor must lie in (0, 1] and the iteration count be positive")
-    # segregated iteration as in Elmer's own k-epsilon cases (e.g. fem/tests/Step_ke): the turbulence solve comes
-    # FIRST so the turbulent viscosity is current when the momentum equation is solved; one under-relaxed solve
-    # of the flow and of the turbulence per coupling (steady-state) iteration.  The under-relaxation factor is
-    # driven by the Turbulence > Under-relaxation factor Prop.  Its default 0.25 converges channels of water 1 cm high
-    # from 1 to 10 m/s on Elmer 9.0 and 26.2.1 (20 m/s needs 0.15); the 0.75 of Elmer's own reference swings there
-    # since the corners of the inlet carry their full speed.  Newton acceleration after 20/10 iterations.
-    ke_nl = nonlin(maxit=1, tol=1e-6, newton_after=20, relax=relax)
+    # segregated iteration as in Elmer's own turbulence cases (Step_ke, Step_sst-kw-wf, diffuser_sst): the
+    # turbulence solve comes FIRST so the turbulent viscosity is current when the momentum equation is solved;
+    # one under-relaxed solve of the flow and of the turbulence per coupling (steady-state) iteration.
+    turb_nl = nonlin(maxit=1, tol=1e-6, newton_after=20, relax=relax)
     ns_nl = nonlin(maxit=1, tol=1e-6, newton_after=10, relax=relax)
+    # Picard iterations to the end.  Elmer keeps its Newton switch between the coupling iterations (a saved variable in
+    # FlowSolve), so once the damped change of the flow fell below 1e-3, every later solve was a Newton step with the
+    # turbulent viscosity held fixed.  Behind a step k-omega SST then ran away on three of eight models, to an error
+    # from InvertMatrix; with Picard iterations all of them settle, on Elmer 9.0 and 26.2.1.
+    for nl in (turb_nl, ns_nl):
+        nl.update({"Nonlinear System Newton After Iterations": 100000, "Nonlinear System Newton After Tolerance": 0.0})
+    s.update(ctx.solver_settings(ph, dict(ns_nl)))
+    s["__coupling_min__"] = iters
+    # measured on the channel (Elmer 9.0): 1e-5 converges in ~390 steady-state iterations, 1e-6 stalls near 1e-4
+    # and runs the whole 2500-iteration budget, so a study asking for less than 1e-5 gets 1e-5 (with a warning)
+    s["__coupling_tol_min__"] = 1e-5
+    if model == "k_omega_sst":
+        dist = {"Equation": "Distance", "Procedure": ("DistanceSolve", "DistanceSolver1"),
+                "Variable": '"Wall Distance"', "Exec Solver": "Before Simulation"}
+        sst = {"Equation": "SST K-Omega", "Procedure": ("SSTKomega", "SSTKomega"),
+               "Variable": "ko[Kinetic Energy:1 Kinetic Dissipation:1]", "Stabilization Method": "Stabilized"}
+        sst.update(ctx.solver_settings(ph, dict(turb_nl)))
+        return [dist, sst, s]
     # "Stabilization Method": Elmer 9.0's KESolver only tests for the string 'bubbles' (absent keyword = bubbles
     # ON); any other value selects plain Galerkin. Elmer's reference Step_ke uses Bubbles, but with Bubbles this
     # channel diverged on Elmer 9.0 (NaN in the solution norm), so "Stabilized" is emitted to get plain Galerkin,
@@ -2520,12 +2640,7 @@ def _spf_solvers(ph, ctx):
     # SUPG option (GetStabilizeFlag); that is not verified here.
     ke = {"Equation": "K-Epsilon", "Procedure": ("KESolver", "KESolver"),
           "Variable": "K-eps[Kinetic Energy:1 Kinetic Dissipation:1]", "Stabilization Method": "Stabilized"}
-    ke.update(ctx.solver_settings(ph, dict(ke_nl)))
-    s.update(ctx.solver_settings(ph, dict(ns_nl)))
-    s["__coupling_min__"] = iters
-    # measured on the channel (Elmer 9.0): 1e-5 converges in ~390 steady-state iterations, 1e-6 stalls near 1e-4
-    # and runs the whole 2500-iteration budget, so a study asking for less than 1e-5 gets 1e-5 (with a warning)
-    s["__coupling_tol_min__"] = 1e-5
+    ke.update(ctx.solver_settings(ph, dict(turb_nl)))
     return [ke, s]
 
 
@@ -2551,8 +2666,8 @@ define_physics(PhysicsDef(
                       choices=[("laminar", "Laminar (none)"), ("k_epsilon", "RANS k-epsilon (kEpsilon)"),
                                ("k_omega_sst", "RANS k-omega SST (kOmegaSST)")],
                       section="Physical Model",
-                      tip="A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary "
-                          "studies, 2D planar) and OpenFOAM. k-omega SST: OpenFOAM only."),
+                      tip="A Reynolds-averaged model with wall functions. k-epsilon and k-omega SST: Elmer (KESolver, "
+                          "SSTKomega; stationary studies, 2D planar) and OpenFOAM."),
                  Prop("turb_intensity", "Turbulence intensity:", "expr", "0.05", section="OpenFOAM Turbulence",
                       symbol="I", tip="OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet "
                                       "k = 1.5 (U I)^2.",
@@ -2565,20 +2680,18 @@ define_physics(PhysicsDef(
                       visible=lambda p: p.get("turbulence_model", "laminar") != "laminar"
                           and p.get("__flow_backend") != "elmer"),
                  Prop("turb_relax", "Under-relaxation factor:", default="0.25", section="Elmer Turbulence",
-                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon"
+                      visible=lambda p: p.get("turbulence_model", "laminar") in ("k_epsilon", "k_omega_sst")
                           and p.get("__flow_backend") != "openfoam",
                       tip="Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. "
-                          "k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.25 "
-                          "converges channels of water 1 cm high from 1 to 10 m/s; lower it when the iterations "
-                          "swing without settling. A "
-                          "damping factor other than 1 in the study's Solver Configurations takes its place."),
+                          "Lower it when the iterations swing without settling. A damping factor other than 1 in "
+                          "the study's Solver Configurations takes its place."),
                  Prop("turb_iters", "Segregated iterations:", "int", 2500, section="Elmer Turbulence",
-                      visible=lambda p: p.get("turbulence_model", "laminar") == "k_epsilon"
+                      visible=lambda p: p.get("turbulence_model", "laminar") in ("k_epsilon", "k_omega_sst")
                           and p.get("__flow_backend") != "openfoam",
-                      tip="Elmer backend. Largest number of flow and turbulence solves in turn. Segregated k-epsilon "
-                          "converges only tenths of a percent per iteration once wall functions are valid, so a "
-                          "well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 "
-                          "coupling tolerance. The study's Max coupling iterations applies instead when larger.")])
+                      tip="Elmer backend. Largest number of flow and turbulence solves in turn. A well-posed "
+                          "turbulent case can need hundreds to a few thousand iterations to reach Elmer's own "
+                          "1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when "
+                          "larger.")])
 
 # =========================================================================== Pressure Acoustics, Frequency Domain
 feature("acpr.pam", "Pressure Acoustics", "pam", "feature_domain", "domain", "material",

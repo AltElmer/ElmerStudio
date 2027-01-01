@@ -100,6 +100,11 @@ CATALOG = [
     ("spf.w", "velocity", 2, "Velocity field, z component", "m/s", "scalar"),
     ("spf.k", "kinetic energy", None, "Turbulent kinetic energy", "m^2/s^2", "scalar"),
     ("spf.ep", "kinetic dissipation", None, "Turbulent dissipation rate", "m^2/s^3", "scalar"),
+    ("spf.om", "specific dissipation", None, "Specific dissipation rate", "1/s", "scalar"),
+    ("spf.muT", "turbulent dynamic viscosity", None, "Turbulent dynamic viscosity", "Pa*s", "scalar"),
+    ("spf.nuT", "turbulent viscosity", None, "Turbulent kinematic viscosity", "m^2/s", "scalar"),
+    ("spf.yPlus", "wall yplus", None, "Wall dimensionless distance y+", "1", "scalar"),
+    ("spf.u_tau", "friction velocity", None, "Friction velocity", "m/s", "scalar"),
     ("p", "pressure", None, "Pressure", "Pa", "scalar"),
     ("acpr.p_t", "pressure wave", 0, "Total acoustic pressure (real part)", "Pa", "scalar"),
     ("acpr.p_im", "pressure wave", 1, "Total acoustic pressure (imaginary part)", "Pa", "scalar"),
@@ -154,6 +159,7 @@ UNIT_FAMILIES = [
     ["W/m^3", "kW/m^3", "MW/m^3", "W/cm^3", "W/mm^3"], ["mol/m^3", "mmol/m^3", "mol/L", "mmol/L"],
     ["J/m^3", "kJ/m^3", "mJ/m^3"], ["C/m^2", "uC/m^2", "nC/m^2"], ["A/m", "kA/m"], ["Wb/m", "mWb/m"],
     ["ohm", "mohm", "kohm", "Mohm"], ["H", "mH", "uH", "nH"], ["F", "mF", "uF", "nF", "pF"],
+    ["Pa*s", "mPa*s"], ["m^2/s", "cm^2/s", "mm^2/s"], ["1/s", "1/min"],
 ]
 
 
@@ -329,6 +335,10 @@ class Solution:
         self._cmatrix: np.ndarray | None = None
         self._scalars = (None, {})       # (file stamp, {name: one value per saved frame}): see scalars()
         self._side_cache = (None, {})    # (frame, per-domain field values): see sides()
+        self.turbulence_warnings: list[str] = []
+        self.turbulence_reset_share = 0.0      # of the nodes: k and epsilon (or omega) reset by Elmer, last frame read
+        self._turb_warn_keys: set[tuple] = set()
+        self._disk_user_funcs: dict | None = None
 
     @property
     def capacitance_matrix(self) -> np.ndarray | None:
@@ -780,8 +790,345 @@ class Solution:
                 out[k] = a
         if self.moving and getattr(self, "_mesh_index", 0) == 0:   # deforming electrodes: displacement from the start
             out["mesh displacement"] = (np.asarray(self.topo.nodes, float) - self.initial_nodes()) * self.scale
+        self._turbulence_arrays(out, i)
         self._cache = {i: out}
         return out
+
+    def _record_turb_warning(self, key: tuple, msg: str) -> None:
+        if key not in self._turb_warn_keys:
+            self._turb_warn_keys.add(key)
+            self.turbulence_warnings.append(msg)
+
+    def _prop_funcs(self) -> dict:
+        if self.user_funcs:
+            return self.user_funcs
+        if self._disk_user_funcs is None:
+            self._disk_user_funcs = {}
+            mpath = os.path.join(self.folder, "model.json")
+            if os.path.isfile(mpath):
+                try:
+                    from .model import Model
+                    from .sif import global_eval_funcs
+                    with open(mpath, encoding="utf-8") as f:
+                        m = Model.from_dict(json.load(f))
+                    params = {**(self.meta.get("params") or {}), **self.params}
+                    self._disk_user_funcs = global_eval_funcs(m.global_defs, params)
+                except (OSError, ValueError, TypeError, KeyError, units.ExprError):
+                    self._disk_user_funcs = {}
+        return self._disk_user_funcs
+
+    def _prop_env(self, out: dict, mask: np.ndarray, frame_i: int) -> dict:
+        """Build the nodal evaluation namespace (params, coordinates, t, and solution fields) on *mask*."""
+        pts = np.asarray(self.topo.nodes, float)[mask] * self.scale
+        env: dict = {**(self.meta.get("params") or {}), **self.params}
+        env["x"], env["y"], env["z"] = pts[:, 0], pts[:, 1], pts[:, 2]
+        if self.sdim == 2:
+            env["r"] = pts[:, 0]
+            if self.meta.get("axi"):
+                env["z"] = pts[:, 1]
+        if self.kind == "study.time" and 0 <= frame_i < len(self.frames):
+            env["t"] = float(self.frames[frame_i].value)
+        else:
+            env.setdefault("t", 0.0)
+        if self.kind == "study.freq" and 0 <= frame_i < len(self.frames):
+            env["freq"] = float(self.frames[frame_i].value)
+        # Expose every solution field that sif.py ctx.fields / CATALOG / SHORT accept
+        for alias, src, comp, _lbl, _u, _k in self.catalog:
+            if src not in out:
+                continue
+            a = np.asarray(out[src])
+            if comp is None:
+                v = a[mask] if a.ndim == 1 else a[mask, 0]
+            elif isinstance(comp, int):
+                if a.ndim < 2 or comp >= a.shape[1]:
+                    continue
+                v = a[mask, comp]
+            elif comp == "mag":
+                v = np.linalg.norm(a[mask], axis=1) if a.ndim == 2 else np.abs(a[mask])
+            else:
+                continue
+            env[alias.replace(".", "_")] = v
+        for k, a in out.items():
+            aa = np.asarray(a)
+            if aa.ndim == 1:
+                env.setdefault(k.replace(" ", "_"), aa[mask])
+        for short_name, full_name in SHORT.items():
+            fk = full_name.replace(".", "_")
+            if fk in env:
+                env[short_name] = env[fk]
+        if "velocity" in out:
+            vel = np.asarray(out["velocity"], float)
+            if vel.ndim == 2:
+                for idx, (c_short, c_spf) in enumerate((("u", "u_spf_x"), ("v", "u_spf_y"), ("w", "u_spf_z"))):
+                    col = vel[mask, idx] if idx < vel.shape[1] else np.zeros(len(pts), dtype=float)
+                    env.setdefault(c_short, col)
+                    env.setdefault(c_spf, col)
+        for src, prefix in (("phil grad", "dphild"), ("phil flux", "phil_flux_")):
+            if src in out and np.asarray(out[src]).ndim == 2:
+                arr_v = np.asarray(out[src], float)
+                for idx, axis in enumerate("xyz"):
+                    if idx < arr_v.shape[1]:
+                        env.setdefault(f"{prefix}{axis}", arr_v[mask, idx])
+        for sym, src in (("k", "kinetic energy"), ("ep", "kinetic dissipation"), ("om", "specific dissipation")):
+            if src in out:
+                a = np.asarray(out[src], float)
+                env.setdefault(sym, a[mask] if a.ndim == 1 else a[mask, 0])
+        return env
+
+    def _eval_node_prop(self, spec, mask: np.ndarray, out: dict, frame_i: int) -> np.ndarray:
+        """Evaluate a stored numeric value or SI expression on the nodes selected by *mask*."""
+        count = int(np.sum(mask))
+        if not count:
+            return np.zeros(0, float)
+        if isinstance(spec, (int, float)):
+            return np.full(count, float(spec), dtype=float)
+        env = self._prop_env(out, mask, frame_i)
+        val = np.real(units.evaluate(_dotted(str(spec)), env, self._prop_funcs()))
+        return np.broadcast_to(np.asarray(val, float), (count,)).copy()
+
+    def _turbulence_arrays(self, out: dict, frame_i: int) -> None:
+        """Derive turbulence viscosity, omega separation, and wall-law u_tau / y+ when not written by the solver.
+
+        OpenFOAM writes nut, omega, yPlus and wallShearStress directly (converted into VTU by convert.py), so
+        existing arrays are kept untouched. Elmer writes k and 'kinetic dissipation' (which holds omega in SST
+        k-omega), so omega is separated from spf.ep and nuT, muT, u_tau, y+ are computed from the run's own
+        constants. On Elmer walls, KEWALL (fem/src/Walls.F90) uses fixed CMYY = 0.09 and alpha = min(1, y+/10):
+        k = (u_tau^2 / sqrt(0.09)) * min(1, y+/10), inverted across the branch join at y+ = 10.
+        Any property evaluation failure is recorded once as a warning and omits only the dependent quantity.
+        """
+        turb = self.meta.get("turbulence")
+        if not turb or turb.get("model") in (None, "", "laminar"):
+            return
+        model = str(turb["model"])
+        n = len(self.topo.nodes)
+        if model == "k_omega_sst" and "kinetic dissipation" in out:
+            if "specific dissipation" not in out:
+                out["specific dissipation"] = out.pop("kinetic dissipation")
+            else:
+                out.pop("kinetic dissipation")
+
+        def _domain_field(key: str, label: str, default: float | None = None) -> np.ndarray | None:
+            arr = np.full(n, np.nan if default is None else float(default), dtype=float)
+            doms = turb.get("domains") or {}
+            had_any = False
+            if doms:
+                for d_str, info in sorted(doms.items()):
+                    if key not in info or info[key] is None:
+                        continue
+                    mask = self._node_mask("domain", [int(d_str)])
+                    if mask is None or not np.any(mask):
+                        continue
+                    spec = info[key]
+                    try:
+                        arr[mask] = self._eval_node_prop(spec, mask, out, frame_i)
+                        had_any = True
+                    except (units.ExprError, ValueError, TypeError, ZeroDivisionError,
+                            KeyError, ArithmeticError, NameError) as exc:
+                        self._record_turb_warning(
+                            (key, str(spec)),
+                            f"Turbulence result skipped: could not evaluate {label} ({spec!r}): {exc}",
+                        )
+                        return None
+            elif key in turb and turb[key] is not None:
+                spec = turb[key]
+                try:
+                    arr[:] = self._eval_node_prop(spec, np.ones(n, dtype=bool), out, frame_i)
+                    had_any = True
+                except (units.ExprError, ValueError, TypeError, ZeroDivisionError,
+                        KeyError, ArithmeticError, NameError) as exc:
+                    self._record_turb_warning(
+                        (key, str(spec)),
+                        f"Turbulence result skipped: could not evaluate {label} ({spec!r}): {exc}",
+                    )
+                    return None
+            return arr if (had_any or default is not None) else None
+
+        need_nut_ke = "turbulent viscosity" not in out and model == "k_epsilon"
+        need_nut_sst = "turbulent viscosity" not in out and model == "k_omega_sst"
+        need_mut = "turbulent dynamic viscosity" not in out
+        walls = turb.get("walls") or {}
+        need_wall = "wall yplus" not in out and bool(walls) and "kinetic energy" in out
+
+        cmu = _domain_field("cmu", "KE Cmu", turb.get("cmu", 0.09)) if need_nut_ke else None
+        if need_nut_ke and cmu is not None:
+            k_arr, ep_arr = out.get("kinetic energy"), out.get("kinetic dissipation")
+            if k_arr is not None and ep_arr is not None:
+                k = np.asarray(k_arr, float)
+                ep = np.asarray(ep_arr, float)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    valid = np.isfinite(k) & np.isfinite(ep) & np.isfinite(cmu)
+                    nut = np.where(valid, np.where(ep > 0.0, cmu * np.maximum(k, 0.0) ** 2 / ep, 0.0), np.nan)
+                out["turbulent viscosity"] = nut
+
+        rho = (_domain_field("rho", "density (rho)", (self.meta.get("foam") or {}).get("rho"))
+               if (need_mut or need_wall or need_nut_ke or need_nut_sst) else None)
+        mu = _domain_field("mu", "dynamic viscosity (mu)") if (need_wall or need_nut_ke or need_nut_sst) else None
+
+        if need_nut_sst and rho is not None and mu is not None:
+            nut = self._sst_kinematic_viscosity(out, rho, mu)
+            if nut is not None:
+                out["turbulent viscosity"] = nut
+
+        # Nodes where the last solve gave k or epsilon at or below zero.  KESolver resets them so that nu_T is exactly
+        # the fluid's own viscosity (9.0 to 26.2.1), or to exactly KE Clip = 1e-6 of the largest k and epsilon (the
+        # KESolver rewritten in December 2026, and k in the older ones); SSTKomega sets k to 1e-12.
+        if (need_nut_ke or need_nut_sst) and rho is not None and mu is not None and "turbulent viscosity" in out:
+            if model == "k_epsilon":
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    reset = np.abs(np.asarray(out["turbulent viscosity"], float) * rho / mu - 1.0) < 1e-6
+                for name in ("kinetic energy", "kinetic dissipation"):
+                    v = np.asarray(out[name], float)
+                    reset |= np.isclose(v, 1e-6 * np.nanmax(v), rtol=1e-4, atol=0.0)
+            else:
+                reset = np.asarray(out["kinetic energy"], float) <= 1.0001e-12
+            self.turbulence_reset_share = float(np.mean(reset)) if n else 0.0
+
+        if need_mut and rho is not None and "turbulent viscosity" in out:
+            nut = np.asarray(out["turbulent viscosity"], float)
+            out["turbulent dynamic viscosity"] = rho * nut
+
+        if need_wall and rho is not None and mu is not None:
+            k = np.asarray(out["kinetic energy"], float)
+            c_wall = 0.09                       # KEWALL (Walls.F90) uses fixed CMYY = 0.09, not KE Cmu
+            sqrt_c = math.sqrt(c_wall)
+            c_quarter = c_wall ** 0.25
+            ut_sum = np.zeros(n, dtype=float)
+            yp_sum = np.zeros(n, dtype=float)
+            cnt = np.zeros(n, dtype=int)
+            for b_str, dw_spec in sorted(walls.items()):
+                mask = self._node_mask("boundary", [int(b_str)])
+                if mask is None or not np.any(mask):
+                    continue
+                try:
+                    dw = self._eval_node_prop(dw_spec, mask, out, frame_i)
+                except (units.ExprError, ValueError, TypeError, ZeroDivisionError,
+                        KeyError, ArithmeticError, NameError) as exc:
+                    self._record_turb_warning(
+                        ("delta_w", str(dw_spec)),
+                        f"Turbulence wall y+ skipped on boundary {b_str}: "
+                        f"could not evaluate Wall distance delta_w ({dw_spec!r}): {exc}",
+                    )
+                    continue
+                rho_m, mu_m = rho[mask], mu[mask]
+                k_m = np.maximum(k[mask], 0.0)
+                # Invert KEWALL: k = (u_tau^2 / sqrt(0.09)) * min(1, y+/10).
+                # Branches meet at y+ = 10: u_tau_10 = 10*mu/(rho*dw), k_10 = u_tau_10^2 / sqrt(0.09).
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    ut10 = 10.0 * mu_m / (rho_m * dw)
+                    k10 = (ut10 ** 2) / sqrt_c
+                    ut_hi = c_quarter * np.sqrt(k_m)
+                    ut_lo = np.cbrt(10.0 * mu_m * sqrt_c * k_m / (rho_m * dw))
+                    ut = np.where(k_m >= k10, ut_hi, ut_lo)
+                    yp = rho_m * ut * dw / mu_m
+                ok = (np.isfinite(ut) & np.isfinite(yp) & np.isfinite(k[mask])
+                      & (rho_m > 0.0) & (mu_m > 0.0) & (dw > 0.0))
+                idx = np.where(mask)[0][ok]
+                ut_sum[idx] += ut[ok]
+                yp_sum[idx] += yp[ok]
+                cnt[idx] += 1
+            if np.any(cnt > 0):
+                u_tau = np.full(n, np.nan, dtype=float)
+                y_plus = np.full(n, np.nan, dtype=float)
+                on = cnt > 0
+                u_tau[on] = ut_sum[on] / cnt[on]
+                y_plus[on] = yp_sum[on] / cnt[on]
+                out["friction velocity"] = u_tau
+                out["wall yplus"] = y_plus
+
+    def _sst_kinematic_viscosity(self, out: dict, rho: np.ndarray, mu: np.ndarray) -> np.ndarray | None:
+        """Menter k-omega SST eddy viscosity acting in Elmer's momentum equation
+        (MaterialModels.F90, case 'sst k-omega'): nu_T = a1 * k / max(a1 * omega, S * F2), with a1 = 0.31,
+        beta* = 0.09, S = sqrt(2 S_ij S_ij) (strain rate magnitude), and
+        F2 = tanh(max(2*sqrt(k)/(beta* * omega * d), 500*nu/(d^2 * omega))^2).
+        """
+        k_arr = out.get("kinetic energy")
+        om_arr = out.get("specific dissipation")
+        d_arr = out.get("wall distance")
+        vel_arr = out.get("velocity")
+        if k_arr is None or om_arr is None or d_arr is None or vel_arr is None:
+            return None
+        k = np.asarray(k_arr, float)
+        om = np.asarray(om_arr, float)
+        d = np.asarray(d_arr, float)
+        vel = np.asarray(vel_arr, float)
+        n = len(self.topo.nodes)
+        if vel.ndim != 2 or len(vel) != n:
+            return None
+        if vel.shape[1] < 3:
+            vel = np.column_stack([vel] + [np.zeros(n, dtype=float)] * (3 - vel.shape[1]))
+        grid = self.topo.bulk_grid()
+        grid.points = np.asarray(self.topo.nodes, float) * self.scale
+        grid.point_data["vel"] = vel[:, :3]
+        grad = np.asarray(grid.compute_derivative(scalars="vel", gradient="grad").point_data["grad"], float)
+        # VTK gradient of a 3-vector is ordered [du/dx, du/dy, du/dz, dv/dx, dv/dy, dv/dz, dw/dx, dw/dy, dw/dz]
+        ux, uy, uz = grad[:, 0], grad[:, 1], grad[:, 2]
+        vx, vy, vz = grad[:, 3], grad[:, 4], grad[:, 5]
+        wx, wy, wz = grad[:, 6], grad[:, 7], grad[:, 8]
+        if self.sdim == 2:
+            ss = 2.0 * (ux ** 2 + vy ** 2) + (uy + vx) ** 2
+        else:
+            ss = 2.0 * (ux ** 2 + vy ** 2 + wz ** 2) + (uy + vx) ** 2 + (uz + wx) ** 2 + (vz + wy) ** 2
+        strain = np.sqrt(np.maximum(ss, 0.0))
+        a1 = 0.31
+        beta_star = 0.09
+        with np.errstate(divide="ignore", invalid="ignore"):
+            nu = mu / rho
+            k_pos = np.maximum(k, 0.0)
+            term1 = np.where((om > 0.0) & (d > 0.0), 2.0 * np.sqrt(k_pos) / (beta_star * om * d), np.inf)
+            term2 = np.where((om > 0.0) & (d > 0.0), 500.0 * nu / (d ** 2 * om), np.inf)
+            arg2 = np.maximum(term1, term2)
+            # clip arg2 before squaring to avoid overflow in tanh(arg2^2)
+            f2 = np.tanh(np.minimum(arg2, 20.0) ** 2)
+            denom = np.maximum(a1 * om, strain * f2)
+            valid = np.isfinite(k) & np.isfinite(om) & np.isfinite(d) & np.isfinite(rho) & np.isfinite(mu) & (rho > 0.0)
+            return np.where(valid, np.where((om > 0.0) & (denom > 0.0), a1 * k_pos / denom, 0.0), np.nan)
+
+    def export_vtu(self, path: str, i: int | None = None) -> None:
+        """Write frame *i* to a VTU file.
+
+        Non-turbulent converged runs keep an exact byte copy of the solver's VTU file (and non-converged ones add
+        only SolutionStatus) so no other physics gains extra arrays. Turbulent runs include derived turbulence
+        arrays (turbulent viscosity, y+, u_tau, and omega instead of kinetic dissipation for k-omega SST).
+        """
+        import shutil
+        import pyvista as pv
+
+        fi = self.frame_index(i)
+        src_file = self.frames[fi].file if 0 <= fi < len(self.frames) else ""
+        validity = self.validity_label
+        turb = self.meta.get("turbulence") or {}
+        is_turb = turb.get("model") not in (None, "", "laminar")
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+        if not is_turb and src_file and os.path.isfile(src_file):
+            if not validity or validity == "converged":
+                shutil.copy(src_file, path)
+                return
+            grid = pv.read(src_file)
+            grid.field_data["SolutionStatus"] = np.array([validity])
+            grid.save(path)
+            return
+        arr = self.arrays(fi)
+        if src_file and os.path.isfile(src_file):
+            grid = pv.read(src_file)
+            if grid.n_points != len(self.topo.nodes):
+                grid = self.bulk_grid().copy()
+                grid.points = np.asarray(self.topo.nodes, float) * self.scale
+        else:
+            grid = self.bulk_grid().copy()
+            grid.points = np.asarray(self.topo.nodes, float) * self.scale
+        if turb.get("model") == "k_omega_sst":
+            for k in list(grid.point_data.keys()):
+                if k.lower() == "kinetic dissipation":
+                    del grid.point_data[k]
+        present = {k.lower() for k in grid.point_data.keys()}
+        turb_keys = ("specific dissipation", "turbulent viscosity", "turbulent dynamic viscosity",
+                     "wall yplus", "friction velocity")
+        for k in turb_keys:
+            if k in arr and k not in present:
+                grid.point_data[k] = np.asarray(arr[k], float)
+        if validity and validity != "converged":
+            grid.field_data["SolutionStatus"] = np.array([validity])
+        grid.save(path, binary=True)
 
     def _field_of_potential(self, arr: dict, points):
         """Electrostatics on quadratic elements: E = -grad V from the shape functions of the solved potential, at each
@@ -1553,7 +1900,11 @@ class Solution:
         P = np.atleast_2d(np.asarray(points, float)) / self.scale
         if P.shape[1] == 2:
             P = np.column_stack([P, np.zeros(len(P))])
-        return _probe(g, P)
+        out = _probe(g, P)
+        bad = np.where(np.isnan(out))[0]
+        if len(bad) and np.any(np.isnan(vals)) and np.any(np.isfinite(vals)):
+            out[bad] = _probe_boundary(self.boundary_grid(), vals, P[bad])
+        return out
 
     def line_eval(self, expr, i, p0, p1, n=200):
         vals = self.evaluate(expr, i)
@@ -1565,6 +1916,9 @@ class Solution:
             a, b = np.append(a, 0), np.append(b, 0)
         pts = a + np.linspace(0, 1, n + 1)[:, None] * (b - a)
         f = _probe(g, pts)
+        bad = np.where(np.isnan(f))[0]
+        if len(bad) and np.any(np.isnan(vals)) and np.any(np.isfinite(vals)):
+            f[bad] = _probe_boundary(self.boundary_grid(), vals, pts[bad])
         s = np.linalg.norm(pts - pts[0], axis=1) * self.scale
         return s, pts * self.scale, f
 
@@ -1596,6 +1950,200 @@ def _probe(g, P):
             if d[k] <= tol:
                 out[j] = float(np.asarray(g.point_data["f"])[k])
     return out
+
+
+def _probe_boundary(bg, vals: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """Interpolate a boundary-only nodal field (NaN in the interior) at points *pts* lying on finite boundary cells.
+
+    Bulk-cell probing yields NaN on wall edges whenever the opposite interior vertex is NaN (0 * NaN = NaN).
+    Points off the finite boundary cells remain NaN.
+    """
+    out = np.full(len(pts), np.nan, dtype=float)
+    if bg is None or not getattr(bg, "n_cells", 0) or not len(pts):
+        return out
+    X = np.asarray(bg.points, float)
+    span = float(np.linalg.norm(np.ptp(X, axis=0))) or 1.0
+    tol = 1e-5 * span
+    cd = getattr(bg, "cells_dict", None) or {}
+    segs = []
+    tris = []
+    for ct, conn in cd.items():
+        ct = int(ct)
+        c = np.asarray(conn, dtype=np.int64)
+        if ct == 3:
+            segs.append(c)
+        elif ct == 21:
+            segs.append(c[:, [0, 2]])
+            segs.append(c[:, [2, 1]])
+        elif ct in (5, 22):
+            tris.append(c[:, :3])
+        elif ct in (9, 23, 28):
+            tris.append(c[:, [0, 1, 2]])
+            tris.append(c[:, [0, 2, 3]])
+    if segs:
+        S = np.vstack(segs)
+        ok = np.isfinite(vals[S[:, 0]]) & np.isfinite(vals[S[:, 1]])
+        S = S[ok]
+        if len(S):
+            A, B = X[S[:, 0]], X[S[:, 1]]
+            AB = B - A
+            L2 = np.sum(AB * AB, axis=1)
+            for j, q in enumerate(pts):
+                t = np.clip(np.sum((q - A) * AB, axis=1) / np.where(L2 > 0, L2, 1.0), 0.0, 1.0)
+                proj = A + t[:, None] * AB
+                d = np.linalg.norm(proj - q, axis=1)
+                k = int(np.argmin(d))
+                if d[k] <= tol:
+                    out[j] = float((1.0 - t[k]) * vals[S[k, 0]] + t[k] * vals[S[k, 1]])
+    if tris and np.any(np.isnan(out)):
+        T = np.vstack(tris)
+        ok = np.isfinite(vals[T[:, 0]]) & np.isfinite(vals[T[:, 1]]) & np.isfinite(vals[T[:, 2]])
+        T = T[ok]
+        if len(T):
+            A, B, C = X[T[:, 0]], X[T[:, 1]], X[T[:, 2]]
+            v0, v1 = B - A, C - A
+            d00 = np.sum(v0 * v0, axis=1)
+            d01 = np.sum(v0 * v1, axis=1)
+            d11 = np.sum(v1 * v1, axis=1)
+            denom = d00 * d11 - d01 * d01
+            valid = denom > 0
+            A, B, C, v0, v1 = A[valid], B[valid], C[valid], v0[valid], v1[valid]
+            d00, d01, d11, denom, T = d00[valid], d01[valid], d11[valid], denom[valid], T[valid]
+            if len(T):
+                for j in np.where(np.isnan(out))[0]:
+                    q = pts[j]
+                    v2 = q - A
+                    d20 = np.sum(v2 * v0, axis=1)
+                    d21 = np.sum(v2 * v1, axis=1)
+                    u = (d11 * d20 - d01 * d21) / denom
+                    v = (d00 * d21 - d01 * d20) / denom
+                    w = 1.0 - u - v
+                    inside = (u >= -1e-6) & (v >= -1e-6) & (w >= -1e-6)
+                    if not np.any(inside):
+                        continue
+                    idx = np.where(inside)[0]
+                    proj = w[idx, None] * A[idx] + u[idx, None] * B[idx] + v[idx, None] * C[idx]
+                    d = np.linalg.norm(proj - q, axis=1)
+                    m = int(np.argmin(d))
+                    if d[m] <= tol:
+                        k = idx[m]
+                        out[j] = float(w[k] * vals[T[k, 0]] + u[k] * vals[T[k, 1]] + v[k] * vals[T[k, 2]])
+    return out
+
+
+def turbulence_yplus_stats(sol: Solution, i: int | None = None, low: float = 30.0, high: float = 300.0) -> dict | None:
+    """Measure-weighted wall y+ summary on wall boundary elements: low_share, high_share, out_share, ymin, ymax, yavg.
+
+    Returns None when the solution has no wall y+ field or no finite wall elements.
+    """
+    fi = sol.frame_index(i)
+    if fi < 0:
+        return None
+    yp = sol.arrays(fi).get("wall yplus")
+    if yp is None:
+        return None
+    yp = np.asarray(yp, float)
+    bg = sol.boundary_grid()
+    if bg is None or not bg.n_cells:
+        return None
+    P = np.asarray(sol.topo.nodes, float) * sol.scale
+    axi = sol.sdim == 2 and bool(sol.meta.get("axi"))
+    total = low_m = high_m = y_sum = 0.0
+    ymin, ymax = float("inf"), float("-inf")
+    for ct, conn in (bg.cells_dict.items() if bg.n_cells else []):
+        ct = int(ct)
+        c = np.asarray(conn, dtype=np.int64)
+        vals = yp[c]
+        ok = np.all(np.isfinite(vals), axis=1)
+        if not np.any(ok):
+            continue
+        c, vals = c[ok], vals[ok]
+        X = P[c]
+        if ct == 3:
+            meas = np.linalg.norm(X[:, 1] - X[:, 0], axis=1)
+            if axi:
+                meas = meas * 2.0 * math.pi * np.abs(0.5 * (X[:, 0, 0] + X[:, 1, 0]))
+        elif ct == 21:
+            meas = np.linalg.norm(X[:, 2] - X[:, 0], axis=1) + np.linalg.norm(X[:, 1] - X[:, 2], axis=1)
+            if axi:
+                meas = meas * 2.0 * math.pi * np.abs((X[:, 0, 0] + X[:, 1, 0] + 4.0 * X[:, 2, 0]) / 6.0)
+        elif ct in (5, 22):
+            meas = 0.5 * np.linalg.norm(np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), axis=1)
+        elif ct in (9, 23, 28):
+            meas = 0.5 * (np.linalg.norm(np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), axis=1)
+                          + np.linalg.norm(np.cross(X[:, 2] - X[:, 0], X[:, 3] - X[:, 0]), axis=1))
+        else:
+            continue
+        mean_yp = np.mean(vals, axis=1)
+        total += float(np.sum(meas))
+        low_m += float(np.sum(meas[mean_yp < low]))
+        high_m += float(np.sum(meas[mean_yp > high]))
+        y_sum += float(np.sum(meas * mean_yp))
+        ymin = min(ymin, float(np.min(vals)))
+        ymax = max(ymax, float(np.max(vals)))
+    if total <= 0.0:
+        return None
+    return {
+        "total": total,
+        "low_share": low_m / total,
+        "high_share": high_m / total,
+        "out_share": (low_m + high_m) / total,
+        "ymin": ymin,
+        "ymax": ymax,
+        "yavg": y_sum / total,
+    }
+
+
+def turbulence_yplus_warning(sol: Solution, i: int | None = None, low: float = 30.0, high: float = 300.0,
+                             min_share: float = 0.05) -> str | None:
+    """Warning text for Messages when wall y+ leaves [low, high] on at least *min_share* of the wall.
+
+    The default 5% threshold ignores isolated inlet/outlet corner elements (about 1.5% on a typical converged
+    channel) while still warning whenever a meaningful share of the wall leaves the wall-function range.
+    """
+    st = turbulence_yplus_stats(sol, i, low=low, high=high)
+    if st is None or st["out_share"] < min_share:
+        return None
+    parts = []
+    if st["low_share"] > 0.0:
+        parts.append(f"{100.0 * st['low_share']:.1f}% below {low:g}")
+    if st["high_share"] > 0.0:
+        parts.append(f"{100.0 * st['high_share']:.1f}% above {high:g}")
+    backend = str((sol.meta.get("turbulence") or {}).get("backend") or sol.meta.get("backend", "elmer")).lower()
+    if backend == "openfoam":
+        if st["low_share"] > 0.0 and st["high_share"] > 0.0:
+            action = "adjust the near-wall mesh spacing (coarsen where y+ < 30, refine where y+ > 300)"
+        elif st["low_share"] > 0.0:
+            action = "coarsen the near-wall mesh (increase the first-cell distance from the wall)"
+        else:
+            action = "refine the near-wall mesh (decrease the first-cell distance from the wall)"
+    else:
+        if st["low_share"] > 0.0 and st["high_share"] > 0.0:
+            action = ("adjust Wall distance (delta_w) on the Wall boundary "
+                      "(increase where y+ < 30, decrease where y+ > 300)")
+        elif st["low_share"] > 0.0:
+            action = "increase Wall distance (delta_w) on the Wall boundary"
+        else:
+            action = "decrease Wall distance (delta_w) on the Wall boundary"
+    return (f"Wall y+ leaves the wall-function range ({low:g} to {high:g}) on {100.0 * st['out_share']:.1f}% "
+            f"of the wall ({', '.join(parts)}; range {st['ymin']:.3g} to {st['ymax']:.3g}): {action}.")
+
+
+def turbulence_reset_warning(sol: Solution, min_share: float = 0.01) -> str | None:
+    """Warning text when Elmer had to reset k and epsilon (or omega) on at least *min_share* of the nodes.
+
+    A mapped channel and one with Boundary Layers have 0 to 0.15 % and the right friction.  Free triangles up to the
+    wall have 7 to 11 %: k-epsilon may converge on them, but the turbulent viscosity is several times too large and the
+    friction changes with the damping (+5 to +19 % in one channel), so the result has to say that it is not reliable."""
+    share = sol.turbulence_reset_share
+    if share < min_share:
+        return None
+    second = "omega" if (sol.meta.get("turbulence") or {}).get("model") == "k_omega_sst" else "epsilon"
+    return (f"The turbulence result is not reliable on this mesh: the solve gave negative k or {second} on "
+            f"{100.0 * share:.1f}% of the nodes, and Elmer reset them. The turbulent viscosity and the wall friction "
+            "can be wrong by a large factor. Add Boundary Layers on the walls to the mesh, with a first layer of about the "
+            "Wall distance (delta_w), use the k-omega SST model where the flow turns or separates, or use the OpenFOAM "
+            "backend.")
 
 
 def _split_quadratic_edges(g):

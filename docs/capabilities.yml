@@ -284,12 +284,17 @@ capabilities:
         version: "9.0, 26.2; not Elmer devel built 2026-09-09 to 2026-12-04"
         status: "partly qualified"
         evidence: ["test_turbulent_flow.py::test_turbulent_channel_log_law", "test_turbulent_flow.py::test_turbulent_channel_solve"]
-        limitations: ["stationary, 2D planar; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius (use OpenFOAM); checked against the log law within 15 %; k-omega SST is refused on Elmer; the end-to-end tests skip on the Elmer devel builds with the KESolver regression"]
+        limitations: ["stationary, 2D planar; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius (use OpenFOAM); checked against Dean's channel friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law; behind the step of Driver and Seegmiller (Re_H about 36,000) the flow reattaches at 5.03 step heights instead of 6.26; needs Boundary Layers or a mapped mesh with first wall element <= 1.5 delta_w (a warning says when the mesh made the result unreliable); the end-to-end tests skip on the Elmer devel builds with the KESolver regression"]
+      - name: "Elmer SSTKomega (k-omega SST)"
+        version: "9.0, 26.2"
+        status: "partly qualified"
+        evidence: ["test_turbulent_flow.py::test_turbulent_channel_solve"]
+        limitations: ["stationary, 2D planar only; 2D axisymmetric is refused because the wall function of Elmer leaves out the radius and SSTKomega leaves strain and vorticity unset there (use OpenFOAM); 3D and time-dependent turbulent flows use OpenFOAM; checked in a developed channel against Dean's friction within 12 %, wall u_tau within 2 %, spf.nuT total-shear balance within 5 %, and the log law; behind the step of Driver and Seegmiller (Re_H about 36,000) the flow reattaches at 5.83 step heights instead of 6.26; needs Boundary Layers or a mapped mesh at the walls, on free triangles alone it does not converge"]
       - name: "OpenFOAM (simpleFoam/pimpleFoam, foamRun)"
         version: "OpenCFD v1912 to v2606, Foundation 9 to 14, foam-extend 5.0"
         status: "partly qualified"
         evidence: ["test_gui_openfoam.py::test_choose_openfoam_compute_plot", "test_openfoam.py::test_poiseuille_profile_and_pressure_drop", "test_openfoam_turbulence.py::test_ras_channel_friction_follows_dean", "test_openfoam_turbulence.py::test_ras_channel_first_cell_follows_the_log_law", "test_openfoam_complete.py::test_parallel_decompose_and_reconstruct", "test_openfoam_mesh.py::test_the_flow_around_a_cylinder", "test_openfoam_mesh.py::test_the_flow_in_a_round_pipe", "test_openfoam_mesh.py::test_the_flow_in_an_axisymmetric_pipe", "test_openfoam_forces.py::test_a_uniform_force_drives_a_channel", "test_openfoam_forces.py::test_a_force_in_one_half_of_a_channel", "test_openfoam_forces.py::test_stokes_flow_is_proportional_to_the_inflow"]
-        limitations: ["no conjugate heat transfer between regions; RANS k-epsilon and k-omega SST checked in stationary channel flow only; volume forces must be constant in each domain"]
+        limitations: ["no conjugate heat transfer between regions; RANS k-epsilon and k-omega SST checked in stationary flow only: a channel, an axisymmetric pipe, and the step of Driver and Seegmiller (reattachment at 5.81 step heights with k-omega SST and 5.30 with k-epsilon instead of 6.26); volume forces must be constant in each domain"]
       - name: "OpenFOAM (buoyantBoussinesq, buoyant and fluid solvers), Nonisothermal Flow"
         version: "OpenCFD v1912 to v2606, Foundation 9 to 14, foam-extend 5.0"
         status: "partly qualified"
@@ -298,8 +303,8 @@ capabilities:
     features:
       domain: ["spf.fp", "spf.vf", "spf.gravity", "spf.init"]
       boundary: ["spf.wall", "spf.inlet", "spf.outlet", "spf.symmetry", "spf.open"]
-    result_variables: ["spf.U", "spf.p", "spf.normU"]
-    notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon on Elmer and OpenFOAM, k-omega SST on OpenFOAM."
+    result_variables: ["spf.U", "spf.p", "spf.normU", "spf.k", "spf.ep", "spf.om", "spf.muT", "spf.nuT", "spf.yPlus", "spf.u_tau"]
+    notes: "Boundary layers meshed in 2D/2Daxi only (gmsh limitation). Turbulence: k-epsilon and k-omega SST (2D planar, stationary) on Elmer; both on OpenFOAM."
 
   - id: acpr
     name: "Pressure Acoustics, Frequency Domain"

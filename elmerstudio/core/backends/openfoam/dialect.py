@@ -149,6 +149,17 @@ class FoamDialect:
             return None
         return "fluid" if P.heat is not None else "incompressibleFluid"
 
+    def postprocess_command(self, P, func: str, latest_only: bool = True) -> str:
+        """Command line that writes an OpenFOAM post-processing field (*yPlus*, *wallShearStress*)."""
+        when = " -latestTime" if latest_only else " -noZero"
+        if self.extend:
+            cmd = {"yPlus": "yPlusRAS"}.get(func, func)
+            return cmd + when
+        if self.modular:
+            solver = self.module(P) or "incompressibleFluid"
+            return f"foamPostProcess -solver {solver} -func {func}{when}"
+        return f"{self.command(P)} -postProcess -func {func}{when}"
+
     def control(self, P) -> str:
         module = self.module(P)
         return f"application     {self.command(P)};\n" + (f"solver          {module};\n" if module else "")
@@ -217,9 +228,10 @@ class FoamDialect:
     def steady_relaxation(self, P) -> float:
         if self.extend:
             return 0.7
-        # The SST channel oscillates at 0.9 with the Foundation's versions.  Stronger relaxation of the equations keeps the
-        # fixed point and the residual targets.
-        return 0.7 if self.family == "Foundation" and P.turbulence == "k_omega_sst" else 0.9
+        # k-omega SST flips between two states at 0.9, next to the inlet where the boundary layer begins: the channel
+        # with the Foundation's versions, the flow over a step with OpenCFD v2606.  Stronger relaxation of the equations
+        # keeps the fixed point and the residual targets.
+        return 0.7 if P.turbulence == "k_omega_sst" else 0.9
 
     # ----------------------------------------------------------------------------------------------- numerical schemes
     def schemes(self, text: str) -> str:

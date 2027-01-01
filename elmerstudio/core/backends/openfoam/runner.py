@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ...builder import step_components, study_steps, study_sweep
-from ...results import topology_to_npz, write_solution_meta
+from ...results import Solution, topology_to_npz, turbulence_yplus_warning, write_solution_meta
 from . import build
 from . import gmshmesh
 from .blocks import BlockLayout
@@ -46,6 +46,18 @@ EXPECTED_EQUATIONS = {"laplacianFoam": ("T",), "simpleFoam": ("p", "U"), "pimple
 WRITTEN_FIELDS = {"laplacianFoam": ("T",), "simpleFoam": ("U", "p"), "pimpleFoam": ("U", "p"),
                   "buoyantBoussinesqSimpleFoam": ("U", "p", "T"), "buoyantBoussinesqPimpleFoam": ("U", "p", "T")}
 RE_NONFINITE = re.compile(r"(?<![A-Za-z0-9_])[-+]?(?:nan|inf|infinity)(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def log_filename(command: str, log_name: str | None = None) -> str:
+    """Log filename inside the OpenFOAM case folder for *command*, avoiding collisions with the solver log."""
+    if log_name:
+        return f"log.{log_name}"
+    tokens = command.split()
+    if "-func" in tokens:
+        idx = tokens.index("-func")
+        if idx + 1 < len(tokens):
+            return f"log.{tokens[idx + 1]}"
+    return f"log.{os.path.basename(tokens[0])}"
 
 
 def _number(token: str) -> float:
@@ -209,6 +221,17 @@ def field_problems(P: FoamPlan, outputs: list) -> list[str]:
             if m:
                 out.append(f"the written field {name} of the time {t:g} s holds a non-finite value ({m.group(0)})")
     return out
+
+
+def foam_nonconv_message(diagnostics: list[str], P: FoamPlan) -> str:
+    """Two-sentence non-convergence message: what happened, then what to change first."""
+    what = "; ".join(diagnostics)
+    if getattr(P, "physics", None) == "spf" and getattr(P, "turbulence", None):
+        return (f"{what}. First raise the maximum number of iterations in the study's Solver Configurations "
+                "(or check mesh quality, wall y+, and inlet turbulence scales), or choose to keep unconverged "
+                "solutions in the study settings.")
+    return (f"{what}. Raise the maximum number of iterations in the study's Solver Configurations, "
+            "or choose to keep unconverged solutions in the study settings.")
 
 
 def judge_foam(rs: FoamRunState, P: FoamPlan, outputs: list, label: str, *, executable=None) -> tuple[str, list[str]]:
@@ -482,6 +505,16 @@ class FoamStudy:
                                   "iteration changed " + ", ".join(f"{k} by {v:.3g}" for k, v in rs.change.items()))
         outputs = output_dirs(case, P)
         status, diagnostics = judge_foam(rs, P, outputs, step.label, executable=executable)
+        post_warnings: list[str] = []
+        if status != "failed" and P.physics == "spf" and P.turbulence:
+            for func in ("yPlus", "wallShearStress"):
+                cmd = P.dialect.postprocess_command(P, func, latest_only=not P.transient)
+                rs_pp = self._run(cmd, case, logs, job, total, step)
+                if rs_pp.returncode != 0 or rs_pp.fatal:
+                    err = fatal_message(rs_pp) or f"exit code {rs_pp.returncode}"
+                    msg = f"{step.label}: OpenFOAM {func} post-processing failed: {err}"
+                    post_warnings.append(msg)
+                    r.emit("warning", msg)
         if status != "failed":
             conv = Converter if blocks else MeshConverter
             convs = [conv(P, pm, specs, topo, pmap)]
@@ -490,8 +523,24 @@ class FoamStudy:
             for i, (_t, tdir) in enumerate(outputs, 1):
                 arrays = {k: v for c in convs for k, v in c.convert_time(tdir).items()}
                 convs[0].write_vtu(arrays, os.path.join(folder, "results", f"case_t{i:04d}.vtu"))
+            for c in convs:
+                for w in c.warnings:
+                    if w not in post_warnings:
+                        post_warnings.append(w)
+                        r.emit("warning", w)
         meta = self._meta(P, step, layout, pm, rs, status, diagnostics, combo, val, pname, vi, si, t_start)
         meta.update({"mesh_stats": topo.stats, "comp": comp.tag, "xrefs": {}})
+        meta["warnings"] = list(meta.get("warnings") or []) + post_warnings
+        if status != "failed" and P.physics == "spf" and P.turbulence:
+            try:
+                ywarn = turbulence_yplus_warning(Solution(folder, meta))
+                if ywarn:
+                    meta["warnings"].append(ywarn)
+                    r.emit("warning", ywarn)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                msg = f"{step.label}: wall y+ check skipped: {exc}"
+                meta["warnings"].append(msg)
+                r.emit("warning", msg)
         write_solution_meta(folder, meta)
         with open(os.path.join(folder, "model.json"), "w") as f:
             f.write(r.model.to_json())
@@ -500,17 +549,20 @@ class FoamStudy:
         if status == "failed":
             raise StudyRunError(diagnostics[0], "failed", folder, diagnostics)
         if status == "not converged":
+            msg = foam_nonconv_message(diagnostics, P)
             if r.study.get("nonconv", "stop") != "keep":
-                raise StudyNotConverged("; ".join(diagnostics) + ". Raise the maximum number of iterations "
-                                        "in the study's Solver Configurations, or choose to keep unconverged "
-                                        "solutions in the study settings.", "not converged", folder, diagnostics)
-            for d in diagnostics:
-                r.emit("warning", f"NOT CONVERGED: {d}")
+                raise StudyNotConverged(msg, "not converged", folder, diagnostics)
+            if P.physics == "spf" and P.turbulence:
+                r.emit("warning", f"NOT CONVERGED: {msg}")
+            else:
+                for d in diagnostics:
+                    r.emit("warning", f"NOT CONVERGED: {d}")
         r.folders.append(folder)
         self.job += 1
         r.emit("progress", (self.job / total, "Done"))
 
-    def _run(self, command, case, logs, job, total, step, P: FoamPlan | None = None) -> FoamRunState:
+    def _run(self, command, case, logs, job, total, step, P: FoamPlan | None = None,
+             log_name: str | None = None) -> FoamRunState:
         from ...study_runner import StudyCancelled
         r = self.r
         rs = FoamRunState()
@@ -522,7 +574,7 @@ class FoamStudy:
                                      bufsize=1, **self.inst.popen_kwargs())
         r._killer = self.kill
         t0 = time.time()
-        with open(os.path.join(case, f"log.{os.path.basename(command.split()[0])}"), "w", errors="replace") as logf:
+        with open(os.path.join(case, log_filename(command, log_name)), "w", errors="replace") as logf:
             for line in self.proc.stdout:
                 line = line.rstrip("\n")
                 logf.write(line + "\n")
@@ -612,6 +664,14 @@ class FoamStudy:
         us = float(np.linalg.norm(U0, axis=1).max()) or 1e-300
         ps = max(float(np.abs(p0).max()), us ** 2)
         out = {"U": float(np.linalg.norm(U1 - U0, axis=1).max()) / us, "p": float(np.abs(p1 - p0).max()) / ps}
+        if P.turbulence:
+            tkey = "epsilon" if P.turbulence == "k_epsilon" else "omega"
+            for q in ("k", tkey):
+                p0_q, p1_q = os.path.join(tdir, q), os.path.join(nxt, q)
+                if os.path.isfile(p0_q) and os.path.isfile(p1_q):
+                    q0, q1 = _read_field(p0_q, 1, n), _read_field(p1_q, 1, n)
+                    qs = float(np.abs(q0).max()) or 1e-300
+                    out[q] = float(np.abs(q1 - q0).max()) / qs
         if P.heat is not None:
             out["T"] = temperature()
         return out
@@ -644,4 +704,6 @@ class FoamStudy:
                      "tunit": step.get("tunit", "s"), "returncode": rs.returncode, "elapsed": time.time() - t_start,
                      "status": status, "diagnostics": diagnostics, "params": dict(r.model.parameters(
                          dict(combo) if combo else None))})
+        if P.physics == "spf" and P.turbulence:
+            meta["turbulence"] = {"model": P.turbulence, "backend": "openfoam", "rho": P.rho}
         return meta

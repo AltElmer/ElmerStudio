@@ -30,7 +30,7 @@ Material properties used: Density (ρ), Dynamic viscosity (μ).
 5+h|Physical Model
 |Neglect inertial term (Stokes flow) | | |Off |Check box
 |Flow model +
-_A Reynolds-averaged model with wall functions. k-epsilon: Elmer (KESolver; stationary studies, 2D planar) and OpenFOAM. k-omega SST: OpenFOAM only._ | | |Laminar (none) |Laminar (none), RANS k-epsilon (kEpsilon), RANS k-omega SST (kOmegaSST)
+_A Reynolds-averaged model with wall functions. k-epsilon and k-omega SST: Elmer (KESolver, SSTKomega; stationary studies, 2D planar) and OpenFOAM._ | | |Laminar (none) |Laminar (none), RANS k-epsilon (kEpsilon), RANS k-omega SST (kOmegaSST)
 5+h|OpenFOAM Turbulence
 |Turbulence intensity +
 _OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k = 1.5 (U I)^2._ |I | |`+0.05+` |Expression
@@ -38,9 +38,9 @@ _OpenFOAM backend. Fraction of the inflow speed (0.05 = 5 %). Sets the inlet k =
 _OpenFOAM backend. Sets the inlet epsilon = Cmu^0.75 k^1.5 / L and omega = sqrt(k) / (Cmu^0.25 L). Empty: 7 % of the inlet's hydraulic length (the channel height in 2D, the hydraulic diameter in 3D)._ |L |`+m+` | |Expression
 5+h|Elmer Turbulence
 |Under-relaxation factor +
-_Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. k-epsilon's fixed point is unstable, so both solves are damped with the same factor. 0.25 converges channels of water 1 cm high from 1 to 10 m/s; lower it when the iterations swing without settling. A damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.25+` |Expression
+_Elmer backend. Of the flow and of the turbulence solve in every segregated iteration. Lower it when the iterations swing without settling. A damping factor other than 1 in the study's Solver Configurations takes its place._ | | |`+0.25+` |Expression
 |Segregated iterations +
-_Elmer backend. Largest number of flow and turbulence solves in turn. Segregated k-epsilon converges only tenths of a percent per iteration once wall functions are valid, so a well-posed turbulent case needs a few thousand iterations to reach Elmer's own 1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when larger._ | | |`+2500+` |Integer
+_Elmer backend. Largest number of flow and turbulence solves in turn. A well-posed turbulent case can need hundreds to a few thousand iterations to reach Elmer's own 1e-4..1e-5 coupling tolerance. The study's Max coupling iterations applies instead when larger._ | | |`+2500+` |Integer
 5+h|Elmer Solver
 |Additional Elmer solver keywords +
 _Lines appended verbatim to this interface's Solver section in the .sif file_ | | | |Text (multi-line)
@@ -111,9 +111,11 @@ Selection: Domains (all by default) · Physics ribbon › Domains, or right-clic
 |Velocity field z | |`+m/s+` |`+0+` |Expression
 |Pressure |p |`+Pa+` |`+0+` |Expression
 |Turbulent kinetic energy +
-_Must be positive. A value of the order of (0.05·U)² for a flow speed U starts the iteration well._ |k |`+m^2/s^2+` |`+1e-3+` |Expression
+_Empty: computed from the inlet turbulence settings (3/2·(U·I)²), or 1e-3 if no inlet sets them. Enter a positive value to override._ |k |`+m^2/s^2+` | |Expression
 |Turbulent dissipation rate +
-_Must be positive. 0.09·k²/ε is the initial turbulent kinematic viscosity._ |ε |`+m^2/s^3+` |`+1e-3+` |Expression
+_Empty: computed from the inlet turbulence settings (0.09^(3/4)·k^(3/2)/L), or 1e-3 if no inlet sets them. Enter a positive value to override._ |ε |`+m^2/s^3+` | |Expression
+|Specific dissipation rate +
+_Empty: computed from the inlet turbulence settings (sqrt(k)/(0.09^(1/4)·L)), or 1 if no inlet sets them. Enter a positive value to override._ |ω |`+1/s+` | |Expression
 |===
 
 == Boundary features
@@ -130,10 +132,10 @@ latexmath:[\mathbf{u} = \mathbf{0}]
 |Setting |Symbol |Unit |Default |Choices / type
 5+h|Boundary Condition
 |Wall condition +
-_With the k-epsilon model a No slip wall uses wall functions._ | | |No slip |No slip, Slip
+_With a RANS turbulence model a No slip wall uses wall functions._ | | |No slip |No slip, Slip
 5+h|Wall Functions
 |Wall distance +
-_Wall functions (k-epsilon): the boundary of the model lies this far off the physical wall, in the logarithmic layer. Choose it so that δ_w·u_τ/ν is between about 30 and 300._ |δ_w |`+m+` | |Expression
+_Wall functions (k-epsilon / k-omega SST): the boundary of the model lies this far off the physical wall, in the logarithmic layer. Choose it so that δ_w·u_τ/ν is between about 30 and 300. With k-epsilon the first element on the wall should be at most 1.5 times as thick as δ_w: use Boundary Layers in the mesh._ |δ_w |`+m+` | |Expression
 |===
 
 [#spf-inlet]
@@ -165,7 +167,7 @@ _Total into this inlet group. In planar 2D the rate is for one metre of depth. E
 |Turbulence intensity +
 _k-epsilon model: the inflow carries k = 3/2·(U·I)², with U the inflow speed_ |I |`+1+` |`+0.05+` |Expression
 |Turbulence length scale +
-_k-epsilon model: the inflow carries ε = 0.09^(3/4)·k^(3/2)/L. About 7 % of the hydraulic diameter for a fully developed duct flow._ |L |`+m+` | |Expression
+_k-epsilon model: the inflow carries ε = 0.09^(3/4)·k^(3/2)/L. About 7 % of the hydraulic diameter for a fully developed duct flow. With Elmer in 2D it is limited next to a wall to 0.41 times the distance to it._ |L |`+m+` | |Expression
 |Reference velocity +
 _k-epsilon model: the speed U that the turbulence intensity refers to at a pressure inlet_ |U |`+m/s+` | |Expression
 |===
@@ -219,6 +221,11 @@ No settings.
 |`+spf.w+` |Velocity field, z component |`+m/s+`
 |`+spf.k+` |Turbulent kinetic energy |`+m^2/s^2+`
 |`+spf.ep+` |Turbulent dissipation rate |`+m^2/s^3+`
+|`+spf.om+` |Specific dissipation rate |`+1/s+`
+|`+spf.muT+` |Turbulent dynamic viscosity |`+Pa*s+`
+|`+spf.nuT+` |Turbulent kinematic viscosity |`+m^2/s+`
+|`+spf.yPlus+` |Wall dimensionless distance y+ |`+1+`
+|`+spf.u_tau+` |Friction velocity |`+m/s+`
 |`+p+` |Pressure |`+Pa+`
 |===
 

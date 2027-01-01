@@ -269,7 +269,7 @@ These are deliberately listed, so nobody assumes they exist. The full list, incl
   - the Application Builder;
   - reading or writing COMSOL `.mph` files.
 - **Partly supported:**
-  - turbulent flow with Elmer: k-epsilon with wall functions, in stationary studies of 2D planar models only (OpenFOAM also has k-omega SST, and 2D axisymmetric, 3D and time-dependent flow); which Elmer builds converge it is listed in the [known limitations](docs/modules/ROOT/pages/known-limitations.adoc);
+  - turbulent flow with Elmer: k-epsilon and k-omega SST with wall functions, in stationary studies of 2D planar models only (OpenFOAM covers 2D axisymmetric, 3D and time-dependent); which Elmer builds converge it is listed in the [known limitations](docs/modules/ROOT/pages/known-limitations.adoc);
   - boundary layers are meshed in 2D and 2D axisymmetric models only;
   - Solid Mechanics in a Frequency Domain study: no stresses, zero-phase loads, and Roller/Symmetry only on boundaries perpendicular to a coordinate axis;
   - damping is Rayleigh damping only; a Time Dependent structural study starts at rest;

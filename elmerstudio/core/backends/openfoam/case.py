@@ -560,11 +560,13 @@ def _schemes(P: FoamPlan) -> str:
                 div = div.replace("default         none;", "default         Gauss linear;")
         if P.turbulence:
             tkey = "epsilon" if P.turbulence == "k_epsilon" else "omega"
-            # steady SIMPLE: the bounded form; transient pimpleFoam: no "bounded" (it removes div(phi) from a steady
-            # equation, which a transient one does not need) and limitedLinear, as ESI's pimpleFoam RAS tutorials
-            # (TJunction) use for the turbulence quantities
+            # steady SIMPLE: the bounded form of upwind.  k and epsilon change by a factor of 50 to 250 where the inlet
+            # meets a wall, linearUpwind undershoots there and the iteration swings for ever (pipe at Re 4e4: U changes
+            # by 2.5 % and epsilon by 15 % in every iteration; limitedLinear still by 0.2 % and 6 %; same friction).
+            # Transient pimpleFoam: no "bounded" (it removes div(phi) from a steady equation, which a transient one does
+            # not need) and limitedLinear, as ESI's pimpleFoam RAS tutorials (TJunction) use for these quantities
             for q in ("k", tkey):
-                s = "Gauss limitedLinear 1" if P.transient else f"bounded Gauss linearUpwind grad({q})"
+                s = "Gauss limitedLinear 1" if P.transient else "bounded Gauss upwind"
                 div += f"    {f'div(phi,{q})':<15} {s};\n"
     else:
         div = "    default         none;\n" + ("    div(phi,T)      Gauss linear;\n" if P.dialect.passive_scalar(P) else "")

@@ -855,7 +855,7 @@ def _cartesian_flow_bc(ctx: SifContext, pdom: set[int], noslip_bnds: set[int], b
         the inlet lets Elmer apply the plain no-slip wall on top, keeping every no-slip corner at zero while
         still giving full speed at any adjacent plain-component Symmetry corner).
       - Flat Wall (wall functions or slip) and Symmetry parallel to a coordinate axis: only the zero normal
-        component Velocity (axis+1) = 0.0 (as in Elmer's own case Step_ke).
+        component Velocity (axis+1) = 0.0 (matching Elmer's Step_ke and Step_sst-kw-wf).
       - Flat Normal-flow Outlet parallel to a coordinate axis: only the zero tangential components.
     Curved and oblique walls/symmetry/outlets keep Normal-Tangential Velocity."""
     normal_speed = kws.pop("__normal_speed__", None)
@@ -926,6 +926,30 @@ def _flow_axis_and_walls(ctx: SifContext, ph: Node, pb, exterior: set[int], per:
     if bare:
         raise SifError(f"{ph.label}: the turbulence model needs a Wall distance (delta_w) on every No slip wall; it is "
                        f"empty on boundary {', '.join(map(str, bare))}, where the default Wall acts")
+
+
+def _limit_inlet_length(ctx: SifContext, per: dict[int, dict], wall_dw: dict[int, str]) -> None:
+    """Next to a wall no eddy is larger than the distance to it allows, so the length scale L at an inlet is at most
+    kappa (d + delta_w) there, with d the distance to the wall's corner (the mixing length of the wall law, which
+    gives epsilon = u_tau^3/(kappa delta_w) on the wall itself).  With the typed L up to the corner, epsilon jumps by
+    a factor of 50 to 250 over one element; k and epsilon undershoot behind it, Elmer resets them, and the reset
+    nodes flip in every iteration: k-epsilon never settles."""
+    for b, kws in per.items():
+        typed = kws.pop("__turb_dissipation__", None)
+        if typed is None or ctx.sdim != 2 or ctx.axi:
+            continue
+        diss, length = typed
+        limits = []
+        for p in sorted(_bnd_points(ctx.geo, b)):
+            dw = next((wall_dw[w] for w in sorted(wall_dw) if p in _bnd_points(ctx.geo, w)), None)
+            if dw is None:
+                continue
+            box = ctx.geo.bbox_of["point"][p]
+            x, y = (0.5 * (box[i] + box[i + 3]) * ctx.geo.scale for i in (0, 1))
+            limits.append(f"0.41*(sqrt((x-({x:.12g}))^2+(y-({y:.12g}))^2)+({dw}))")
+        if limits:
+            nearest = limits[0] if len(limits) == 1 else f"min({limits[0]},{limits[1]})"
+            kws["Kinetic Dissipation"] = ctx.value(f"({diss})*max(1,({length})/({nearest}))")
 
 
 def _bc_kind(key: str) -> str | None:
@@ -1143,6 +1167,7 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
 
     # ---- boundaries (merged across physics)
     bc = {b: {} for b in boundaries}
+    spf_wall_dw: dict[int, str] = {}
     for ph in ctx.active:
         ctx._current_physics = ph
         pb = phys_bnds[ph.tag]
@@ -1163,13 +1188,21 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
                     per[b] = _stack_solid_bc(per[b], kws)       # a constraint and a load act together
                 else:
                     per[b] = dict(kws)    # later feature overrides earlier (COMSOL semantics)
-                    if f.kind == "spf.wall" and not kws.get("Normal-Tangential Velocity"):
+                    if f.kind == "spf.wall" and kws.get("Wall Law") and "Boundary Layer Thickness" in kws:
+                        spf_wall_dw[b] = ctx._inline_funcs(ctx._expand(str(f.get("delta_w", "")).strip()))
+                        noslip_bnds.discard(b)
+                    elif f.kind == "spf.wall" and not kws.get("Normal-Tangential Velocity"):
+                        spf_wall_dw.pop(b, None)
                         noslip_bnds.add(b)
-                    else:
+                    elif physics_def(ph.kind).id == "spf":
+                        spf_wall_dw.pop(b, None)
                         noslip_bnds.discard(b)
         if physics_def(ph.kind).id == "spf":
             _flow_axis_and_walls(ctx, ph, pb, exterior, per)
-            noslip_bnds -= {b for b in pb if _on_axis(ctx, b)}
+            for b in [b for b in pb if _on_axis(ctx, b)]:
+                spf_wall_dw.pop(b, None)
+                noslip_bnds.discard(b)
+            _limit_inlet_length(ctx, per, spf_wall_dw)
         for b, kws in per.items():
             if b in bc:
                 if kws.get("Normal-Tangential Displacement") and ctx.step.kind in NT_UNROTATED:
@@ -1281,6 +1314,56 @@ def build_sif(model: Model, study: Node, step: Node, geo, n_nodes: int = 0, over
             var_domains[nm] = sorted(int(d) for d in sdoms)
     meta["var_domains"] = var_domains
     meta["pairs"] = meta_pairs
+    # Turbulence metadata for results.py (nuT = Cmu*k^2/epsilon, muT = rho*nuT, wall-law u_tau and y+)
+    for ph in ctx.active:
+        if physics_def(ph.kind).id != "spf":
+            continue
+        tmodel = ph.get("turbulence_model", "laminar")
+        if tmodel in (None, "", "laminar"):
+            continue
+        def _const_or_expr(expr_text: str):
+            try:
+                if units.free_symbols(expr_text) <= set(ctx.params) | set(units.CONSTANTS):
+                    return float(np.real(units.evaluate(expr_text, ctx.params)))
+            except (units.ExprError, TypeError, ValueError):
+                pass
+            return expr_text
+
+        def _mat_float(val, default: float) -> float:
+            if isinstance(val, (int, float)):
+                return float(val)
+            if isinstance(val, SifValue):
+                m_num = re.match(r"Real\s+([-+\d.eE]+)$", val.text.strip())
+                if m_num:
+                    return float(m_num.group(1))
+            return default
+
+        tdoms: dict[str, dict] = {}
+        pdom = set(phys_domains[ph.tag])
+        fp_by_dom: dict[int, Node] = {}
+        for f in _features(ph, "domain"):
+            if f.kind == "spf.fp":
+                for d in _entities(ctx, f, "domain", pdom):
+                    fp_by_dom[d] = f
+        cmu_vals = []
+        for d in sorted(pdom):
+            fp = fp_by_dom.get(d)
+            if fp is None:
+                continue
+            rho_s = ctx._inline_funcs(ctx._expand(ctx._mat_expr(fp, "rho", d)))
+            mu_s = ctx._inline_funcs(ctx._expand(ctx._mat_expr(fp, "mu", d)))
+            cmu_d = _mat_float(mat[d].get("KE Cmu", 0.09), 0.09)
+            cmu_vals.append(cmu_d)
+            tdoms[str(d)] = {"rho": _const_or_expr(rho_s), "mu": _const_or_expr(mu_s), "cmu": cmu_d}
+        twalls = {str(b): _const_or_expr(expr_s) for b, expr_s in sorted(spf_wall_dw.items()) if b in bc}
+        meta["turbulence"] = {
+            "model": tmodel,
+            "backend": "elmer",
+            "cmu": cmu_vals[0] if cmu_vals else 0.09,
+            "domains": tdoms,
+            "walls": twalls,
+        }
+        break
     analysis = str(step.get("analysis", "modal") or "modal") if eigen else "modal"
     meta["analysis"] = analysis
     if eigen:

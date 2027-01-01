@@ -22,7 +22,8 @@ from .elmer import (ElmerInstall, RunState, parallel_problem, partition_command,
                     write_case)
 from .meshing import build_mesh
 from .model import Model, Node
-from .results import mode_shape_problems, topology_to_npz, write_solution_meta
+from .results import (Solution, mode_shape_problems, topology_to_npz, turbulence_reset_warning, turbulence_yplus_warning,
+                      write_solution_meta)
 from .sif import build_sif, parse_list
 
 
@@ -442,6 +443,65 @@ def buoyancy_advice(folder: str) -> str:
             "Dependent study and run it until nothing changes, or the OpenFOAM backend)")
 
 
+WALL_ELEMENT_LIMIT = 1.6                              # first element over delta_w; 1.56 settles, 1.92 does not
+
+
+def wall_element_warning(mesh, turbulence: dict | None) -> str | None:
+    """Warning text when the first element on a wall with wall functions is too thick for Elmer's k-epsilon solve.
+
+    Epsilon falls like 1/(distance to the wall), from u_tau^3/(kappa delta_w).  Linear elements thicker than about 1.6
+    delta_w cannot follow that: the next row of nodes gets negative values, Elmer resets them and the iteration hovers
+    (a channel at 10 m/s: 1.56 delta_w and thinner settles in 50 iterations on every mesh, 1.92 not in 250).  k-omega
+    SST settles there with 4.2 delta_w, without reset nodes."""
+    if not turbulence or turbulence.get("model") != "k_epsilon" or mesh.sdim != 2:
+        return None
+    X, n = np.asarray(mesh.nodes, float)[:, :2] * mesh.scale, len(mesh.nodes)
+    height: dict[int, float] = {}                          # edge (as one number) -> height of the element on it
+    blocks = [(c[:, :3 if gt in (2, 9) else 4], 2.0 if gt in (2, 9) else 1.0)
+              for parts in mesh.bulk.values() for gt, c in parts if gt in (2, 9, 3, 10, 16)]
+    wall_edges = {int(b): np.sort(np.vstack([np.asarray(c)[:, :2] for _gt, c in mesh.bnd[int(b)]]), axis=1)
+                  for b in turbulence.get("walls") or {} if mesh.bnd.get(int(b))}
+    if not wall_edges:
+        return None
+    wanted = np.unique(np.concatenate([e[:, 0].astype(np.int64) * n + e[:, 1] for e in wall_edges.values()]))
+    for conn, factor in blocks:
+        c = np.asarray(conn, dtype=np.int64)
+        P, Q = X[c], X[np.roll(c, -1, axis=1)]
+        area = 0.5 * np.abs(np.sum(P[:, :, 0] * Q[:, :, 1] - Q[:, :, 0] * P[:, :, 1], axis=1))
+        ends = np.sort(np.stack([c, np.roll(c, -1, axis=1)], axis=2), axis=2)
+        keys, length = ends[:, :, 0] * n + ends[:, :, 1], np.linalg.norm(Q - P, axis=2)
+        for e, k in zip(*np.nonzero(np.isin(keys, wanted))):
+            height[int(keys[e, k])] = factor * area[e] / length[e, k]
+    worst = 0.0
+    for b, e in wall_edges.items():
+        dw = turbulence["walls"][str(b)]
+        if isinstance(dw, (int, float)) and dw > 0:
+            worst = max([worst, *(height.get(int(k), 0.0) / dw for k in e[:, 0].astype(np.int64) * n + e[:, 1])])
+    if worst <= WALL_ELEMENT_LIMIT:
+        return None
+    return (f"The first element on the wall is up to {worst:.1f} times as thick as the Wall distance (delta_w). Above "
+            f"about 1.5 times, Elmer's k-epsilon solve gives negative values next to the wall and may not settle. Add "
+            "Boundary Layers on the walls, with a first layer of about delta_w, or use the k-omega SST model.")
+
+
+def elmer_nonconv_message(diagnostics: list[str], meta: dict) -> str:
+    """What happened, then what to change first: for a turbulent flow the mesh and the damping, else the iterations."""
+    what = "; ".join(diagnostics)
+    if meta.get("turbulence"):
+        return (f"{what}. First add Boundary Layers on the walls to the mesh, with a first layer of about the Wall "
+                "distance (delta_w), and use the k-omega SST model where the flow turns or separates; then lower the Under-relaxation factor of the "
+                "flow interface, for example to 0.15, or use the OpenFOAM backend.")
+    return (f"{what}. Raise the maximum number of iterations or the damping in the study's Solver Configurations, "
+            "or choose to keep unconverged solutions in the study settings.")
+
+
+def elmer_failed_message(diagnostics: list[str], meta: dict) -> str:
+    """Elmer's own message; when a turbulent solve ran away (its numbers overflowed), also what to change."""
+    if meta.get("turbulence") and re.search("InvertMatrix|Numerical Error|NaN", diagnostics[0]):
+        return elmer_nonconv_message([f"{diagnostics[0]} (the turbulent flow solve ran away)"], meta)
+    return diagnostics[0]
+
+
 def judge_run(rs, sif_meta, folder, label) -> tuple[str, list[str]]:
     """The status of one ElmerSolver run: ('failed', [message]) when Elmer stopped or wrote no result,
     ('not converged', [problems]) when nonlinear or coupling iterations ran out, else ('converged', [])."""
@@ -741,6 +801,7 @@ class StudyRunner:
                                 rs_a = self._run_elmer(afolder, step, job, total,
                                                        solver_variables(sif.text), circuit_sources(sif.text))
                                 meta_a = dict(sif.meta)
+                                meta_a["warnings"] = list(sif.meta.get("warnings") or [])
                                 meta_a["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
                                                         if n.selection is not None and n.selection.named}
                                 for tag, (_lvl, ents) in getattr(mesh.geometry, "named", {}).items():
@@ -755,17 +816,20 @@ class StudyRunner:
                                 status_a, diags_a = judge_run(rs_a, sif.meta, afolder, step.label)
                                 meta_a.update({"status": status_a, "diagnostics": diags_a,
                                                "params": dict(self.model.parameters({aux_pname: aval}))})
-                                write_solution_meta(afolder, meta_a)
                                 with open(os.path.join(afolder, "model.json"), "w") as f:
                                     f.write(self.model.to_json())
+                                if status_a != "failed" and meta_a.get("turbulence"):
+                                    self._emit_turbulence_warnings(afolder, meta_a)
+                                write_solution_meta(afolder, meta_a)
                                 with open(os.path.join(afolder, "solver.log"), "w", errors="replace") as f:
                                     f.write("\n".join(rs_a.lines))
                                 if status_a == "failed":
-                                    raise StudyRunError(diags_a[0] or f"{step.label}: solver run failed",
+                                    raise StudyRunError(elmer_failed_message(diags_a, meta_a) or f"{step.label}: solver run failed",
                                                         "failed", afolder, diags_a)
                                 if status_a == "not converged":
                                     if use_bt or self.study.get("nonconv", "stop") != "keep":
-                                        raise StudyNotConverged("; ".join(diags_a), "not converged", afolder, diags_a)
+                                        raise StudyNotConverged(elmer_nonconv_message(diags_a, meta_a),
+                                                                "not converged", afolder, diags_a)
                                     for d in diags_a:
                                         self.emit("warning", f"NOT CONVERGED: {d}")
                                 if is_target:
@@ -812,6 +876,9 @@ class StudyRunner:
                             sif = build_sif(self.model, self.study, step, mesh.geometry, len(mesh.nodes), step_overrides,
                                             continuation=cont, save_restart=True, initial_restart=init is not None,
                                             nproc=self.nproc)
+                            thick = wall_element_warning(mesh, sif.meta.get("turbulence"))
+                            if thick:
+                                sif.meta.setdefault("warnings", []).append(thick)
                             for w in sif.meta.get("warnings", []):
                                 self.emit("warning", w)
                             write_case(folder, mesh.to_elmer(), sif.text)
@@ -832,6 +899,7 @@ class StudyRunner:
                                 self.emit("live", (folder, live))
                             rs = self._run_elmer(folder, step, job, total, solver_variables(sif.text), circuit_sources(sif.text))
                             meta = dict(sif.meta)
+                            meta["warnings"] = list(sif.meta.get("warnings") or [])
                             meta["selections"] = {n.tag: list(n.selection.entities) for n in self.model.root.walk()
                                                   if n.selection is not None and n.selection.named}
                             # the geometry selections themselves, so that results made later (a Line Graph on a Box Selection)
@@ -858,22 +926,22 @@ class StudyRunner:
                                          "params": dict(self.model.parameters(overrides))})
                             if ctrl.node is not None:            # the potential this solution was computed with
                                 meta["params"][ctrl.param] = ctrl.phi
-                            write_solution_meta(folder, meta)
                             with open(os.path.join(folder, "model.json"), "w") as f:
                                 f.write(self.model.to_json())
+                            if status != "failed" and meta.get("turbulence"):
+                                self._emit_turbulence_warnings(folder, meta)
+                            write_solution_meta(folder, meta)
                             with open(os.path.join(folder, "solver.log"), "w", errors="replace") as f:
                                 f.write("\n".join(rs.lines))
                             if status == "failed":
-                                raise StudyRunError(diagnostics[0] or f"{step.label}: solver run failed",
+                                raise StudyRunError(elmer_failed_message(diagnostics, meta) or f"{step.label}: solver run failed",
                                                     "failed", folder, diagnostics)
                             for d in shapes:
                                 self.emit("warning", f"NO MODE SHAPE: {d}")
                             if status == "not converged":
                                 if self.study.get("nonconv", "stop") != "keep":
-                                    raise StudyNotConverged("; ".join(diagnostics) + ". Raise the maximum number of iterations "
-                                                        "or the damping in the study's Solver Configurations, or choose to "
-                                                        "keep unconverged solutions in the study settings.",
-                                                        "not converged", folder, diagnostics)
+                                    raise StudyNotConverged(elmer_nonconv_message(diagnostics, meta),
+                                                            "not converged", folder, diagnostics)
                                 for d in diagnostics:
                                     self.emit("warning", f"NOT CONVERGED: {d}")
                             if ctrl.node is None:
@@ -896,6 +964,26 @@ class StudyRunner:
                         solved[comp.tag] = folder
         self.emit("message", f"Solution time: {time.time() - t_start:.1f} s")
         return self.folders
+
+    def _emit_turbulence_warnings(self, folder: str, meta: dict) -> None:
+        """Check wall y+ and property evaluation for a finished turbulent run without ever aborting the study."""
+        try:
+            sol = Solution(folder, meta)
+            sol.params = dict(meta.get("params") or {})
+            fi = sol.frame_index("last")
+            if fi >= 0:
+                sol.arrays(fi)
+            for w in sol.turbulence_warnings:
+                meta["warnings"].append(w)
+                self.emit("warning", w)
+            for w in (turbulence_reset_warning(sol), turbulence_yplus_warning(sol, fi)):
+                if w:
+                    meta["warnings"].append(w)
+                    self.emit("warning", w)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, units.ExprError) as exc:
+            msg = f"Turbulence post-processing check skipped: {exc}"
+            meta["warnings"].append(msg)
+            self.emit("warning", msg)
 
     @property
     def nproc(self) -> int:
